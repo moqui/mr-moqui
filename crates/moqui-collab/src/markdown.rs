@@ -34,6 +34,10 @@ use yrs::types::text::Diff;
 use yrs::types::xml::{XmlElementPrelim, XmlFragment, XmlOut, XmlTextPrelim};
 use yrs::{Any, Doc, GetString, Out, ReadTxn, Text, Transact, TransactionMut, Xml, XmlElementRef};
 
+#[path = "markdown_rewrite.rs"]
+mod rewrite;
+pub use rewrite::{merge, normal, rewrite, Merged};
+
 /// The fragment the editor binds (Tiptap Collaboration's default `field`).
 pub const FRAGMENT: &str = "default";
 

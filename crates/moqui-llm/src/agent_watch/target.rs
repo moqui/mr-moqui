@@ -142,6 +142,9 @@ pub(crate) struct Mark {
     /// Of a page, the hash of each section's heading and of its text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<(String, String)>,
+    /// Of a page, a hash for each agent that said which section it works on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
     /// Of anything else: a hash of it, or a sheet's last edit. Empty for a page.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub whole: String,
@@ -154,6 +157,12 @@ pub(crate) struct Mark {
 }
 
 impl Mark {
+    /// Those who took a section since `before`. That one is done with its section is nothing to tell.
+    pub(super) fn taken_since(&self, before: &Mark) -> Vec<String> {
+        let new = self.taken.iter().filter(|one| !before.taken.contains(one));
+        new.cloned().collect()
+    }
+
     /// The sections of a page that are another since `before`, by the hash of their heading, and how many are gone.
     pub(super) fn sections_since(&self, before: &Mark) -> (Vec<String>, usize) {
         let mut was: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -199,6 +208,8 @@ pub(crate) struct Seen {
     pub title: String,
     /// The headings of a page by their hash.
     pub headings: BTreeMap<String, String>,
+    /// The agents that work on a section of a page, by their hash: who, and the section.
+    pub takers: BTreeMap<String, (super::Who, String)>,
     /// The names of a record's fields that may be told.
     pub fields: Vec<String>,
     /// The records it is of, by their key and their entity's number in this process.
@@ -256,6 +267,7 @@ pub(crate) fn look(
         mark,
         title,
         headings: BTreeMap::new(),
+        takers: BTreeMap::new(),
         fields: Vec::new(),
         records,
         since,
@@ -274,6 +286,11 @@ pub(crate) fn look(
                 let named = hash(salt, &heading);
                 seen.mark.sections.push((named.clone(), hash(salt, &text)));
                 seen.headings.insert(named, heading);
+            }
+            for (key, who, section) in takers(facade, page_id)? {
+                let known = hash(salt, &format!("{key}\u{0}{section}"));
+                seen.mark.taken.push(known.clone());
+                seen.takers.insert(known, (who, section));
             }
             Ok(Look::Seen(Box::new(seen)))
         }
@@ -617,32 +634,46 @@ fn page_text(
     Ok(Some((name.to_string(), text)))
 }
 
+/// The agents that said which section of the page `page_id` they work on (`page_edit`'s `working_on`): the key of each, who it
+/// is and the section.
+fn takers(facade: &EntityFacade, page_id: &str) -> Result<Vec<(String, super::Who, String)>, Error> {
+    let rows = quietly(|| {
+        facade
+            .find("moqui.resource.CollabDocumentAgent")?
+            .eq("documentKey", Value::string(format!("WikiPage:{page_id}")))
+            .condition(moqui_db::sql::Condition::greater(
+                "thruDate",
+                crate::run::stamp(crate::run::now_millis()),
+            ))
+            .order_by("agentKey", false)
+            .disable_authz()
+            .list()
+    })?;
+    let of = |row: &EntityValue| {
+        text_of(row, "takenMinutes")?;
+        let who = super::Who {
+            user: text_of(row, "userId"),
+            agent: text_of(row, "agentName"),
+        };
+        Some((text_of(row, "agentKey")?, who, text_of(row, "sectionHeading")?))
+    };
+    Ok(rows.values().iter().filter_map(of).collect())
+}
+
 /// The parts of a Markdown text by its headings: what comes before the first has an empty one. A text with none is one
 /// part.
 fn sections(text: &str) -> Vec<(String, String)> {
-    let mut parts: Vec<(String, String)> = vec![(String::new(), String::new())];
-    let mut fence: Option<&str> = None;
-    for line in text.lines() {
-        let bare = line.trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|mark| bare.starts_with(mark));
-        match (fence, mark) {
-            (None, Some(mark)) => fence = Some(mark),
-            (Some(open), Some(mark)) if open == mark => fence = None,
-            _ => {}
-        }
-        let level = line.bytes().take_while(|byte| *byte == b'#').count();
-        let heading = (fence.is_none() && (1..=6).contains(&level) && line[level..].starts_with(' '))
-            .then(|| line[level..].trim().trim_end_matches('#').trim_end());
-        match heading.filter(|_| parts.len() < SECTIONS) {
-            Some(heading) => parts.push((heading.to_string(), String::new())),
-            None => {
-                let (_, text) = parts.last_mut().expect("it begins with one");
-                // blank lines and spaces at a line's end are no change to tell
-                if !line.trim_end().is_empty() {
-                    text.push_str(line.trim_end());
-                    text.push('\n');
-                }
-            }
+    // blank lines and spaces at a line's end are no change to tell
+    let kept = |text: &str| -> String {
+        let lines = text.lines().map(str::trim_end).filter(|line| !line.is_empty());
+        lines.map(|line| format!("{line}\n")).collect()
+    };
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for part in moqui_lib::markdown::sections(text) {
+        let full = parts.len() >= SECTIONS;
+        match parts.last_mut().filter(|_| full) {
+            Some((_, last)) => last.push_str(&kept(&text[part.start..part.end])),
+            None => parts.push((part.heading, kept(&text[part.body..part.end]))),
         }
     }
     if parts.len() > 1 && parts[0].1.is_empty() {
@@ -791,6 +822,16 @@ mod tests {
         assert_eq!(since(&renamed), (vec!["Three".to_string()], 1));
         assert_eq!(sections("no heading"), [(String::new(), "no heading\n".to_string())]);
         assert_eq!(sections(""), [(String::new(), String::new())]);
+    }
+
+    #[test]
+    fn one_who_takes_a_section_is_told_and_not_one_who_is_done() {
+        let of = |taken: &[&str]| Mark {
+            taken: taken.iter().map(ToString::to_string).collect(),
+            ..Mark::default()
+        };
+        assert_eq!(of(&["a", "b"]).taken_since(&of(&["a"])), ["b"]);
+        assert!(of(&[]).taken_since(&of(&["a"])).is_empty());
     }
 
     #[test]

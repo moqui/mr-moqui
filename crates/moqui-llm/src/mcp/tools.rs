@@ -78,6 +78,8 @@ const PRESENT: &str = crate::tools::present::NAME;
 const SESSION: &str = "session";
 /// The key of the approval's input request.
 const APPROVAL_INPUT: &str = "approval";
+/// How the reference of a call's run begins; the client's name is the rest.
+const CLIENT: &str = moqui_core::watch::OUTSIDE_CLIENT;
 
 /// The agent the server works as (the conf's `agent`), while it is there, enabled, exposed over MCP and serves it.
 ///
@@ -1078,6 +1080,8 @@ impl CallRun {
                         ("userId", Value::string(&ctx.user.user_id)),
                         ("surfaceEnumId", Value::string(Surface::Mcp.enum_id())),
                         ("capsText", Value::string(ctx.caps.to_text())),
+                        // who calls, as others at a page it edits are told (`moqui_collab::agents`)
+                        ("triggerRef", Value::string(format!("{CLIENT}{}", meta.client_name()))),
                         ("statusId", Value::string(RunState::Submitted.status_id())),
                         ("attempt", Value::I64(1)),
                         ("cancelRequested", Value::string("N")),

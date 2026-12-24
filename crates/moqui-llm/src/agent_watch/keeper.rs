@@ -592,6 +592,7 @@ fn same(seen: &Seen, row: &WatchRow) -> bool {
     let restless = row.mark.restless;
     seen.mark.whole == row.mark.whole
         && seen.mark.sections == row.mark.sections
+        && seen.mark.taken_since(&row.mark).is_empty()
         && seen.mark.gone == row.mark.gone
         && !restless
 }
@@ -639,13 +640,14 @@ fn record(facade: &EntityFacade, row: &WatchRow, seen: &Seen, pending: &Pending,
                 who: pending.who.clone(),
                 times: pending.times,
                 sections,
+                taken: seen.mark.taken_since(&present.mark),
                 removed,
                 fields: fields.cloned().collect(),
                 gone: seen.mark.gone,
             };
             add_change(stored, &present, told)?;
         }
-        if moved {
+        if moved || seen.mark.taken != present.mark.taken {
             let mut mark = seen.mark.clone();
             mark.restless = restless;
             let text = serde_json::to_string(&mark).map_err(|error| Error::new(error.to_string()))?;

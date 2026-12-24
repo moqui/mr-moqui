@@ -27,6 +27,60 @@
 
 use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
 
+/// A part of a Markdown text: a heading and what is under it, up to the next heading of any level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// Its words, without the marks of a heading. Empty for what comes before the first one.
+    pub heading: String,
+    /// 1 to 6; 0 with no heading.
+    pub level: usize,
+    /// Where it begins, where what is under its heading does, and its end, in bytes.
+    pub start: usize,
+    pub body: usize,
+    pub end: usize,
+}
+
+/// The parts of `text` by its headings (`# ...`), first what comes before them, which may be empty.
+#[must_use]
+pub fn sections(text: &str) -> Vec<Section> {
+    let mut parts = vec![Section {
+        heading: String::new(),
+        level: 0,
+        start: 0,
+        body: 0,
+        end: text.len(),
+    }];
+    let mut fence: Option<&str> = None;
+    let mut at = 0;
+    for full in text.split_inclusive('\n') {
+        let start = at;
+        at += full.len();
+        let line = full.trim_end_matches(['\n', '\r']);
+        let bare = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|mark| bare.starts_with(mark));
+        match (fence, mark) {
+            (None, Some(mark)) => fence = Some(mark),
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            _ => {}
+        }
+        let level = line.bytes().take_while(|byte| *byte == b'#').count();
+        if fence.is_some() || !(1..=6).contains(&level) || !line[level..].starts_with(' ') {
+            continue;
+        }
+        if let Some(last) = parts.last_mut() {
+            last.end = start;
+        }
+        parts.push(Section {
+            heading: line[level..].trim().trim_end_matches('#').trim_end().to_string(),
+            level,
+            start,
+            body: at,
+            end: text.len(),
+        });
+    }
+    parts
+}
+
 /// Render `source` as HTML: CommonMark with tables. Raw HTML blocks and inline HTML are written as is.
 pub fn to_html(source: &str) -> String {
     to_html_with_base(source, None)
@@ -168,7 +222,7 @@ fn has_scheme(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_link, to_html, to_html_with_base};
+    use super::{resolve_link, sections, to_html, to_html_with_base};
 
     #[test]
     fn heading_and_list_become_html() {
@@ -200,6 +254,26 @@ mod tests {
         // A base ending in `/` is the same directory.
         let html = to_html_with_base("[x](./sub/Page)\n", Some("/apps/wiki/SPACE/"));
         assert!(html.contains("href=\"/apps/wiki/SPACE/sub/Page\""), "{html}");
+    }
+
+    #[test]
+    fn a_text_is_parted_by_its_headings() {
+        let text = "before\n# One #\nfirst\n```\n# no heading\n```\n## Two\n#nor this\n";
+        let parts = sections(text);
+        let told: Vec<(&str, usize, &str)> = parts
+            .iter()
+            .map(|part| (part.heading.as_str(), part.level, &text[part.body..part.end]))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("", 0, "before\n"),
+                ("One", 1, "first\n```\n# no heading\n```\n"),
+                ("Two", 2, "#nor this\n")
+            ]
+        );
+        assert_eq!(&text[parts[1].start..parts[1].body], "# One #\n");
+        assert_eq!(sections("").len(), 1);
     }
 
     #[test]

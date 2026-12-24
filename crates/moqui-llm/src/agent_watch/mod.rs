@@ -120,6 +120,9 @@ pub(crate) struct Told {
     /// The headings' hashes of a page's sections that differ.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<String>,
+    /// The hashes of those who began to work on a section of it ([`target::Mark::taken`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
     /// Sections that are gone.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub removed: usize,
@@ -158,6 +161,7 @@ impl Told {
         }
         into(&mut self.who, more.who, PEOPLE);
         into(&mut self.sections, more.sections, 100);
+        into(&mut self.taken, more.taken, PEOPLE);
         into(&mut self.fields, more.fields, 100);
     }
 

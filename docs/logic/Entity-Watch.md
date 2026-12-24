@@ -156,6 +156,10 @@ An agent can watch too: a record, a page, a sheet or what a screen shows, with t
 or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). Such a watch is no tab: it lasts for hours, counts
 for none of the limits below, and shows nobody as being at a record.
 
+An agent that edits a page is at it, though: the window "Also here" and the line over the editor name it with the user it works for and the section it
+is on ([Assist, Pages edited together](../ai/Assist.md#pages-edited-together)). There is no chat with it, and it is told to those who see the
+people of the page, by the names they may see.
+
 ## What is watched
 
 Every entity but those that are cached (`cache="true"`), configuration (`use="configuration"`) or logs

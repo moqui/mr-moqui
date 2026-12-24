@@ -249,6 +249,18 @@ faked) and `crates/moqui-host/src/presenter/control_tests.rs` (who starts, direc
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one
 waiting for an approval is busy until it is decided.
 
+## Pages edited together
+
+Two exposed services let agents of other programs work on one wiki page with people and with each other, as Assist does
+([Assist](Assist.md#pages-edited-together)): `page_read` and `page_edit`. `page` is the page's id, or its space and path (`SPACE/Parent/Page`).
+
+- A plan that several agents work on goes like this: each watches the page ([below](#watching-for-changes), with `own` when they share a
+  connection), reads it, takes a section with `working_on`, makes small changes, and gives the section back with an empty `working_on`.
+- `page_edit` is a write, so each call waits for the user's approval. An administrator may let the user's agents edit pages with
+  no question each time by the exposure's [approval mode](#calls-and-approvals) `AgamPolicy`: that holds for every page the user may change.
+- An agent is known to the others by the name its client gives and the user it works for. Two sessions of one program over one connection
+  are one agent to them.
+
 ## Watching for changes
 
 An agent that works with others on one document, or follows a record, need not read it again and again: it is told when it changes, what
@@ -286,7 +298,7 @@ when something changed, 2 when its `--timeout` passed, 1 on an error. It prints 
 **Events**, for a client that asks by itself: the poll part of the MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415,
 in beta). `events/list` has the one event `moqui.changed`, whose arguments are the target and `own`. The first `events/poll`,
 with no cursor, begins the watch and answers a cursor; the next ones answer what came after theirs, each change an event with
-`watch`, `what`, `text`, `by`, `at`, `times`, `sections`, `removedSections`, `fields` and `gone`. `maxEvents` and `maxAgeMs` are taken. A cursor
+`watch`, `what`, `text`, `by`, `at`, `times`, `sections`, `removedSections`, `working`, `fields` and `gone`. `maxEvents` and `maxAgeMs` are taken. A cursor
 whose watch is gone begins another and says so with `truncated`, as does an answer to one that is further behind than what is kept.
 A watch that a poll began goes an hour after its last poll; one that was stopped is `-32024` until a poll with no cursor. An unknown event is
 `-32023`, what may not be watched `-32024`, one watch too many `-32025`. There is no `events/stream` and no webhook.
@@ -458,8 +470,8 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and th
   disabled or removed has none.
 
 - **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
-  `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
-  of a room of its open turns, no drive and no report; its other reads follow its own grants.
+  `chat_find_rooms` shows no message text of its other rooms. Its resources, `page_read` and `page_edit` keep to the same rule:
+  a wiki space only of a room of its open turns, no drive and no report; its other reads follow its own grants.
 - **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
   caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
   text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).

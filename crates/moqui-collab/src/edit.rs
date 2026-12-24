@@ -22,17 +22,14 @@
 //! A board nobody has open is loaded for it, and stays open a while ([`HOLD`]), so that a group of calls is saved as one
 //! version; its state is in its row within seconds, as any edit's.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::Value as Json;
 
 use super::{
-    access, agent_tools, board, change, check_live, editor_name, events, fence, kept, load, lock, room_of, user_name,
-    wiki_page_id, Access, Codec, Event, Meeting, Refusal,
+    access, agent_tools, board, change, check_live, editor_name, events, fence, kept, load, lock, page::HOLD, room_of,
+    user_name, wiki_page_id, Access, Codec, Event, Meeting, Refusal,
 };
-
-/// How long after its last such change a board with no one in it waits for another before it is saved and closed.
-const HOLD: Duration = Duration::from_secs(60);
 
 /// What [`edit_board`] did.
 #[derive(Debug, PartialEq)]

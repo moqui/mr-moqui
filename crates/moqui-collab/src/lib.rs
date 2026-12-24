@@ -25,7 +25,8 @@
 //! The page's text is written only as a version (`WikiServices.update#WikiPage`), never on each keystroke, so its history
 //! is the saves; the document between saves is its CollabDocument row. A page changed outside co-editing while no one had
 //! changes open is read again when the next editor joins; with changes open, the co-edited text is kept (logged) and
-//! the next save writes over it, the other change staying in the page's history.
+//! the next save writes over it, the other change staying in the page's history. A service that writes a page's text does
+//! not change it outside: `update#WikiPage` goes through the document ([`page::before_write`]).
 //!
 //! In a cluster an update is relayed once to the other servers that have the document open (`collab-update`). One that
 //! is lost there is recovered from the row (plans/archive/High-Level-Review.md HL-018): each [`tick`] reads the stamps of the
@@ -41,12 +42,14 @@
 //! entry below: `org.moqui.resource.CollabServices` ([`service`]). moqui-host links it in every build and calls the rooms
 //! from its WebSocket; the browser build leaves it out, and its services report that `collab` is not built in.
 
+pub mod agents;
 mod board;
 mod edit;
 pub mod form;
 pub mod markdown;
 mod meeting;
 mod nesting;
+pub mod page;
 pub use edit::{edit_board, read_board, BoardEdit};
 pub use meeting::Meeting;
 pub mod service;
@@ -82,6 +85,9 @@ const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
 const COLLAB_EDITOR: &str = "moqui.resource.CollabDocumentEditor";
 /// The state is written this long after the last edit.
 const FLUSH_AFTER: Duration = Duration::from_millis(1500);
+/// The state is written this long after it was last, though the typing goes on: the other servers of a cluster and those who
+/// read the page's text are no further behind.
+const FLUSH_LATEST: Duration = Duration::from_secs(5);
 /// A document on database files is saved as a version after this long without an edit.
 const IDLE_SAVE: Duration = Duration::from_secs(120);
 /// A member's access to the page is asked again by the [`tick`] once its answer is this old (SEC-TLS-112).
@@ -156,6 +162,8 @@ pub enum Event {
 #[derive(Debug, Clone)]
 struct WikiTarget {
     codec: Codec,
+    /// Its file is Markdown, not HTML or a plain text.
+    markdown: bool,
     wiki_space_id: String,
     wiki_page_id: String,
     page_path: String,
@@ -219,8 +227,8 @@ struct Room {
     /// The depth of the document's shared types, which an editor's update may not take past its bound (SEC-TLS-118).
     nesting: nesting::Nesting,
     target: WikiTarget,
-    /// Changed since the state was last written.
-    dirty: bool,
+    /// Since when it has changes that are not in its row.
+    dirty: Option<Instant>,
     changed_at: Instant,
     /// The editors whose changes are in no version yet, and the last of them: a user's id, or the editor key of an
     /// agent's changes for one ([`agent_tools::editor_key`]).
@@ -249,6 +257,12 @@ struct Room {
 }
 
 impl Room {
+    /// It was changed just now.
+    fn touched(&mut self) {
+        self.changed_at = Instant::now();
+        self.dirty.get_or_insert(self.changed_at);
+    }
+
     /// No one is in it, and nothing holds it open.
     fn left(&self) -> bool {
         self.members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
@@ -423,6 +437,7 @@ fn read_page(page_id: &str, on_database: bool) -> Result<(WikiTarget, String, Op
         } else {
             Codec::Markdown
         },
+        markdown: location.ends_with(".md") || location.ends_with(".markdown"),
         wiki_space_id,
         wiki_page_id: page_id.to_string(),
         page_path,
@@ -655,6 +670,9 @@ struct Kept {
     meeting_names: BTreeSet<String>,
     /// Read from the page's text: its row is not there, or has another text's state.
     seeded: bool,
+    /// The page's text, when it was changed outside co-editing since the row's state: that state is there, and `doc` is what
+    /// it becomes.
+    outside: Option<String>,
     stored: bool,
     stamp: Option<i64>,
     text_hash: String,
@@ -671,11 +689,14 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
     let mut unsaved = BTreeSet::new();
     let mut meeting_names = BTreeSet::new();
     let mut seed = true;
+    let mut outside = false;
     if let Some(row) = &row {
         let editors = stored_editors(key)?;
         let same_text = row.get("baseTextHash").map(to_plain_string).as_deref() == Some(hash.as_str());
-        if same_text || !editors.is_empty() {
-            if !same_text {
+        // another server may have the page open with the row's state: a new document of the text would say it all twice there
+        let becomes = !same_text && editors.is_empty() && target.markdown;
+        if same_text || becomes || !editors.is_empty() {
+            if !same_text && !becomes {
                 tracing::warn!("co-edited {key}: the page changed outside co-editing while changes were open; the co-edited text is kept and its next save writes over the change, which stays in the page's history");
             }
             let state = bytes_of(row, "stateData");
@@ -686,6 +707,10 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
                     .check_server(&doc, target.codec.shape(), &state)
                     .and_then(|checked| nesting.apply(&doc, checked));
                 match read {
+                    Ok(()) if becomes => {
+                        markdown::rewrite(&doc, &page_text);
+                        (seed, outside) = (false, true);
+                    }
                     Ok(()) => {
                         seed = false;
                         unsaved = editors;
@@ -716,6 +741,7 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
         unsaved,
         meeting_names,
         seeded: seed,
+        outside: outside.then_some(page_text),
         stored: row.is_some(),
         stamp: row.as_ref().and_then(stamp_of),
         text_hash: hash,
@@ -735,11 +761,18 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         unsaved,
         meeting_names,
         seeded,
+        outside,
         stored,
         mut stamp,
         text_hash,
         version,
     } = kept(key, page_id, on_database)?;
+    if let Some(text) = outside {
+        if page::adopt(key, page_id, &text, version.as_deref())? {
+            return load(key, page_id, on_database);
+        }
+        return Err(Refusal::new(409, "the page is changing just now: try again"));
+    }
     if seeded {
         let written = write_row(
             key,
@@ -748,6 +781,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
             Some(&text_hash),
             version.as_deref(),
             (&unsaved, &meeting_names),
+            None,
             None,
         )?;
         if written.adopt_existing {
@@ -764,7 +798,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         board_candidate: None,
         nesting,
         target,
-        dirty: false,
+        dirty: None,
         changed_at: Instant::now(),
         unsaved,
         meeting_names,
@@ -805,7 +839,12 @@ struct Written {
     state_bytes: usize,
 }
 
+/// A change of the document made while its row is held, once what the row has is merged: false when it made none, and
+/// nothing is written.
+type Edit<'a> = &'a mut dyn FnMut(&Doc, &mut nesting::Nesting) -> bool;
+
 /// Write the document's state and snapshot. `known` is the stamp of the row this server last read or wrote.
+#[allow(clippy::too_many_arguments)] // each caller gives other ones
 fn write_row(
     key: &str,
     (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
@@ -814,6 +853,7 @@ fn write_row(
     base_version: Option<&str>,
     (unsaved, meeting_names): (&BTreeSet<String>, &BTreeSet<String>),
     last_editor: Option<&str>,
+    mut edit: Option<Edit<'_>>,
 ) -> Result<Written, Error> {
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -825,8 +865,8 @@ fn write_row(
             Value::Null
         }
     };
-    // written out before the page's row is held, so nobody waits on the row for it
-    let mut snapshot = snapshot_of(doc);
+    // written out before the page's row is held, so nobody waits on the row for it; with an edit to make, after that
+    let mut snapshot = edit.as_ref().map_or_else(|| snapshot_of(doc), |_| Value::Null);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
     tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
@@ -862,7 +902,18 @@ fn write_row(
             merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
                 .ok()
                 .flatten();
-            if known.is_none() || stamp_of(row) != known {
+            if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
+                snapshot = snapshot_of(doc);
+            }
+            if let Some(edit) = &mut edit {
+                if !edit(doc, &mut *nesting) {
+                    return Ok(Written {
+                        adopt_existing: false,
+                        stamp: stamp_of(row),
+                        merged: merged.take(),
+                        state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
+                    });
+                }
                 snapshot = snapshot_of(doc);
             }
         }
@@ -1154,8 +1205,7 @@ fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
     let applied = room.nesting.apply(&room.doc, checked);
     // counted and written also when yrs stopped part way: what it took before that is in the document
     room.state_bytes = room.state_bytes.saturating_add(update.len());
-    room.dirty = true;
-    room.changed_at = Instant::now();
+    room.touched();
     applied.map_err(|(status, why)| Refusal::new(status, why))
 }
 
@@ -1192,8 +1242,7 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     markdown::append(&room.doc, markdown);
     let update = room.doc.transact().encode_state_as_update_v1(&before);
     room.state_bytes = room.state_bytes.saturating_add(update.len());
-    room.dirty = true;
-    room.changed_at = Instant::now();
+    room.touched();
     let editor = agent_tools::editor_key(user_id);
     room.unsaved.insert(editor.clone());
     room.last_editor = Some(editor);
@@ -1496,10 +1545,11 @@ fn age_grants(key: &str, by: Duration) {
 }
 
 fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error> {
-    let (dirty, quiet, left, unsaved, on_database, failed_lately) = {
+    let (dirty, late, quiet, left, unsaved, on_database, failed_lately) = {
         let room = lock(room);
         (
-            room.dirty,
+            room.dirty.is_some(),
+            room.dirty.is_some_and(|since| since.elapsed() >= FLUSH_LATEST),
             room.changed_at.elapsed(),
             room.left(),
             !room.unsaved.is_empty(),
@@ -1510,13 +1560,13 @@ fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error
     let waits = unsaved && elsewhere;
     let left = left && !waits;
     let editors_left = unsaved && !waits && !failed_lately && lock(room).editors_left();
-    if dirty && quiet >= FLUSH_AFTER {
+    if late || (dirty && quiet >= FLUSH_AFTER) {
         flush(key, room)?;
     }
     let idle_save = unsaved && on_database && quiet >= IDLE_SAVE && !failed_lately;
     if left || idle_save || editors_left {
         if unsaved {
-            if !save_as_an_editor(key, room) && lock(room).dirty {
+            if !save_as_an_editor(key, room) && lock(room).dirty.is_some() {
                 // the state, with its editors, is in the row: the next join or Save versions it
                 flush(key, room)?;
             }
@@ -1528,7 +1578,8 @@ fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error
             let (closed, compact, stamp) = {
                 let mut all = lock(rooms());
                 let mut room = lock(room);
-                let compact = matches!(room.target.codec, Codec::Board) && room.unsaved.is_empty() && !room.dirty;
+                let compact =
+                    matches!(room.target.codec, Codec::Board) && room.unsaved.is_empty() && room.dirty.is_none();
                 if room.left() {
                     room.closed = true;
                     all.remove(key);
@@ -1627,9 +1678,10 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
         None,
         (&unsaved, &room.meeting_names),
         editor.as_deref(),
+        None,
     )?;
     wrote(key, room, written);
-    room.dirty = false;
+    room.dirty = None;
     Ok(())
 }
 
@@ -1754,10 +1806,11 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
             version_name.as_deref(),
             (&unsaved, &names),
             None,
+            None,
         )?;
         room.meeting_names = names;
         room.unsaved = unsaved;
-        room.dirty = false;
+        room.dirty = None;
         wrote(key, room, written);
     }
     lock(events()).push(Event::Saved {

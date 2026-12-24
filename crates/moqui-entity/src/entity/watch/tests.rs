@@ -808,6 +808,29 @@ fn people_on_another_member_are_seen() {
     assert_eq!(watches.take_people().share, [here(&[])], "the last one left");
 }
 
+/// An agent at a page is among its people, also for one who is there alone and on another member, until its time is over.
+#[test]
+fn an_agent_at_a_page_is_among_its_people() {
+    let facade = open();
+    let watches = facade.watches();
+    let ada = tab("ada", "a1");
+    at_record(watches, &ada, 1, true, false);
+    watches.announce_people(true);
+    assert!(told(watches).is_empty());
+    watches.agent_at(7, "agent:k", 60_000);
+    let news = watches.take_people();
+    assert_eq!((news.tabs.len(), news.share.len()), (1, 1), "{news:?}");
+    assert!(watches
+        .watchers_of(7)
+        .iter()
+        .any(|one| &*one.key.user == "agent:k" && one.editing));
+    watches.agent_at(7, "agent:k", 60_000);
+    assert!(told(watches).is_empty(), "still there is no news");
+    watches.agent_at(7, "agent:k", 0);
+    assert_eq!(told(watches).len(), 1, "it is done");
+    assert_eq!(watches.watchers_of(7).len(), 1);
+}
+
 /// Who made the last change is known for as long as someone has the record open.
 #[test]
 fn the_last_change_has_its_user() {

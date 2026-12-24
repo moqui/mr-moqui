@@ -109,12 +109,27 @@ function names({userIdList}) {
     return {nameMap}
 }
 
+/**
+ * The agents at a page, which stand among the watchers as agent:<key> (moqui_collab::agents): what each is called, whom it works
+ * for as the current user may be told, and the section it works on.
+ */
+function agentsAt(id, watchers) {
+    const keys = [...new Set(Array.from(watchers || []).map(one => String(one.userId)).filter(id => id.startsWith("agent:")).map(id => id.slice(6)))]
+    if (!keys.length) return []
+    const rows = Array.from(ec.entity.find("moqui.resource.CollabDocumentAgent").condition("documentKey", "WikiPage:" + id).condition("agentKey", "in", keys)
+        .condition("thruDate", "greater", ec.user.nowTimestamp).disableAuthz().list())
+    const known = names({userIdList: rows.map(row => row.userId)}).nameMap
+    return rows.map(row => ({agent: row.agentName, name: known[row.userId] ?? null, username: null, outside: false, chat: false, userId: null,
+        own: row.userId === ec.user.userId, section: row.sectionHeading ?? null, editing: true, mark: null})).sort((a, b) => (a.agent < b.agent ? -1 : 1))
+}
+
 /** The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together). Null when no screen of the current user's own is about it. */
 function others(watchers) {
     const me = ec.user.userId
     const here = new Map()
     let mine = false
     for (const one of Array.from(watchers || [])) {
+        if (String(one.userId).startsWith("agent:")) continue
         if (one.userId === me) mine = true
         else if (one.visible) here.set(one.userId, {userId: one.userId, editing: !!here.get(one.userId)?.editing || !!one.editing, mark: one.mark ?? null})
     }
@@ -124,7 +139,8 @@ function others(watchers) {
 function peopleAt(entity, id, options) {
     const out = {entity, id, people: [], more: 0, changedBy: null}
     const me = ec.user.userId
-    const here = others(options.watchers || ec.entity.getWatchers(entity, id))
+    const watchers = options.watchers || ec.entity.getWatchers(entity, id)
+    const here = others(watchers)
     if (!here || !maySee(entity, id)) return out
     const last = options.lastChange ? ec.entity.getLastChange(entity, id) : null
     const changer = last && last.userId !== me ? last.userId : null
@@ -139,6 +155,7 @@ function peopleAt(entity, id, options) {
         else people.push(Object.assign({}, person, {editing, mark}))
     }
     people.sort((a, b) => String(a.name || "~").localeCompare(String(b.name || "~")))
+    if (entity === "moqui.resource.wiki.WikiPage") people.push(...agentsAt(id, watchers))
     out.people = people.slice(0, PEOPLE)
     out.more = people.length - out.people.length
     if (someone) out.people.push({name: null, username: null, outside: false, chat: false, userId: null, editing: true})

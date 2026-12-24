@@ -1,0 +1,425 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! A page changed by agents and by services while people edit it: what each change of a call does, all or none; an edit that
+//! reaches the editors and never writes over theirs; a page written by `update#WikiPage` with what others wrote in it; one
+//! changed outside while another server has it open; and the agents that are shown at a page.
+
+use serde_json::{json, Value as Json};
+
+use super::*;
+use crate::agents::{self, Working};
+use crate::page::{self, PageEdit};
+
+const TEXT: &str = "# Plan\n\nIntro.\n\n## Tasks\n\n- one\n- two\n\n## Notes\n\nNone.\n\n## Tasks\n\n- three\n";
+
+fn revision(text: &str, name: &str) -> String {
+    let parts = page::named(text);
+    parts.into_iter().find(|part| part.name == name).unwrap().revision
+}
+
+fn made(changes: Json) -> String {
+    let changes: Vec<Json> = changes.as_array().unwrap().clone();
+    crate::markdown::normal(&page::changed(TEXT, &changes).unwrap().unwrap())
+}
+
+#[test]
+fn the_changes_of_a_call_are_made_in_order_or_none_is() {
+    let names: Vec<String> = page::named(TEXT).into_iter().map(|part| part.name).collect();
+    assert_eq!(names, ["", "Plan", "Tasks", "Notes", "Tasks (2)"]);
+    assert_eq!(
+        made(json!([
+            {"find": "- one", "replace": "- [x] one"},
+            {"insert": "- four", "section": "Tasks (2)"},
+            {"insert": "First words.", "section": "## Notes", "at": "start"},
+        ])),
+        "# Plan\n\nIntro.\n\n## Tasks\n\n- \\[x\\] one\n- two\n\n## Notes\n\nFirst words.\n\nNone.\n\n## Tasks\n\n- three\n- four\n"
+            .replace("\\[x\\]", "[x]")
+    );
+    let (tasks, notes) = (revision(TEXT, "Tasks"), revision(TEXT, "Notes"));
+    // the revisions are of the page as it was read, whatever the call changed before
+    assert_eq!(
+        made(json!([
+            {"insert": "- more", "section": "Tasks"},
+            {"section": "Tasks", "text": "## Tasks\n\nNothing left.", "revision": tasks},
+            {"section": "Notes", "delete": true, "revision": notes},
+            {"insert": "The end."},
+        ])),
+        "# Plan\n\nIntro.\n\n## Tasks\n\nNothing left.\n\n## Tasks\n\n- three\n\nThe end.\n"
+    );
+    let moved = |changes: Json| {
+        let changes: Vec<Json> = changes.as_array().unwrap().clone();
+        let moved = page::changed(TEXT, &changes).unwrap().unwrap_err();
+        moved.into_iter().map(|one| one.change).collect::<Vec<_>>()
+    };
+    assert_eq!(moved(json!([{"insert": "x"}, {"find": "gone", "replace": ""}])), [2]);
+    assert_eq!(
+        moved(json!([{"section": "Tasks", "text": "x", "revision": notes}])),
+        [1]
+    );
+    assert_eq!(moved(json!([{"section": "Ideas", "insert": "x"}])), [1]);
+    for wrong in [
+        json!([{"find": "Tasks", "replace": "Jobs"}]),
+        json!([{"section": "Tasks", "text": "x"}]),
+        json!([{"text": "x", "revision": tasks}]),
+        json!([{"find": "one"}]),
+        json!([{"section": "Tasks"}]),
+        json!([{"insert": "x", "delete": true, "section": "Tasks", "revision": tasks}]),
+    ] {
+        let changes: Vec<Json> = wrong.as_array().unwrap().clone();
+        assert_eq!(page::changed(TEXT, &changes).unwrap_err().code, 400, "{wrong}");
+    }
+}
+
+/// A page in a team's space that everyone edits, and its key.
+fn team_page(space: &str, text: &str) -> (String, String) {
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        &[
+            ("wikiSpaceId", Value::string(space)),
+            ("description", Value::string(space)),
+        ],
+    );
+    let page = write_page(space, None, text);
+    let page_id = to_plain_string(page.get("wikiPageId").unwrap());
+    (format!("WikiPage:{page_id}"), page_id)
+}
+
+fn write_page(space: &str, page_id: Option<&str>, text: &str) -> BTreeMap<String, Value> {
+    let mut parameters = vec![
+        ("wikiSpaceId", Value::string(space)),
+        ("pageName", Value::string("Plan")),
+        ("pageText", Value::string(text)),
+    ];
+    parameters.extend(page_id.map(|id| ("wikiPageId", Value::string(id))));
+    call("org.moqui.resource.WikiServices.update#WikiPage", &parameters)
+}
+
+fn as_changes(changes: &Json) -> Vec<Json> {
+    changes.as_array().unwrap().clone()
+}
+
+/// What the room's clients were sent since it was last asked, taken into `doc`.
+fn take_updates(key: &str, doc: &Doc) {
+    for update in updates_for(key) {
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
+    }
+}
+
+#[test]
+fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("AGENTS", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    let read = page::read_page_text(&key, "alice").unwrap();
+    assert!(read.can_edit && read.markdown);
+    assert_eq!(read.text, TEXT);
+
+    // bob writes in a section after alice's agent read it: nothing of its call is written, and it is told what is there
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    let last = revision(TEXT, "Tasks (2)");
+    let changes = json!([{"insert": "By an agent.", "section": "Notes"}, {"section": "Tasks (2)", "text": "x", "revision": last}]);
+    let edit = page::edit_page(&key, "alice", &as_changes(&changes), None).unwrap();
+    let PageEdit::Moved { text, moved } = edit else {
+        panic!("{edit:?}")
+    };
+    assert_eq!((moved.len(), moved[0].change), (1, 2));
+    assert!(text.contains("From bob.") && !text.contains("By an agent."), "{text}");
+    assert!(updates_for(&key).is_empty());
+
+    let edit = |changes: Json| {
+        moqui_core::screen::agent_tools::as_agent(|| page::edit_page(&key, "alice", &as_changes(&changes), None))
+    };
+    let done =
+        edit(json!([{"insert": "By an agent.", "section": "Notes"}, {"find": "- two", "replace": "- two, done"}]))
+            .unwrap();
+    let PageEdit::Written { text, changed, before } = done else {
+        panic!("{done:?}")
+    };
+    assert_eq!(changed, ["Tasks", "Notes"]);
+    take_updates(&key, &bob);
+    assert_eq!(crate::markdown::render(&bob).unwrap(), text);
+    assert!(text.contains("From bob.") && text.contains("- two, done\n"), "{text}");
+    // another server that opens it now has all of it
+    let row = crate::stored(&key).unwrap().unwrap();
+    assert_eq!(
+        row.get("snapshotText").map(to_plain_string).as_deref(),
+        Some(text.as_str())
+    );
+    assert_eq!(
+        crate::stored_editors(&key).unwrap(),
+        ["assist:alice".to_string(), "bob".to_string()].into()
+    );
+    // taken back, but not what bob wrote since
+    let before = before.unwrap();
+    crate::apply(&key, "bob", &type_paragraph(&bob, "Later.")).unwrap();
+    let (back, left) = page::take_back(&key, "alice", &before, &text).unwrap();
+    let PageEdit::Written { text: back, .. } = back else {
+        panic!("{back:?}")
+    };
+    assert!(
+        left.is_empty() && back.contains("- two\n") && !back.contains("By an agent."),
+        "{left:?} {back}"
+    );
+    assert!(back.contains("From bob.") && back.contains("Later."), "{back}");
+    let preview = page::preview_page(&key, "alice", &as_changes(&json!([{"insert": "Not written."}]))).unwrap();
+    assert!(matches!(preview, PageEdit::Written { text, .. } if text.contains("Not written.")));
+    assert!(!crate::snapshot(&key).unwrap().contains("Not written."));
+    let again =
+        edit(json!([{"insert": "By an agent.", "section": "Notes"}, {"find": "- two", "replace": "- two, done"}]))
+            .unwrap();
+    let PageEdit::Written { text, .. } = again else {
+        panic!("{again:?}")
+    };
+    take_updates(&key, &bob);
+    // nothing to change is no change
+    let same = edit(json!([{"find": "- two, done", "replace": "- two, done"}])).unwrap();
+    assert!(matches!(same, PageEdit::Written { changed, .. } if changed.is_empty()));
+    assert!(updates_for(&key).is_empty());
+
+    // it stays open for a minute after the last one has left, and is one version of all
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+    assert_eq!(page_text("AGENTS", "Plan"), TEXT);
+    crate::lock(&crate::room_of(&key).unwrap()).held_until = None;
+    crate::tick();
+    assert!(crate::room_of(&key).is_none());
+    assert_eq!(page_text("AGENTS", "Plan"), text);
+    let history = call(
+        "org.moqui.resource.WikiServices.get#WikiPageHistory",
+        &[("wikiPageId", Value::string(&page_id))],
+    );
+    assert!(
+        format!("{history:?}").contains("Assist for alice Example"),
+        "{history:?}"
+    );
+    let _ = crate::take_events();
+
+    // of a tool that reads or previews, and of another page's, no edit
+    use moqui_core::entity::fence;
+    let _read = fence::enter("a test");
+    assert_eq!(page::read_page_text(&key, "alice").unwrap().text, text);
+    assert!(page::edit_page(&key, "alice", &as_changes(&json!([{"insert": "x"}])), None).is_err());
+}
+
+#[test]
+fn typing_that_goes_on_is_stored_all_the_same() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let (key, _) = team_page("TYPED", TEXT);
+    let alice = client(&crate::join(&key, "alice", &[]).unwrap());
+    crate::apply(&key, "alice", &type_paragraph(&alice, "Goes on.")).unwrap();
+    let stored = || {
+        let row = crate::stored(&key).unwrap().unwrap();
+        row.get("snapshotText")
+            .map(to_plain_string)
+            .unwrap_or_default()
+            .contains("Goes on.")
+    };
+    crate::tick();
+    assert!(!stored(), "it is quiet for no moment yet");
+    let room = crate::room_of(&key).unwrap();
+    let since = crate::lock(&room).dirty.unwrap() - crate::FLUSH_LATEST;
+    crate::lock(&room).dirty = Some(since);
+    crate::tick();
+    assert!(stored());
+    assert!(crate::lock(&room).dirty.is_none());
+    crate::leave_as(&key, Some("alice"));
+    crate::tick();
+}
+
+#[test]
+fn a_page_written_while_others_edit_it_has_what_both_wrote_or_is_refused() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("WRITTEN", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    let _ = crate::take_events();
+
+    // a service writes the page from the text of its last version
+    write_page("WRITTEN", Some(&page_id), &TEXT.replace("Intro.", "A better intro."));
+    let written = page_text("WRITTEN", "Plan");
+    assert!(
+        written.contains("A better intro.") && written.contains("From bob."),
+        "{written}"
+    );
+    crate::tick();
+    take_updates(&key, &bob);
+    assert_eq!(crate::markdown::render(&bob).unwrap(), written, "bob sees it");
+    crate::apply(&key, "bob", &type_paragraph(&bob, "And more.")).unwrap();
+
+    // the same lines: refused with the name of who wrote there, and nothing is changed
+    let parameters: BTreeMap<String, Value> = [
+        ("wikiSpaceId", Value::string("WRITTEN")),
+        ("wikiPageId", Value::string(&page_id)),
+        ("pageName", Value::string("Plan")),
+        (
+            "pageText",
+            Value::string(format!("{written}\nOver it.\n").replace("From bob.", "Not from bob.")),
+        ),
+    ]
+    .map(|(name, value)| (name.to_string(), value))
+    .into();
+    let _ = moqui_core::service::sync("org.moqui.resource.WikiServices.update#WikiPage", &parameters);
+    let said = ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors().join("\n");
+        ec.message().clear_errors();
+        text
+    });
+    let present = page_text("WRITTEN", "Plan");
+    if present == written {
+        assert!(said.unwrap().contains("bob"), "who it is");
+    } else {
+        assert!(
+            present.contains("And more.") && present.contains("Not from bob."),
+            "{present}"
+        );
+    }
+    crate::save(&key, None).unwrap();
+    assert!(page_text("WRITTEN", "Plan").contains("And more."));
+
+    // with no change of anyone's open, the text is written as it is given
+    let exact = "# Plan\n\n* one\n* two\n";
+    write_page("WRITTEN", Some(&page_id), exact);
+    assert_eq!(page_text("WRITTEN", "Plan"), exact);
+    crate::tick();
+    let now = crate::snapshot(&key).unwrap();
+    assert_eq!(now, "# Plan\n\n- one\n- two\n", "and those who have it open see it");
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+    assert_eq!(page_text("WRITTEN", "Plan"), exact, "with no version of the same text");
+}
+
+/// A page changed outside (a file copied, a git pull) with no change open: the document stays the one another server has open,
+/// so its text is there once when the two meet.
+#[test]
+fn a_page_changed_outside_is_the_same_document_on_every_server() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let (key, _) = team_page("OUTSIDE", TEXT);
+    // another server's reader has the document of the first text
+    let there = client(&crate::join(&key, "alice", &[]).unwrap());
+    crate::leave_as(&key, Some("alice"));
+    crate::tick();
+    let info = call(
+        "org.moqui.resource.WikiServices.get#WikiPageInfo",
+        &[
+            ("wikiSpaceId", Value::string("OUTSIDE")),
+            ("pagePath", Value::string("Plan")),
+        ],
+    );
+    let location = to_plain_string(info.get("pageLocation").unwrap());
+    let outside = TEXT.replace("Intro.", "Another intro.");
+    ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        ec.factory()
+            .resource()
+            .write_bytes(&location, outside.as_bytes())
+            .unwrap();
+    });
+    assert_eq!(
+        page::read_page_text(&key, "alice").unwrap().text,
+        outside,
+        "read, and nothing written"
+    );
+    let here = crate::join(&key, "alice", &[]).unwrap();
+    there
+        .transact_mut()
+        .apply_update(Update::decode_v1(&here.update).unwrap())
+        .unwrap();
+    assert_eq!(crate::markdown::render(&there).unwrap(), outside);
+    crate::leave_as(&key, Some("alice"));
+    crate::tick();
+}
+
+#[test]
+fn an_agent_is_shown_at_the_page_it_works_on() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let (key, page_id) = team_page("SHOWN", TEXT);
+    let origin = |agent: &str| {
+        let origin = moqui_core::context::AgentOrigin {
+            agent_id: agent.into(),
+            run_id: None,
+            withheld: None,
+            floor_scope: None,
+            mesh_session: None,
+        };
+        ExecutionContext::with_current(|ec| ec.set_agent_origin(Some(origin)));
+    };
+    let edit = |changes: Json, working: Option<&str>| {
+        let working = working.map(|section| Working {
+            section: section.into(),
+            minutes: None,
+        });
+        page::edit_page(&key, "alice", &as_changes(&changes), working.as_ref())
+    };
+    let here = || agents::at([key.as_str()]).unwrap().remove(&key).unwrap_or_default();
+    edit(json!([{"insert": "By alice.", "section": "Notes"}]), None).unwrap();
+    assert_eq!(here(), [], "a person's own");
+
+    origin("DEV");
+    edit(json!([{"insert": "By an agent.", "section": "Notes"}]), None).unwrap();
+    let one = here().remove(0);
+    assert_eq!(
+        (one.agent.as_str(), one.section.as_str(), one.taken),
+        ("Assist", "Notes", false)
+    );
+    assert_eq!(agents::own_key().unwrap(), Some(one.agent_key.clone()));
+    let id = [("wikiPageId".into(), Value::string(&page_id))].into();
+    let record = record_key(&facade, "moqui.resource.wiki.WikiPage", &id)
+        .unwrap()
+        .unwrap();
+    let there = facade.watches().watchers_of(record);
+    assert_eq!(there.len(), 1);
+    assert!(there[0].editing && *there[0].key.user == *format!("agent:{}", one.agent_key));
+
+    // a section it takes stays its own while it edits elsewhere, until it is done with it
+    assert_eq!(edit(json!([]), Some("Ideas")).unwrap_err().code, 400);
+    edit(json!([]), Some("## Tasks")).unwrap();
+    edit(json!([{"insert": "More.", "section": "Notes"}]), None).unwrap();
+    let held = here().remove(0);
+    assert_eq!((held.section.as_str(), held.taken), ("Tasks", true));
+    assert!(held.until > one.until + 600_000, "for a quarter of an hour");
+    origin("OTHER");
+    edit(json!([{"insert": "- by another", "section": "Tasks"}]), None).unwrap();
+    assert_eq!(here().len(), 2, "it stops nobody");
+    origin("DEV");
+    edit(json!([]), Some("")).unwrap();
+    assert_eq!(here().len(), 1);
+    crate::lock(crate::rooms()).clear();
+}

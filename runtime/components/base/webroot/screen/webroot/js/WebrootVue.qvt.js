@@ -6682,7 +6682,8 @@
             else if (!this.joined) state = this.wasOpen && !this.client.isOpen() ? "offline" : "connecting";
             else if (!this.canEdit) state = "readonly";
             else state = this.unacked.size || this.queue.length ? "saving" : "synced";
-            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits })), pending: this.unacked.size };
+            return { state, peers: this.peers.map((peer) => Object.assign({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits },
+                peer.agent ? { agent: peer.agent, section: peer.section } : {})), pending: this.unacked.size };
         }
         tell() {
             const status = this.status();
@@ -6714,7 +6715,7 @@
     const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || moqui.t("Someone"),
         edits: message.canEdit !== false && message.follows !== true,
         awareness: message.awareness === undefined || message.awareness === null ? null : Number(message.awareness),
-        legId: message.legId || null });
+        legId: message.legId || null, agent: message.agent || null, section: message.section || null });
     moqui.coedit.Provider = CoeditProvider;
 
     if (root.Vue && root.Vue.defineAsyncComponent) {
@@ -6744,7 +6745,10 @@
         template:
             '<div class="m-coedit" :data-state="status.state">' +
                 '<div class="m-coedit-presence row items-center no-wrap" role="status">' +
-                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '<template v-for="person in people" :key="person.key">' +
+                        '<span v-if="person.agent" class="m-coedit-peer m-coedit-agent text-caption"><q-icon name="sym_o_smart_toy" size="16px" aria-hidden="true"></q-icon> {{person.label}}</span>' +
+                        '<m-avatar v-else class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '</template>' +
                     '<q-icon :name="stateIcon" size="16px" class="m-coedit-state-icon"></q-icon>' +
                     '<span class="m-coedit-state text-caption">{{t(stateLabel)}}</span>' +
                 '</div>' +
@@ -6758,6 +6762,8 @@
                 const seen = {};
                 const out = [];
                 this.status.peers.forEach((peer) => {
+                    // an agent is one of its own, also when it works for the user here
+                    if (peer.agent) { out.push({ key: peer.client, agent: true, label: moqui.agentLabel(peer.agent, peer.name, !!me && peer.userId === me) + (peer.section ? " · " + peer.section : "") }); return; }
                     const key = peer.userId || peer.client;
                     if (me && peer.userId === me) return;
                     if (seen[key]) { seen[key].edits = seen[key].edits || peer.edits; return; }

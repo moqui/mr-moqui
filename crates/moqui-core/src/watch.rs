@@ -119,7 +119,7 @@ fn credential() -> Option<Credential> {
 }
 
 /// The credential the work on this thread signed in with, that is not a session's ([`Origin::login_key`]).
-fn signed_in_by() -> Option<Arc<str>> {
+pub fn signed_in_by() -> Option<Arc<str>> {
     let app_password = || user::app_password_id().map(|id| format!("app:{id}"));
     user::login_key_id().or_else(app_password).map(Arc::from)
 }
@@ -151,6 +151,9 @@ pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<r
     let out = work();
     (out, reader.map(read::Reader::finish))
 }
+
+/// How the `triggerRef` of the run of a call from an agent of another program begins; the rest is what that calls itself.
+pub const OUTSIDE_CLIENT: &str = "client:";
 
 /// The entity of the pages that are edited together, and its key field.
 const PAGE: (&str, &str) = ("moqui.resource.wiki.WikiPage", "wikiPageId");
@@ -185,6 +188,30 @@ pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
     }
 }
 
+/// How what stands for an agent among the users at a record begins ([`agent_at`]); its key there is the rest.
+pub const AGENT_AT: &str = "agent:";
+
+/// The agent with the key `agent` of `moqui_collab::agents` works on the document `key` for `millis` milliseconds more:
+/// those who have its page open are told that it is there.
+pub fn agent_at(facade: &EntityFacade, key: &str, agent: &str, millis: i64) {
+    let watches = facade.watches();
+    let Some(page_id) = key.strip_prefix("WikiPage:").filter(|_| watches.settings().enabled) else {
+        return;
+    };
+    let values = FieldMap::from([(Arc::from(PAGE.1), Value::string(page_id))]);
+    match record_key(facade, PAGE.0, &values) {
+        Ok(Some(record)) => {
+            watches.agent_at(
+                record,
+                &format!("{AGENT_AT}{agent}"),
+                u64::try_from(millis).unwrap_or(0),
+            );
+        }
+        Ok(None) => {}
+        Err(err) => tracing::warn!("Those at {key} were not told of an agent there: {err}"),
+    }
+}
+
 /// The agent run this thread works for.
 fn agent_run() -> Option<Arc<str>> {
     ExecutionContext::with_current(ExecutionContext::agent_origin)
@@ -201,6 +228,12 @@ thread_local! {
 /// What this thread writes until it is dropped is the save of a document edited together: who has that open sees it already.
 #[must_use = "the writes are the document's only while this lives"]
 pub struct DocumentSave(Option<Arc<str>>);
+
+/// Whether this thread saves the document `key` now ([`saves_document`]).
+#[must_use]
+pub fn saving_document(key: &str) -> bool {
+    SAVED.with(|saved| saved.borrow().as_deref() == Some(key))
+}
 
 /// Begin the save of the document `key`, as its editors name it (`WikiPage:100023`).
 pub fn saves_document(key: &str) -> DocumentSave {

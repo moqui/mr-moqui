@@ -28,6 +28,9 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::watch::{record_key, Credential, Live, Part, TabKey};
 
+#[path = "page_tests.rs"]
+mod page;
+
 fn setup() -> (ExecutionContext, EntityFacade) {
     setup_with_conf("")
 }
@@ -241,14 +244,11 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         super::markdown::render(&client(&again)).unwrap(),
         "# Plan\n\nRewritten in the text editor.\n"
     );
-    // the client's state vector gets only what it lacks
+    // the client's state vector gets only what it lacks: no block (the first byte counts them), though what is deleted is
+    // told each time
     let caught_up = client(&again).transact().state_vector().encode_v1();
     let nothing = super::join(&key, "bob", &caught_up).unwrap();
-    assert!(
-        Update::decode_v1(&nothing.update).unwrap().is_empty() || nothing.update.len() <= 2,
-        "{:?}",
-        nothing.update
-    );
+    assert_eq!(nothing.update[0], 0, "{:?}", nothing.update);
     let _ = StateVector::decode_v1(&nothing.state_vector).unwrap();
     super::leave(&key);
     super::leave(&key);

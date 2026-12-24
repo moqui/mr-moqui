@@ -476,14 +476,19 @@ last saved as, and the users whose changes are in no version yet.
 - **Versions.** The page's text is written only as a version (`update#WikiPage`, as an editor): on Save with a note
   (`org.moqui.resource.CollabServices.save#CollabDocument`), after two minutes without an edit on database files, and when the
   last who edits leaves, though others still look on (a note names the editors). The state is written a second and a half after an edit, merged with what
-  another server wrote. A save tells the editors (`saved`).
+  another server wrote, and at the latest five seconds after the first edit while typing goes on. A save tells the editors (`saved`).
 - **Lost updates.** An update relayed to another server once can be lost on the way. Every second each server reads the
   stamps of its open documents' rows in one query, merges the state another server stored since it last read or wrote
   it, and sends its editors what their room lacked (an `update` from `server`); a version is saved with the stored state
   merged first, so it has every edit that reached any server's row.
-- **Outside changes.** A page saved with the markdown text area, restored or moved while no co-edited changes are open is
-  read again at the next join; with changes open, the co-edited text is kept (logged) and the next save writes over the
-  change, which stays in the page's history.
+- **Outside changes.** A page written by anything but its document (the markdown text area, a restore, a service of an app) goes
+  into the document too: `update#WikiPage` merges what it writes with the changes that are in no version yet, line by line, and the
+  editors see it. When both changed the same lines the write is refused, with the names of those who edit. A text changed
+  past that service (in the files of a repository) is read at the next join or edit, and merged the same way.
+- **Agents.** `CollabServices.get#CollabPage` reads the text as it is now with a revision for each section, and `edit#CollabPage`
+  changes it, open or not, all of a call or nothing ([Assist](../ai/Assist.md#pages-edited-together)). An edit is stored in the row
+  at once, under the row's lock. The agents at a page are rows of `moqui.resource.CollabDocumentAgent`, which each server looks
+  at every three seconds for the documents open there.
 
 IronStone's Knowledge and Notes use it when the page exists and the page has its notification socket, and the markdown
 text area otherwise or when the editor cannot start (`fallback`).

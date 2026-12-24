@@ -352,7 +352,7 @@
             watch.draw(PEOPLE, state.peopleOpen);
         },
         // How a person is called: by a name this user may see, or not at all.
-        personName: (person) => person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
+        personName: (person) => person.agent ? moqui.agentLabel(person.agent, person.name, person.own) : person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
         // The record as the page calls it (m-screen-context, or titles by "entity id"), else by its id.
         titleOf(record) {
             const shown = ((moqui.webrootVue && moqui.webrootVue.screenContexts) || []).map((one) => one.value).find((one) => one.recordEntity === record.entity && String(one.recordId) === record.id);
@@ -1035,7 +1035,7 @@
                 '<div v-for="record in records" :key="record.entity + record.id" :data-record="record.id">' +
                     '<div role="status" v-text="headline(record)"></div>' +
                     '<div v-for="person in record.people" :key="person.key" class="row items-center no-wrap q-gutter-x-sm m-watch-person">' +
-                        '<q-icon name="sym_o_person" size="sm" aria-hidden="true"></q-icon>' +
+                        '<q-icon :name="person.agent ? \'sym_o_smart_toy\' : \'sym_o_person\'" size="sm" aria-hidden="true"></q-icon>' +
                         '<div class="col ellipsis"><span v-text="nameOf(person)"></span>' +
                             '<span v-if="person.name && person.username && person.username !== person.name" class="text-caption m-muted q-ml-xs" v-text="person.username"></span></div>' +
                         '<span v-if="doing(record, person)" class="text-caption m-muted ellipsis" v-text="doing(record, person)"></span>' +
@@ -1061,6 +1061,7 @@
             roomOf(record) { return (moqui.together && moqui.together.state.rooms[record.entity + " " + record.id]) || { can: false, on: false, peers: [], offers: [], saving: "" }; },
             together(record, on) { const key = record.entity + " " + record.id; if (on) moqui.together.begin(key); else moqui.together.end(key); },
             doing(record, person) {
+                if (person.agent && person.section) return this.t("in ${field}").replace("${field}", () => person.section);
                 const peer = this.roomOf(record).on && this.roomOf(record).peers.find((one) => one.mark === person.mark);
                 return peer ? (peer.label ? this.t("in ${field}").replace("${field}", () => peer.label) : this.t("editing with you")) : person.editing ? this.t("editing") : "";
             },

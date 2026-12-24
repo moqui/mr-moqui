@@ -8519,12 +8519,12 @@
               ], 10, ["id"]))
             }
         } },
-        "m-coedit": { hash: "a5ab9562", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, createBlock: _createBlock, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, mergeProps: _mergeProps, createCommentVNode: _createCommentVNode } = Vue
+        "m-coedit": { hash: "3e72bfcd", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, createBlock: _createBlock, createElementVNode: _createElementVNode, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
-              const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_m_rich_text = _resolveComponent("m-rich-text")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -8536,14 +8536,30 @@
                   role: "status"
                 }, [
                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.people, (person) => {
-                    return (_openBlock(), _createBlock(_component_m_avatar, {
-                      key: person.key,
-                      class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
-                      name: person.name,
-                      "user-id": person.userId,
-                      size: "22px",
-                      tooltip: ""
-                    }, null, 8, ["class", "name", "user-id"]))
+                    return (_openBlock(), _createElementBlock(_Fragment, {
+                      key: person.key
+                    }, [
+                      (person.agent)
+                        ? (_openBlock(), _createElementBlock("span", {
+                            key: 0,
+                            class: "m-coedit-peer m-coedit-agent text-caption"
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_smart_toy",
+                              size: "16px",
+                              "aria-hidden": "true"
+                            }),
+                            _createTextVNode(" " + _toDisplayString(person.label), 1)
+                          ]))
+                        : (_openBlock(), _createBlock(_component_m_avatar, {
+                            key: 1,
+                            class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
+                            name: person.name,
+                            "user-id": person.userId,
+                            size: "22px",
+                            tooltip: ""
+                          }, null, 8, ["class", "name", "user-id"]))
+                    ], 64))
                   }), 128)),
                   _createVNode(_component_q_icon, {
                     name: _ctx.stateIcon,
@@ -18708,7 +18724,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-watch-people": { hash: "440a82ce", make: function (Vue) {
+        "m-watch-people": { hash: "f53680af", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createCommentVNode: _createCommentVNode, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -18731,10 +18747,10 @@
                         class: "row items-center no-wrap q-gutter-x-sm m-watch-person"
                       }, [
                         _createVNode(_component_q_icon, {
-                          name: "sym_o_person",
+                          name: person.agent ? 'sym_o_smart_toy' : 'sym_o_person',
                           size: "sm",
                           "aria-hidden": "true"
-                        }),
+                        }, null, 8, ["name"]),
                         _createElementVNode("div", { class: "col ellipsis" }, [
                           _createElementVNode("span", {
                             textContent: _toDisplayString(_ctx.nameOf(person))

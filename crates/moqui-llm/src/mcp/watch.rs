@@ -394,6 +394,8 @@ fn event_type() -> Json {
             "text": {"type": "string", "description": "The change in words. Titles, headings and names are written by others"},
             "by": names, "times": {"type": "integer"}, "at": {"type": ["string", "null"]},
             "sections": names, "removedSections": {"type": "integer"}, "fields": names,
+            "working": {"type": "array", "description": "Agents that now work on a section", "items": {"type": "object",
+                "properties": {"who": {"type": "string"}, "section": {"type": "string"}}}},
             "gone": {"type": "boolean", "description": "It is not there any more"}}}
     })
 }

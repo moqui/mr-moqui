@@ -1123,6 +1123,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError()"><return/></if>
             <set field="wikiType" from="fileType.wikiType"/>
 
+            <!-- a page people or agents edit together: what they wrote that is in no version yet goes into this text, and one who
+                changed the same lines is not written over (its document's own save comes here too, and is left alone) -->
+            <set field="coEdited" from="null"/>
+            <if condition="!createdRecord &amp;&amp; (wikiType == 'md' || wikiType == 'markdown') &amp;&amp; ec.entity.find('moqui.resource.CollabDocument')
+                    .condition('documentKey', 'WikiPage:' + wikiPageId).selectField('documentKey').disableAuthz().one() != null">
+                <service-call name="org.moqui.resource.CollabServices.merge#CollabPageText" out-map="coEdited" disable-authz="true"
+                    in-map="{documentKey:'WikiPage:' + wikiPageId, baseText:pageReference.getText(), pageText:pageText}"/>
+                <if condition="ec.message.hasError()"><return/></if>
+                <if condition="coEdited?.mergedText != null"><set field="pageText" from="coEdited.mergedText"/></if>
+            </if>
+
             <!-- unless WikiSpace.allowAnyHtml = Y filter the HTML: an html page's, and the raw HTML of an md page; a txt
                 page is escaped when it is rendered (render#WikiPage), not cleaned here -->
             <if condition="wikiSpace.allowAnyHtml != 'Y' &amp;&amp; wikiType == 'html'">
@@ -1150,6 +1161,11 @@ along with this software (see the LICENSE.md file). If not, see
                     updatedPage = true
                 }
             </script>
+            <if condition="updatedPage &amp;&amp; coEdited?.documentState != null">
+                <service-call name="org.moqui.resource.CollabServices.store#CollabPageText" disable-authz="true"
+                    in-map="{documentKey:'WikiPage:' + wikiPageId, pageText:pageText, versionName:versionName, documentState:coEdited.documentState}"/>
+                <if condition="ec.message.hasError()"><return/></if>
+            </if>
             <if condition="updatedPage">
                 <if condition="editorSave"><then>
                     <service-call disable-authz="true" name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
@@ -2149,6 +2165,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // a board's co-editing and meetings: an open room of it closes at its server's next tick (the row gone)
             find('moqui.resource.CollabDocumentEditor', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
+            find('moqui.resource.CollabDocumentAgent', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.resource.CollabDocument', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.call.CallBoard', {wikiPageId}).deleteAll()
             find('moqui.call.CallLink', {wikiPageId}).updateAll({wikiPageId:null})

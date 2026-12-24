@@ -279,6 +279,22 @@ fn line_of(watch: &WatchRow, changes: &[Told], seen: &Seen) -> Line {
             .collect();
         line.push_str(&format!(". Sections: {}", named(&quoted)));
     }
+    let takers = all.taken.iter().filter_map(|hash| seen.takers.get(hash));
+    let taken: Vec<(String, String)> = takers
+        .map(|(who, section)| {
+            (
+                names(std::slice::from_ref(who)).join(""),
+                prompt::one_line(section, 120),
+            )
+        })
+        .collect();
+    if !taken.is_empty() {
+        let each: Vec<String> = taken
+            .iter()
+            .map(|(who, section)| format!("{who} on \"{section}\""))
+            .collect();
+        line.push_str(&format!(". At work on a section now: {}", named(&each)));
+    }
     if all.removed > 0 {
         line.push_str(&format!(". Removed or renamed sections: {}", all.removed));
     }
@@ -294,7 +310,8 @@ fn line_of(watch: &WatchRow, changes: &[Told], seen: &Seen) -> Line {
         seq: if all.seq > 0 { all.seq } else { watch.change_seq },
         ended: None,
         parts: json!({"watch": watch.watch_id, "what": what, "by": who, "times": all.times.max(1),
-            "at": at.map(|at| at.to_string()), "sections": sections, "removedSections": all.removed, "fields": all.fields,
+            "at": at.map(|at| at.to_string()), "sections": sections,
+            "working": taken.iter().map(|(who, section)| json!({"who": who, "section": section})).collect::<Vec<_>>(), "removedSections": all.removed, "fields": all.fields,
             "gone": seen.mark.gone}),
     }
 }

@@ -217,8 +217,8 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 ### 12. Pages edited by agents
 
 - **On every server alike:** a document typed in without a pause is stored after 5 seconds, not only once it is quiet, and before a change of it is told; an edit is checked against the stored document under its row's lock.
-- **`page_read`** gives the live text of a page, open or not and on whichever server, with a position and its sections. **`page_edit`** replaces an exact text, inserts after a heading, or replaces a section,
-  against that position: all or nothing, only where the text differs, refused with the present text when it moved. Both as `board_read` and `board_change` do for boards, kept open for a minute so a group of edits is one version.
+- **`page_read`** gives the live text of a page, open or not and on whichever server, with a revision for each of its sections. **`page_edit`** replaces an exact text, inserts in a section, or replaces or deletes a section
+  by its revision: all or nothing, only where the text differs, refused with the present text when it moved. Both as `board_read` and `board_change` do for boards, kept open for a minute so a group of edits is one version.
 - **`update#WikiPage`** on a page that is open goes through the open document, or is refused; it is never written over in silence.
 - **Sections taken:** an agent may say which section it works on, for some minutes. It is shown and told, renewed by its edits, and stops nobody.
 - **Agents among the people:** "Also here" and the editors of a document name an agent and who it works for.
@@ -247,7 +247,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P9 Agents watch | the agent in a change's origin, standing watches, `AgentWatch`, the `watch` tool, `PauseKind::Watch`, the note, `wake` and its limits, a list where a person ends one | Done 2026-12-24 |
 | P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
 | P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
-| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people | Planned |
+| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
 | P12 Terminal notices | the tab id and parts of the terminal client, the check, the title line, the question for a typed field | Planned |
 | P13 Terminal together | forms edited together, Knowledge pages live | Planned |
 
@@ -339,6 +339,15 @@ ends the wait, what changed between two runs is told, one's own only with `--own
 - **Far behind:** a client more than 20 changes behind was told everything since the watch began. It is told how many came before those that are kept.
 - **An app password** was not known as a connection's own, so its agent was told of its own edits. A change names the credential it was made with, whichever it is.
 - **The role group** of the server's MCP agent bounds the watches of pages and sheets as it does reading them, and the words of others are only in the marked text of an answer.
+
+P11, pages for agents. Tested in memory (`moqui-collab` `page_tests.rs`, `markdown_rewrite_tests.rs` with random edits), with specs (`WikiPageTools`, `WatchPeople`), over HTTP (`tests/it/mcp.rs`) and with a page that is watched
+(`tests/it/agent_watch.rs`). No model worked with the tools yet. Found on the way:
+
+- **A revision for each section** and not one position for the page: with one, any edit elsewhere on the page would refuse the call.
+- **A page written by a service** while it is open is merged line by line with what is in no version yet, and refused only where both changed the same lines.
+- **A page changed outside** co-editing got a new document, and a server that still had the old one open said every line twice. The old document becomes the new text now.
+- **A remote chat member** read a wiki page of its user with `page_read` over MCP, which its page resources do not give it. Both tools keep to the rule of the resources.
+- **A room's page** saved within the same millisecond as an edit was not read again by the server that had it open.
 
 ## Verification
 
