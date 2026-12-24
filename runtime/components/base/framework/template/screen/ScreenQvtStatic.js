@@ -1999,7 +1999,7 @@
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
         const selectionSlot = (selection) => {
-            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section class="row q-pa-sm">');
             kids(selection.node, "action").forEach((action) => {
                 const dialog = first(action, "dialog");
                 const form = first(action, "form-single");
