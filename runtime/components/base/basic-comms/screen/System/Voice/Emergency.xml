@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Emergency" default-menu-index="6">
 
-    <transition name="storeLocation">
+    <transition name="storeLocation" method="post">
         <service-call name="org.moqui.call.VoiceServices.store#EmergencyLocation" in-map="{emergencyLocationId:emergencyLocationId || null, name:name || '',
                 address1:address1 || '', address2:address2 || '', city:city || '', postalCode:postalCode || '', countryGeoId:countryGeoId || '',
                 callbackNumber:callbackNumber || '', validationStatusId:validationStatusId || null, providerReference:providerReference || '',
@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Emergency location saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteLocation">
+    <transition name="deleteLocation" method="post">
         <service-call name="org.moqui.call.VoiceServices.delete#EmergencyLocation" in-map="{emergencyLocationId:emergencyLocationId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Emergency location removed</message></if></actions>
         <default-response url="."/>

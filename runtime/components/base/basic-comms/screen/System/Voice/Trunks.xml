@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- J7: the add dialog starts from this provider profile's preset (get#TrunkPresets) -->
     <parameter name="presetProfile"/>
 
-    <transition name="storeTrunk">
+    <transition name="storeTrunk" method="post">
         <service-call name="org.moqui.call.VoiceServices.store#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId || null, name:name, host:host,
                 port:port || null, transportEnumId:transportEnumId, mediaEncryptionEnumId:mediaEncryptionEnumId, providerProfileEnumId:providerProfileEnumId,
                 username:username || '', password:password || null, authUsername:authUsername || '', realm:realm || '', algorithms:algorithms || '',
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteTrunk">
+    <transition name="deleteTrunk" method="post">
         <service-call name="org.moqui.call.VoiceServices.delete#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk removed</message></if></actions>
         <default-response url="."/>
