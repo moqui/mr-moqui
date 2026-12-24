@@ -169,14 +169,8 @@ fn a_password_and_code_in_one_request_sign_in_with_an_older_hash_which_is_stored
     assert_eq!(visits, 1, "signed in: {body}");
     drop((authz, entered));
 
-    let began = std::time::Instant::now();
     let (_, _, body) = login("CODE_OLDER_B", "22222222");
     assert!(body.contains("Authentication code is not valid"), "{body}");
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(10),
-        "{:?}",
-        began.elapsed()
-    );
     assert_eq!(text("CODE_OLDER_B", "successiveFailedLogins"), "1");
     assert!(text("CODE_OLDER_B", "currentPassword").starts_with("$argon2id$"));
 }

@@ -1490,6 +1490,31 @@ fn signing_out_everywhere_ends_the_old_id_at_once() {
     assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
 }
 
+/// In a transaction the account's sessions end once more when it has committed, and the one that asked goes on over both.
+#[test]
+fn signing_out_everywhere_in_a_transaction_leaves_the_session_that_asked() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, other) = signed_in_ada(&factory, &facade);
+    let step = |cookie: Option<&str>, work: &dyn Fn()| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, cookie.map(cookie_value), None, false).unwrap();
+        work();
+        guard.session_cookie_header().unwrap()
+    };
+    let own = step(None, &|| login::login_user("ada", "Secret1!").unwrap());
+    let kept = step(Some(&own), &|| {
+        let tx = facade.transactions_for(login::USER_ACCOUNT).unwrap();
+        assert!(tx.begin(None).unwrap());
+        end_user_sessions("ada", None).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    });
+    assert_eq!(user_of(&factory, &other, None), Some(None));
+    assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
+}
+
 /// A request with an old id is sent round once: its repeat with the same id is of a client that did not get the new one, and
 /// has a session for itself alone. The same request from another tab, which came before the first was answered, is no
 /// repeat. Past [`AGAIN_KEPT`] of them none is sent.

@@ -13048,7 +13048,14 @@
             },
             reLoginSubmit() {
                 moqui.request(this.appRootPath + "/rest/login", { method: "POST", params: { username: this.username, password: this.reLoginPassword } })
-                    .then(this.reLoginHandleResponse, moqui.handleAjaxError);
+                    .then(this.reLoginHandleResponse, this.reLoginRefused);
+            },
+            // a refused password, or a sign-in that ended while its code was typed: the reason, and the password is asked again
+            reLoginRefused(err) {
+                const errors = err && err.status === 401 && err.json && err.json.errors;
+                if (!errors) return moqui.handleAjaxError(err);
+                moqui.notifyMessages(null, errors);
+                this.reLoginCheckShow();
             },
             reLoginHandleResponse(result) {
                 this.getCsrfToken(result.response);
@@ -13066,7 +13073,7 @@
             },
             reLoginVerifyOtp() {
                 moqui.request(this.appRootPath + "/rest/verifyOtp", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken, code: this.reLoginOtp } })
-                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, moqui.handleAjaxError);
+                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, this.reLoginRefused);
             },
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
