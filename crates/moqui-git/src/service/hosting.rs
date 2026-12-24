@@ -1059,8 +1059,9 @@ fn unarchive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     none()
 }
 
-/// `update#GitRepository`: the description, the default branch (an existing branch) and the default merge method
-/// (GmmMerge or GmmSquash). Needs delete.
+/// `update#GitRepository`: the description, the default branch (an existing branch), the default merge method
+/// (GmmMerge or GmmSquash) and whether pipelines run (`pipelinesEnabled`; an operator's to turn on for the storage of a
+/// drive or a wiki space). Needs delete.
 fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((provider, id)) = allowed(parameters, "delete") else {
         return none();
@@ -1075,6 +1076,24 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         fields.push(("defaultMergeMethodEnumId", Value::string(method)));
+    }
+    if parameters.contains_key("pipelinesEnabled") {
+        let enabled = text(parameters, "pipelinesEnabled");
+        match enabled.as_deref() {
+            None | Some("N") => {}
+            Some("Y") => {
+                if crate::ci::queue::is_storage(facade, &id)?
+                    && !crate::ci::service::pools::operator("turning pipelines on for a drive or a wiki space")
+                {
+                    return none();
+                }
+            }
+            Some(_) => {
+                add_error("pipelinesEnabled is Y, N or empty");
+                return none();
+            }
+        }
+        fields.push(("pipelinesEnabled", opt(enabled)));
     }
     let branch = text(parameters, "branch").map(|branch| branch.trim_start_matches("refs/heads/").to_string());
     if let Some(branch) = &branch {

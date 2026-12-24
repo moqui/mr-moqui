@@ -834,12 +834,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="update" noun="GitRepository" type="rust" location="moqui_git::service::hosting::update_repository">
         <description>A repository's description, default branch (an existing branch) and default merge method (GmmMerge
-            or GmmSquash). Needs delete. Its path is set#GitRepositoryPath's.</description>
+            or GmmSquash), and whether its pipelines run. Needs delete. Its path is set#GitRepositoryPath's.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="description"/>
             <parameter name="branch"/>
             <parameter name="defaultMergeMethodEnumId"/>
+            <parameter name="pipelinesEnabled"><description>Y, N, or empty for the default (GitRepository.pipelinesEnabled).
+                Y for the storage of a drive or a wiki space needs GIT_CI_ADMIN too, or authorization disabled</description></parameter>
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"

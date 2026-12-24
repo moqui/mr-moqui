@@ -115,6 +115,9 @@ along with this software (see the LICENSE.md file). If not, see
             read only, pushes, ref writes, merges and writes refused, left out of find#GitRepositories unless asked</description></field>
         <field name="defaultMergeMethodEnumId" type="id"><description>How a merge request merges by default: GmmMerge
             (a merge commit, the default when empty) or GmmSquash</description></field>
+        <field name="pipelinesEnabled" type="text-indicator"><description>Whether the repository's pipelines run
+            (docs/interfaces/Pipelines.md): Y or N; when empty they do, unless the repository is the storage of a drive or a
+            wiki space. Set by update#GitRepository</description></field>
         <field name="forkOfRepositoryId" type="id"><description>The repository this one was forked from
             (fork#GitRepository); empty for one that is no fork</description></field>
         <field name="forkNetworkId" type="id"><description>The root repository of the fork network this one is in: the

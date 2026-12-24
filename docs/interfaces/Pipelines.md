@@ -237,6 +237,11 @@ may lower `trusted` and never raise it, and may name the `ownerId` the run's sec
 repository is a trusted run (it has the update right there), so the application decides whether a public account's
 own repository runs without approval, and names each run's owner.
 
+**A drive's and a wiki space's own repository runs no pipelines** (`DRIVE_<driveId>`, `WIKI_<wikiSpaceId>`): whoever may
+edit its files has the update right there, which in a repository of code is what makes a run trusted. A holder of
+`GIT_CI_ADMIN` who may also delete the repository turns them on with `update#GitRepository` `pipelinesEnabled` Y; N turns them off in any
+repository. A space that keeps its pages in a project's repository changes nothing for that project's pipelines.
+
 A scheduled pipeline runs at most once in `git-ci` `schedule-min-minutes` (15), whatever its cron says.
 
 The engine never runs a step on the server.

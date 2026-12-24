@@ -293,7 +293,9 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
         let run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
             .unwrap()
             .unwrap();
-        assert!(super::queue::check_again(&run).unwrap_err().contains(refusal));
+        assert!(super::queue::check_again(&fixture.entity, &run)
+            .unwrap_err()
+            .contains(refusal));
     }
     // one that was allowed runs again, in the pool the attempt ran in
     let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
@@ -301,7 +303,7 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
         .unwrap();
     run.set("approvalState", s("none"));
     run.update(&entity).unwrap();
-    assert!(super::queue::check_again(&run).is_ok());
+    assert!(super::queue::check_again(&fixture.entity, &run).is_ok());
     let next = engine::retry_job(&entity, "J1").unwrap();
     let next = super::one(&entity, JOB_RUN, "gitJobRunId", &next).unwrap().unwrap();
     assert_eq!(

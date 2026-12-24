@@ -40,7 +40,7 @@ use crate::values::map;
 use crate::GitProvider;
 
 mod deploys;
-mod pools;
+pub(crate) mod pools;
 mod secrets;
 
 #[cfg(test)]
@@ -1007,6 +1007,10 @@ fn run_pipeline(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("pipelines are not on here: there is no enabled runner pool");
         return none();
     }
+    if !queue::on_for(facade, &repository)? {
+        add_error(queue::off_for(&repository));
+        return none();
+    }
     let runs = queue::queue(&provider, facade, &request)?;
     let Some(run) = runs.first() else {
         add_error(format!("{ref_name} has no pipeline {pipeline} with the manual event"));
@@ -1087,6 +1091,10 @@ fn rerun_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         trust::is_protected(facade, &request.repository_id, event, &request.ref_name)?
             && !trust::vouched_for(&provider, &run)?
     };
+    if !queue::on_for(facade, &request.repository_id)? {
+        add_error(queue::off_for(&request.repository_id));
+        return none();
+    }
     let runs = queue::queue(&provider, facade, &request)?;
     let Some(next) = runs.first() else {
         add_error("the commit no longer has that pipeline");
@@ -1138,7 +1146,7 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     }
     // the application's check is asked again: a run it would refuse or hold now is not run again
-    if let Err(why) = super::queue::check_again(&run) {
+    if let Err(why) = super::queue::check_again(facade, &run) {
         add_error(why);
         return none();
     }

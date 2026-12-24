@@ -762,7 +762,8 @@ together, and whether the user may push to it directly, `mayPushDirectly`, or me
 `archive#GitRepository` (delete right) sets `archivedDate`: the repository is read only (pushes are refused with 403,
 ref writes, merges and `git://` writes with an error), its open merge requests are closed, and `find#GitRepositories`
 leaves it out unless asked. `unarchive#GitRepository` makes it writable again. `update#GitRepository` changes the
-description, the default branch and the default merge method (`defaultMergeMethodEnumId`, `GmmMerge` or `GmmSquash`).
+description, the default branch, the default merge method (`defaultMergeMethodEnumId`, `GmmMerge` or `GmmSquash`) and
+whether [pipelines](Pipelines.md#trust-and-approval) run (`pipelinesEnabled`).
 
 ### Usage and delete
 

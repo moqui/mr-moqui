@@ -170,6 +170,9 @@ pub fn request(
     if !queue::enabled(entity) {
         return refused("pipelines are not on here: there is no enabled runner pool".to_string());
     }
+    if !queue::on_for(entity, &repository)? {
+        return refused(queue::off_for(&repository));
+    }
     let mut run_request = RunRequest::new(&repository, Event::Deploy, ref_name, commit_id);
     run_request.user_id = user_id;
     run_request.pipeline_name = Some(pipeline.clone());
