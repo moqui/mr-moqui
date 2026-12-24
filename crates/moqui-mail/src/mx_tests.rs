@@ -626,3 +626,25 @@ fn a_round_reads_only_the_rows_of_nodes_no_longer_paired() {
         .unwrap();
     assert_eq!(pending, 20);
 }
+
+/// A domain's MTA-STS policy is fetched whatever the deployer's list of hosts, as its mail is delivered whatever the list:
+/// without it the mail would go without the TLS the domain enforces. Never from an internal address (SEC-MAIL-66).
+#[test]
+fn a_policy_is_fetched_off_the_outbound_list_and_never_from_an_internal_address() {
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+        r#"<moqui-conf><resource-facade outbound-hosts="mail.example.com"/></moqui-conf>"#,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let _entered = context.enter();
+    // the list is on: the full guard refuses the host by it
+    let guarded = moqui_lib::http::RestClient::new().deny_internal_addresses(true);
+    let listed = guarded.get("https://mta-sts.localhost/").send(false).unwrap_err();
+    assert!(listed.to_string().contains("outbound-hosts"), "{listed}");
+    // localhost is this machine, where nothing is fetched from either, but it is the resolver that says so
+    let fetched = sts::fetch("localhost").unwrap_err();
+    assert!(!fetched.contains("outbound-hosts"), "{fetched}");
+    let internal = sts::client().get("https://127.0.0.1/").send(false).unwrap_err();
+    assert!(internal.to_string().contains("is an internal address"), "{internal}");
+}

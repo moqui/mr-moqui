@@ -280,7 +280,9 @@ macro_rules! configured {
             AddressGuard::LinkLocal | AddressGuard::Private => {
                 builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal));
             }
-            AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
+            AddressGuard::Internal | AddressGuard::Public => {
+                builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly))
+            }
         }
         if settings.no_proxy {
             builder = builder.no_proxy();
@@ -404,6 +406,15 @@ impl RestClient {
         self.transport = OnceLock::new();
         self.abortable_transport = OnceLock::new();
         self
+    }
+
+    /// [`deny_internal_addresses`](Self::deny_internal_addresses) with no regard to the deployer's list of hosts: for a
+    /// request that goes where a mail does (a domain's MTA-STS policy), which the list does not hold either.
+    #[must_use]
+    pub fn public_addresses(self) -> Self {
+        let mut client = self.deny_internal_addresses(true);
+        client.guard = AddressGuard::Public;
+        client
     }
 
     /// The guard of an address that a user or a stored row gives: [`deny_internal_addresses`](Self::deny_internal_addresses),
@@ -1042,26 +1053,28 @@ pub fn redacted(url: &str) -> String {
 }
 
 /// Which addresses a client refuses: none, link-local and metadata only (also with the hosts off the deployer's list,
-/// for an address a row that allows the private network gives), or every internal one and those hosts.
+/// for an address a row that allows the private network gives), or every internal one, with those hosts or without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AddressGuard {
     Off,
     LinkLocal,
     Private,
     Internal,
+    Public,
 }
 
 impl AddressGuard {
     /// Refuse a URL whose host is an address this guard refuses, written out, and, but for the conf's own addresses
-    /// (`LinkLocal`), one that is not on the deployer's list ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
+    /// (`LinkLocal`) and a mail's (`Public`), one that is not on the deployer's list
+    /// ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
     fn check_literal(self, url: &reqwest::Url) -> Result<(), Error> {
         let refused = match self {
             Self::Off => return Ok(()),
             Self::LinkLocal | Self::Private => link_local_literal(url),
-            Self::Internal => internal_literal(url),
+            Self::Internal | Self::Public => internal_literal(url),
         };
         if refused {
-            let what = if self == Self::Internal {
+            let what = if matches!(self, Self::Internal | Self::Public) {
                 "an internal"
             } else {
                 "a link-local"

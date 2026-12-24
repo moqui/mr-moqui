@@ -1487,12 +1487,14 @@ pub mod sts {
 
     /// The client every policy fetch shares, so its connections and TLS setup are reused. The policy host is the
     /// recipient domain's to name, so only a public address is fetched from (SEC-MAIL-66), with no redirect and no proxy.
-    /// At most 64 KiB are read, whatever the server sends (RFC 8461 policies are a few lines).
-    fn client() -> &'static moqui_lib::http::RestClient {
+    /// The deployer's list of hosts (`resource-facade@outbound-hosts`) does not hold it, as it does not hold the mail
+    /// itself: a policy not fetched would send the mail without the TLS its domain enforces. At most 64 KiB are read,
+    /// whatever the server sends (RFC 8461 policies are a few lines).
+    pub(super) fn client() -> &'static moqui_lib::http::RestClient {
         static CLIENT: std::sync::OnceLock<moqui_lib::http::RestClient> = std::sync::OnceLock::new();
         CLIENT.get_or_init(|| {
             moqui_lib::http::RestClient::new()
-                .deny_internal_addresses(true)
+                .public_addresses()
                 .redirects(0, false)
                 .timeout(Duration::from_secs(30))
                 .max_response_bytes(64 * 1024)
@@ -1501,7 +1503,7 @@ pub mod sts {
     }
 
     /// The policy file of `domain`.
-    fn fetch(domain: &str) -> Result<String, String> {
+    pub(super) fn fetch(domain: &str) -> Result<String, String> {
         let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
         let response = client().get(&url).send(false).map_err(|err| format!("{url}: {err}"))?;
         if response.status() / 100 != 2 {
