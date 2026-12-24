@@ -529,7 +529,7 @@ context.
 | `runAsSystem(body)` | `body()` with no user and authorization off, in a fresh execution context that shares the transaction; the caller's user and authorization come back after. A login of the caller in `body` is as narrow as the caller is (an access token's scope, what they turned off for agents); of another user, whole. Only a service's own code may call it ([Attack-Surface](../security/Attack-Surface-Web.md#the-system-scope)) |
 | `runAsLogin(username, body)` | `body()` logged in as the user, in a fresh execution context that shares the transaction, with authorization on whatever the caller disabled and nothing inherited from the artifacts above (an `anonymous-all` service's grant); what narrows the caller's session (what its user turned off for agents, a narrow credential's scope) narrows it too. For work on a user's behalf, in a job or a person's request: the caller's own session is not touched. Throws an `AuthenticationRequired` error (its `moquiErrorKind`) when the user cannot log in, and `body` does not run. The shared map is the scope's own, so return what the caller needs of it. Only a service's own code may call it, as `runAsSystem`; `body` itself is under no service, so what only a service's own code may do (`runAsSystem`) goes in a service it calls |
 | `runAsUser(location, body)` | `body()` as the current user with authorization on, whatever disabled it, with the screen at `location` checked for all actions and pushed under it |
-| `getFindFiltersForUser(entityName)` | The `EntityFilter` records that apply to a find on the entity; null when none do |
+| `getFindFiltersForUser(entityName)` | The `EntityFilter` records that apply to a find on the entity, those of an included set with that set's id; null when none do. A record held through a relationship (`filter-through`) has none of its own |
 
 ```js
 const already = ec.artifactExecution.disableAuthz()
@@ -951,7 +951,10 @@ These serve the Tools screens and generic services.
 
 An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `tableName`, `groupName`,
 `pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`). Its `entityInfo` includes the boolean flags
-`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists.
+`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists. `filterParents` lists the records
+that hold this one for the entity filters (`relationship@filter-through`), each `{entityName, through, empty}`, or is
+null when a mark does not lead to one record. `memberEntities` lists a view's members, each `{entityAlias, entityName,
+optional, aggregated, fieldNames}` with the member's own fields that the view has an alias of (none with a function), or is null.
 
 | Member | |
 |---|---|

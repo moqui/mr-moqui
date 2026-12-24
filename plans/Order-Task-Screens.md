@@ -51,6 +51,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O17. A proposed change of an approved sales order passes the seller's approval rules (discount, price floor, amount, free line, override)
   as the order did, for what the change alters: the rule's own approver decides, who wrote the change does not, and a rule met stops the
   one-step apply. A cancelled line or a lower quantity at the same price asks nobody (the user, 2026-12-24).
+- O18. Money that a payment gateway has taken is refunded, not cancelled: no void or cancel of such a payment by anyone, nor by cancelling its
+  invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
 
 **Custom fields**
 
@@ -366,7 +368,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 2 | Framework | merged 2026-12-23 |
 | 3 | Orders | merged 2026-12-23 |
 | 4 | Orders | the page built for Customer Service, Sales and Commerce; merged 2026-12-24 |
-| 5 | Orders | designed; being built |
+| 5 | Orders | Customer Service's order list, New order and Copy there, and the pages of Warehouse, Accounting, Manufacturing, Maintenance and Projects merged 2026-12-24; approval rules for changes, charges, parts, Purchasing, quotes and the other lists being built |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, but for a list's view that sends only its own rows, being built |
@@ -375,7 +377,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
-| 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | built; in its third review |
+| 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
 | 15 | Orders: a new card through the processor's vault (O12) | designed; being built |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
 | 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |

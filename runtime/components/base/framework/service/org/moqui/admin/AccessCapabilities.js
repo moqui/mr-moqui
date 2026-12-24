@@ -358,6 +358,13 @@ function getScopeRules(p) {
     const sets = new Map(lib.rows(FILTER_SET).map(row => [row.entityFilterSetId, lib.map(row)]))
     const entityNames = new Map()
     for (const row of lib.rows(FILTER)) if (row.entityName) pushTo(entityNames, row.entityFilterSetId, row.entityName)
+    // a set's entities are also those of the set it includes, and of the one that includes in turn
+    const entitiesOf = (filterSetId, within = []) =>
+        !filterSetId || within.includes(filterSetId)
+            ? []
+            : (entityNames.get(filterSetId) || []).concat(
+                  entitiesOf(sets.get(filterSetId)?.includeFilterSetId, within.concat(filterSetId))
+              )
     const boundByAuthz = new Map()
     for (const row of lib.rows(AUTHZ_FILTER).map(lib.map)) pushTo(boundByAuthz, row.artifactAuthzId, row)
     const columns = new Map()
@@ -389,7 +396,7 @@ function getScopeRules(p) {
             Object.assign({}, base, fields, {
                 entityFilterSetId: filterSetId,
                 filterDescription: sets.get(filterSetId)?.description || filterSetId,
-                entityNames: distinct(entityNames.get(filterSetId) || []).sort()
+                entityNames: distinct(entitiesOf(filterSetId)).sort()
             })
         for (const filter of bound)
             rules.push(

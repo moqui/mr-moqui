@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use moqui_db::model::VectorField;
 use moqui_db::sql::{
     count_pending_vectors, field_sql_type, select_pending_vectors, touch_vector, update_vector, vector_dialect,
-    vector_type_query, PendingVectors, VectorWrite, VECTOR_STAMP_FIELD,
+    vector_type_query, Condition, PendingVectors, VectorWrite, VECTOR_STAMP_FIELD,
 };
 use moqui_lib::codec::fnv1a;
 use moqui_lib::error::Error;
@@ -791,7 +791,12 @@ impl EntityFacade {
         }
         // Apply the update artifact's row scope in the UPDATE itself, including clears.
         let scope = if crate::hooks::entered() && !(crate::hooks::get().authz_disabled)() {
-            (crate::hooks::get().entity_filters)(entity, None)
+            // what the user finds, and of those what they may write
+            let found = (crate::hooks::get().entity_filters)(entity, None);
+            match self.write_filter(entity).filter(|filter| filter.refuses()) {
+                Some(filter) => Some(filter.held_to(found.unwrap_or_else(|| Condition::and(Vec::new())))),
+                None => found,
+            }
         } else {
             None
         };
@@ -818,6 +823,7 @@ impl EntityFacade {
             }
         };
         let vector_type = target.profile.column_type();
+        super::cache::flush_held_parents(self, scope.as_ref())?;
         self.with_group(entity, |definition, dialect, _, tx| {
             let write = VectorWrite {
                 literal: literal.as_deref(),

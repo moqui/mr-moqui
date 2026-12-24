@@ -131,7 +131,10 @@ pub struct FieldAlias {
     /// fields, so a filter's alias on an aggregate view does not split the view's groups.
     pub no_default_select: bool,
     pub expr: AliasExpr,
+    /// The member field's `is-pk`, once the view is completed, unless the alias says `is-pk="false"`.
     pub is_pk: bool,
+    /// `is-pk="false"`: the key of a joined member that is no key of the view's rows.
+    pub no_pk: bool,
     pub encrypt: bool,
     /// The member field's `index="blind"`, once the view is completed.
     pub blind_index: bool,
@@ -331,6 +334,7 @@ pub(super) fn parse_alias(node: &MNode, dictionary: &HashSet<&str>) -> Result<Fi
         expr,
         default_display: optional_attr(node, "default-display").map(|value| value == "true"),
         no_default_select: optional_attr(node, "default-select").is_some_and(|value| value == "false"),
+        no_pk: optional_attr(node, "is-pk").is_some_and(|value| value == "false"),
         ..FieldAlias::default()
     })
 }
@@ -596,7 +600,7 @@ impl EntityModel {
                 if alias.field_type.is_none() {
                     alias.field_type = source.field_type;
                 }
-                alias.is_pk = source.is_pk;
+                alias.is_pk = source.is_pk && !alias.no_pk;
                 alias.encrypt = source.encrypt;
                 alias.blind_index = source.blind_index;
                 alias.is_blind_index = source.is_blind_index;

@@ -374,6 +374,8 @@ fn condition_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Condition::IgnoreCase(inner) => format!("IGNORE CASE ({})", text(inner)),
             Condition::Where(sql) => sql.clone(),
             Condition::Bound(field, _) => format!("{} ~ ?", field.name),
+            Condition::Exists(exists) => format!("EXISTS {} ({})", exists.entity_name, text(&exists.condition)),
+            Condition::OfMember(alias, inner) => format!("{alias}: {}", text(inner)),
         }
     }
     let condition = call.this::<Condition>()?;
