@@ -255,8 +255,9 @@ pub struct BootOptions {
     /// conf's default locale and time zone do not become the process's, no seal is opened or made and no secret, no
     /// `http(s)` location is fetched, the work runs inline (no worker threads, no scheduler), no tool factory or
     /// resource provider of the conf is started, no extension's after-boot hook or session hook runs, a `service-type`
-    /// whose runner is not linked is logged and left out, and the factory is not the last booted one that locations
-    /// fall back to ([`ExecutionContextFactory::resolve_locations`]).
+    /// whose runner is not linked is logged and left out, a service of a Rust function that is not there is read as the
+    /// others are, and the factory is not the last booted one that locations fall back to
+    /// ([`ExecutionContextFactory::resolve_locations`]).
     pub artifacts_only: bool,
     /// The seal's gate (plans/archive/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
     /// the database and every listener: a server passes the host's, which opens the operator socket and waits there
