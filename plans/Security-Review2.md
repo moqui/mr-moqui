@@ -3,9 +3,9 @@
 > **Status 2026-12-24: under way.** Done: phase 0's threat model, phase 1, the scripted parts of units E1 to E5 and E7
 > and of passes P1, P2, P4, P5 and P6, the reading of the anonymous surface, and the reading units with passes P3, P8
 > and P9 ([Coverage](#coverage)). Every finding of this review that is above Low after its check is fixed. The Low
-> ones that are open are given as counts by area ([Open Low findings](#open-low-findings)). Not done: the organization
-> filter rules, which come as a set of their own ([Organization filter rules](#organization-filter-rules)), pass P7,
-> and the final pin with the check of every entry against it ([What is left](#what-is-left)).
+> ones that are open are given as counts by area ([Open Low findings](#open-low-findings)). The organization filter
+> rules that the owner asked for are built ([Organization filter rules](#organization-filter-rules)). Not done: pass
+> P7, and the final pin with the check of every entry against it ([What is left](#what-is-left)).
 >
 > The scripted runs of December 20 and 21 found one High (fixed the day it was found), 8 Medium and 7 Low, all fixed.
 > Their reports, tables and scripts are in
@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 111 Medium findings listed from it are fixed, and 53 Low ones are fixed or accepted, each with its row;
-> 175 Low and 122 Info are open.
+> 15 High and 112 Medium findings listed from it are fixed, and 55 Low ones are fixed or accepted, each with its row;
+> 171 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -685,8 +685,8 @@ read is code. Nothing was run, so times, amounts and races are judged from the t
 - **Read by change only:** what was merged on December 23 and 24 beside the fixes (custom fields, billing by a line's
   unit, encrypted fields left out of answers, the task page). Its own authors' reviews and the merge were read, not
   each file again.
-- **The organization filter rules** ([below](#organization-filter-rules)) are written after this reading, and are
-  reviewed as they are made.
+- **The organization filter rules** ([below](#organization-filter-rules)) were written after this reading. Each step
+  was read by a reviewer who did not write it, and its corrections were read again.
 
 ## Found sound
 
@@ -755,9 +755,11 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-24, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The organization filter rules**, as a set of their own ([below](#organization-filter-rules)).
-- **The open Low findings**: 175, by area ([below](#open-low-findings)), and some hundred smaller points from the
-  reviews of the fixes. The owner decided on 2026-12-23 that they are taken up on their own after this part.
+- **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
+  still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
+- **The open Low findings**: 171, by area ([below](#open-low-findings)), and about 150 smaller points from the
+  reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
+  after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
   one ([Gaps](#gaps)).
 - **Left by the owner's decision, 2026-12-23**: the 22 Info findings of the anonymous surface, and the two Medium
@@ -799,6 +801,8 @@ services run. Beyond these, no test covers the following, and a person looks at 
 - the limits on what other XMPP servers, bridges and call signaling may cost, beyond the unit tests of the counters;
 - a shape check in the GPU kernels, where no GPU was at hand;
 - a rotation of stored passwords against real container hosts, and a new root key on a cluster of processes;
+- the organization filter rules on a copy of real data, and the time of the largest lists;
+- a direct message and a command from a real radio that runs Meshtastic;
 - the release archives, made from fresh clones.
 
 ### What the reading started from
@@ -853,26 +857,26 @@ is added later, and the counts with it.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ADM | | 5 | 1 | 5 | 3 | 14 |
 | AI | | 6 | 6 | 19 | 19 | 50 |
-| BAP | 3 | 7 | 2 | 21 | 5 | 38 |
+| BAP | 3 | 7 | 3 | 20 | 5 | 38 |
 | BOS | 2 | 23 | 4 | 18 | 10 | 57 |
 | CLI | | 4 | | 23 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
-| COM | | 15 | 9 | 15 | 10 | 49 |
+| COM | | 16 | 9 | 14 | 10 | 49 |
 | DAT | | 5 | 6 | 20 | 17 | 48 |
 | DEV | 1 | 4 | 2 | 10 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
 | GIT | | 7 | 5 | 3 | 2 | 17 |
 | MAIL | | 1 | 1 | | | 2 |
-| MAR | 2 | 1 | 2 | 6 | 3 | 14 |
+| MAR | 2 | 1 | 2 | 5 | 3 | 13 |
 | OUT | | 2 | | 4 | 4 | 10 |
 | PSA | | 1 | | | | 1 |
 | PSF | | 3 | | 3 | | 6 |
 | PSS | | 1 | | 1 | | 2 |
 | SCR | 1 | 4 | 2 | 1 | 2 | 10 |
 | SUP | 1 | 2 | 1 | 2 | 1 | 7 |
-| TLS | 2 | 11 | 6 | 8 | 8 | 35 |
+| TLS | 2 | 11 | 7 | 7 | 8 | 35 |
 | WEB | 1 | 1 | 3 | | 2 | 7 |
-| **All** | **15** | **111** | **53** | **175** | **122** | **476** |
+| **All** | **15** | **112** | **55** | **171** | **122** | **475** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -939,6 +943,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BAP-210 | `mr-mantle` `order/StoreOperations.js` | A store's workers saw the cases of a restricted queue | Medium | confirmed, fixed 2026-12-23: those cases are for the queue's team (B2d-2) |
 | SEC-BAP-211 | `mr-boss` `customerservice/Customers.js` | Customer Service showed a customer's tax registration numbers whole to every agent | Low | confirmed, fixed 2026-12-23: its last four characters show (R1c-6) |
 | SEC-BAP-212 | `mr-boss` `shared/RecordFilesServices.xml`; `mr-mantle` `order/OrderFiles.js` | An order's issued documents were kept like any other file, so a person could replace one | Low | confirmed, fixed 2026-12-23: the files that Mantle's services issue are not added, replaced or removed by a person, and one that is not as it was stored is left out (N19-1) |
+| SEC-BAP-213 | `mr-mantle` `request/Channels.js` | A support channel's route could name the forum of another organization's site | Low | confirmed, fixed 2026-12-24: a new route takes a site of the queue's own organization; one that names another keeps it (B2d-7) |
 | SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
 | SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
 | SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
@@ -1042,6 +1047,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-COM-250 | framework `chat/Jmp.js`; `moqui-channels/src/jmp_commands.rs` | A person's JMP account is connected, and its commands started, without a recent sign-in | Low | confirmed, fixed 2026-12-23: both ask for one (N12-7) |
 | SEC-COM-251 | our fork of stun-proto; `turn-server-proto` | The limit on what the TURN server keeps for unknown addresses does not hold for those that have signed in | Low | confirmed, fixed 2026-12-23: theirs expire too (N24-5) |
 | SEC-COM-252 | `moqui-host/src/command/chat.rs` | The chat command that shows records does not see that a view renames an encrypted field | Low | confirmed, fixed 2026-12-23: it goes by the field itself (N11b-6) |
+| SEC-COM-253 | `moqui-channels/src/mesh/inbound.rs`, `moqui-mesh`; the GPL helper | A message of a radio that runs Meshtastic, heard again later, counted as a new one | Medium | confirmed, fixed 2026-12-24: a message is known by its sender's key and its own packet's id, not by when it was heard, and unlocking the admin commands on such a network asks for a code or a command key (U4-1, X2-2) |
 | SEC-DAT-201 | `moqui-vault-server/src/personal.rs` | Any signed-in user can test usernames and get their user ids | Low | reported, fixed 2026-12-23: an account with no key is answered as one that does not exist, and look-ups by username are counted, 30 a minute; who has a key can still be asked, by the owner's decision (F15-6) |
 | SEC-DAT-202 | `moqui-core/src/seal/keyring.rs`, `bootstrap.rs` | A new root key keeps the data keys that the old one wrapped | Medium | confirmed, fixed 2026-12-23: a new root key brings new ones, and the rows move to them once every live cluster member has it (K1a-1) |
 | SEC-DAT-203 | `moqui-core/src/seal/mod.rs` | A running server takes a changed seal file from disk without checking that the seal's own key signed it | Medium | confirmed, fixed 2026-12-23: the file's authentication code is checked first, and `dev` is refused on a production instance (K1a-2) |
@@ -1189,6 +1195,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-TLS-221 | `moqui-report/src/recovery/execute.rs` | Recovery calls that may go to internal addresses are not held to the deployer's list of hosts | Low | confirmed, fixed 2026-12-23: they are (N6-2) |
 | SEC-TLS-222 | `moqui-host/src/http.rs` | Which requests are traced may follow a value that an anonymous caller sends | Low | confirmed, fixed 2026-12-23: it goes by a key that no caller knows (N6-3) |
 | SEC-TLS-223 | `moqui-collab/src/board.rs` | On a board, a changed value under a key that the board has already was not checked as a new one is | Low | confirmed, fixed 2026-12-24: each element that an update adds or changes is checked (found in the review of a fix) |
+| SEC-TLS-224 | `tools/screen/Tools/Database/SpeedTest.xml` | The database speed test ran when its page was opened, with any number of calls | Low | confirmed, fixed 2026-12-23: it runs on its button alone, for a bounded number of calls (Zc-4) |
 | SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
 | SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
 | SEC-WEB-205 | `moqui-host/src/guard.rs` `client_of`, `http.rs` `forwarded` | The guard reads the first line of the client address header and the handlers join them all. Holds if the proxy adds a line of its own | Medium | confirmed, fixed 2026-12-22: every reader takes the header's lines as one list (F1-1, S1-3) |
@@ -1234,39 +1241,51 @@ server down, and the CI runner did it as root after a step.
 
 The organization filter limits people to the records of their own organizations. Many kinds of record have no
 organization of their own: the lines of a shipment, the messages of a case, the tasks of a project. Each service
-checks these itself today. The owner decided to give them a rule in the filter too, before 0.1.0: who may see a record
-sees what belongs to it, in lists, views, reports and the data tools alike. The rules stand behind the checks of the
-services and do not take their place. They are written and reviewed step by step, by component, and follow as a set of
-their own; with them come who changes the statuses, flows and labels that all organizations share, and what "all
-users" means on the work of one organization. What they bring gets its rows here when they are in master.
+checked these itself. The owner decided to give them a rule in the filter too, before 0.1.0, and they are built
+(2026-12-24):
+
+- **Whoever finds a record finds what belongs to it**, in lists, views, reports and the data tools alike. The
+  entity says by which record (`relationship@filter-through`). The other kinds have a rule of their own: work, weeks, requests and cases, people's records, rates, shipments, contact books and public sites.
+- **Writes are held as finds are.** A write outside the filters of the user's grant is refused by default
+  (`write-filters`).
+- **Every entity of Mantle has a rule or a written reason why it has none.** A test fails for a new one with neither.
+- **One set of rules for both apps:** Marble's set includes Mantle's.
+- **The rules stand behind the checks of the services** and do not take their place. A service that has to work past
+  them checks the user first.
+
+What each kind of record goes by is in [Attack-Surface-Data](../docs/security/Attack-Surface-Data.md#entity-authorization-and-row-filters).
+What an existing installation loads and looks for first is in
+[Run-Deploy](../docs/Run-Deploy.md#what-an-existing-installation-loads-and-looks-for-first), and what the owner decided
+with them is under [Closed leads](#closed-leads). Two findings of the reading are closed by this work and the work
+beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-175 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-some hundred smaller points that the reviews of the fixes left, and are given to whoever takes them up. When one is
-fixed in master its row joins the table above, and its area's count goes down.
+171 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 150 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
 | --- | --- | ---: |
 | ADM | Accounts and the administrator's tools | 5 |
 | AI | Agents, models and the model helper | 19 |
-| BAP | Orders, products, marketing and customer service | 21 |
+| BAP | Orders, products, marketing and customer service | 20 |
 | BOS | People, projects, purchasing and accounting | 18 |
 | CLI | The browser pages, the desktop app and the phone app | 23 |
 | CLU | Managed instances and links between servers | 7 |
-| COM | Chat, calls, location sharing and mesh radios | 15 |
+| COM | Chat, calls, location sharing and mesh radios | 14 |
 | DAT | The seal, vaults and stored credentials | 20 |
 | DEV | Dev AIDE and components | 10 |
 | FIL | Files, shares and the terminal | 9 |
 | GIT | Hosted repositories | 3 |
-| MAR | Marble's screens | 6 |
+| MAR | Marble's screens | 5 |
 | OUT | Media and the browser worker | 4 |
 | PSF | The forum and Smithy | 3 |
 | PSS | Stores and the messages to customers | 1 |
 | SCR | Reading data files | 1 |
 | SUP | The container image and the units | 2 |
-| TLS | Maps, workbooks, co-editing and the data tools | 8 |
-| **All** | | **175** |
+| TLS | Maps, workbooks, co-editing and the data tools | 7 |
+| **All** | | **171** |
 
 ### Info findings of December 23
 
@@ -1328,10 +1347,11 @@ From the reading of December 23:
   - The capability bundles of payroll, treasury, HR and cases are given by access administrators.
   - `media@require-sandbox` refuses to convert media where the kernel cannot hold the helper; it is off by default.
   - A changed Docker host holds back only the password rotations that use it.
-- **To come with the organization filter rules, by the owner's decision:** a task or event open to "all users" is open
+- **Built with the organization filter rules, by the owner's decision:** a task or event open to "all users" is open
   to those of its organization. Work that belongs to no project and no organization shows to the people on it.
   Statuses, flows and labels that all organizations share are changed only by a Projects administrator who is not
-  limited to one. An agent may hand a part of a case to another team's queue.
+  limited to one. An agent may hand a part of a case, or a follow-up of it, to another team's queue in the case's own
+  organization. A public site belongs to an organization, and its operators administer the sites of their own.
 - **Not security, fixed:** a contacts sync dropped a whole address book when the server's list left it out once.
 
 ## After the release

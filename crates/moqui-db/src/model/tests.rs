@@ -526,3 +526,153 @@ fn status_flow_field_requires_a_separate_text_column_and_status() {
     }
     assert!(model.entity("t.Fixed").is_ok());
 }
+
+/// An alias of a member's key field is a key field of the view, but for one that says `is-pk="false"`.
+#[test]
+fn a_view_alias_may_leave_a_member_key_out_of_the_view_key() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Owner" package="t" no-update-stamp="true">
+                <field name="ownerId" type="id" is-pk="true"/>
+            </entity>
+            <entity entity-name="Method" package="t" no-update-stamp="true">
+                <field name="methodId" type="id" is-pk="true"/>
+                <field name="ownerId" type="id"/>
+            </entity>
+            <view-entity entity-name="MethodDetail" package="t">
+                <member-entity entity-alias="M" entity-name="t.Method"/>
+                <member-entity entity-alias="O" entity-name="t.Owner" join-from-alias="M">
+                    <key-map field-name="ownerId"/></member-entity>
+                <alias-all entity-alias="M"/>
+                <alias entity-alias="O" name="oOwnerId" field="ownerId" default-select="false" is-pk="false"/>
+            </view-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    assert!(model.problems().is_empty(), "{:?}", model.problems());
+    let view = model.entity("t.MethodDetail").unwrap();
+    assert_eq!(view.pk_field_names(), ["methodId"]);
+    assert!(view.alias("oOwnerId").is_some());
+}
+
+/// A relationship marked `filter-through` leads to the record that holds the row, by its whole primary key.
+#[test]
+fn a_filter_through_mark_leads_to_the_record_that_holds_the_row() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Order" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+            </entity>
+            <entity entity-name="Part" package="t" no-update-stamp="true">
+                <field name="partId" type="id" is-pk="true"/>
+                <field name="orderId" type="id"/>
+                <relationship type="one" related="t.Order" filter-through="all"/>
+            </entity>
+            <entity entity-name="Note" package="t" no-update-stamp="true">
+                <field name="noteId" type="id" is-pk="true"/>
+                <field name="partId" type="id"/>
+                <field name="aboutId" type="id"/>
+                <relationship type="one-nofk" related="t.Part" filter-through="any" filter-empty="shared"/>
+                <relationship type="one" title="About" related="t.Order" filter-through="any">
+                    <key-map field-name="aboutId" related="orderId"/></relationship>
+            </entity>
+            <entity entity-name="Plain" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+                <relationship type="one" related="t.Order"/>
+            </entity>
+            <extend-entity entity-name="Plain" package="t">
+                <field name="partId" type="id"/>
+                <relationship type="one" related="t.Part" filter-through="all"/>
+            </extend-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    assert!(model.problems().is_empty(), "{:?}", model.problems());
+    let parents = |name: &str| match &model.entity(name).unwrap().filter_parents {
+        FilterParents::Held(parents) => parents.clone(),
+        other => panic!("{name}: {other:?}"),
+    };
+    let parent = |entity: &str, keys: (&str, &str), through, empty| FilterParent {
+        entity_name: entity.to_string(),
+        key_pairs: vec![(keys.0.to_string(), keys.1.to_string())],
+        through,
+        empty,
+    };
+    assert_eq!(
+        parents("t.Part"),
+        [parent(
+            "t.Order",
+            ("orderId", "orderId"),
+            FilterThrough::All,
+            FilterEmpty::Nobody
+        )]
+    );
+    assert_eq!(
+        parents("t.Note"),
+        [
+            parent("t.Part", ("partId", "partId"), FilterThrough::Any, FilterEmpty::Shared),
+            parent(
+                "t.Order",
+                ("aboutId", "orderId"),
+                FilterThrough::Any,
+                FilterEmpty::Nobody
+            ),
+        ]
+    );
+    assert_eq!(parents("t.Plain")[0].entity_name, "t.Part");
+    assert_eq!(model.entity("t.Order").unwrap().filter_parents, FilterParents::None);
+}
+
+/// A mark that does not lead to one record is a problem of the model, and closes the entity to a filter set.
+#[test]
+fn a_filter_through_mark_needs_one_record_by_its_whole_key() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Order" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+                <relationship type="many" related="t.Part" filter-through="all"><key-map field-name="orderId"/></relationship>
+            </entity>
+            <entity entity-name="Part" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+                <field name="partSeqId" type="id" is-pk="true"/>
+            </entity>
+            <entity entity-name="HalfKey" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+                <relationship type="one-nofk" related="t.Part" filter-through="all"><key-map field-name="orderId"/></relationship>
+            </entity>
+            <entity entity-name="Self" package="t" no-update-stamp="true">
+                <field name="selfId" type="id" is-pk="true"/>
+                <field name="parentId" type="id"/>
+                <relationship type="one" title="Parent" related="t.Self" filter-through="all">
+                    <key-map field-name="parentId" related="selfId"/></relationship>
+            </entity>
+            <entity entity-name="Word" package="t" no-update-stamp="true">
+                <field name="orderId" type="id" is-pk="true"/>
+                <relationship type="one" related="t.Order" filter-through="some"/>
+            </entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    for name in ["t.Order", "t.HalfKey", "t.Self", "t.Word"] {
+        assert_eq!(
+            model.entity(name).unwrap().filter_parents,
+            FilterParents::Invalid,
+            "{name}"
+        );
+        assert!(
+            model
+                .problems()
+                .iter()
+                .any(|problem| problem.contains(&format!("Entity {name} "))),
+            "{name}: {:?}",
+            model.problems()
+        );
+    }
+    assert_eq!(model.problems().len(), 4);
+}

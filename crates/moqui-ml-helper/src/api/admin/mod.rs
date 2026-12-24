@@ -86,12 +86,15 @@ impl Admin {
             return Err("--admin-key must contain one key, distinct from every inference key".into());
         }
         let directory = args.admin_state.clone().unwrap_or_else(|| path.with_extension("state"));
-        let mut create = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let create = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut create = fs::DirBuilder::new();
             create.mode(0o700);
-        }
+            create
+        };
+        #[cfg(not(unix))]
+        let create = fs::DirBuilder::new();
         if let Err(error) = create.create(&directory) {
             if error.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(io(error));

@@ -24,6 +24,7 @@
 
 pub mod catalog;
 mod condition;
+mod exists;
 mod ident;
 mod json;
 mod statement;
@@ -37,6 +38,7 @@ pub use condition::{
     comparison, render_condition, typed_value, CompareOp, Condition, FieldRef, LimitOffset, Nulls, OrderBy,
     CONTAINS_WORDS,
 };
+pub use exists::Exists;
 pub use ident::{
     is_mysql, is_sqlite, legacy_name, physical_column_name, physical_name, quote_column, quote_ident,
     quote_physical_ident,
@@ -55,7 +57,7 @@ pub use vector::{
     vector_dialect, vector_drop_sql, vector_index_sql, vector_type_query, Nearest, PendingVectors, VectorColumns,
     VectorIndexNames, VectorWrite, NEAREST_SCORE, VECTOR_STAMP_FIELD,
 };
-pub use view::{aggregates_in_query, count_view, select_view, select_view_with};
+pub use view::{count_view, select_view, select_view_with};
 
 /// SQL text and the values for its placeholders, in order.
 #[derive(Debug, Clone, PartialEq, Default)]

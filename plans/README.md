@@ -36,8 +36,8 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   app uses. The evidence is in [big-reviews1/](big-reviews1/). Decided 2026-12-16, all for 0.1.0 and before
   [Security-Review2](Security-Review2.md).
 - [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
-  are done, and every finding above Low is fixed (2026-12-24); the organization filter rules, the open Low findings and the
-  final pin are left.
+  are done, every finding above Low is fixed and the organization filter rules are built (2026-12-24); pass P7, the open
+  Low findings and the final pin are left.
 - [Proofs-Complete.md](Proofs-Complete.md) completes the security proofs (OWASP ASVS levels 1 to 3 and the clients), approved
   2026-12-23 and under way, after [Proofs-Initial](Proofs-Initial.md); [Factor-Recovery](Factor-Recovery.md) is its design for a
   lost second factor, approved and built 2026-12-23.
