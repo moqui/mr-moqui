@@ -223,9 +223,6 @@ impl Listener for EdgeS2s {
             Arc::clone(&routes) as Arc<dyn moqui_xmpp::Router>,
         )
         .map_err(Error::new)?;
-        routes.attach(&s2s);
-        routes.keep_fresh(&s2s, handle);
-        crate::xmpp::blocks::keep(ctx.factory, &s2s.limits.blocks, handle);
         let target = Target::optional(NAME, PORT, &host, port, Proto::Tcp);
         let listener =
             crate::edge::on_runtime(handle, BIND_LIMIT, async move { TcpListener::bind((host, port)).await })
@@ -234,6 +231,10 @@ impl Listener for EdgeS2s {
         let address = listener
             .local_addr()
             .map_err(|err| Error::new(format!("the s2s port has no address: {err}")))?;
+        // once the port is bound: a port that does not bind leaves the streams that run in their place
+        routes.attach(&s2s);
+        routes.keep_fresh(&s2s, handle);
+        crate::xmpp::blocks::keep(ctx.factory, &s2s.limits.blocks, handle);
         let held = Arc::new(Held::default());
         let (accept, accepting) = watch::channel(false);
         let looping = held.hold_loop();

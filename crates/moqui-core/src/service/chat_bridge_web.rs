@@ -339,7 +339,7 @@ pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &Web
     let Some(adapter) = adapter_of(factory, &facade, &info) else {
         return WebhookResponse::not_signed();
     };
-    if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+    if super::is_stopped(factory, &facade, &row) {
         let verified = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.verify_webhook(&info, request)));
         return match verified {
             Ok(None) => WebhookResponse::text(503, "the bridge is disabled"),
@@ -963,7 +963,7 @@ fn send_bridge_direct(
             Some("Unknown chat bridge".to_string()),
         );
     };
-    if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+    if super::is_stopped(&factory, facade, &row) {
         return answer(
             "failed",
             None,

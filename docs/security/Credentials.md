@@ -76,7 +76,7 @@ of it before it reaches a network. Without the seal the encrypted fields do not 
 | **Scoped key**: a client for one service (gateway, Git, tasks, terminal) | By a session after a recent sign-in, or by an app with its device key; for another account with `ADMIN_LOGIN_AS`. 40 characters, once | Digest, with its scope | 90 days; not renewed | Owner in the device list, administrator, or its holder | As the device key |
 | **App password**: a program that asks for a name and password | By its user after a recent sign-in, for one of drives and calendars, contacts, SFTP drives, Git, XMPP, or AI services. 28 letters and digits (138 bits), once | Digest; for XMPP also SCRAM verifiers | No end date. One made for a device ends with the device's key | Owner or administrator: at once, on an open SSH or XMPP connection within a minute | The ended row, with the date of its last use |
 | **SSH key**, and an open SSH connection | The public key by its user after a recent sign-in; one that any account has is refused | Public key and fingerprint | No end date unless one is given | Owner or administrator. The connection closes within a minute of the end of its key, app password, or account. One signed in by the account's password closes when that is changed or the account's access is ended | The ended row |
-| **Open socket**: notifications, terminal, Dev AIDE | With the session or key of the page | Memory | As long as its session or key, asked again each minute | With them | Nothing |
+| **Open socket**: notifications, terminal, Dev AIDE | With the session or key of the page | Memory | As long as its session or key, asked again each minute. The programs of a terminal that is kept with no window end soon after the account is closed | With them | Nothing |
 | **Terminal ticket and session token** | The ticket once, to the page of a user who confirmed password and code. The token in the environment of a program inside a terminal session | Ticket: memory. Token: signed, not stored | Ticket 5 minutes, for that user. Token while that session runs, and only from the same machine | By time; with the session | Nothing |
 | **Sign-in at a provider, under way** | By the server: state, nonce and PKCE verifier, to the provider in the redirect | In the session, with the provider's ID token for the sign-out there | Until the answer, taken once, in the same session | A new start; the end of the session. A disabled provider is refused at both ends | Nothing |
 | **Installed app's sign-in code** | After the person's sign-in and confirmation in the browser; 43 characters, once, to the app's registered address | Digest | 60 seconds, once, with the app's own verifier; the sign-in that waits for it 15 minutes | Its use | Deleted when the next one is made |
@@ -189,7 +189,7 @@ An administrator types these, or the other service gives them. They have one lif
 | CI secrets | A repository's or organization's administrator | Given to trusted runs only, each use recorded; deleted with the repository |
 | Entity syncs and outside databases | A member of `ADMIN`; a holder of `DATABASE_EXTERNAL`, never on a production server | After a change or deletion no member uses the earlier connections to that database |
 | Phone trunks; SMS and RCS providers; map services | Their administrators | A bridge's settings are typed as a whole. Turned off, it sends and takes nothing |
-| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it. The secret in the address given to their iMessage server is made here and changes with the server's address |
+| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it, and for JMP when their number is routed to someone else, texts through another bridge or is removed. While their account is closed, GroupMe, iMessage and a JMP account elsewhere are signed out and held, and go on when it is opened again. The secret in the address given to their iMessage server is made here and changes with the server's address |
 | Monitor's scrape targets | A Monitor administrator, or the making of an instance | Deleted with the target |
 | Import from GitHub | The person who imports | Deleted when the import ends, or when they may no longer import |
 | Certificates by ACME | The server | The key is replaced at each renewal, and deleted when the name is removed; the certificate itself runs to its own end |
@@ -223,7 +223,7 @@ touched.
 | Guest location links; file addresses over XMPP; published calendars; a project's request form; reply addresses of a forum; theme previews | - | - | Yes | - | - | - | - |
 | Turn tokens of outside chat members; addresses for the updates of an A2A task | - | - | Yes | - | - | - | - |
 | Unsubscribe links and mail preferences; ticket codes; edge and instance links | - | - | - | - | - | - | - |
-| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause | - | - | - |
+| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause; own chat bridges are held | - | - | - |
 | Kiosk badge | - | - | - | - | - | - | Yes |
 | A contact's access to a customer or supplier | - | - | - | Refused | - | - | With the relationship |
 | Passwords and second factors | - | - | - | Refused | The password, and mailed ones | - | - |
@@ -250,7 +250,9 @@ Who runs each, and what to do besides:
   leaves. A kind that fails is named, the others go on, and the command ends with exit status 1.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
-  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`.
+  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`. The person's own chat
+  bridges (GroupMe, iMessage, a JMP account elsewhere) are held, not ended: they are signed out within about a minute,
+  with what they sign in with kept, and go on by themselves when the account is opened again.
 - **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.

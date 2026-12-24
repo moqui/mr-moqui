@@ -179,7 +179,7 @@ pub(crate) fn publish(factory: &moqui_core::context::ExecutionContextFactory, gu
 
 /// `factory`'s web listeners' guard, once `http::listen` made it: before then (an SSH connection while the server
 /// starts), none.
-#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "ssh", feature = "xmpp")), allow(dead_code))]
 pub(crate) fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Option<Arc<Guard>> {
     let slot = factory.extension_if_present::<Published>()?;
     let weak = moqui_lib::sync::lock(&slot.0).clone();
@@ -451,6 +451,12 @@ impl Guard {
             .unwrap_or(false)
     }
 
+    /// Whether `peer` is a trusted proxy, whose connections are those of its clients.
+    #[cfg_attr(not(any(feature = "edge", feature = "xmpp")), allow(dead_code))]
+    pub(crate) fn trusts(&self, peer: IpAddr) -> bool {
+        self.conf().addressing.is_trusted(peer.to_canonical())
+    }
+
     /// A connection from `peer`, before the TLS handshake: `None` closes it, for a denied or banned client or one
     /// over `max-per-client`. A trusted proxy and an exempt client are not counted.
     pub(crate) fn admit(self: &Arc<Self>, peer: IpAddr) -> Option<ConnectionSlot> {
@@ -644,8 +650,9 @@ impl Guard {
         })
     }
 
-    /// Adaptive load shedding check for a request that passed static rules and rate limits: exempts probes, OTLP
-    /// ingest routes (which shed by `IngestKey`), and `client-rule action="exempt"` clients. Never feeds ban rules.
+    /// Adaptive load shedding check for a request that passed static rules and rate limits: exempts probes and
+    /// `client-rule action="exempt"` clients. Never feeds ban rules. A request the OTLP receiver takes is not asked here
+    /// ([`Self::client_load`]).
     pub(crate) fn check_load(
         &self,
         client: IpAddr,
@@ -677,6 +684,17 @@ impl Guard {
                 })
             }
         }
+    }
+
+    /// The load shedding decision for a request the OTLP receiver takes that shows no ingest key known to be good: it
+    /// counts against its client, and is shed with it, as any other request. The receiver counts one with a good key
+    /// against the key.
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn client_load(&self, client: IpAddr, declared_bytes: u64) -> crate::shed::Decision {
+        if self.shedder.mode() == crate::shed::ShedMode::Off || self.exempt(client, None) {
+            return crate::shed::Decision::Allow;
+        }
+        self.shedder.check(&self.key(client), declared_bytes)
     }
 
     /// Record how long a request waited in the request pool queue before a worker took it.
@@ -1200,24 +1218,23 @@ impl Guard {
     }
 }
 
-/// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths over
-/// HTTP and gRPC (which shed by `IngestKey` inside the telemetry receiver). The cluster's `/cluster/{topic}` is not one:
-/// its members post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as any
-/// other is (SEC-CLU-201).
+/// Routes that the HTTP edge shedder never sheds: health and metrics probes. The cluster's `/cluster/{topic}` is not
+/// one: its members post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as
+/// any other is (SEC-CLU-201). Nor are the OTLP receiver's by their path alone ([`ingest_path`]).
 fn is_shed_exempt_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/health"
-            | "/metrics"
-            | "/v1/traces"
-            | "/v1/logs"
-            | "/v1/metrics"
-            | "/v1/annotations"
-            | "/v1/recovery"
-            | "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
-            | "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
-            | "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export"
-    )
+    matches!(path, "/health" | "/metrics")
+}
+
+/// Whether `path` is one of the OTLP receiver's, over gRPC (`Some(true)`) or HTTP (`Some(false)`): a request it takes is
+/// shed by its ingest key inside the receiver (`monitor/receiver.rs`), one it does not take as any other.
+pub(crate) fn ingest_path(path: &str) -> Option<bool> {
+    match path {
+        "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery" => Some(false),
+        "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+        | "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
+        | "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export" => Some(true),
+        _ => None,
+    }
 }
 
 /// A 503 for adaptive load shedding: carries `Retry-After` and `X-Moqui-Overload: load-shed`.

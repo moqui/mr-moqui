@@ -682,19 +682,31 @@ pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str)
             .unwrap_or(false)
 }
 
-/// Packages whose rows a sync partner's data does not write: the service jobs, which run with authorization off.
-pub const REPLICA_REFUSED_PACKAGES: &[&str] = &["moqui.service.job"];
+/// What a generic write takes and a sync partner's data does not write: a package (its name ends in a dot) or an entity.
+/// The service jobs, which run with authorization off; the records a grant shows, and what a bundle of grants gives and
+/// who may give it; the services that a sign-in flow, a payment or a price calls by a register's row.
+const REPLICA_REFUSED: &[&str] = &[
+    "moqui.service.job.",
+    "moqui.service.ServiceRegister",
+    "moqui.security.ArtifactAuthzFilter",
+    "moqui.security.EntityFilterSet",
+    "moqui.security.EntityFilter",
+    "moqui.security.CapabilityBundle",
+    "moqui.security.CapabilityBundlePermission",
+    "moqui.security.CapabilityBundleArtifact",
+    "moqui.security.CapabilityBundleArtifactFilter",
+];
 
 /// Whether a replica takes no row of the entity from an entity sync: no generic write does ([`is_write_refused`]), or it
-/// is of [`REPLICA_REFUSED_PACKAGES`]. Asked by the server that sends, so it sends none, and by the one that loads.
+/// is one of [`REPLICA_REFUSED`]. Asked by the server that sends, so it sends none, and by the one that loads.
 #[must_use]
 pub fn is_replica_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
     is_write_refused(facade, entity_name)
         || facade
             .with_entity(entity_name, |entity, _, _| {
-                Ok(REPLICA_REFUSED_PACKAGES
-                    .iter()
-                    .any(|package| entity.full_name.starts_with(&format!("{package}."))))
+                Ok(REPLICA_REFUSED.iter().any(|name| {
+                    entity.full_name == *name || (name.ends_with('.') && entity.full_name.starts_with(name))
+                }))
             })
             .unwrap_or(false)
 }

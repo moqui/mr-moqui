@@ -330,6 +330,8 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         other.outcome == "joined"
         stranger.reasonCode == "notOccupant"
         said.outcome == "reflect" && said.nick == "Guest"
+        // what goes to the room's occupants of other servers is the text as the room keeps it, and its files' links
+        said.body == "Hello room" && Array.from(said.oobList || []).length == 0
         said.occupantList.length == 2
         stored == 1
         left.outcome == "left"

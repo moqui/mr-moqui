@@ -3393,6 +3393,40 @@ pub fn user_account_closed(user_id: &str) -> Result<bool, Error> {
     Ok(find_user_id(&facade, user_id)?.is_none_or(|account| account_closed(&account, now_millis())))
 }
 
+/// Those of `user_ids` whose account is closed ([`account_closed`]), read now in one query for up to 500 of them; an
+/// unknown account is closed.
+///
+/// # Errors
+///
+/// Returns a storage error when the accounts cannot be read.
+pub fn closed_accounts(
+    facade: &EntityFacade,
+    user_ids: std::collections::BTreeSet<String>,
+) -> Result<std::collections::HashSet<String>, moqui_lib::error::Error> {
+    let ids: Vec<String> = user_ids.into_iter().collect();
+    let mut closed: std::collections::HashSet<String> = ids.iter().cloned().collect();
+    let now = now_millis();
+    for part in ids.chunks(500) {
+        let accounts = facade
+            .find("moqui.security.UserAccount")?
+            .condition(crate::entity::Condition::is_in(
+                "userId",
+                part.iter().map(Value::string).collect(),
+            ))
+            .select_field("userId")
+            .select_field("disabled")
+            .select_field("disabledDateTime")
+            .select_field("terminateDate")
+            .use_cache(false)
+            .disable_authz()
+            .list()?;
+        for account in accounts.values().iter().filter(|account| !account_closed(account, now)) {
+            closed.remove(&text_field(account, "userId"));
+        }
+    }
+    Ok(closed)
+}
+
 /// [`account_closed`] for the account of `username` (a job's run-as user), read now; an unknown account is closed.
 ///
 /// # Errors

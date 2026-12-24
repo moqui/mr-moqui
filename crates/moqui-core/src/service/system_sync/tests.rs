@@ -204,6 +204,16 @@ fn an_entity_sync_brings_what_a_replica_takes_and_leaves_out_the_rest() {
     );
     seed(
         facade,
+        "moqui.security.EntityFilterSet",
+        &[("entityFilterSetId", "SYNC_FILTERS"), ("description", "Own records")],
+    );
+    seed(
+        facade,
+        "moqui.service.ServiceRegister",
+        &[("serviceRegisterId", "SYNC_REGISTER"), ("description", "Prices")],
+    );
+    seed(
+        facade,
         "moqui.security.UserAccount",
         &[
             ("userId", "SYNC_U"),
@@ -219,13 +229,17 @@ fn an_entity_sync_brings_what_a_replica_takes_and_leaves_out_the_rest() {
         Value::List(vec![
             include("moqui.basic.EnumerationType"),
             include("moqui.resource.ResourceDrive"),
+            include("moqui.security.EntityFilterSet"),
+            include("moqui.service.ServiceRegister"),
             include("moqui.security.UserAccount"),
         ]),
     );
     let out = super::entity_sync::get_data(&parameters, facade).unwrap();
     let data = out.get("entityData").map(to_plain_string).unwrap_or_default();
     assert!(data.contains("SyncKind") && data.contains("sync.u"), "{data}");
-    assert!(!data.contains("SYNC_DRIVE"), "{data}");
+    for own in ["SYNC_DRIVE", "SYNC_FILTERS", "SYNC_REGISTER"] {
+        assert!(!data.contains(own), "{data}");
+    }
 
     // the source as it is a day later: the person signed out there and has another name
     let later = data
@@ -251,6 +265,51 @@ fn an_entity_sync_brings_what_a_replica_takes_and_leaves_out_the_rest() {
         field("moqui.security.UserAccount", "userId", "SYNC_U", "hasLoggedOut"),
         "N"
     );
+}
+
+/// A record that names an account comes before the account's own, in the same sync or an earlier one: the account is whole
+/// once its record is there, and from then on keeps its sign-in fields.
+#[test]
+fn an_account_another_record_names_first_arrives_whole() {
+    let setup = setup("entity-sync-named-first");
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    let facade = &setup.facade;
+    let put = |body: &str| {
+        let data = format!("<entity-facade-xml>{body}</entity-facade-xml>");
+        super::entity_sync::put_data(&params(&[("entityData", &data), ("dummyFks", "true")]), facade).unwrap();
+    };
+    let field = |id: &str, name: &str| {
+        let row = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string(id))
+            .one()
+            .unwrap();
+        row.and_then(|row| row.get(name).map(to_plain_string))
+            .unwrap_or_default()
+    };
+    let message = |id: &str| {
+        format!(r#"<moqui.basic.email.EmailMessage emailMessageId="SYNC_{id}" subject="Hello" toUserId="SYNC_{id}"/>"#)
+    };
+    let account = |id: &str, name: &str| {
+        format!(
+            r#"<moqui.security.UserAccount userId="SYNC_{id}" username="{name}" emailAddress="{name}@spec.invalid"
+                userFullName="{name} spec"/>"#
+        )
+    };
+    put(&format!("{}{}", message("FIRST"), account("FIRST", "first")));
+    put(&message("LATER"));
+    assert_eq!(field("SYNC_LATER", "username"), "");
+    put(&account("LATER", "later"));
+    for (id, name) in [("SYNC_FIRST", "first"), ("SYNC_LATER", "later")] {
+        assert_eq!(field(id, "username"), name);
+        assert_eq!(field(id, "emailAddress"), format!("{name}@spec.invalid"));
+        assert_eq!(field(id, "userFullName"), format!("{name} spec"));
+    }
+    put(&account("FIRST", "other"));
+    assert_eq!(field("SYNC_FIRST", "username"), "first");
+    assert_eq!(field("SYNC_FIRST", "userFullName"), "other spec");
 }
 
 /// A partner's replica holds an encrypted field as the text it is stored as, also when the read joins a transaction whose

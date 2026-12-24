@@ -24,7 +24,10 @@ fn socket(user_id: &str, topics: &[&str], queue: usize) -> (Arc<Slot>, tokio::sy
         id: NEXT_SOCKET.fetch_add(1, Ordering::Relaxed),
         user_id: user_id.to_string(),
         session_id: format!("session-{user_id}"),
-        topics: Mutex::new(topics.iter().map(|topic| (*topic).to_string()).collect()),
+        topics: Mutex::new(Topics {
+            names: topics.iter().map(|topic| (*topic).to_string()).collect(),
+            warned: false,
+        }),
         tx,
         overflow: tokio::sync::Notify::new(),
     });
@@ -38,6 +41,27 @@ fn notice(topic: &str, users: &[&str]) -> TopicMessage {
         message_id: "m".to_string(),
         body: serde_json::json!({"topic": topic, "notificationMessageId": "", "userIds": users, "title": "hi"}),
     }
+}
+
+#[test]
+fn a_page_follows_the_topics_it_names_up_to_the_most_a_socket_may() {
+    let (slot, _rx) = socket("topics-ann", &[], 4);
+    let send = |text: &str| {
+        let (command, names) = parse_command(text).unwrap();
+        apply_command(&slot, command, names);
+    };
+    let follows = |name: &str| lock(&slot.topics).names.contains(name);
+    send("subscribe:shellCounts, chatRoom:R1 ,,userStatus");
+    assert!(follows("shellCounts") && follows("chatRoom:R1") && follows("userStatus"));
+    send("unsubscribe:chatRoom:R1");
+    assert!(!follows("chatRoom:R1"));
+    assert_eq!(parse_command("hello"), None);
+
+    let many: Vec<String> = (0..MAX_TOPICS).map(|n| format!("chatRoom:{n}")).collect();
+    send(&format!("subscribe:{}", many.join(",")));
+    assert_eq!(lock(&slot.topics).names.len(), MAX_TOPICS);
+    assert!(follows("shellCounts"), "what it followed before stays");
+    unregister(slot.id);
 }
 
 #[test]

@@ -30,6 +30,7 @@ use moqui_core::service::chat_bridge::{
     register_adapter, BridgeInfo, ChatBridgeAdapter as _, Encryption, WebhookRequest, WebhookVerification,
 };
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::sync::{slot_of, Round, Session, Slot, Timing, WebhookSettings};
@@ -606,6 +607,11 @@ fn bed() -> Bed {
         moqui_core::service::ServicePools::inline(),
         moqui_core::context::framework_dir(),
     );
+    // the replay cache MoquiDefaultConf.xml declares (moqui.security.hmac.replay), which a test context has not
+    ctx.factory()
+        .cache()
+        .get_or_create("moqui.security.hmac.replay")
+        .unwrap();
     let facade = moqui_core::testing::open();
     // the files (dbresource://) are kept in tables the in-memory facade has
     facade.assume_db_tables();
@@ -700,19 +706,32 @@ impl Bed {
             .unwrap_or_default()
     }
 
-    /// A webhook of `kind` naming `guid`, with `secret`.
+    /// A webhook of `kind` naming `guid`, with `secret`, and the read of what it names. Its body has the message's
+    /// dates, as the Mac's has.
     fn webhook(&self, kind: &str, guid: &str, secret: &str) -> (u16, String) {
+        let mut data = json!({"guid": guid, "text": "a body that is never read"});
+        for message in &self.fake.state.lock().unwrap().messages {
+            if message["guid"] == guid {
+                for date in ["dateEdited", "dateRetracted", "dateDelivered", "dateRead"] {
+                    data[date] = message[date].clone();
+                }
+            }
+        }
         let request = WebhookRequest {
             method: "POST".to_string(),
             url: format!("/channels/{BRIDGE}/webhook?secret={}", super::api::encode(secret)),
             headers: vec![("content-type".to_string(), "application/json".to_string())],
-            body: json!({"type": kind, "data": {"guid": guid, "text": "a body that is never read"}})
-                .to_string()
-                .into_bytes(),
+            body: json!({"type": kind, "data": data}).to_string().into_bytes(),
             client_ip: "127.0.0.1".to_string(),
             now_millis: now(),
         };
         let answer = self.adapter.webhook(&self.info(), &request);
+        for _ in 0..1000 {
+            if lock(&self.adapter.inner().named).is_idle() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         (answer.status, String::from_utf8_lossy(&answer.body).to_string())
     }
 
@@ -1338,8 +1357,8 @@ fn our_echo_is_left_and_the_owners_own_message_is_hers() {
     let room = bed.dm_from_bob("IN-1", "hi");
     // the Mac made it and its webhook came first: held, nothing stored
     bed.fake.put(bed.fake.mine("ECHO-1", DM_GUID, "On my way", now()));
-    let (status, body) = bed.webhook("new-message", "ECHO-1", &secret());
-    assert_eq!((status, body.contains("held")), (200, true), "{body}");
+    assert_eq!(bed.webhook("new-message", "ECHO-1", &secret()).0, 200);
+    assert_eq!(bed.messages(&room).len(), 1, "held");
     // then the send answers that guid
     bed.fake
         .state
@@ -1560,8 +1579,9 @@ fn our_own_edit_and_unsend_are_taken_once() {
         .is_empty());
 }
 
-/// The webhook: a wrong secret is refused as unsigned; one naming a guid the Mac does not know ingests nothing; its
-/// body is never read (the message is fetched); a webhook event id keeps an edit and a read of one message apart.
+/// The webhook: a wrong secret is refused as unsigned; it is answered before the message it names is read; one naming a
+/// guid the Mac does not know ingests nothing; its body is never read (the message is fetched), and one event is read
+/// once; a webhook event id keeps an edit and a read of one message apart.
 #[test]
 fn a_webhook_is_checked_by_its_secret_and_only_names_a_message() {
     let bed = bed();
@@ -1569,7 +1589,7 @@ fn a_webhook_is_checked_by_its_secret_and_only_names_a_message() {
     bed.round();
     assert_eq!(bed.webhook("new-message", "IN-1", "wrong").0, 401);
     let (status, body) = bed.webhook("new-message", "NOT-THERE", &secret());
-    assert_eq!((status, body.contains("unknown")), (200, true), "{body}");
+    assert_eq!((status, body.contains("queued")), (200, true), "{body}");
     bed.fake
         .put(bed.fake.incoming("IN-1", DM_GUID, BOB, "the Mac's words", now()));
     bed.webhook("new-message", "IN-1", &secret());
@@ -1577,6 +1597,11 @@ fn a_webhook_is_checked_by_its_secret_and_only_names_a_message() {
     let messages = bed.messages(&room);
     assert_eq!(messages.len(), 1);
     assert!(messages[0].1.contains("the Mac's words"));
+    let reads = || bed.fake.seen("GET", "/api/v1/message/IN-1").len();
+    let before = reads();
+    let (status, body) = bed.webhook("new-message", "IN-1", &secret());
+    assert_eq!((status, body.contains("duplicate")), (200, true), "{body}");
+    assert_eq!(reads(), before, "one event is read once");
     // an SMS chat through the iPhone stays on the SMS bridge
     let mut sms = bed
         .fake
@@ -1779,6 +1804,44 @@ fn the_catch_up_the_recheck_and_the_backfill() {
         .borrow_mut()
         .recheck(bed.adapter.inner(), &bed.facade, &bed.slot(), now());
     assert!(bed.messages(&room)[0].1.contains("one, edited"));
+}
+
+/// Messages too long for one page all come: the catch-up reads fewer a page.
+#[test]
+fn a_catch_up_of_long_messages_reads_fewer_a_page() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let t = now() - 10 * MINUTE;
+    for index in 0..60 {
+        // texts through the iPhone, which are left: only their length counts here
+        let mut long = bed.fake.incoming(
+            &format!("SMS-{index}"),
+            "SMS;-;+15550009",
+            "+15550009",
+            "a text",
+            t + index,
+        );
+        long["attributedBody"] = json!("x".repeat(150 * 1024));
+        bed.fake.put(long);
+    }
+    bed.fake
+        .put(bed.fake.incoming("IN-1", DM_GUID, BOB, "the last", t + 60));
+    let round = bed.round();
+    assert!(round.complete);
+    assert_eq!(bed.messages(&bed.room(DM)).len(), 1);
+    assert_eq!(bed.bridge_field("syncCursor"), (t + 60).to_string());
+    // and so does the recheck
+    bed.fake.change("IN-1", |message| {
+        message["text"] = json!("the last, edited");
+        message["dateEdited"] = json!(now());
+    });
+    let recheck = |bed: &Bed| {
+        bed.session
+            .borrow_mut()
+            .recheck(bed.adapter.inner(), &bed.facade, &bed.slot(), now())
+    };
+    recheck(&bed);
+    assert!(bed.messages(&bed.room(DM))[0].1.contains("the last, edited"));
 }
 
 /// The address guard: https to a public Mac (an internal address refused), http only to a private address with

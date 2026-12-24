@@ -91,9 +91,10 @@ comes back ([below](#admin-over-a-mesh)).
 - **One line, one answer:** a multi-line `js` block is not offered, and nor are `sh`, `attach`, `apps`, `sessions`,
   `capture`, `send`, `wait` or the vault leases: such a command says it is not offered in chat.
 - **What is checked for sealed values,** from any origin (an answer is kept in the room, synced to devices and shown
-  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`) is refused before it runs, and a JSON
-  answer of `service`, `entity` or `js` with a field that names a secret (`moqui_core::context::secret_parameter`) or has
-  the name of a field some entity encrypts (`configJson`) is withheld after; the command's one audit row says which.
+  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`), or of a view that gives one under any
+  name, is refused before it runs, and a JSON answer of `service`, `entity` or `js` with a field that names a secret
+  (`moqui_core::context::secret_parameter`) or has the name of a field some entity encrypts or a view gives one under
+  (`configJson`) is withheld after; the command's one audit row says which.
   Nothing more: a plain value `js` gives (a string, a number) is not filtered for a local session. Its answer is private,
   as every answer of the node (below): no room snippet, push text or search document.
 - **From a bridge,** even a verified one, they run only inside an unlocked admin session of a registered address

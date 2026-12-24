@@ -16,7 +16,7 @@
 //! carbon, archived), the owner's own (a sent carbon), an error, the catch-up's pages, the trace's redaction, and a send
 //! going to the session of the node that holds the account, or tried again elsewhere.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use moqui_core::service::chat_bridge::{BridgeInfo, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest};
@@ -139,16 +139,27 @@ fn a_send_goes_to_the_holders_session_and_is_tried_again_where_none_runs() {
             ..
         }
     ));
-    // this node holds it: the message goes to the session's outbox, to the gateway, from the account
+    // this node holds it: signed in, the message goes to the session's outbox, to the gateway, from the account
     let (outbox, mut inbox) = mpsc::unbounded_channel();
+    let connected = Arc::new(AtomicBool::new(false));
     lock(&adapter.inner.sessions).insert(
         "JMPC1".to_string(),
         Running {
             outbox,
             stop: Arc::new(AtomicBool::new(false)),
+            connected: Arc::clone(&connected),
+            bridge: bridge.clone(),
             thread: None,
         },
     );
+    assert!(matches!(
+        adapter.deliver(&bridge, &bot_request()),
+        DeliveryOutcome::Retry {
+            not_connected: true,
+            ..
+        }
+    ));
+    connected.store(true, Ordering::SeqCst);
     let outcome = adapter.deliver(&bridge, &bot_request());
     assert!(matches!(outcome, DeliveryOutcome::Accepted { .. }), "{outcome:?}");
     let sent = inbox.try_recv().expect("the session's outbox has it");

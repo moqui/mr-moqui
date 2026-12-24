@@ -35,14 +35,14 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, read, write};
 use moqui_mesh::link::{Connector, Link, SerialConnector, TcpConnector};
 use moqui_mesh::{
     AckModel, AirtimeSource, ChannelRef, ConnectOptions, DirectSend, MeshError, MeshEvent, NetworkTraits, NodeKey,
@@ -372,6 +372,9 @@ pub struct Radio {
     arrived: Condvar,
     /// The channels set on the radio: a mapping's external room id to its channel.
     slots: Mutex<HashMap<String, ChannelRef>>,
+    /// Held to write while the channels are set on the radio, and to read from a channel's lookup until the radio took what
+    /// goes on it ([`Radio::send_to_room`]).
+    setting: RwLock<()>,
     stop: AtomicBool,
     pump: Mutex<Option<JoinHandle<()>>>,
     /// Its queue as the last refresh found it, for the gauges (CM8, [`super::health`]).
@@ -403,6 +406,7 @@ impl Radio {
             inbox: Mutex::new(VecDeque::new()),
             arrived: Condvar::new(),
             slots: Mutex::new(HashMap::new()),
+            setting: RwLock::new(()),
             stop: AtomicBool::new(false),
             pump: Mutex::new(None),
             queue_seen: super::health::QueueSeen::default(),
@@ -502,6 +506,14 @@ impl Radio {
         self.core.send_channel(channel, text, sent_at)?;
         self.meter.spend(self.meter.now(), self.channel_airtime(text));
         Ok(())
+    }
+
+    /// [`Radio::send_channel`] on the channel external room id `external_room_id` has now, which stays its own until the
+    /// radio took the text; none while it is not set on the radio.
+    pub fn send_to_room(&self, external_room_id: &str, text: &str, sent_at: u32) -> Option<Result<(), MeshError>> {
+        let _setting = read(&self.setting);
+        let channel = self.slot_of(external_room_id)?;
+        Some(self.send_channel(&channel, text, sent_at))
     }
 
     /// The longest wait for an acknowledgement on its network.
@@ -1071,8 +1083,8 @@ impl Session {
     }
 
     /// The channels the bridge's rooms are mapped to (`ch:<name>`), set on the radio by its driver when they changed
-    /// (MeshCore: `ch:Public` on slot 0, the others from 1, a `#name` channel's secret from its name, another's from
-    /// the bridge's configuration, a slot left over cleared).
+    /// (MeshCore: `ch:Public` on slot 0, the others from 1, each keeping its slot while it is mapped, a `#name` channel's
+    /// secret from its name, another's from the bridge's configuration, a slot left over cleared).
     pub fn sync_channels(&mut self, facade: &EntityFacade) {
         let rows = match facade.find(MAPPING).and_then(|find| {
             find.eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
@@ -1100,10 +1112,14 @@ impl Session {
         if self.channels.as_ref() == Some(&wanted) || !self.radio.is_connected() {
             return;
         }
+        // nothing goes on a channel meanwhile
+        let _setting = write(&self.radio.setting);
         let before: HashMap<String, ChannelRef> = lock(&self.radio.slots).clone();
         let slots = self.radio.core.sync_channels(&self.bridge, &wanted, &before);
+        // one with no slot may have an ended one's at the next look
+        let is_waiting = slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
         *lock(&self.radio.slots) = slots;
-        self.channels = Some(wanted);
+        self.channels = (!is_waiting).then_some(wanted);
     }
 
     /// The battery and last frame, the channels when their mappings changed, and every ten minutes what the radio

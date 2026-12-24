@@ -142,7 +142,8 @@ where
                     .unwrap_or(0);
                 let caller = request.extensions().get::<crate::grpc_listen::Caller>().cloned();
                 let token_given = !token.is_empty();
-                match receiver::authorize(&factory, token, declared_bytes).await {
+                let from = caller.as_ref().map(|caller| (&*caller.guard, caller.client));
+                match receiver::authorize(&factory, token, declared_bytes, from).await {
                     Ok(authorized) => {
                         request.extensions_mut().insert(Arc::new(authorized));
                     }

@@ -24,8 +24,9 @@
 //! key, a scheduled send) it is closed.
 //!
 //! A chat answer is kept, synced and shown in the room. What is checked, from any origin: an `entity` find of an entity
-//! with an encrypted field is refused before it runs, and a JSON answer (of `service`, `entity` or `js`) with a field
-//! that names a secret or is an encrypted field of some entity (`configJson`) is withheld after it
+//! with an encrypted field, or of a view with an alias of one, is refused before it runs, and a JSON answer (of
+//! `service`, `entity` or `js`) with a field that names a secret or is an encrypted field of some entity (`configJson`)
+//! is withheld after it
 //! ([`json_shows_sealed`]); the command's one audit row says so. That is all: a plain value `js` gives (a string, a
 //! number) is not filtered for a local session, whose answer is private (no snippet, push text or search document). `js`
 //! from a bridge is offered only inside an unlocked admin session of a registered address (`CommandLineCall`'s
@@ -33,6 +34,7 @@
 //! a token ([`plain_looks_sealed`]): a field name cannot say so there.
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::entity::sensitive;
 use moqui_core::service::chat_command::{CommandLineAnswer, CommandLineCall, COMMAND_LINE};
 
 use super::shell;
@@ -140,21 +142,20 @@ fn run_line(factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) -> Co
 }
 
 /// Whether the entity an `entity` line names has a field it encrypts (`encrypt="true"`), whose value a chat answer never
-/// carries. An unknown entity has none: its find fails as at the prompt.
+/// carries: a view's alias of one too, whatever its name, and its alias of an account's password under a name the
+/// answer's own check does not know ([`json_shows_sealed`]). A view that leaves the field out is read as any other. An
+/// unknown entity has none: its find fails as at the prompt.
 fn entity_has_sealed(factory: &ExecutionContextFactory, rest: &str) -> bool {
     let (name, _) = shell::split(rest);
     let Some(facade) = factory.entity() else {
         return true;
     };
-    facade
-        .with_entity(name, |definition, _, _| {
-            Ok(definition.fields.iter().any(|field| field.encrypt))
-        })
-        .unwrap_or(false)
+    let secret = |name: &String| !moqui_core::context::secret_parameter(name);
+    !sensitive::encrypted_fields(&facade, name).is_empty() || sensitive::secret_fields(&facade, name).iter().any(secret)
 }
 
-/// The names of the fields any entity encrypts (`encrypt="true"`: `configJson`, ...): a field of that name in a service's
-/// answer is taken as the sealed value it may be.
+/// The names of the fields any entity encrypts (`encrypt="true"`: `configJson`, ...), and of the views' aliases of them:
+/// a field of that name in a service's answer is taken as the sealed value it may be.
 fn encrypted_field_names(factory: &ExecutionContextFactory) -> std::collections::HashSet<String> {
     let Some(facade) = factory.entity() else {
         return std::collections::HashSet::new();
@@ -163,9 +164,20 @@ fn encrypted_field_names(factory: &ExecutionContextFactory) -> std::collections:
         model
             .entities()
             .iter()
-            .flat_map(|entity| entity.fields.iter())
-            .filter(|field| field.encrypt)
-            .map(|field| field.name.clone())
+            .flat_map(|entity| {
+                let fields = entity
+                    .fields
+                    .iter()
+                    .filter(|field| field.encrypt)
+                    .map(|field| &field.name);
+                let aliases = entity
+                    .aliases
+                    .iter()
+                    .filter(|alias| alias.encrypt)
+                    .map(|alias| &alias.name);
+                fields.chain(aliases)
+            })
+            .cloned()
             .collect()
     })
 }

@@ -268,11 +268,8 @@ pub(super) fn put_data(
         take_account_identity: follows_accounts,
         // ... while on another an account keeps its own, and the rest of the sync goes on
         keep_account_identity: true,
-        // ... and a service job, which runs with authorization off
-        refused_packages: sensitive::REPLICA_REFUSED_PACKAGES
-            .iter()
-            .map(|package| (*package).to_string())
-            .collect(),
+        // ... and what a generic write takes but no partner's data writes: a service job, a filter of a grant
+        from_sync_partner: true,
         ..LoadOptions::default()
     };
     let _ = take_kept_accounts();
