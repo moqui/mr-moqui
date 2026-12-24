@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     upload takes the file by its uploadId. Only the user's own uploads are reached. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <!-- no transaction here: the service has its own around each step, and none while the malware scanner reads the file -->
-    <transition name="uploadChunk" begin-transaction="false">
+    <transition name="uploadChunk" method="post" begin-transaction="false">
         <actions><script><![CDATA[
             const number = (value) => value == null || value === '' ? null : Number(value)
             const out = ec.service.sync().name('org.moqui.edge.ClientSyncServices.upload#Chunk').parameters({uploadId: uploadId || '',
