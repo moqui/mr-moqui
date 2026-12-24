@@ -3212,11 +3212,9 @@ pub struct Identity {
     factor_required: Option<Json>,
     /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
     key_login: Option<Json>,
-    /// The recent sign-in stamps (`login.rs`), so a local login does not take or drop the session user's.
     signed_in: Option<Json>,
-    last_auth: Option<Json>,
-    last_strong_auth: Option<Json>,
-    reauth_password: Option<Json>,
+    /// The recent sign-in stamps (`login.rs` `SIGN_IN_STAMPS`), so a local login does not take or drop the session user's.
+    stamps: [Option<Json>; super::login::SIGN_IN_STAMPS.len()],
     login_key_kind: Option<super::login::LoginKeyKind>,
     login_key_id: Option<String>,
     device_key: Option<String>,
@@ -3242,9 +3240,7 @@ pub fn identity() -> Identity {
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
         key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
         signed_in: session.attributes.get(SIGNED_IN).cloned(),
-        last_auth: session.attributes.get(super::login::LAST_AUTH).cloned(),
-        last_strong_auth: session.attributes.get(super::login::LAST_STRONG_AUTH).cloned(),
-        reauth_password: session.attributes.get(super::login::REAUTH_PASSWORD).cloned(),
+        stamps: super::login::SIGN_IN_STAMPS.map(|name| session.attributes.get(name).cloned()),
         login_key_kind: session.login_key_kind,
         login_key_id: session.login_key_id.clone(),
         device_key: session.device_key.clone(),
@@ -3280,10 +3276,10 @@ pub fn restore_identity(identity: &Identity) {
             (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
             (super::login::KEY_LOGIN, &identity.key_login),
             (SIGNED_IN, &identity.signed_in),
-            (super::login::LAST_AUTH, &identity.last_auth),
-            (super::login::LAST_STRONG_AUTH, &identity.last_strong_auth),
-            (super::login::REAUTH_PASSWORD, &identity.reauth_password),
-        ] {
+        ]
+        .into_iter()
+        .chain(super::login::SIGN_IN_STAMPS.into_iter().zip(&identity.stamps))
+        {
             match value {
                 Some(value) => put_json(session, key, value.clone()),
                 None => {

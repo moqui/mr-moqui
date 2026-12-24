@@ -136,6 +136,8 @@ pub use jobs::job_time_zone;
 pub(crate) use jobs::send_job_error_notification;
 pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
+pub use recent_auth::{asks_a_person, require_opened_tool, require_recent_auth, OpenedTool};
+pub(crate) use recent_auth::{assert_job_change, assert_recent_auth, job_asks, Answered, StartConfirmed};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
@@ -148,7 +150,6 @@ pub(crate) use rest::install;
 #[doc(hidden)]
 pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
-pub(crate) use recent_auth::{assert_job_change, job_asks, StartConfirmed};
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};

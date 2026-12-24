@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who is asked for a recent sign-in where a snapshot's import starts. The ways a person has, and what is left undone when
-//! they are refused, are the tools component's `SnapshotRecentAuth.spec.js`.
+//! Who is asked for a recent sign-in, and when. The ways a person has, and what is left undone when they are refused, are the
+//! tools component's `SnapshotRecentAuth.spec.js` and the framework's `RecentAuthOperations.spec.js`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::{check_job_start, recently_confirmed};
+use super::{assert_recent_auth, check_job_start, recently_confirmed, require_opened_tool, Answered, OpenedTool};
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
 use crate::service::ServicePools;
@@ -185,4 +185,91 @@ fn an_upload_is_asked_about_as_of_when_it_was_sent() {
     assert!(!confirmed(20, true, 26), "six minutes before it was sent");
     assert!(confirmed(20, true, 1), "while it arrived");
     assert!(!confirmed(20, false, 24), "not an upload");
+}
+
+/// A signed-in person with a session, for a rule asked in it.
+fn signed_in(ctx: &crate::context::ExecutionContext, minutes_ago: i64) {
+    {
+        let _authz = ctx.disable_authz();
+        let facade = ctx.factory().entity().unwrap();
+        if facade.find("moqui.security.UserAccount").unwrap().count().unwrap() == 0 {
+            create(
+                &facade,
+                "moqui.security.UserAccount",
+                &[("userId", "u"), ("username", "u")],
+            );
+        }
+    }
+    crate::user::session::reset_session();
+    crate::user::internal_login_user("u").unwrap();
+    crate::user::note_recent_auth_at("u", crate::user::now_millis() - minutes_ago * 60_000);
+}
+
+/// A tool a person works in asks when it is opened: a run later is not asked while the session lives, a run in a session
+/// that never opened it is, and one tool does not open the other. (Its end after an hour with no use is not waited for.)
+#[test]
+fn a_tool_asks_when_it_is_opened_and_not_at_each_run() {
+    let ctx = ExecutionContextFactory::test_context_in("", ServicePools::idle(), crate::context::framework_dir());
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    let _web = crate::web::install(BTreeMap::new());
+    let sql = OpenedTool::SqlRunner;
+    signed_in(&ctx, 10);
+    assert!(!require_opened_tool(sql), "a run that opened nothing");
+    assert!(!sql.needs_no_sign_in());
+    assert!(!sql.is_open(), "a refusal opens nothing");
+    signed_in(&ctx, 1);
+    assert!(
+        sql.needs_no_sign_in() && !sql.is_open(),
+        "asked by a page, which opens nothing"
+    );
+    assert!(require_opened_tool(sql));
+    let half_an_hour_ago = format!("{} u", crate::user::now_millis() - 30 * 60_000);
+    crate::user::set_session_attribute(crate::user::LAST_AUTH, Some(&half_an_hour_ago));
+    assert!(require_opened_tool(sql), "half an hour into the work");
+    assert!(!require_opened_tool(OpenedTool::Shell), "the other tool");
+    crate::user::logout().unwrap();
+    signed_in(&ctx, 10);
+    assert!(!require_opened_tool(sql), "another session");
+    let _authz = ctx.disable_authz();
+    assert!(require_opened_tool(sql), "work that answers for itself");
+}
+
+/// What a rule gives inside a person's request is not asked about, and only that.
+#[test]
+fn a_rule_s_grant_is_not_asked() {
+    let ctx = ExecutionContextFactory::test_context_in("", ServicePools::idle(), crate::context::framework_dir());
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    let _web = crate::web::install(BTreeMap::new());
+    signed_in(&ctx, 10);
+    assert!(assert_recent_auth().is_err());
+    {
+        let _rule = Answered::enter();
+        assert!(assert_recent_auth().is_ok());
+        assert!(!recently_confirmed(false), "what asks by itself still does");
+    }
+    assert!(assert_recent_auth().is_err(), "after it");
+    signed_in(&ctx, 1);
+    assert!(assert_recent_auth().is_ok(), "who signed in a moment ago");
+}
+
+/// A call the caller waits for on a worker's thread, which has no session, is answered by the caller's sign-in: refused when
+/// that is old.
+#[test]
+fn a_waited_for_call_carries_its_caller_s_answer() {
+    let ctx =
+        ExecutionContextFactory::test_context_in("", ServicePools::bounded(1, 4), crate::context::framework_dir());
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    let _web = crate::web::install(BTreeMap::new());
+    let confirmed_there = || {
+        let name = "org.moqui.sso.RecentAuthServices.require#RecentAuth";
+        let out = ctx.factory().service_pools().call_future(name, &BTreeMap::new());
+        out.unwrap().get("recent").cloned()
+    };
+    signed_in(&ctx, 10);
+    assert_eq!(confirmed_there(), Some(Value::Bool(false)));
+    signed_in(&ctx, 1);
+    assert_eq!(confirmed_there(), Some(Value::Bool(true)));
 }

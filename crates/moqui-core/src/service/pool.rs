@@ -434,6 +434,9 @@ pub(crate) struct CheckedCall {
     pub(crate) name: String,
     pub(crate) parameters: BTreeMap<String, Value>,
     pub(crate) caller: super::queued_authz::Caller,
+    /// The caller waits for it and has a recent sign-in, which the worker's thread, with no session, answers with
+    /// ([`super::recent_auth::StartConfirmed`]).
+    pub(crate) confirmed: bool,
 }
 
 impl Work {
@@ -918,10 +921,11 @@ impl Shared {
         parameters: &BTreeMap<String, Value>,
     ) -> Result<CallReceiver, Error> {
         let factory = capture_factory()?;
-        let call = match super::call::prepare_async(name, parameters)? {
+        let mut call = match super::call::prepare_async(name, parameters)? {
             AsyncCall::Run(call) => call,
             AsyncCall::Skip(result) => return Ok(settled(Ok(result))),
         };
+        call.confirmed = super::recent_auth::is_confirmed();
         if in_worker() {
             return reserved(self, factory, call);
         }
@@ -1354,6 +1358,7 @@ fn invoke_in(
     options: super::call::CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
     let _entered = ctx.enter();
+    let _confirmed = super::recent_auth::StartConfirmed::enter(call.confirmed);
     call.caller.invoke(ctx, &call.name, &call.parameters, options)
 }
 
@@ -1724,6 +1729,7 @@ fn spill_call(job: CallJob) {
             name,
             parameters,
             caller,
+            ..
         },
         factory,
         ..

@@ -650,6 +650,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastAuthDate" type="date-time"><description>A device's key only: when its user last proved who they
             are in a request signed in by it (a re-authentication), which the key's next requests, each a session of its
             own, take as the session's (plans/archive/Security-Review.md SEC-CLI-107)</description></field>
+        <field name="sqlRunnerDate" type="date-time"><description>A device's key only: when its user last used the SQL
+            Runner, which they opened after a recent sign-in; written at most once a minute and good for an hour
+            (docs/security/Recent-Auth.md)</description></field>
         <!-- no foreign key: a key is deleted by a clean-up or an older member that does not know this row -->
         <relationship type="one-nofk" related="moqui.security.UserLoginKey" short-alias="key"/>
     </entity>
