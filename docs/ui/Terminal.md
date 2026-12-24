@@ -364,12 +364,12 @@ typo never turns it on (and `true` on a production instance is a warning in the 
 
 ## The socket
 
-`GET /termws?session=<id>[&ticket=]`, by session cookie or a device's `login_key`; binary messages are the terminal's
+`GET /termws?session=<id>`, by session cookie or a device's `login_key`; binary messages are the terminal's
 bytes both ways, text messages JSON:
 
 | From | Message |
 | --- | --- |
-| page | `{"type":"attach","cols","rows","have"}`: the first, with how many of the session's bytes it drew (or null) |
+| page | `{"type":"attach","cols","rows","have","ticket"}`: the first, with how many of the session's bytes it drew (or null), and an app's ticket of a recent sign-in, which is never in the address |
 | server | `{"type":"attached","kind","title","cwd","cols","rows","from","reset"}` |
 | page | `{"type":"resize","cols","rows"}`, `{"type":"ack","count"}` (each 100,000 bytes drawn), `{"type":"view","visible"}` |
 | server | `{"type":"state","title","cwd","status","statusText","progress","unseen"}`, `{"type":"ended","status","reason"}` |

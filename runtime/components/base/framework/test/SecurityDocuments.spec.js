@@ -1,7 +1,7 @@
 // The security inventories of docs/security against the code they describe, so that a key, a secret or an encrypted field
 // added in the code fails here until its document names it: the key policy's keyring purposes with their lifetimes and
 // every secret of the conf schema (Key-Policy.md, ASVS 11.1.1 and 11.1.2), and the encrypted fields of the framework's
-// entities (Attack-Surface-Data.md), and each default a document states of a setting (Key-Policy.md, Logs.md for ASVS 16.1.1,
+// entities (Attack-Surface-Data.md), the fields named for a secret (Data-Classes.md), and each default a document states of a setting (Key-Policy.md, Logs.md for ASVS 16.1.1,
 // External-Systems.md for 13.1.2 and 13.1.3). They are read from the checkout: a runtime with no docs directory skips.
 // Does not prove: that what a document says of a key is right, but for a signing key's lifetime.
 // Run: ./moq test framework --spec SecurityDocuments
@@ -106,6 +106,37 @@ feature("the list of encrypted fields is the entity files' own", {
     },
     then({count, unlisted, gone}) {
         count > 40
+        unlisted == []
+        gone == []
+    }
+})
+
+// ASVS 14.2.4, the class Secret of Data-Classes.md at rest. It goes by names: a secret in a field whose name says nothing is
+// not seen, nor what a service writes into a field the list calls a hash.
+feature("a field named for a secret is encrypted, a hash, or on the list of what is neither", {
+    when() {
+        const text = document("Data-Classes.md")
+        const start = text.indexOf("### Fields named for a secret")
+        const section = text.slice(start, text.indexOf("\n## ", start))
+        const listed = [...section.matchAll(/`(\w+\.\w+)`/g)].map(([, name]) => name)
+        const clear = []
+        let encrypted = 0
+        for (const child of ec.resource.getLocationReference("component://framework/entity").getDirectoryEntries()) {
+            if (!child.getFileName().endsWith(".xml")) continue
+            let entity = ""
+            for (const [tag, name] of child.getText().replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(?:extend-)?entity\s[^>]*?entity-name="([^"]+)"|<field\s[^>]*>/g)) {
+                if (name) { entity = name.split(".").pop(); continue }
+                const field = tag.match(/\sname="([^"]+)"/)[1]
+                if (!/password|secret|token|credential|cookie|passphrase|privatekey|apikey|loginkey/i.test(field)) continue
+                if (tag.includes('encrypt="true"')) encrypted++
+                else if (/\stype="text-(?!indicator)/.test(tag) && !/(Hash|HashType|Salt|Wrap|Id)$/.test(field)) clear.push(entity + "." + field)
+            }
+        }
+        return {encrypted, unlisted: clear.filter(name => !listed.includes(name)), gone: listed.filter(name => !clear.includes(name))}
+    },
+    then({encrypted, unlisted, gone}) {
+        // the control: the entity files were read
+        encrypted > 15
         unlisted == []
         gone == []
     }

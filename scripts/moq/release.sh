@@ -75,7 +75,8 @@ task_release_audit() {
 SBOM_TARGETS=x86_64-unknown-linux-gnu,aarch64-apple-darwin
 
 task_sbom() {
-    local version='' file=''
+    local version='' file='' dir helper=helpers/mr-gpl-helper
+    local -a outside=()
     while [ $# -gt 0 ]; do
         case $1 in
             --version)
@@ -94,8 +95,15 @@ task_sbom() {
     version=${version:-$(workspace_version)}
     [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give --version"
     file=$(abs_path "${file:-mr-moqui-$version.cdx.json}")
+    # what is built outside the workspace: the apps, and the GPL helper with its FFmpeg, when its clone is here
+    for dir in $LOCKED_APPS; do outside+=(--lock "$dir/Cargo.lock"); done
+    if [ -f "$ROOT/$helper/Cargo.lock" ]; then
+        outside+=(--lock "$helper/Cargo.lock" --pins "$helper/scripts/build-ffmpeg.sh")
+    else
+        warn "no $helper here (./moq build clones it): the inventory has nothing of the GPL helper"
+    fi
     release_tool sbom --root "$ROOT" --version "$version" --build "moqui=$(package_features release)" \
-        --build "moqui-ml-helper=vulkan" --target "$SBOM_TARGETS" --out "$file" || return 1
+        --build "moqui-ml-helper=vulkan" --target "$SBOM_TARGETS" "${outside[@]}" --out "$file" || return 1
     dry_run || info "Created $(rel "$file")"
 }
 
@@ -527,8 +535,9 @@ help_sbom() {
 Writes the inventory of the release's third-party components as CycloneDX 1.6 JSON, to
 mr-moqui-<version>.cdx.json in the current directory or the file named: each crate the server and the
 ML helper link on Linux x86-64 and macOS (Cargo.lock, with its checksum and license), those that only
-run while building (scope excluded), every library of the components' MANIFEST.json, and the pinned
-Postgres, pgvector and OpenSearch. Not the mobile and desktop apps' own crates, nor the GPL helper's.
+run while building (scope excluded), every library of the components' MANIFEST.json, the pinned
+Postgres, pgvector and OpenSearch, and every crate the locks of the mobile and desktop apps and of the
+GPL helper name, with the archives of the helper's FFmpeg. Not a Chromium that is downloaded.
 A release has it beside its downloads (./moq release-archives, and the release pipeline in ci.xml).
   ./moq sbom
   ./moq sbom --version 2.1.0-acme.3 dist/acme.cdx.json

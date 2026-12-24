@@ -1765,10 +1765,8 @@ fn a_device_key_opens_a_remote_command_line_with_a_ticket() {
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
 
-    let socket = |ticket: &str| {
-        let uri: tungstenite::http::Uri = format!("ws://{address}/termws?session={id}&ticket={ticket}")
-            .parse()
-            .unwrap();
+    let socket = |query: &str, ticket: &str| {
+        let uri: tungstenite::http::Uri = format!("ws://{address}/termws?session={id}{query}").parse().unwrap();
         let mut request = ClientRequestBuilder::new(uri).with_header("login_key", key.as_str());
         for (name, value) in remote {
             request = request.with_header(name, value);
@@ -1778,16 +1776,31 @@ fn a_device_key_opens_a_remote_command_line_with_a_ticket() {
         if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
             stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         }
-        let attach = serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": null});
+        let attach = serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": null, "ticket": ticket});
         socket.send(Message::Text(attach.to_string().into())).unwrap();
         socket
     };
-    // no ticket: the attach asks for a recent sign-in
-    assert_eq!(
-        read_messages_until(&mut socket("none"), "never").unwrap_err(),
-        "reauthRequired"
-    );
-    let mut attached = socket(&ticket);
+    // no ticket, or one in the address, where logs would keep it: the attach asks for a recent sign-in
+    for query in [String::new(), format!("&ticket={ticket}")] {
+        assert_eq!(
+            read_messages_until(&mut socket(&query, "none"), "never").unwrap_err(),
+            "reauthRequired"
+        );
+    }
+    // a program that drives the session shows it in a header, and the same ticket in the address is none
+    let screen = |query: &str, ticket: &str| {
+        let headers: Vec<(&str, &str)> = [("login_key", key.as_str()), ("x-moqui-terminal-ticket", ticket)]
+            .into_iter()
+            .chain(remote)
+            .collect();
+        let path = format!("/rest/s1/moqui/terminal/{id}/screen{query}");
+        crate::common::exchange(address, &crate::common::http_request("GET", &path, &headers, "")).2
+    };
+    let in_address = screen(&format!("?ticket={ticket}"), "none");
+    assert!(in_address.contains("Confirm it is you"), "{in_address}");
+    let in_header = screen("", &ticket);
+    assert!(in_header.contains("\"lines\""), "{in_header}");
+    let mut attached = socket("", &ticket);
     read_messages_until(&mut attached, "moqui> ").unwrap();
 }
 

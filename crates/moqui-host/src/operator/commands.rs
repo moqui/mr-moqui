@@ -376,6 +376,20 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             }
             Ok(answer)
         }
+        "retire" => {
+            let key_id = request.name.as_deref().map_or("", str::trim);
+            if key_id.is_empty() {
+                return Err(Error::new("name the replaced key: retire <purpose>.<generation>"));
+            }
+            let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
+            moqui_core::seal::keyring::retire(keeper, &facade, key_id)?;
+            moqui_core::service::keys::audit_rotation(
+                &facade,
+                key_id.rsplit_once('.').map_or(key_id, |(purpose, _)| purpose),
+                &format!("{key_id} destroyed by moqui operator (uid {uid})"),
+            );
+            Ok(json!({"ok": true}))
+        }
         "keyring-reset" => {
             let purpose = request
                 .name

@@ -52,7 +52,8 @@ const USAGE: &str = "usage:
   moqui-release tag [--version X] [--push] [--sign] [--root DIR]
   moqui-release known-issues [owner/repository] [--root DIR]
   moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]
-  moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--version X] [--out FILE] [--root DIR]
+  moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--lock FILE]... [--pins FILE]... [--version X] [--out FILE]
+                     [--root DIR]
   moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]";
 
 #[derive(Default)]
@@ -64,6 +65,8 @@ struct Args {
     moq: Option<PathBuf>,
     apps: Vec<(String, String)>,
     builds: Vec<(String, String)>,
+    locks: Vec<String>,
+    pins: Vec<String>,
     package: Option<String>,
     features: Option<String>,
     target: Option<String>,
@@ -104,6 +107,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 let (package, features) = spec.split_once('=').ok_or("--build takes PACKAGE=FEATURES")?;
                 parsed.builds.push((package.to_string(), features.to_string()));
             }
+            "--lock" => parsed.locks.push(value("--lock")?),
+            "--pins" => parsed.pins.push(value("--pins")?),
             "--release" => parsed.release = true,
             "--check" => parsed.check = true,
             "--push" => parsed.push = true,
@@ -254,6 +259,8 @@ fn run_sbom(root: PathBuf, args: Args) -> Result<(), String> {
         version,
         builds: args.builds,
         target: args.target,
+        locks: args.locks,
+        pins: args.pins,
     })?;
     write_or_print(args.out, &text)
 }

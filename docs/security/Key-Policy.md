@@ -53,7 +53,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 | Replaced, encryption key | `decrypt-only` | Only opens. For `field` the rewrap job moves every row to the new version; a `vault-machine` item is sealed again at its next use, a radio's kept key within a minute |
 | Replaced, signing key | `decrypt-only` with an end time | Only verifies, for the purpose's lifetime below, then nothing |
 | Refused | `decrypt-only`, below the purpose's floor in `seal.json` | After an emergency rotation a signing key verifies nothing, and no later rotation brings it back |
-| Destroyed | - | Not done: the row of an old version stays, wrapped, since a backup may still need it. `retired` is a state the code would skip and nothing sets. `moqui operator rotate-root` and new backups are what take an old version out of an attacker's reach |
+| Destroyed | The row is deleted | By the operator: `moqui operator retire KEY_ID` (`field.1`), refused while a value of the database is under the version, while a signing key still verifies, and within a day of the rotation. The key is then in no place of the server. A backup made before still holds it, wrapped, and its values: destroying old backups is the deployer's |
 
 | Purpose | Kind | Protects, and nothing else | A replaced version verifies for |
 | --- | --- | --- | --- |
@@ -161,6 +161,12 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
 | SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
+
+**Below 128 bits.** What the server makes has 128 bits of strength or more. What has less is the other end's choice, and is
+kept knowingly: the 80-bit tag of AES-128-CM with HMAC-SHA1-80, the one SRTP suite that phones and trunks offer (a forged
+packet passes once in 2^80 tries, and is one packet of sound), MD5 in SIP digest as the table says, and keys that others
+make, which are taken as they come: a sign-in provider's RSA-2048 (112 bits), an operator's certificate, a DKIM key set by
+hand.
 
 **Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
 encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:

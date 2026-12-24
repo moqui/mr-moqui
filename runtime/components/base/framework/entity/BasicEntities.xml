@@ -1569,7 +1569,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailTemplateId" type="id" is-pk="true"/>
         <field name="fileName" type="text-medium" is-pk="true"/>
         <field name="attachmentLocation" type="text-medium">
-            <description>ResourceFacade location for attachment content or screen (if screenRenderMode specified)</description></field>
+            <description>The component location of the attachment's screen (if screenRenderMode is specified), or of a
+            file in a component's template or screen folder (component://name/template/terms.pdf); no other place is attached.</description></field>
         <field name="screenPath" type="text-medium"><description>
             Alternative to attachmentLocation as a location for the screen rendered on its own. If specified is used to
             determine the screen by path from the root screen looked up using the webappName and webHostName values from EmailTemplate.
