@@ -302,6 +302,11 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
   no one uses it ([optional services](#optional-services)).
 - **Malware scan**: off until `resource-facade/malware-scan@address` names a clamd you run. Turn it on where files come from
   people outside, by public shares, PASS or mail ([malware scan](#malware-scan)).
+- **Response headers**: over https the server sends `Strict-Transport-Security` with `includeSubDomains`, so a browser that has
+  seen it uses only https for every host below this one, for a year: where one of them has http alone, set the header without
+  it first. The `Content-Security-Policy` takes scripts from this server only: add the host of a script your own pages load
+  from elsewhere (a tag manager, a chat widget) to `script-src`. Both are `response-header` elements of the webroot webapp,
+  `screen-secure` and `screen-render`.
 - **CORS**: leave `webapp-list/webapp[webroot]@allow-origins` empty. The dev conf names `localhost,127.0.0.1` (this machine on any port);
   `*` is never sent with credentials.
 - **Lock-down**: the full list is in [Attack-Surface.md, Heavy lock-down](security/Attack-Surface.md#heavy-lock-down).
