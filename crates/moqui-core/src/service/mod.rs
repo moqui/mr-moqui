@@ -146,6 +146,7 @@ pub(crate) use rest::install;
 #[doc(hidden)]
 pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
+pub(crate) use recent_auth::{assert_job_change, job_asks, StartConfirmed};
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};

@@ -119,6 +119,41 @@ fn a_person_is_asked_at_the_start_of_the_jobs_that_import_a_snapshot() {
     assert!(!asked(IMPORT, ""), "who signed in a moment ago");
 }
 
+/// A write of a job asks by what the job is and what the write makes it. A queued call's row is the framework's, written and
+/// removed as its caller: it asks nobody, or it would stay and run again. (Each way of writing one: the tools component's
+/// `SnapshotJobChange.spec.js`.)
+#[test]
+fn a_person_is_asked_at_a_write_of_a_job_that_imports_a_snapshot() {
+    let ctx = ExecutionContextFactory::test_context_in("", ServicePools::idle(), crate::context::framework_dir());
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let job = "moqui.service.job.ServiceJob";
+    create(&facade, job, &[("jobName", "NIGHTLY"), ("serviceName", IMPORT)]);
+    create(&facade, job, &[("jobName", "WRAP"), ("serviceName", WRAP)]);
+    create(&facade, job, &[("jobName", "ASYNC_QUEUE_1"), ("serviceName", IMPORT)]);
+    create(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", "u"), ("username", "u")],
+    );
+    let asked = |job: &str, service: &str, parameter: Option<(&str, &str)>| {
+        super::assert_job_change(&facade, job, service, parameter).is_err()
+    };
+    assert!(!asked("NIGHTLY", "", None), "nobody is signed in");
+    crate::user::internal_login_user("u").unwrap();
+    assert!(asked("NIGHTLY", "", None), "authorization off is no answer");
+    assert!(asked("NEW", IMPORT, None) && asked("NEW", &IMPORT.replace('#', "-"), None));
+    assert!(asked("NIGHTLY", "x.y#z", None), "made another service's");
+    assert!(!asked("NEW", "x.y#z", None) && !asked("NEW", "", Some(("zipFilename", "a"))));
+    assert!(!asked("WRAP", "", None) && !asked("WRAP", "", Some(("zipFilename", "a"))));
+    assert!(asked("WRAP", "", Some(("loadKind", " snapshot"))));
+    assert!(!asked("ASYNC_QUEUE_1", IMPORT, None));
+    crate::user::note_recent_auth_at("u", crate::user::now_millis());
+    assert!(!asked("NIGHTLY", "", None), "who signed in a moment ago");
+}
+
 /// The sign-in of an upload is as old as it was when the upload was sent, however long its body took to arrive.
 #[test]
 fn an_upload_is_asked_about_as_of_when_it_was_sent() {

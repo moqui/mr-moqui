@@ -82,14 +82,22 @@ stored, a job run is made or a foreign key is dropped:
   person who started it. A script that turns authorization off while somebody is signed in is asked too, as when it calls
   the service. Any other job a person starts, and a call queued for a worker, is refused when it reaches the
   import;
-- the transitions of Tools › Data › Snapshots, the upload included.
+- the transitions of Tools › Data › Snapshots, the upload included;
+- a write of a job of either service, by the same list as the start (`Security.eecas.xml` `SnapshotImportJob` and
+  `SnapshotImportJobParameter`, `assert_job_change`): the job or one of its parameters made, changed or removed, and another
+  job given the service, or `loadKind` `snapshot`. The entities' own write asks, so every way that writes them does: System ›
+  Operations › Job, the registered change (`store#Job`), the command line's `service`, a script with authorization off, a
+  load with entity rules off. The generic tools, Service Run, REST and the loads of a request write no job at all;
+- a run asked of the schedule (`execute#Recovery`), for a job registered for one.
 
 The exception is who may run any code on the server, as `js` of the admin shell does (`SSH_SHELL`): code can load the file
 with `ec.entity.makeDataLoader()` itself, which asks for neither the permission nor a sign-in, and can do whatever else the
 server can.
 
-A run of the schedule has no person to ask and goes on, as do the server's commands and a test or a setup script with
-nobody signed in. Giving the job a cron, in System › Operations as the instance administrator, does not ask either. The
+A run of the schedule has no person to ask and goes on: whoever gave the job its schedule was asked. The server's commands,
+a seed load, and a test or a setup script with nobody signed in are not asked. Nor is a person who writes another job, or
+who changes whom the job tells (`ServiceJobUser`: an import never runs as them), nor an import, which asked before it began,
+about the jobs among its records. The SQL Runner (`SQL_RUNNER_WEB`) writes the table, not the entity, and does not ask. The
 time an upload took to arrive does not count against its sign-in: it is measured from when the request came.
 
 The download of a snapshot asks in its transition, after `ADMIN_BACKUP_DOWNLOAD`: refused, it goes back to the page, which says
@@ -112,7 +120,8 @@ and sends the form once more; a cancel shows the refusal.
 A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and html modes (`ensure()`), so a large file is
 sent once and stays chosen when the user cancels. An account that confirms at its provider leaves the page for it, so it
 chooses the file again. A `link` with it to a transition (a download) asks before the browser follows it, or before its form is
-sent. The attribute is a convenience: the transition calls `require#RecentAuth` itself.
+sent, and a `form-list` before a row is. It may be an expression, as on System › Operations › Job, whose forms ask only for a
+job that imports a snapshot (`UserSecurityChecks.jobAsksRecentAuth`). The attribute is a convenience: the server asks itself.
 
 An SSO-only account (no password) confirms one of two ways:
 
@@ -135,7 +144,8 @@ An SSO-only account (no password) confirms one of two ways:
 
 In the terminal, BasicComms Settings, My devices has a "Confirm it is you" form (password and code), and the Import form of
 Tools › Data › Snapshots has the same two fields when the sign-in is not recent; its Download is then a form with them, posted
-(`confirmDownload`), as an address must hold no password. An account that signs in through a
+(`confirmDownload`), as an address must hold no password. System › Operations › Job has "Confirm it is you" there, for such a
+job. An account that signs in through a
 provider confirms in a browser.
 
 ## SSO sign-in hook
@@ -170,7 +180,8 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   password, email and credential revoke, each allowed after `reauthenticate#User`; the owner's own features unchanged.
 - `./moq test tools --spec SnapshotRecentAuth`: a snapshot's upload and import refused by each way to start them, with
   nothing stored or started, then allowed; its download refused without the sign-in or the permission, then sent;
-  `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which jobs ask, and a long upload.
+  `SnapshotJobChange` (tools): each way of writing its job, refused with nothing written and then taken, and another job's not
+  asked. `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which jobs ask, and a long upload.
   `moqui test-client webroot --spec moqui-html`: both browser modes ask before a file is sent and before a link is followed.
 
 **Not checked live:** a real SSO provider's `prompt=login`, `max_age` and `auth_time`.

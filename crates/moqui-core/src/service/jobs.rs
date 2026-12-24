@@ -64,8 +64,8 @@ use crate::user::session::Narrowing;
 /// Marks a `ServiceJob` that is a queued fire-and-forget call, not a scheduled job.
 pub(crate) const QUEUE_PREFIX: &str = "ASYNC_QUEUE_";
 
-const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
-const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
+pub(super) const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
+pub(super) const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 const JOB_RUN: &str = "moqui.service.job.ServiceJobRun";
 const JOB_LOCK: &str = "moqui.service.job.ServiceJobRunLock";
 const DEFAULT_EXPIRE_MINUTES: i64 = 1440;

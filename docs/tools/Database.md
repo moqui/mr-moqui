@@ -529,7 +529,8 @@ A snapshot can replace accounts, passwords, permissions and scheduled jobs. Impo
 A snapshot loads into an instance that has its seed data and an account to sign in with. Upload, Import and Download
 need `ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. They also need a sign-in of the last
 five minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks for the password first, and keeps the chosen file.
-Every way to start an import by hand asks (the service, its job, Service Run); a scheduled run does not. The import (the service
+Every way to start an import by hand asks (the service, its job, Service Run), and so does a change of the import's job, its
+schedule and parameters; a scheduled run does not. The import (the service
 `import#EntityDataSnapshot`, which the page starts as a job) goes on past what it cannot load. The messages of its job run
 begin with the totals and the entities left out, and its errors count what failed by entity; both are cut at 4,000
 characters, and the results of the run have the two lists, by entity, uncut.

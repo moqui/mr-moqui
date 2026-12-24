@@ -2437,7 +2437,8 @@ fn an_action_disabled_for_a_reason_shows_it_and_does_nothing() {
 }
 
 /// `link` `recent-auth`: the browser asks for a recent sign-in before it follows a download, or sends the form of a link that
-/// posts, in the qvt and html modes. A link to a screen has nothing to ask.
+/// posts, in the qvt and html modes. A link to a screen has nothing to ask. A form's, and that of each row of a list, says so
+/// by an expression too.
 #[test]
 fn a_link_that_needs_a_recent_sign_in_says_so_to_the_browser() {
     let out = check("recent-auth", &[]);
@@ -2449,7 +2450,11 @@ fn a_link_that_needs_a_recent_sign_in_says_so_to_the_browser() {
         part_of(&out, r#"<m-form action="/save""#, ">").ends_with(" recent-auth"),
         "{out}"
     );
-    assert_eq!(out.matches("recent-auth").count(), 2, "{out}");
+    for form in ["Asks", "Rows_0", "Rows_1"] {
+        let open = part_of(&out, &format!(r#"<m-form name="{form}""#), ">");
+        assert!(open.contains(" recent-auth"), "{open}");
+    }
+    assert_eq!(out.matches("recent-auth").count(), 5, "{out}");
 
     let html = render_mode("recent-auth", "", "html", &[]);
     let download = part_of(&html, r#"<a href="/fetch?name=a.zip""#, ">");
@@ -2458,7 +2463,11 @@ fn a_link_that_needs_a_recent_sign_in_says_so_to_the_browser() {
         html.contains(r#"<form method="post" action="/save" data-recent-auth>"#),
         "{html}"
     );
-    assert_eq!(html.matches("data-recent-auth").count(), 2, "{html}");
+    for form in ["Asks", "Rows_0", "Rows_1"] {
+        let open = part_of(&html, &format!(r#"<form name="{form}""#), ">");
+        assert!(open.contains(" data-recent-auth"), "{open}");
+    }
+    assert_eq!(html.matches("data-recent-auth").count(), 5, "{html}");
 }
 
 /// A qvue-only screen asked for in html under Standard's `/apps` (its menu, a link, a bookmark) opens at the same path

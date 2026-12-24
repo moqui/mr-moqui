@@ -26,7 +26,8 @@
 //! - `require#RecentAuth`: the same rule as a refusal, for the services that make or end a credential or a sign-in
 //!   factor of the caller's own account, and for an administrator's action on another account (its password, codes,
 //!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]), and for the import
-//!   of a data snapshot, which is also asked of whoever starts its job ([`check_job_start`]).
+//!   of a data snapshot, which is also asked of whoever starts its job ([`check_job_start`]) or writes the job
+//!   ([`assert_job_change`]).
 //!
 //! The ChatKeys services refuse a cross-signing reset, a new or deleted key backup and a device revoke without it
 //! (`reauthRequired`); the browser's piece is `js/WebrootReAuth.js` over the `/ReAuth` transitions, and a form refused for
@@ -37,7 +38,7 @@ use std::collections::BTreeMap;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use super::util::param_text;
+use super::util::{field_text, param_text};
 use crate::context::ExecutionContext;
 use crate::entity::{EntityFacade, EntityValue};
 use crate::user::CodeLogin;
@@ -104,12 +105,13 @@ thread_local! {
     static START_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A job run's answer from its start, for the service it runs: a worker has no session to have signed in. Puts back the
-/// one before when dropped (an inline run is on its starter's thread).
-pub(super) struct StartConfirmed(bool);
+/// A job run's answer from its start, for the service it runs: a worker has no session to have signed in. Also the restore
+/// of a snapshot, which asked before it began, for the jobs among its records ([`assert_job_change`]). Puts back the one
+/// before when dropped (an inline run is on its starter's thread).
+pub(crate) struct StartConfirmed(bool);
 
 impl StartConfirmed {
-    pub(super) fn enter(confirmed: bool) -> Self {
+    pub(crate) fn enter(confirmed: bool) -> Self {
         Self(START_CONFIRMED.with(|slot| slot.replace(confirmed)))
     }
 }
@@ -132,6 +134,94 @@ const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     ),
 ];
 
+/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
+fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {
+    let service = super::call::whole_name(service);
+    ASKED_AT_JOB_START.iter().any(|(name, only)| {
+        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
+    })
+}
+
+/// Whether the job `job_name` runs a service of [`ASKED_AT_JOB_START`], as it is stored or as a write leaves it: with
+/// `service` (empty when the write does not set it), and with `parameter` set to its new value (empty when it is removed).
+/// Not a queued call's own row, which runs only as the framework signed it (`queued_authz`), under its caller's name.
+///
+/// # Errors
+///
+/// Returns an error when the job cannot be read.
+pub(crate) fn job_asks(
+    facade: &EntityFacade,
+    job_name: &str,
+    service: &str,
+    parameter: Option<(&str, &str)>,
+) -> Result<bool, LibError> {
+    if job_name.starts_with(super::jobs::QUEUE_PREFIX) {
+        return Ok(false);
+    }
+    let job = Value::string(job_name);
+    let stored = facade
+        .find(super::jobs::SERVICE_JOB)?
+        .eq("jobName", job.clone())
+        .use_cache(false)
+        .disable_authz()
+        .one()?
+        .map(|row| field_text(&row, "serviceName"))
+        .unwrap_or_default();
+    let services: Vec<&str> = [service, &stored]
+        .into_iter()
+        .filter(|service| {
+            let service = super::call::whole_name(service);
+            ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
+        })
+        .collect();
+    if services.is_empty() {
+        return Ok(false);
+    }
+    let rows = facade
+        .find(super::jobs::JOB_PARAMETER)?
+        .eq("jobName", job)
+        .use_cache(false)
+        .disable_authz()
+        .list()?;
+    let text = |row: &EntityValue, name: &str| field_text(row, name);
+    let before: BTreeMap<String, Value> = rows
+        .values()
+        .iter()
+        .map(|row| (text(row, "parameterName"), Value::string(text(row, "parameterValue"))))
+        .collect();
+    let mut after = before.clone();
+    if let Some((name, value)) = parameter {
+        after.insert(name.to_string(), Value::string(value));
+    }
+    Ok(services
+        .iter()
+        .any(|service| asked_at_start(service, &before) || asked_at_start(service, &after)))
+}
+
+/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `SnapshotImportJob*`, whatever screen,
+/// tool or service writes it): a person who makes, changes or removes one that imports a snapshot is asked for the recent
+/// sign-in its start asks for ([`check_job_start`]), as the schedule then runs it with nobody to ask. Authorization off
+/// does not answer for a signed-in person, as at the start; with nobody signed in (a seed or install load, the server's own
+/// writes) nobody is asked. The arguments are [`job_asks`]'s.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response, or an error when the job cannot be read.
+pub(crate) fn assert_job_change(
+    facade: &EntityFacade,
+    job_name: &str,
+    service: &str,
+    parameter: Option<(&str, &str)>,
+) -> Result<(), LibError> {
+    if crate::user::current_user_id()?.is_none()
+        || !job_asks(facade, job_name, service, parameter)?
+        || recently_confirmed(false)
+    {
+        return Ok(());
+    }
+    Err(crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into())
+}
+
 /// Ask the person who starts a job of `service` (however its row writes the name) with `parameters` for the recent sign-in
 /// the service asks its callers for ([`ASKED_AT_JOB_START`]), whatever the job's name and the page, script or service that
 /// starts it. True when it was asked for and is there, which the run then carries ([`StartConfirmed`]). The schedule starts
@@ -143,10 +233,7 @@ const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
 ///
 /// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
 pub(super) fn check_job_start(service: &str, parameters: &BTreeMap<String, Value>) -> Result<bool, LibError> {
-    let service = super::call::whole_name(service);
-    let asked = ASKED_AT_JOB_START.iter().any(|(name, only)| {
-        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter) == value)
-    });
+    let asked = asked_at_start(service, parameters);
     if asked && !recently_confirmed(authz_off() && crate::user::current_user_id()?.is_none()) {
         return Err(LibError::new(localized(REAUTH_TEXT)));
     }

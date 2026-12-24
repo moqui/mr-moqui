@@ -1533,7 +1533,8 @@
             if (st.multi) return false;
             const initial = layeredInitial([hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(name)], ["pageIndex", "$mq.str(" + scopeRef("pageIndex") + "||0)"]])]);
             w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial,
-                ":focus-field": cfg.focus ? "rowFocusField" : null, "v-slot:default": "formProps" }) + ">");
+                ":focus-field": cfg.focus ? "rowFocusField" : null, "recent-auth": at(n, "recent-auth") === "true" ? true : null,
+                "v-slot:default": "formProps" }) + ">");
             return true;
         };
 

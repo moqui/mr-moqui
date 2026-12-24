@@ -2094,6 +2094,8 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         ..crate::entity::WriteSwitches::default()
     }
     .enter();
+    // who restores a snapshot was asked before it (import#EntityDataSnapshot), however long it takes: not again for the jobs in it
+    let _asked = flag("restoreSnapshot").then(|| crate::service::StartConfirmed::enter(true));
     let factory = factory()?;
     let check = flag("check");
     let listing = flag("list");
