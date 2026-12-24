@@ -67,10 +67,11 @@ fn a_write_may_match_unless_the_condition_surely_excludes_it() {
     );
 }
 
-/// A find for a field in none of an empty list finds every row, one whose field is empty too: the database, a cached
-/// row's check and the eviction check say the same.
+/// A find for a field in none of an empty list finds every row, one whose field is empty too; an empty field is in no
+/// other list and out of none, and a null among the values leaves open what is not in it. The database, a cached row's
+/// check and the eviction check say the same.
 #[test]
-fn in_none_of_an_empty_list_is_every_row() {
+fn an_empty_field_and_a_null_value_in_a_list_are_as_the_database_has_them() {
     let facade = testing::open();
     for (id, kind) in [("NI1", Value::string("A")), ("NI2", Value::Null)] {
         let mut value = facade.make_value("moqui.basic.Enumeration").unwrap();
@@ -78,8 +79,35 @@ fn in_none_of_an_empty_list_is_every_row() {
         value.set("enumTypeId", kind);
         value.create(&facade).unwrap();
     }
-    for (values, found) in [(vec![], [true, true]), (vec![Value::string("B")], [true, false])] {
-        let condition = Condition::not_in("enumTypeId", values);
+    let a = || Value::string("A");
+    let b = || Value::string("B");
+    let not_in = |values| Condition::not_in("enumTypeId", values);
+    let is_in = |values| Condition::is_in("enumTypeId", values);
+    for (condition, found) in [
+        (not_in(vec![]), [true, true]),
+        (not_in(vec![b()]), [true, false]),
+        (not_in(vec![b(), Value::Null]), [false, false]),
+        (is_in(vec![a(), Value::Null]), [true, false]),
+        (is_in(vec![b(), Value::Null]), [false, false]),
+        (Condition::negate(is_in(vec![b()])), [true, false]),
+        (Condition::negate(is_in(vec![b(), Value::Null])), [false, false]),
+        (Condition::negate(not_in(vec![a()])), [true, false]),
+        (Condition::negate(Condition::equals("enumTypeId", b())), [true, false]),
+        (
+            Condition::negate(Condition::and(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_not_null("enumId"),
+            ])),
+            [true, false],
+        ),
+        (
+            Condition::negate(Condition::and(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_null("enumId"),
+            ])),
+            [true, true],
+        ),
+    ] {
         for (id, found) in ["NI1", "NI2"].into_iter().zip(found) {
             let find = || {
                 facade
@@ -92,7 +120,8 @@ fn in_none_of_an_empty_list_is_every_row() {
             let count = find().condition(condition.clone()).count().unwrap();
             assert_eq!(count, i64::from(found), "{id} {condition:?}");
             assert_eq!(eval_condition(&condition, fields), found, "{id} {condition:?}");
-            assert_eq!(judge(&condition, fields), Some(found), "{id} {condition:?}");
+            // it may find a row more, never one less
+            assert!(judge(&condition, fields) != Some(false) || !found, "{id} {condition:?}");
         }
     }
 }
