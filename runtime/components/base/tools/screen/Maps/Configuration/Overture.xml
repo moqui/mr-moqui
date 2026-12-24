@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overture" default-menu-index="3" menu-image="sym_o_location_city" menu-image-type="icon">
 
-    <transition name="acknowledgeLicense">
+    <transition name="acknowledgeLicense" method="post">
         <actions><script><![CDATA[
             const licenses = String(context.licenses || '').split(',').map(text => text.trim()).filter(Boolean)
             ec.service.sync().name('org.moqui.maps.OvertureServices.acknowledge#OvertureLicense').parameters({themeId, licenses}).call()
@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="releaseOptions" read-only="true">
+    <transition name="releaseOptions" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.maps.OvertureServices.find#OvertureReleases').requireNewTransaction(true).call() || {}
             ec.message.clearErrors()
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeRegion">
+    <transition name="storeRegion" method="post">
         <actions><script><![CDATA[
             const themeIds = [].concat(context.themeIds || []).map(String).filter(Boolean)
             ec.service.sync().name('org.moqui.maps.OvertureServices.store#OvertureRegion').parameters({regionId: context.regionId || null,
@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="startImport">
+    <transition name="startImport" method="post">
         <actions><script><![CDATA[
             const started = ec.service.sync().name('org.moqui.maps.OvertureServices.start#OvertureImport').parameters({regionId, themeId,
                 force: context.force === 'true'}).call() || {}
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="cancelImport">
+    <transition name="cancelImport" method="post">
         <service-call name="org.moqui.maps.OvertureServices.cancel#OvertureImport" in-map="{importId: importId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Cancel requested: the run stops at its next row group, and the active release stays.'), 'success')</script></if>
@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="activateImport">
+    <transition name="activateImport" method="post">
         <actions><script><![CDATA[
             const run = ec.entity.find('moqui.maps.OvertureImport').condition('overtureImportId', String(importId || '')).disableAuthz().one()
             const licenses = String(run?.newLicenses || '').split(',').map(text => text.trim()).filter(Boolean)
@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="discardImport">
+    <transition name="discardImport" method="post">
         <service-call name="org.moqui.maps.OvertureServices.discard#OvertureImport" in-map="{importId: importId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Discarded: what it read is deleted, and the active release stays.'), 'success')</script></if>
@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="rollbackTheme">
+    <transition name="rollbackTheme" method="post">
         <service-call name="org.moqui.maps.OvertureServices.rollback#OvertureTheme" in-map="{regionId: regionId, themeId: themeId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('The previous release is active again.'), 'success')</script></if>
@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeTheme">
+    <transition name="removeTheme" method="post">
         <service-call name="org.moqui.maps.OvertureServices.remove#OvertureTheme" in-map="{regionId: regionId, themeId: context.themeId || null}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Removed: its places, footprints and layer are gone; the run history stays.'), 'success')</script></if>
