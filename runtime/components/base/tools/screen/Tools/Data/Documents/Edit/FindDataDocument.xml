@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <!-- example: <set field="excludeFilter" value="(moqui\\.|mantle\\.).*"/> -->
         <set field="entityInfoList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true).filter(info => !info.deprecated)"/>
-        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !info.fullEntityName.match(new RegExp('^(?:' + excludeFilter + ')$')))"/></if>
+        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !StringUtilities.regexTest('^(?:' + excludeFilter + ')$', info.fullEntityName, false))"/></if>
     </actions>
     <widgets>
         <container-dialog id="CreateDialog" button-text="Create Data Document">

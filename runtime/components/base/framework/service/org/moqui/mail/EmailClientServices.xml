@@ -4491,7 +4491,8 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addError(`The ${field === 'header' ? header : field} condition needs a value`); return
                 }
                 if (operator === 'matches') {
-                    try { new RegExp(value, 'i') } catch (err) { ec.message.addError(`${value} is not a regular expression: ${err.message || err}`); return }
+                    // the linear matcher, which run#EmailRules uses: a user's own pattern runs over mail anyone may send
+                    try { StringUtilities.regexTest(value, '', true) } catch (err) { ec.message.addError(`${value} is not a regular expression: ${err.message || err}`); return }
                 }
                 const condition = {field: field, operator: operator, value: value}
                 if (field === 'header') condition.header = header
@@ -4920,7 +4921,6 @@ along with this software (see the LICENSE.md file). If not, see
                 const unit = match[2].toLowerCase()
                 return Number(match[1]) * (unit === 'k' ? 1024 : (unit === 'm' ? 1048576 : 1))
             }
-            const patterns = {}
             const test = (condition, message) => {
                 if (condition.field === 'hasAttachment') return (message.hasAttachment === 'Y') === (condition.value !== 'N')
                 if (condition.field === 'size') {
@@ -4942,10 +4942,7 @@ along with this software (see the LICENSE.md file). If not, see
                 switch (condition.operator) {
                     case 'is': return values.some((value) => value.trim().toLowerCase() === wanted)
                     case 'startsWith': return values.some((value) => value.trim().toLowerCase().startsWith(wanted))
-                    case 'matches': {
-                        const pattern = patterns[condition.value] || (patterns[condition.value] = new RegExp(condition.value, 'i'))
-                        return values.some((value) => pattern.test(value))
-                    }
+                    case 'matches': return values.some((value) => StringUtilities.regexTest(condition.value, value, true))
                     default: return values.some((value) => value.toLowerCase().includes(wanted))
                 }
             }

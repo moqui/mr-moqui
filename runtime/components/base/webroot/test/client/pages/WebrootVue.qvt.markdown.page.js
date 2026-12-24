@@ -90,7 +90,26 @@ test("a table is in a scrolling q-table container, code keeps its language, and 
     assert.deepEqual(options.ADD_ATTR, ["target"]);
     assert.ok(options.FORBID_TAGS.includes("style") && options.FORBID_TAGS.includes("form"));
     assert.deepEqual(options.FORBID_ATTR, ["style"]);
+    assert.equal(options.SANITIZE_NAMED_PROPS, true);
     assert.deepEqual(md.render(marked, "", {}), { html: "", outline: [] });
+});
+
+// v5.0.0-3.2.3, with the DOMPurify the page has
+test("an id or a name in the text names nothing of the page, and a heading is found by its id", () => {
+    const out = md.render(marked, '# Intro\n\n<a id="moqui-config" name="moqui">x</a>\n\n<img name="moqui" alt="y">', {});
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    try {
+        const mine = window.moqui;
+        box.innerHTML = md.sanitize(DOMPurify, out.html);
+        assert.equal(box.querySelectorAll("a, img, h1").length, 3);
+        assert.deepEqual(Array.from(box.querySelectorAll("[id], [name]")).flatMap((el) => [el.id, el.getAttribute("name")]).filter(Boolean)
+            .filter((name) => !name.startsWith(md.ID_PREFIX)), []);
+        assert.ok(window.moqui === mine && document.getElementById("moqui-config") === null);
+        const scrollTo = moqui.qvt.components["m-markdown"].methods.scrollTo;
+        assert.equal(scrollTo.call({ $el: box }, out.outline[0].id), true);
+        assert.equal(scrollTo.call({ $el: box }, "md-none"), false);
+    } finally { box.remove(); }
 });
 
 test("the markdown component's template compiles and takes its props", () => {
@@ -198,7 +217,8 @@ test("every Autodoc diagram golden parses with the vendored Mermaid", async () =
 test("the page's #hash scrolls to its heading: by the id as rendered, or by its words from another page's link", () => {
     const methods = moqui.qvt.components["m-markdown"].methods;
     const host = document.createElement("div");
-    host.innerHTML = md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html;
+    // cleaned as the component cleans it, which gives each id its prefix
+    host.innerHTML = md.sanitize(DOMPurify, md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html);
     const scrolled = [];
     host.querySelectorAll("h1, h2").forEach((el) => { el.scrollIntoView = () => scrolled.push(el.id); });
     const vm = { $el: host, headingPrefix: "md-" };
@@ -209,7 +229,7 @@ test("the page's #hash scrolls to its heading: by the id as rendered, or by its 
             ["#Business%20case", "md-business-case"]]) {
             history.replaceState(null, "", location.pathname + location.search + hash);
             assert.equal(methods.scrollToHash.call(vm), true, hash);
-            assert.equal(scrolled.pop(), id, hash);
+            assert.equal(scrolled.pop(), md.ID_PREFIX + id, hash);
         }
         history.replaceState(null, "", location.pathname + location.search + "#no-such-heading");
         assert.equal(methods.scrollToHash.call(vm), false);

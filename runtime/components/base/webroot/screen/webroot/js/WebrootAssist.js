@@ -435,7 +435,9 @@
         },
         // what DOMPurify keeps of the thread's HTML
         purifyOptions: { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "video", "audio", "source", "picture",
-            "iframe", "object", "embed", "svg", "math"], FORBID_ATTR: ["style", "srcset", "poster", "background"] },
+            "iframe", "object", "embed", "svg", "math"], FORBID_ATTR: ["style", "srcset", "poster", "background"],
+            // an id or a name in the text gets a prefix, so it names no element or variable of the page (OWASP ASVS 3.2.3)
+            SANITIZE_NAMED_PROPS: true },
         // The HTML of an assistant text, before DOMPurify: Markdown (moqui.markdown.render on Marked) with record chips from the
         // chip map; a path link only when safePath takes it (then through the shell, data-md-link); an external link with its
         // host, in a new tab; a link the server marked invented (answer.references), a mail, anchor or relative link as text;

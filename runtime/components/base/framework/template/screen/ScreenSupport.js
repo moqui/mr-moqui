@@ -362,7 +362,7 @@
                 const match = override.match || {};
                 let matches = match.name ? field.name === match.name : match.type ? field.type === match.type : false;
                 if (match.regex && String(match.regex).length <= 256) {
-                    try { matches = new RegExp(match.regex).test(field.name); } catch (_) { matches = false; }
+                    try { matches = StringUtilities.regexTest(String(match.regex), field.name, false); } catch (_) { matches = false; }
                 }
                 if (matches) result = Object.assign(result, override.config || {});
             }

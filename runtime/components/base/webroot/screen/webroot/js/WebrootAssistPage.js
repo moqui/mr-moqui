@@ -449,7 +449,9 @@
             if (role === "row") {
                 const cells = Array.from(node.children).filter((cell) => drawn(cell, root.getComputedStyle(cell)));
                 const texts = cells.map((cell) => textOf(cell));
-                made.name = texts.join(" | ").replace(/(\s*\|\s*)+$/, "");
+                // the empty cells at its end left out
+                while (texts.length && !texts[texts.length - 1].trim()) texts.pop();
+                made.name = texts.join(" | ");
                 if (cells.length && cells.every((cell) => roleOf(cell) === "columnheader")) made.states.push("header");
                 made.long = true;
                 into(Object.assign(inner, { quiet: true }), made.kids);

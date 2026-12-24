@@ -4853,7 +4853,7 @@
                     moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
                 ]).then(() => {
                     const html = root.marked.parse(this.local || "");
-                    this.previewHtml = root.DOMPurify.sanitize(html);
+                    this.previewHtml = root.DOMPurify.sanitize(html, { SANITIZE_NAMED_PROPS: true });
                 }, (err) => console.error(err));
             }
         }
@@ -9402,11 +9402,15 @@
             } catch (err) { console.warn("m-markdown: the text did not render", err); html = "<pre>" + mdAttr(text) + "</pre>"; }
             return { html, outline };
         },
-        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel, heading ids and the data
-        // attributes of the links stay
+        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and the data attributes
+        // of the links stay. An id or a name of the text's own HTML, and so a heading's, is one the page does not use: with
+        // DOMPurify's prefix, so it names no element or variable of the application (OWASP ASVS 3.2.3)
         sanitize(purify, html) {
-            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
-        }
+            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"],
+                SANITIZE_NAMED_PROPS: true });
+        },
+        // what DOMPurify puts before an id or a name with SANITIZE_NAMED_PROPS
+        ID_PREFIX: "user-content-"
     };
 
     let markdownLoad = null;
@@ -9490,8 +9494,9 @@
                     if (this.$q && this.$q.notify) this.$q.notify({ message: moqui.l10n ? moqui.l10n.localize("Copied") : "Copied", type: "positive", timeout: 1200 });
                 }, (err) => console.warn("m-markdown: the markdown was not copied", err));
             },
+            // id: a heading's, as the outline has it
             scrollTo(id) {
-                const el = this.$el && this.$el.querySelector ? this.$el.querySelector('[id="' + String(id).replace(/["\\]/g, "") + '"]') : null;
+                const el = this.$el && this.$el.querySelector ? this.$el.querySelector('[id="' + moqui.markdown.ID_PREFIX + String(id).replace(/["\\]/g, "") + '"]') : null;
                 if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
                 return !!el;
             },
