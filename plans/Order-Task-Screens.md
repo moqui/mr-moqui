@@ -44,6 +44,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   2026-12-23).
 - O14. Marble masks a financial account's code but for the account's owner and a holder of `PAYMENT_NUMBER_VIEW`: on the account's edit
   screen, in the account list's optional column, and on the statement, payment detail and check stub printouts (the user, 2026-12-23).
+- O15. An approved sales order is not taken back to Placed in Marble or over REST either; it changes by a proposal, as in BOSS. A purchase
+  order still is, on both ways by the same rule (the user, 2026-12-23).
+- O16. A check's stub has the account's code masked for all. Whoever may edit a financial account may give it to another owner, without
+  `PAYMENT_NUMBER_VIEW`; an owner it was given to needs that permission to see the code whole (the user, 2026-12-23).
 
 **Custom fields**
 
