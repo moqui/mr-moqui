@@ -1428,8 +1428,8 @@ along with this software (see the LICENSE.md file). If not, see
             or a new page (parentPath and pageName); with no page named, today's note in the user's notes space (a page
             named by the date, made on first use). A page open in the co-editor on this server takes the section through
             its document (append#CollabMarkdown), so its editors see it and their next save keeps it; any other page gets
-            it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
-            HTML). The source's link is kept only for an http or https URL. The page's images the app read from what the
+            it as a new version (update#WikiPage, which checks the right to change it). The markdown is cleaned of raw
+            HTML whatever the space allows. The source's link is kept only for an http or https URL. The page's images the app read from what the
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
             at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links).</description>
         <in-parameters>
@@ -1460,6 +1460,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="imagesKept" from="0"/>
             <if condition="!markdown || !markdown.trim()"><return error="true" message="Nothing to keep: the capture is empty"/></if>
             <if condition="markdown.length &gt; 1048576"><return error="true" message="A capture is at most 1 MiB of text"/></if>
+            <!-- its text is a web page's, not one of this space's writers: no raw HTML, also in a space with allowAnyHtml -->
+            <script>markdown = StringUtilities.cleanMarkdown(markdown)</script>
             <script><![CDATA[
                 // the images to keep as the page's files: a known image type, within the limits, named by their URL's
                 // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
