@@ -313,8 +313,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
   that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
-  header's Missed calls badge (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
-  seeds both, with the tray's Chat and Dialer tabs and the Mail button, and IronStone's theme rows replace them).
+  header's Call badge, whose tab in the drawer links to them (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
+  seeds both, with the tray's Chat and Call tabs and the Mail button, and IronStone's theme rows replace them).
 - **Block and spam** (plans/archive/Comms-Messaging.md §18.3 phase 11). The rail's **Spam & blocked** chip lists the rooms out
   of your sight: a phone room the spam filter took, and a room you blocked. They notify nothing and count nothing; the
   room opens with a banner in place of the composer: Not spam and Report spam, or Unblock.
@@ -625,7 +625,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   no transcript. In the terminal a call shows the same notice with Acknowledge and Withdraw consent, and a host has the
   Transcript menu (Keep a transcript, Stop keeping the transcript, Save the transcript). See
   [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
-- <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Dialer tab): type a number or
+- <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Call tab): type a number or
   use the keypad, or type a name to find a person with a number (the app's contacts, or here the people one of our
   numbers rings); the dialer shows the number as it will be called (with its country code), your recent numbers, and
   which of your numbers (or your ring groups') calls from; Hide my number withholds it. Calls, Call a number does the

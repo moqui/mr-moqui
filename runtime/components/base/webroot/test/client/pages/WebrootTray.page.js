@@ -43,7 +43,7 @@ const body = (key) => $("[data-tray-tab=" + key + "]");
 test("docked, the tray is as it was, with Undock in its strip; Undock floats the current tab with its label and count", async () => {
     vm.openTray("chat");
     await settle();
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal($("#m-tray-undock") !== null, true);
     const input = body("chat").querySelector(".m-test-draft");
     input.value = "half a message";
@@ -188,7 +188,7 @@ test("Dock puts a tab back and opens the tray on it; Close puts it back in the s
     await settle();
     assert.equal(vm.trayOpen, true);
     assert.equal(vm.trayTab, "chat");
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal(body("chat").closest("#m-tray") !== null, true);
     assert.equal(body("chat").querySelector(".m-test-draft"), input);
     assert.equal(input.value, "half a message");
@@ -200,7 +200,7 @@ test("Dock puts a tab back and opens the tray on it; Close puts it back in the s
     await settle();
     assert.equal(vm.trayOpen, true);
     assert.equal(vm.trayTab, "today", "as it was");
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     vm.closeTray();
     floats.close(floats.find("tray", "chat") ? floats.find("tray", "chat").id : "");
 });
@@ -276,6 +276,24 @@ test("the last tab leaving hides the empty group, Dock revives it, a changed the
     await settle();
 });
 
+test("the Call tab counts the missed calls and links to them while there are some", async () => {
+    const shell = vm.shellData.shell, counts = vm.shellCounts;
+    vm.shellData.shell = Object.assign({}, shell, { trayDialer: "/qapps/Mail/Panel/Dialer", callsScreen: "/qapps/Mail/Calls?outcome=missed" });
+    vm.shellCounts = { calls: 3 };
+    vm.openTray("dialer");
+    await settle();
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat", "Call"]);
+    assert.equal($("#m-tray .q-tab--active .q-badge").textContent, "3");
+    assert.equal(body("dialer").querySelector("#m-tray-missed-calls .q-badge").textContent, "3");
+    vm.onShellNotification({ topic: "shellCounts", message: { calls: 0 } });
+    await settle();
+    assert.equal($("#m-tray-missed-calls"), null);
+    vm.closeTray();
+    vm.shellData.shell = shell;
+    vm.shellCounts = counts;
+    await settle();
+});
+
 test("restored at a load: a floated tab floats again; the tray's own open state stays in sessionStorage", async () => {
     vm.undockTrayTab("notifications");
     vm.openTray("today");
@@ -298,6 +316,6 @@ test("restored at a load: a floated tab floats again; the tray's own open state 
     await settle();
     assert.equal($("#m-tray-undock"), null);
     assert.equal(floats.find("tray", "notifications"), null);
-    assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
+    assert.deepEqual(tabs(), ["Today", "Alerts", "Chat"]);
     assert.equal(vm.undockTrayTab("chat"), false);
 });

@@ -15753,7 +15753,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "19141936", make: function (Vue) {
+        "m-shell-tray": { hash: "c8cca68d", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -15763,6 +15763,9 @@
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_separator = _resolveComponent("q-separator")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
               const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
               const _component_q_card = _resolveComponent("q-card")
               const _component_q_page_sticky = _resolveComponent("q-page-sticky")
@@ -15926,9 +15929,52 @@
                                   "data-tray-tab": tab.key,
                                   onScroll: $event => (_ctx.onScroll(tab.key, $event))
                                 }, [
+                                  (tab.key === 'dialer' && _ctx.$root.missedCalls)
+                                    ? (_openBlock(), _createBlock(_component_q_item, {
+                                        key: 0,
+                                        id: "m-tray-missed-calls",
+                                        clickable: "",
+                                        dense: "",
+                                        class: "rounded-borders",
+                                        onClick: $event => (_ctx.$root.openMissedCalls())
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_phone_missed",
+                                                color: "negative"
+                                              })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.$root.labels.missedCalls), 1)
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, { side: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_badge, {
+                                                color: "negative",
+                                                rounded: ""
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.$root.missedCalls.count), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"]))
+                                    : _createCommentVNode("", true),
                                   (_ctx.$root.trayLoaded[tab.key])
                                     ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
-                                        key: 0,
+                                        key: 1,
                                         ref_for: true,
                                         ref: (vm) => { _ctx.containers[tab.key] = vm; },
                                         id: 'm-tray-' + tab.key,

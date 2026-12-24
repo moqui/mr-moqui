@@ -114,7 +114,8 @@ function build(ec, sri, options) {
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),
             quickCreate: ec.l10n.localize('Create'), paletteCreate: ec.l10n.localize('Create: {label}'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),
-            chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), notifications: ec.l10n.localize('Notifications'), close: ec.l10n.localize('Close'),
+            chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), close: ec.l10n.localize('Close'),
+            trayNotifications: ec.l10n.localize('Alerts'), trayDialer: ec.l10n.localize('Call'), missedCalls: ec.l10n.localize('Missed calls'),
             closeTopmost: ec.l10n.localize('Close the dialog, menu or panel'), keyboardShortcuts: ec.l10n.localize('Keyboard shortcuts'),
             keysEverywhere: ec.l10n.localize('Everywhere'), keysScreen: ec.l10n.localize('This screen'), recent: ec.l10n.localize('Recent'), screens: ec.l10n.localize('Screens'),
             // a list's row keys (plans/archive/MR-Upgrade-Framework.md F3)

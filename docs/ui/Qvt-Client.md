@@ -333,7 +333,7 @@ list under the name of the form and `Count`, `PageIndex`, `PageSize`, `PageMaxIn
 macros write the rows themselves; this component is for the screens that fetch.
 
 The shell is a `q-layout` with a `q-header` (menu button, the launcher, the current app's title, which in an app opens the menu of the app root's subscreens, the screen path as `q-breadcrumbs`, Search,
-the `+` menu, the Today, Chat, Inbox and Notifications buttons, the documentation, the notify history when there is no Notifications tab, and
+the `+` menu, the Today, Alerts, Chat, Call and Mail buttons, the documentation, the notify history when there is no Alerts tab, and
 the account menu: see Shell data and providers), a `q-drawer` with the screen menu (`m-menu-drawer`, below; `QUASAR_LEFT_OPEN`; an overlay below 1024px), and the page.
 The account menu ends with Logout and a small, centered Built on MR Moqui link showing the version.
 A full-height screen marks its wrapper `m-page-fill` to remove the page's bottom padding.
@@ -433,7 +433,7 @@ once per page load:
   service, a job), from the apps the current user may open.
 - `shell` are theme values of the user's theme for `STT_INTERNAL_QUASAR`, found as a render finds a theme (the user's `UserScreenTheme`, a
   group's, the type's `enumCode`, a `DEFAULT` theme of the type) and `DEFAULT_QUASAR` when there is none. They are sent here and not in
-  `moqui-config`. `STRT_TRAY_TODAY`, `STRT_TRAY_CHAT`, `STRT_TRAY_NOTIFICATIONS`, `STRT_TRAY_DIALER` (a tray tab with no count), `STRT_QUICK_CREATE`, `STRT_MAIL_SCREEN` and
+  `moqui-config`. `STRT_TRAY_TODAY`, `STRT_TRAY_CHAT`, `STRT_TRAY_NOTIFICATIONS`, `STRT_TRAY_DIALER` (the tray's Call tab, which counts the missed calls), `STRT_QUICK_CREATE`, `STRT_MAIL_SCREEN` and
   `STRT_MESSAGES_SCREEN` (the screens the header's Mail and Messages counts link to) and `STRT_CALLS_SCREEN` (the missed calls
   count, `calls`, shown below 600 px only while there are some) are screen paths under the apps root; `STRT_CHATTER_SCREEN` and `STRT_RECORD_FILES_SCREEN` are subscreen
   names that every app root mounts (`Chatter`, `RecordFiles`), loaded as `<current app root>/<name>?recordEntity=&recordId=` so the app's
@@ -553,13 +553,19 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   message info may carry a `link` and `linkText`: `{messageInfos: [{message, type, link, linkText}]}` notifies with a button (`linkText`, "Open"
   by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window), so a quick create can
   offer the record it made and stay. A transition's `<message>` has no link; `moqui.notifyMessages` takes texts and maps alike.
-- **Today, Chat, Mail, Messages, Notifications**: each only when its theme value is set (R27). Today, Chat and Notifications open the tray on
-  their tab; Mail (`m-counter-email`) links to `shell.mailScreen` and Messages (`m-counter-messages`) to `shell.messagesScreen`. Below 800 px
-  Mail and Messages are one button (`m-counter-mail`) to the mail screen whose badge is their sum, the tray tabs one tray button
-  (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch).
-  Below 600 px the app title gives way to the launcher. Badges are `shellCounts.today`, `chat`,
-  `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
-  notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
+- **Today, Alerts, a divider, Chat, Call, Mail** (`headerCounters`): each only when its theme value is set (R27). Today, Alerts
+  (`m-counter-notifications`), Chat and Call (`m-counter-dialer`) open the tray on their tab; the tray's tabs have the same order, names and icons.
+  - *Mail and messages* are one button (`m-counter-mail`) to `shell.mailScreen`, the unified inbox. Its badge is the sum of `email` and
+    `messages`, and its tooltip and `aria-label` give each ("Mail: 3, Messages: 2"). A user who may open only one of the two screens gets that
+    one's button and count: `m-counter-email` to `shell.mailScreen`, or `m-counter-messages` to `shell.messagesScreen`.
+  - *Call* counts the missed calls (`calls`) when `shell.callsScreen` is set. While there are some, the Call tab starts with a Missed calls
+    link to that screen. Without a Call tab the button is a link to the screen (`m-counter-calls`).
+  - *Narrow windows.* Below 800 px Today, Alerts and Chat are one tray button (`m-counter-tray`, the Alerts icon) whose badge is their sum and
+    that opens the tray on its last tab (its tabs switch). Below 600 px Call is there only while there are missed calls, and the app
+    title gives way to the launcher.
+  - Badges are `shellCounts.today`, `notifications`, `chat`, `calls`, `email` and `messages` (a number, or a map's `total`); `updates` has no
+    badge. Without an Alerts tab the notify-history menu stays. The screen history is the palette's Recent while the server lists no recent
+    record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
@@ -571,7 +577,7 @@ let go. The border is a focusable separator: the arrow keys move it 16 px a pres
 border to drag. A tab per tray screen of the theme; each is an `m-dynamic-container` of its link (as `/apps/...`) mounted on
 its first opening and then kept, so its state lasts across navigation. The root keeps the open state, the tab and each tab's scroll (also in
 `sessionStorage`, for a reload). Esc and the close button close it. On the notification socket, `shellCounts` sets the badges and reloads the
-open tab; `todayItems` reloads Today, a `chatRoom:` topic Chat, and `notifications` or an app's `notification-topic` Notifications. A reload keeps
+open tab; `todayItems` reloads Today, a `chatRoom:` topic Chat, and `notifications` or an app's `notification-topic` Alerts. A reload keeps
 the tab's content until the new one is there (`m-dynamic-container.reload`). While the socket is down the counts are fetched every five
 minutes (`/shellCounts`) and the open tab reloaded. **A tab's screen that refreshes itself**: when the component the tab loaded has a
 `shellRefresh()` method, the tray calls it instead of mounting the screen again (`m-dynamic-container.shellRefresh`), so what it shows stays (an
@@ -582,7 +588,7 @@ and count badge) and takes it out of the strip; each tab floats on its own, and 
 `trayDockedTabs` say which. The tab's body is held in a teleport, so its screen is the same instance (a chat's draft stays)
 and its scroll is put back. Dock, or dragging the float to the right edge (the tray panel's place, outlined Dock before
 the drop), puts it back and opens the tray on it; Close puts it back in the strip and leaves the tray
-as it was. The header's Today, Chat and Notifications buttons show, raise or hide a floated tab's window in place of the
+as it was. The header's Today, Alerts, Chat and Call buttons show, raise or hide a floated tab's window in place of the
 tray; with every tab floated the tray has nothing to open. A floated tab reloads as a docked one (`shellCounts`, its
 topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links still open in the page. Which tabs float
 is kept with the float places and comes back at a load. The tray's open state stays in `sessionStorage`.
@@ -970,7 +976,7 @@ type with `DEFAULT` in its id (`crates/moqui-core/src/screen/sri/theme.rs`).
 
 **A theme builds on a parent** (`ScreenTheme.parentScreenThemeId`), so a theme sets only what it changes and keeps what the apps seed
 on `DEFAULT_QUASAR` (BOSS's tray screens, counts service, record and contact hooks, logo; without BOSS, basic-comms seeds the Chat
-and Dialer tray tabs, the Mail and Missed calls buttons and `org.moqui.comms.CommsHomeServices.get#ShellCounts` for mail, chat and
+and Call tray tabs, the Mail button, the missed calls' screen and `org.moqui.comms.CommsHomeServices.get#ShellCounts` for mail, chat and
 missed calls, which BOSS's rows replace by their sequence numbers):
 - A resource type the theme has any row of is its own: its rows replace the parent's. So a theme's `STRT_STYLESHEET` list replaces the
   parent's style sheets (list the parent's it keeps), and one empty row hides a parent's value, such as a tray screen.

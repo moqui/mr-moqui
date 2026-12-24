@@ -336,7 +336,7 @@ Each provider is unverified until its own live check.
 
 - **Calling a number.** `place#PhoneCall` starts a phone call (`CskPhone`): the user's browser leg, and a phone leg
   (`CltPstn`) that the engine dials through the caller ID's trunk. BasicComms has the Dialer (Calls, Dialer, and the
-  tray's Dialer tab, V3): a keypad, the search for a person or a number through the apps' `recipient-source` providers
+  tray's Call tab, V3): a keypad, the search for a person or a number through the apps' `recipient-source` providers
   (else the framework's users that a number rings), the number in E.164 by the deployment's rules, and a caller-ID
   choice from the user's grants and their ring groups' numbers. **Hide my number** (the user's setting, or the call's)
   sends `Privacy: id` (RFC 3323, 3325); the trunk still gets the number it authorizes in From.

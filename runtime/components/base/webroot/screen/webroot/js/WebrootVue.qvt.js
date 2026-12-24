@@ -12358,6 +12358,11 @@
                         '<teleport :to="$root.trayFloatTarget(tab.key) || \'body\'" :disabled="!$root.trayFloatTarget(tab.key)">' +
                             '<div v-show="$root.trayTab === tab.key || $root.trayFloating[tab.key]" :ref="(el) => { bodies[tab.key] = el; }"' +
                                     ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.key" @scroll="onScroll(tab.key, $event)">' +
+                                // the calls the Call button counts: the dialer in the tab does not list them
+                                '<q-item v-if="tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
+                                    '<q-item-section avatar><q-icon name="sym_o_phone_missed" color="negative"></q-icon></q-item-section>' +
+                                    '<q-item-section>{{$root.labels.missedCalls}}</q-item-section>' +
+                                    '<q-item-section side><q-badge color="negative" rounded>{{$root.missedCalls.count}}</q-badge></q-item-section></q-item>' +
                                 '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
                             '</div>' +
                         '</teleport>' +
@@ -12691,8 +12696,8 @@
         "                </q-item>\n" +
         "            </q-list></q-menu>\n" +
         "        </q-btn>\n" +
-        // Today, Chat and Notifications, which open the tray on their tab, then a divider and Mail, Messages and Missed calls, which
-        // go to their screens; each only when the theme names its screen
+        // Today and Alerts, then a divider and Chat, Call, and Mail with Messages (headerCounters); a tray button opens the tray on its
+        // tab, another goes to its screen; each only when the theme names its screen
         "        <template v-for=\"counter in headerCounters\" :key=\"counter.key\">\n" +
         "        <q-separator v-if=\"counter.dividerBefore\" vertical inset class=\"q-mx-xs m-header-divider\"></q-separator>\n" +
         "        <q-btn flat round dense :id=\"'m-counter-' + counter.key\" :icon=\"counter.icon\" :aria-label=\"counter.label\"\n" +
@@ -12715,7 +12720,7 @@
         "\n" +
         "        <template v-for=\"navPlugin in navPlugins\"><component :is=\"navPlugin\"></component></template>\n" +
         "\n" +
-        // the notifications of this page, when no Notifications tab is in the tray (a deployment without BOSS)
+        // the notifications of this page, when no Alerts tab is in the tray (a deployment without BOSS)
         "        <q-btn v-if=\"!shellValues.trayNotifications\" flat round dense icon=\"notifications\" :aria-label=\"labels.notifyHistory\">\n" +
         "            <q-tooltip>{{labels.notifyHistory}}</q-tooltip>\n" +
         "            <q-menu><q-list dense separator style=\"min-width:320px;max-width:440px;\">\n" +
@@ -12875,7 +12880,7 @@
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
-        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
+        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
@@ -13272,6 +13277,8 @@
             },
             // a count of shellCounts: a number, or a map's total or count
             countOf(key) {
+                // the tray's Call tab counts the missed calls, when there is a screen to see them on
+                if (key === "dialer") return this.shellValues.callsScreen ? this.countOf("calls") : 0;
                 const value = this.shellCounts ? this.shellCounts[key] : null;
                 if (moqui.isPlainObject(value)) return Number(value.total !== undefined ? value.total : value.count) || 0;
                 return Number(value) || 0;
@@ -13411,6 +13418,13 @@
                     dock: (shown) => { if (shown) this.openTray(this.trayTab); else this.closeTray(); }
                 });
                 return floats;
+            },
+            // the Call tab's link: a tray as wide as the window closes, or it would cover the screen it opens
+            openMissedCalls() {
+                const missed = this.missedCalls;
+                if (!missed) return;
+                if (this.$q.screen.lt.sm) this.closeTray();
+                this.setUrl(missed.url);
             },
             reloadTrayTab(key) { if (key && this.trayLoaded[key] && this.shellTray) this.shellTray.reload(key); },
             keepTrayScroll(key, top) {
@@ -14072,12 +14086,11 @@
             trayTabs() {
                 const values = this.shellValues;
                 const labels = this.labels;
-                // label: the tab's short name, to fit four in the 400 px tray; title: the full name of the header button
-                return [{ key: "today", icon: "sym_o_today", label: labels.today, title: labels.today, url: values.trayToday },
-                    { key: "chat", icon: "sym_o_chat", label: labels.chat, title: labels.chat, url: values.trayChat },
-                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, title: labels.notifications, url: values.trayNotifications },
-                    // the dialer (Comms V3): no count of its own, a tab of the tray only
-                    { key: "dialer", icon: "sym_o_dialpad", label: labels.trayDialer, title: labels.dialer, url: values.trayDialer }]
+                // in the order of the header's buttons, which have the tabs' names and icons
+                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
+                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
+                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
+                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
                     .filter((tab) => tab.url).map((tab) => Object.assign(tab, { loadUrl: this.shellLoadPath(tab.url) }));
             },
             // the tabs that float, by key (moqui.floats, kept with the float places), and the ones left in the tray's strip
@@ -14088,42 +14101,51 @@
             },
             trayGroup() { return moqui.floats?.find("trayGroup", "") || null; },
             trayDockedTabs() { return this.trayTabs.filter((tab) => !this.trayFloating[tab.key]); },
-            // the header's count buttons in their order: the ones that open the tray, in the tray's tab order (Today, Chat, Notifications),
-            // then the links to screens (Mail and Messages, Missed calls), each when its theme value is set; `counts` are the shellCounts
-            // keys of its badge, and the first link after a tray button has dividerBefore (a separator between the two kinds). Below
-            // 800 px Mail and Messages are one button to the mail screen with the two counts summed, and the tray tabs one tray button
-            // (key tray, any: it opens the tray on its last tab, whose tabs switch) with their counts summed, so a phone header does not
-            // overflow. The updates count has no button: the Notifications tab shows it.
+            // The header's count buttons in their order: Today and Alerts, a divider (dividerBefore), then Chat, Call, and Mail with
+            // Messages, each when its theme value is set. Those with a tab in the tray open the tray on it (tray: true, key: the tab's);
+            // the others are links to screens. `counts` are the shellCounts keys of a button's badge. Mail and Messages are one button
+            // to the mail screen, the unified inbox, with the two counts added up and each in its label; with one of the two screens
+            // the button is that one's. Call counts the missed calls, which the tray's Call tab links to (missedCalls); without
+            // that tab the button links to them itself. Below 800 px Today, Alerts and Chat are one tray button (key tray, any: it
+            // opens the tray on its last tab, whose tabs switch) with their counts summed, and below 600 px Call is there only while
+            // there are missed calls, so a phone header does not overflow. The updates count has no button: the Alerts tab shows it.
             shellIndicatorList() { return moqui.shellIndicators.list(); },
             headerCounters() {
-                const tray = (key) => this.trayTabs.find((tab) => tab.key === key);
+                const tab = (key) => this.trayTabs.find((one) => one.key === key);
                 const values = this.shellValues;
+                const labels = this.labels;
                 const screen = this.$q && this.$q.screen;
-                const narrow = screen && (screen.lt.sm || screen.width < 800);
-                const out = [];
-                const trayTabs = this.trayTabs.filter((tab) => ["today", "chat", "notifications"].indexOf(tab.key) >= 0);
-                const foldTray = narrow && trayTabs.length > 1;
-                if (foldTray) {
-                    const icon = (tray("notifications") || trayTabs[0]).icon;
-                    out.push({ key: "tray", icon, label: trayTabs.map((tab) => tab.title).join(", "), tray: true, any: true, counts: trayTabs.map((tab) => tab.key) });
-                }
-                if (!foldTray) ["today", "chat", "notifications"].forEach((key) => { const tab = tray(key); if (tab) out.push({ key, icon: tab.icon, label: tab.title, tray: true, counts: [key] }); });
-                const trayCount = out.length;
-                const mail = values.mailScreen ? { key: "email", icon: "sym_o_mail", label: this.labels.mail, url: values.mailScreen, tray: false, counts: ["email"] } : null;
-                const messages = values.messagesScreen ? { key: "messages", icon: "sym_o_forum", label: this.labels.messages, url: values.messagesScreen, tray: false, counts: ["messages"] } : null;
-                if (mail && messages && narrow) {
-                    out.push({ key: "mail", icon: "sym_o_mail", label: this.labels.mail, url: mail.url, tray: false, counts: ["email", "messages"] });
+                const phone = !!(screen && screen.lt.sm);
+                const narrow = phone || !!(screen && screen.width < 800);
+                const trayButton = (one, label) => ({ key: one.key, icon: one.icon, label: label || one.label, tray: true, counts: [one.key] });
+                const link = (key, icon, label, url, counts) => ({ key, icon, label, url, tray: false, counts });
+                // a label with its count, for a button whose badge is not one count of what its label says
+                const counted = (label, key) => (this.countOf(key) ? label + ": " + this.countText(key) : label);
+                const first = ["today", "notifications"].map(tab).filter(Boolean), second = [];
+                const chat = tab("chat"), dialer = tab("dialer");
+                const folded = first.concat(chat || []);
+                let out;
+                if (narrow && folded.length > 1) {
+                    out = [{ key: "tray", icon: (tab("notifications") || folded[0]).icon, label: folded.map((one) => one.label).join(", "), tray: true, any: true,
+                        counts: folded.map((one) => one.key) }];
                 } else {
-                    if (mail) out.push(mail);
-                    if (messages) out.push(messages);
+                    out = first.map((one) => trayButton(one));
+                    if (chat) second.push(trayButton(chat));
                 }
-                // the missed calls (the calls count, Comms W2), to the theme's calls screen; below 600 px only while there are some
-                if (values.callsScreen && (!(screen && screen.lt.sm) || this.countOf("calls") > 0)) {
-                    out.push({ key: "calls", icon: "sym_o_phone_missed", label: this.labels.missedCalls, url: values.callsScreen, tray: false, counts: ["calls"] });
+                const missed = !!this.missedCalls;
+                if ((dialer || values.callsScreen) && (!phone || missed)) {
+                    second.push(dialer ? trayButton(dialer, missed ? dialer.label + ", " + counted(labels.missedCalls, "calls") : "")
+                        : link("calls", "sym_o_phone_missed", labels.missedCalls, values.callsScreen, ["calls"]));
                 }
-                if (trayCount && out.length > trayCount) out[trayCount].dividerBefore = true;
-                return out;
+                if (values.mailScreen && values.messagesScreen) {
+                    second.push(link("mail", "sym_o_mail", counted(labels.mail, "email") + ", " + counted(labels.messages, "messages"), values.mailScreen, ["email", "messages"]));
+                } else if (values.mailScreen) second.push(link("email", "sym_o_mail", labels.mail, values.mailScreen, ["email"]));
+                else if (values.messagesScreen) second.push(link("messages", "sym_o_forum", labels.messages, values.messagesScreen, ["messages"]));
+                if (out.length && second.length) second[0].dividerBefore = true;
+                return out.concat(second);
             },
+            // the missed calls as the tray's Call tab links to them, while there are some: their screen, and how many
+            missedCalls() { return this.countOf("dialer") > 0 ? { url: this.shellValues.callsScreen, count: this.countText("calls") } : null; },
             paletteKeyHint() { return keymap.isMac ? "⌘K" : "Ctrl K"; },
             // the chat store (WebrootChat.js), for a signed in user: the status in the account menu and the user's own dot
             chatStatus() { return !!(moqui.chat && this.userId); },
