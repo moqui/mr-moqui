@@ -115,6 +115,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   on the page and not by mail, and no mail is deleted; a word may name several items.
 - F11. Custom fields on BOSS's screens (2026-12-24): an employee's fields belong to the employment, not the person (the user agreed); recommended, and the user may change them: fields of an
   approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
+- F12. Accounting fills in the custom fields of the customers it sees without the right to edit the customer's record (the user, 2026-12-24): who has
+  `RECEIVABLE_EDIT` for an organization of the customer, and of a limited field only its groups. Name and contact information stay with who edits the record.
 
 ## Context
 
