@@ -371,7 +371,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 2 | Framework | merged 2026-12-23 |
 | 3 | Orders | merged 2026-12-23 |
 | 4 | Orders | the page built for Customer Service, Sales and Commerce; merged 2026-12-24 |
-| 5 | Orders | Customer Service's order list, New order and Copy there, and the pages of Warehouse, Accounting, Manufacturing, Maintenance and Projects merged 2026-12-24; approval rules for changes, charges and moving lines built, being fixed after their review; Purchasing, quotes and the other lists after them |
+| 5 | Orders | Customer Service's order list, New order and Copy there, and the pages of Warehouse, Accounting, Manufacturing, Maintenance and Projects merged 2026-12-24; approval rules for changes, charges, moving lines, split orders' payments, Purchasing and the quote built, in their fourth review; the other lists and translations after them |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
@@ -381,7 +381,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
-| 15 | Orders: a new card through the processor's vault (O12) | built; each entry gets a customer record of its own at the gateway, after a review found cards kept against the agreement |
+| 15 | Orders: a new card through the processor's vault (O12) | merged 2026-12-24: each entry has a customer record of its own at the gateway; PayTrace's fields stay off in production until they have a host name of their own; sandbox checks in Testing-Needed |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
 | 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | merged 2026-12-24, with Un-approve (O15) |
