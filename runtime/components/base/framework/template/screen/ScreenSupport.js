@@ -889,6 +889,9 @@
     const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
         .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
 
+    // The form of a row-selection action, also one that is made for its user or for the render: its element is then the call
+    // that does so.
+    const actionForm = (action) => ["form-single", "form-for-user", "render-dynamic-form"].map((name) => child(action, name)).find((form) => form);
     // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
 
@@ -1003,6 +1006,6 @@ return $out;
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, actionForm, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

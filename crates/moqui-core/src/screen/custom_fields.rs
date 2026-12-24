@@ -73,7 +73,7 @@ pub fn record_of(field_type: CustomFieldType) -> Option<RecordType> {
 
 /// An `auto-fields-custom` element of a form, taken out of it when it is assembled: its fields are the ones defined for
 /// the entity that the user of a render sees, so they are merged for each render ([`merged`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AutoFields {
     entity_name: String,
     /// `edit`, `display` or `find-display`; empty for the form's own default.
@@ -87,6 +87,14 @@ pub(crate) struct AutoFields {
     after: String,
     /// How many of them go on a line of a `field-layout`.
     per_row: usize,
+    /// An expression that says whether there are any in this render; empty for always.
+    condition: String,
+    /// The fields that this render marks as required, and those it shows as text, by key or name in comma lists that are
+    /// expanded.
+    required: String,
+    read_only: String,
+    /// The input of the form that has the record's type, when it is not named as the entity's field.
+    type_field: String,
 }
 
 pub(crate) const ELEMENT: &str = "auto-fields-custom";
@@ -123,6 +131,10 @@ pub(super) fn take_elements(form: &MNode) -> Vec<AutoFields> {
                 options_transition: text("options-transition"),
                 after: text("after"),
                 per_row: text("per-row").trim().parse().unwrap_or(1).clamp(1, 4),
+                condition: text("condition"),
+                required: text("required-fields"),
+                read_only: text("read-only-fields"),
+                type_field: text("type-field"),
             }
         })
         .collect();
@@ -155,6 +167,9 @@ pub(super) fn merged(
     // the screen the fields of a form of one record are chosen for, which its transition is told
     let mut screen = None;
     for auto in &form.custom_fields {
+        if !auto.condition.trim().is_empty() && !script::eval_condition(&auto.condition)? {
+            continue;
+        }
         let found = auto
             .path(path)
             .and_then(|path| Ok((shown_fields(auto, path.as_deref())?, path)));
@@ -245,6 +260,14 @@ impl AutoFields {
         self.field_type.contains("display")
     }
 
+    /// What this render says of the fields.
+    fn marks(&self) -> Result<Marks, Error> {
+        Ok(Marks {
+            required: keys_in(&self.required)?,
+            read_only: keys_in(&self.read_only)?,
+        })
+    }
+
     /// The screen the fields are chosen for: the element's own, else the one rendered.
     fn path(&self, rendered: Option<&str>) -> Result<Option<String>, Error> {
         let own = script::expand(&self.screen_path)?;
@@ -255,6 +278,38 @@ impl AutoFields {
             .or(rendered)
             .map(str::to_string))
     }
+}
+
+/// The keys of the fields that one render of a form of one record marks as required, and of those it shows as text.
+#[derive(Debug, Default)]
+struct Marks {
+    required: Vec<String>,
+    read_only: Vec<String>,
+}
+
+impl Marks {
+    fn may_change(&self, field: &CustomField) -> bool {
+        !self.read_only.contains(&field.key)
+    }
+}
+
+/// The keys in a comma list, expanded, of keys or of names as a form has them.
+fn keys_in(list: &str) -> Result<Vec<String>, Error> {
+    if list.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let expanded = script::expand(list)?;
+    Ok(expanded
+        .split(',')
+        .map(str::trim)
+        .map(|name| {
+            name.strip_prefix(FIELD)
+                .and_then(|key| key.strip_prefix('.'))
+                .unwrap_or(name)
+        })
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// The fields of `auto` on the screen at `path`, or on any when there is none.
@@ -331,6 +386,7 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Result<V
         Some(record) => own_inputs(form, auto, fields, record)?,
         None => Vec::new(),
     };
+    let marks = if is_list { Marks::default() } else { auto.marks()? };
     // the form's own columns, which it may leave to its fields
     let own_columns = is_list.then(|| super::form::list_column_fields(form, None));
     for (field, may_change) in fields.iter() {
@@ -342,9 +398,9 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Result<V
             continue;
         }
         let made = match &record {
-            Some(record) => match single_field(auto, field, may_change, record) {
+            Some(record) => match single_field(auto, field, may_change, record, &marks) {
                 Some(made) => {
-                    if may_change && !auto.shows_text() {
+                    if may_change && marks.may_change(field) && !auto.shows_text() {
                         inputs.push(record.input(field));
                     }
                     made
@@ -513,8 +569,14 @@ fn sub_field(node: &MNode, name: &str, field: &CustomField) -> MNode {
 }
 
 /// The field on a form of one record; `None` for one that is for another type of record.
-fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record: &Record) -> Option<MNode> {
-    let edit = may_change && !auto.shows_text();
+fn single_field(
+    auto: &AutoFields,
+    field: &CustomField,
+    may_change: bool,
+    record: &Record,
+    marks: &Marks,
+) -> Option<MNode> {
+    let edit = may_change && marks.may_change(field) && !auto.shows_text();
     // the types it is for: the form's own type field shows and hides it, else the record's type decides
     let mut when = None;
     if let Some(type_field) = field
@@ -522,7 +584,9 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
         .as_deref()
         .filter(|_| !field.record_types.is_empty())
     {
-        if edit && record.inputs.iter().any(|input| input == type_field) {
+        if edit && !auto.type_field.is_empty() {
+            when = Some(auto.type_field.as_str());
+        } else if edit && record.inputs.iter().any(|input| input == type_field) {
             when = Some(type_field);
         } else if !record.has_type_of(field) {
             return None;
@@ -551,6 +615,10 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
         }
     } else if required {
         sub.set_attribute("required", "true");
+    }
+    // the save decides: another choice in the form may ask for other fields, so the browser holds no one up
+    if marks.required.contains(&field.key) {
+        sub.set_attribute("title", template_literal(&format!("{} *", field.label)));
     }
     Some(node)
 }
@@ -898,9 +966,8 @@ pub(super) fn has_custom_fields(
         entity_name: entity_name.to_string(),
         field_type: "display".to_string(),
         screen_path: screen_path.to_string(),
-        options_transition: String::new(),
-        after: String::new(),
         per_row: 1,
+        ..AutoFields::default()
     };
     let fields = shown_fields(&auto, auto.path(Some(active))?.as_deref())?;
     let found = fields

@@ -270,7 +270,7 @@ Custom field definitions and the values of a record ([Custom-Fields](../data/Cus
 | `store#CustomField` | `customFieldId`, `revision`, the fields of `CustomField`, `options`, `screens`, `recordTypes`, `userGroups` → `customFieldId` |
 | `end#CustomField` | `customFieldId*`, `restore` |
 | `get#CustomFieldValues` | `entityName*`, `primaryKey`, `recordType`, `screenPath`, `includeEnded` → `fieldList`: a record's custom fields that the user sees, or a new record's with their defaults. Only for services: it does not check the record |
-| `store#CustomFieldValues` | `entityName*`, `primaryKey*`, `values` (what a form posted; null is an error), `screenPath`, `isCreate`, `lastUpdatedStamp` (for a caller without a form) → `changedNames`: checks the values against the definitions and stores those that the user changed. Only for services: it does not check the record |
+| `store#CustomFieldValues` | `entityName*`, `primaryKey*`, `values` (what a form posted; null is an error), `screenPath`, `isCreate`, `lastUpdatedStamp` (for a caller without a form), `skipRequired`, `checkOnly`, `recordValues` → `changedNames`, `changedValues` (with `checkOnly`): checks the values against the definitions and stores those that the user changed. Only for services: it does not check the record |
 
 Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`, `recordLabels`), a `custom-field-screens` provider of an app: the screens whose custom fields the user manages, the groups a field may be limited to, and what the app calls its records.
 
