@@ -135,7 +135,7 @@ spec({
         for (const [n, id, userId] of [[1, "TARGET", targetId], [2, "SELF", selfId], [3, "OTHER", sealedId]])
             make("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_" + id, userId, networkEnumId: "MnMeshCore",
                 externalKey: "f1a2b" + n + "0".repeat(58),
-                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp})
+                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp, commandKey: "spec"})
         // what the target made: an ingest key, a room's invite link and a call link; and what it set that others use
         make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST", userId: targetId, source: "spec",
             createdDate: ec.user.nowTimestamp, revoked: "N"})
@@ -328,6 +328,7 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y"
         // its radio is unlinked, another account's is not, and what it made ends
         revoked.revokedCounts.meshRadios == 1 && one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).thruDate != null
+        one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).commandKey == null
         one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
         revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
         revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null

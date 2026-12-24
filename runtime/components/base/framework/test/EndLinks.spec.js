@@ -38,6 +38,13 @@ const secretReads = () => {
     return ec.entity.find("moqui.security.SecretAccessLog").condition("pkText", "in", ["SPEC_ENL_INVITE", "SPEC_ENL_FAST"]).disableAuthz().count()
 }
 
+// the reads of the recoveries' secrets and the radios' command keys, which are counted
+const countedReads = () => {
+    ec.factory.flushSecretLog()
+    return Array.from(ec.entity.find("moqui.security.SecretAccessLog").condition("entityName", "in",
+        ["moqui.security.FactorRecovery", "moqui.chat.ChatAddress"]).disableAuthz().list()).reduce((sum, row) => sum + Number(row.accessCount), 0)
+}
+
 function rolledBack(action) {
     const began = ec.transaction.begin(null)
     try {
@@ -70,7 +77,7 @@ spec({
         make("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_PRINTED", userId: USER, factorTypeEnumId: "UafSingleUse",
             fromDate: now, thruDate: later})
         make("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY", userId: USER, statusId: "FrecRequested",
-            requestedDate: now, expireDate: later})
+            requestedDate: now, expireDate: later, cancelHash: "spec-enl", cancelToken: "spec-enl"})
         make("moqui.security.UserAppCode", {codeHash: "spec-enl", userId: USER, expireDate: later})
         make("moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE", codeHash: "spec-enl", createdDate: now, expireDate: later})
         make("moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG", tokenHash: "spec-enl", expireDate: later})
@@ -83,6 +90,8 @@ spec({
             createdDate: now, completedDate: now})
         make("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN", tokenHash: "spec-enl", createdDate: now, expireDate: later})
         make("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH", userId: USER, url: "https://example.org/spec", createdDate: now})
+        make("moqui.chat.ChatAddress", {chatAddressId: "SPEC_ENL_RADIO", userId: USER, networkEnumId: "MnMeshCore",
+            externalKey: "e0".repeat(32), addressName: "Spec radio", linkedDate: now, commandKey: "spec-enl"})
         make("moqui.chat.ChatInviteLink", {chatInviteLinkId: "SPEC_ENL_INVITE", tokenHash: "spec-enl", tokenText: "spec-enl",
             createdByUserId: USER, createdDate: now})
         make("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_ENL_FAST", userId: USER, appPasswordId: "SPEC_ENL", token: "spec-enl",
@@ -93,6 +102,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
             ["moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_ENL_FAST"}],
+            ["moqui.chat.ChatAddress", {chatAddressId: "SPEC_ENL_RADIO"}],
             ["moqui.chat.ChatInviteLink", {chatInviteLinkId: "SPEC_ENL_INVITE"}],
             ["moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}],
             ["moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}],
@@ -122,9 +132,16 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
         const afterCount = state()
         const auditedByCount = auditRows().length
         const ended = rolledBack(() => {
+            const reads = countedReads()
             const answer = byOperator({kindList: LINK_KINDS})
-            return {answer, state: state(), again: byOperator({kindList: LINK_KINDS, countOnly: true}),
-                audit: auditRows().map(row => ({by: row.changedByUserId, reason: row.changeReason, summary: row.newValueText}))}
+            const audit = auditRows()
+            byOperator({kindList: ["meshRadios"]})
+            const read = countedReads() - reads
+            const {cancelHash, cancelToken} = one("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY"})
+            const {thruDate, commandKey} = one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_ENL_RADIO"})
+            return {answer, read, secrets: [cancelHash, cancelToken, commandKey].filter(Boolean).length, radioEnded: !!thruDate,
+                state: state(), again: byOperator({kindList: LINK_KINDS, countOnly: true}),
+                audit: audit.map(row => ({by: row.changedByUserId, reason: row.changeReason, summary: row.newValueText}))}
         })
         return {before, counted, readsBefore, readsAfter, afterCount, auditedByCount, ended, now: Date.now() + 1000}
     },
@@ -136,7 +153,8 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
         // the links' and tokens' own texts are read by none of it
         readsAfter == readsBefore
         JSON.stringify(afterCount) == JSON.stringify(before) && auditedByCount == 0
-        ended.answer.failedKinds.length == 0
+        ended.answer.failedKinds.length == 0 && ended.read == 0
+        ended.radioEnded && ended.secrets == 0
         LINK_KINDS.every(kind => ended.answer.revokedCounts[kind] == counted.revokedCounts[kind])
         LINK_KINDS.every(kind => ended.again.revokedCounts[kind] == 0)
         ended.state.resetPassword == null && !ended.state.earlierReset

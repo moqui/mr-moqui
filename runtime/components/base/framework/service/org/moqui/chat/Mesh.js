@@ -329,7 +329,8 @@ function revokeUserAddresses(p) {
         const now = ec.user.nowTimestamp
         find(CODE).condition({userId: p.userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
     }
-    const rows = Array.from(addresses.list())
+    // not the whole rows, which have the apps' command keys
+    const rows = Array.from(addresses.selectField("chatAddressId").list())
     for (const address of rows) endAddress(address)
     return {revokedCount: rows.length}
 }
