@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a finished run's result.json, to keep or to import on another server -->
-    <transition name="downloadResult" read-only="true" begin-transaction="false">
+    <transition name="downloadResult" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const runId = String(context.runId || '')
             const read = ec.resource.script('component://tools/template/LoadRuns.js').call('get#LoadRunResult', {runId})

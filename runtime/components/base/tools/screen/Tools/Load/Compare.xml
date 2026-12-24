@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="runIds"/>
 
-    <transition name="runDetail"><default-response url="../Run"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../Run"/></transition>
 
     <actions>
         <script><![CDATA[

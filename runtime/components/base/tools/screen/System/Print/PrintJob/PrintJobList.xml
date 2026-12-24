@@ -17,8 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false">
 
-    <transition name="printJobDetail"><default-response url="../PrintJobDetail"/></transition>
-    <transition name="downloadDocument" read-only="true">
+    <transition name="printJobDetail" method="get"><default-response url="../PrintJobDetail"/></transition>
+    <transition name="downloadDocument" method="get" read-only="true">
         <parameter name="printJobId"/>
         <actions>
             <entity-find-one entity-name="moqui.basic.print.PrintJob" value-field="printJob"/>
