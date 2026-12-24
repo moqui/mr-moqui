@@ -154,8 +154,8 @@ function probe(url, denyInternal) {
 // with disabled and, unless privateNetwork is false, allowPrivateNetwork; null when the kind has no endpoint of its
 // own), locate(connectionKey) -> {part: key}, fields: [{name, column, part, label, kind (text, url, host, port, number,
 // choice, flag, display), endpoint, retest, options(), help, audited (the entity audit-logs its updates), read(parts) for a display
-// value, validate(value) -> the value to store}], secrets: [{name, column, part, label, help, fixed (cleared by the rule,
-// entered in Tools only)}], name(parts), providerName(parts), summary(parts), listKeys(p), hidden(parts) -> a refusal for a record that is
+// value, validate(value) -> the value to store, only(parts) -> whether this record has the field}], secrets: [{name, column,
+// part, label, help, fixed (cleared by the rule, entered in Tools only)}], name(parts), providerName(parts), summary(parts), listKeys(p), hidden(parts) -> a refusal for a record that is
 // not this kind's on any path, readOnly(parts) -> why it is not changed here, incomplete(parts) -> what it lacks,
 // check(after, context) -> a refusal of the whole change, test(parts, context) -> [{check, ok, text}],
 // newParts(values, p) -> {connectionKey, parts} for a new one, consumers(parts, connectionKey), extra(parts, detail)}.
@@ -170,6 +170,7 @@ function engine(def) {
     const shown = (parts, entry) =>
         entry.read ? text(entry.read(parts)) : entry.kind === "url" ? shownUrl(stored(parts, entry)) : stored(parts, entry)
     const editable = def.fields.filter(entry => entry.kind !== "display")
+    const has = (parts, entry) => !!parts[partOf(entry)] && (!entry.only || entry.only(parts))
     // a secret that is not entered here (cleared by the rule all the same): by its kind, or by the record as it is
     const fixedOf = (entry, parts) => (typeof entry.fixed === "function" ? !!entry.fixed(parts) : !!entry.fixed)
     const keysOf = connectionKey => (def.locate ? def.locate(connectionKey) : {main: connectionKey})
@@ -265,7 +266,7 @@ function engine(def) {
         const connection = Object.assign(described(connectionKey, parts, check), {
             // the fields and secrets of the parts this connection has (a gateway type's options, a gateway's remote)
             fieldList: def.fields
-                .filter(entry => parts[partOf(entry)])
+                .filter(entry => has(parts, entry))
                 .map(entry => ({
                     name: entry.name,
                     label: labelText(entry.label),
@@ -362,6 +363,7 @@ function engine(def) {
                 continue
             if (!parts[partOf(entry)])
                 throw new Error(entry.label + " cannot be set: this connection has no " + partOf(entry) + " record")
+            if (!has(parts, entry)) throw new Error(entry.label + " cannot be set for this connection")
             let value
             if (entry.kind === "flag") value = yes(values[entry.name]) ? "Y" : "N"
             else if (entry.validate) value = entry.validate(values[entry.name])
