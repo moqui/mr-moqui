@@ -2164,6 +2164,24 @@ start](#data-and-the-first-start)). A demo server with a conf of its own sets `t
 first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
 all types there adds `confirmDemoData=true`. Development and test instances load it as before.
 
+**Accounts, approvals and generic writes** ask more since December 2026:
+
+- On their own account a user changes their name, locale, time zone, currency, username and email address. The end date, the
+  allowed addresses, a password change asked for and any other field take `ADMIN_IDENTITY_MANAGE`, on one's own account too.
+- A mailed reset password, a code sent for a sign-in and a registration's link end when an administrator disables the account
+  or it passes to another email address; whoever still needs one asks again. An account that was enabled or disabled by hand
+  is no longer opened or closed by a registration for its address.
+- An approval of a merge request names the commit its reviewer read: `expectedHeadCommitId`, the `headCommitId` that
+  `get#MergeRequest` answered, by service and REST. One without it is refused (`GitHeadRequired`), so a client or script that
+  approves has to send it.
+- More tables that carry a sign-in or a right (sessions, keys, tokens, shares, invitations, members, approvals, work done as a
+  user; `generic-access` on the entity) are written by their own services only: Tools › Data › Load, an entity sync, the
+  generic REST, the entity tools and an ETL refuse their rows. `moqui load`, the loads at a start and those of a component
+  take them as before. An entity sync that has to carry changes of accounts to a replica sets
+  `entity-facade@sync-account-identity="true"` on the replica.
+- A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
+  no longer changes or removes them: edit those in Tools › Data Document.
+
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 
    ```sh
