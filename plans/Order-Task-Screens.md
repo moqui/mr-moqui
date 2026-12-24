@@ -39,6 +39,11 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   Staff may type a number that a customer reads to them; the guide says plainly that their computers then fall under the card
   industry's rules (the user, 2026-12-23). No sandbox has been used: the checks are in [Testing-Needed](Testing-Needed.md), most
   likely for the first sites that use a gateway, and PayTrace's card entry is off until one has checked it.
+- O13. An approved order keeps its ship-to address, its facility and its lines in Marble's order screen and over REST too; they change by
+  a proposal. Purchasing may still switch a line of an approved order to drop shipping, which moves it to another facility (the user,
+  2026-12-23).
+- O14. Marble masks a financial account's code but for the account's owner and a holder of `PAYMENT_NUMBER_VIEW`: on the account's edit
+  screen, in the account list's optional column, and on the statement, payment detail and check stub printouts (the user, 2026-12-23).
 
 **Custom fields**
 
@@ -353,19 +358,21 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 1 | Framework | merged 2026-12-23 |
 | 2 | Framework | fixed; a short last review and the framework suite are running |
 | 3 | Orders | merged 2026-12-23 |
-| 4 | Orders | the page built for Customer Service, Sales and Commerce; in review |
+| 4 | Orders | the page built for Customer Service, Sales and Commerce; fixed after review 2, in a short last review |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | first half merged 2026-12-23; the page reviewed, in the full test runs before its merge |
-| 8 | Tasks | |
+| 8 | Tasks | being designed |
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
-| 13 | Quantity: billing a line sold by the box; three older billing faults | fixed, in review 4 |
+| 13 | Quantity: billing a line sold by the box; three older billing faults | reviewed four times; the last three fixes are being made |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
 | 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
-| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part reviewed, merges with 7; the framework part after 2 |
+| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part reviewed, merges with 7; Marble's account codes (O14) started; the framework part after 2 |
+| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |
+| 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | started |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
