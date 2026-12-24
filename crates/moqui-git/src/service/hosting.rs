@@ -1835,7 +1835,9 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 
 /// Whether a webhook may go to `url`, as a mirror's URL is checked: https, or http only with `git-server`
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
-/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
+/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`. A
+/// query is allowed, as some receivers take their key in it: it is kept as the rest of the address is, in clear and read
+/// by the repository's maintainers, and left out of logs and messages.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
     crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }

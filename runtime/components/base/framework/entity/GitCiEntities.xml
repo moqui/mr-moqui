@@ -303,8 +303,9 @@ along with this software (see the LICENSE.md file). If not, see
             pass for a commit before it deploys</description></field>
         <field name="approvalRequired" type="text-indicator"><description>Y: its secrets go only to a run someone
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
-        <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
-            the repository (the delete right) when empty. Never the requester.</description></field>
+        <field name="approverUserGroupId" type="id"><description>The user group whose members approve the environment's deployments (the services'
+            approverGroupId); a maintainer of the repository (the delete right) when empty. Never the requester. A run with a
+            job in an environment that asks for approval is approved by a maintainer, whatever the group.</description></field>
         <field name="allowedRefs" type="text-long"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
