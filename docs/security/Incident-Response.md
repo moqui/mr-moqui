@@ -57,7 +57,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
 2. **Preserve.** Take a disk snapshot, and copy the logs (and the decrypt log, once there is one) off the host,
    before anything changes. Do not clean a compromised host: it is evidence.
 3. **Scope.** Which secrets were read, and by whom, in the window: the audit log (`org.moqui.admin.AuditServices.find#Changes`), the access
-   review (`AccessServices.get#GrantReview`), each account's credentials (`IdentityServices.get#AccountCredentials`),
+   review (`AccessServices.get#GrantReview`), each account's credentials (`IdentityServices.get#AccountCredentials`; what no command ends is listed in
+   [Credentials](Credentials.md#ending-access)),
    and the security events above.
 4. **Rotate, by what was compromised:**
    - **BOSS process (the server's memory or root on it):** `moqui operator rotate-root` first, since the attacker may
