@@ -162,10 +162,18 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lastUpdatedStamp" type="Timestamp"><description>The version of the record the values were made
                 from, for a caller with no customFieldsRead: nothing is stored when it has another now. A service that stored
                 the record's own fields before leaves it out, as it has changed the version itself.</description></parameter>
+            <parameter name="skipRequired" type="Boolean" default="false"><description>No field is asked for: of a record that is made
+                without a form, as by an import or an email, or for a caller that has asked itself.</description></parameter>
+            <parameter name="checkOnly" type="Boolean" default="false"><description>Stores nothing: the errors are those of a store, and
+                changedValues what it would store. For a service that has more to ask before it writes.</description></parameter>
+            <parameter name="recordValues" type="Map"><description>With checkOnly, the fields of the record that the caller writes before
+                it stores the values, such as its type.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="changedNames" type="List"><description>The names of the fields whose value
                 changed.</description></parameter>
+            <parameter name="changedValues" type="Map"><description>With checkOnly, the values that would change, by key, null for one
+                that would go.</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/CustomFields.js').execute('storeValues', context))</script></actions>
     </service>
