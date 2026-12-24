@@ -675,7 +675,8 @@
                 if (home === undefined) home = floats.homeOf(f);
                 const strip = floats.stripZone(x, y, s.area, s.reserved, dragged);
                 const zone = strip === undefined ? floats.snapZone(x, y, s.area) : strip;
-                if (floats.atHome(home, zone, x, y)) {
+                // a home at an edge is at the window's edge zones, never over an open strip, whose zones have the same names
+                if (floats.atHome(home, strip === undefined ? zone : null, x, y)) {
                     gesture.zone = "home";
                     s.snap = { id, zone: "home", rect: rectOf(home.rect) };
                 } else {
@@ -691,7 +692,7 @@
                     // its place before the drag is the one kept for the next time it floats
                     Object.assign(f, floats.clampRect(start, s.area, min));
                     floats.dock(id);
-                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, start);
+                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, floats.clampRect(start, s.area, min));
                 else floats.save();
                 return gesture;
             };

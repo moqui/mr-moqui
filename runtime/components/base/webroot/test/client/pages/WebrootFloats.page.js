@@ -518,6 +518,35 @@ test("an open strip tiles a half around the middle of each side and the full wid
     await reset();
 });
 
+test("a window dragged from one tile into another keeps its own place inside the screen", async () => {
+    const id = floats.open("note", "a", {rect: {x: 200, y: 200, w: 760, h: 440}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    drag(bar, [500, 210], [3, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 0, y: 50, w: 600, h: 800}, {x: 200, y: 200, w: 760, h: 440}]);
+    // held at the middle of the narrower tile's bar
+    drag(bar, [300, 60], [1195, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 600, y: 50, w: 600, h: 800}, {x: 0, y: 50, w: 760, h: 440}]);
+    await reset();
+});
+
+test("a home at the top or bottom edge is at that edge while its strip is closed; an open strip tiles in its middle", async () => {
+    floats.register("foot", {title: "Foot", defaultSize: {w: 400, h: 230}, dock: (shown) => docked.push(["foot", shown]),
+        home: () => ({edge: "top", rect: {x: 0, y: 50, w: 1200, h: 200}})});
+    const id = floats.open("foot", "", {rect: {x: 400, y: 320, w: 400, h: 230}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    floats.setEdge("top", 260);
+    drag(bar, [600, 330], [600, 200]);
+    assert.deepEqual([rect(floats.get(id)), floats.get(id).snap, docked], [{x: 0, y: 50, w: 1200, h: 260}, "top", []]);
+    floats.setEdge("top", 0);
+    await settle();
+    Object.assign(floats.get(id), {x: 400, y: 320, w: 400, h: 230, snap: null, restoreRect: null});
+    drag(bar, [600, 330], [600, 52]);
+    assert.deepEqual([floats.get(id), docked], [null, [["foot", true]]]);
+    await reset();
+});
+
 test("a thumb resizes only the windows at its starting boundary and keeps custom widths through collapse", async () => {
     const bottom = $("[data-layout-edge=bottom]");
     floats.setEdge("bottom", 300);
