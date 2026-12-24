@@ -336,7 +336,7 @@ fn the_index_counts_the_rows_of_the_chapter_files() {
 }
 
 /// The framework proof a row names is there: each Rust test (a name of five words or more in backquotes in the Proof
-/// column) and each feature of the framework's specs that is named by its id (and the words before an ellipsis). Tests of
+/// column) and each feature of the framework's and dev-aide's specs that is named by its id (and the words before an ellipsis). Tests of
 /// the applications' repositories, which this one may be without, are not looked for.
 #[test]
 fn the_tests_the_matrix_names_as_proofs_exist() {
@@ -369,11 +369,9 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
         })
         .collect();
     let mut specs = String::new();
-    gather(
-        &root.join("runtime/components/base/framework/test"),
-        ".spec.js",
-        &mut specs,
-    );
+    for dir in ["base/framework/test", "dev/dev-aide/test"] {
+        gather(&root.join("runtime/components").join(dir), ".spec.js", &mut specs);
+    }
     let mut missing = Vec::new();
     for (_, text) in chapters(&root) {
         for line in text.lines().filter(|line| line.starts_with("| v5.0.0-")) {
@@ -388,11 +386,12 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
                     missing.push(format!("{id}: no test {name}"));
                 }
             }
-            // a proof of PASS's or BOSS's follows its own word, to the next proof
-            for part in proof
-                .split("; ")
-                .filter(|part| !part.contains("mr-pass") && !part.contains("mr-boss"))
-            {
+            // a proof of PASS's, BOSS's or Marble's follows its own word, to the next proof
+            for part in proof.split("; ").filter(|part| {
+                !["mr-pass", "mr-boss", "mr-marble"]
+                    .iter()
+                    .any(|application| part.contains(application))
+            }) {
                 for name in part
                     .split('"')
                     .skip(1)
