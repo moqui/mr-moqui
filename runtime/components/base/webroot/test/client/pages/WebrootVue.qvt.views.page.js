@@ -620,11 +620,23 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         // what a form in the pane is answered with: the record peeked stays there, with a dialog to open again in the pane alone
         const done = [];
         const pane = { peekShown: true, peekKey: "O3", peek: { url: "/apps/app/Order", keyField: "orderId" }, reloadRows: () => done.push("list"),
-            $refs: { pane: { load: (url) => done.push(url) } }, $root: { getLinkPath: (url) => url.replace("/apps/", "/qapps/") } };
+            $refs: { pane: { load: (url) => done.push(url) } }, paneUrl: views.methods.paneUrl, keepPane: () => {}, $root: { getLinkPath: (url) => url.replace("/apps/", "/qapps/") } };
         const stays = (url) => views.methods.peekAnswer.call(pane, url);
         assert.deepEqual([stays("/apps/app/Order?orderId=O4"), stays("/apps/app/Orders?orderId=O3"), done.length], [false, false, 0]);
         assert.deepEqual([stays("/qapps/app/Order?orderId=O3"), stays("/qapps/app/Order?orderId=O3&_openDialog=Edit"), done],
             [true, true, ["list", "/apps/app/Order?orderId=O3&_openDialog=Edit&peek=true"]]);
+        // a list that reads its own rows loads the pane too, with the parameters that it has now and no dialog of before; an in-place
+        // edit answered without a screen has the rows read again, and nothing does when no pane shows
+        done.length = 0;
+        Object.assign(pane, { reload: () => {}, peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "first" } } });
+        pane.$refs.pane.curUrl = "/apps/app/Order?orderId=O3&tab=lines&_openDialog=Edit&peek=true";
+        assert.deepEqual([stays("/qapps/app/Order?orderId=O3"), stays(""), done], [true, true, ["/apps/app/Order?orderId=O3&tab=lines&peek=true", "list", "list"]]);
+        assert.equal(views.methods.peekAnswer.call(Object.assign({}, pane, { peekShown: false }), ""), false);
+        // a list whose rows are the page's: the pane made anew by the page's load opens where it was
+        const kept = [];
+        const vm2 = Object.assign({}, pane, { reload: undefined, keepPane: (url) => kept.push(url) });
+        assert.deepEqual([views.methods.peekAnswer.call(vm2, "", "x"), views.methods.peekAnswer.call(vm2, "/qapps/app/Order?orderId=O3")], [true, true]);
+        assert.deepEqual(kept, ["/apps/app/Order?orderId=O3&tab=lines&peek=true", "/apps/app/Order?orderId=O3&tab=lines&peek=true"]);
     } finally {
         moqui.webrootVue = saved;
         keymap.screenDoc = null;

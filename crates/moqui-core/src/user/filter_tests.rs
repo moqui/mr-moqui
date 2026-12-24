@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use moqui_db::sql::Condition;
+use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::Value;
 
 use super::super::session;
@@ -73,6 +73,39 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="organizationPartyId" entity-alias="BOOK" field="organizationPartyId"/>
         <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
     </view-entity>
+    <view-entity entity-name="ProductCounts" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="heldProductId" entity-alias="PROD" field="productId" default-select="false"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductTotals" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductPairCounts" package="test.product">
+        <member-entity entity-alias="FROM" entity-name="test.product.Product"/>
+        <member-entity entity-alias="TO" entity-name="test.product.Product" join-from-alias="FROM">
+            <key-map field-name="ownerPartyId" related="productId"/></member-entity>
+        <alias name="fromProductId" entity-alias="FROM" field="productId"/>
+        <alias name="fromCount" entity-alias="FROM" field="productId" function="count"/>
+        <alias name="toCount" entity-alias="TO" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductShared" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="productId" entity-alias="PROD"/>
+        <alias name="ownerPartyId" entity-alias="PROD" type="id" default-select="false">
+            <complex-alias expression="CAST('_NA_' AS VARCHAR(40))"/></alias>
+    </view-entity>
+    <view-entity entity-name="ProductFirstBook" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook" join-from-alias="PROD" join-optional="true"
+                sub-select="true">
+            <key-map field-name="productId"/></member-entity>
+        <alias name="productId" entity-alias="PROD"/>
+        <alias name="firstOrganizationId" entity-alias="BOOK" field="organizationPartyId" function="min"/>
+    </view-entity>
 </entities>
 "#;
 
@@ -121,9 +154,9 @@ fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
         ),
     ]);
     let condition = facade
-        .with_entity("test.product.Product", |entity, _, _| {
+        .with_entity("test.product.Product", |entity, _, model| {
             super::map_conditions(
-                entity,
+                (entity, model),
                 "test.product.Product",
                 super::Relation::Direct,
                 &filter,
@@ -161,9 +194,9 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     ]
     .into();
     let condition = facade
-        .with_entity("test.product.ProductPair", |entity, _, _| {
+        .with_entity("test.product.ProductPair", |entity, _, model| {
             super::conditions_for(
-                entity,
+                (entity, model),
                 "test.product.Product",
                 &filter,
                 (false, ""),
@@ -184,9 +217,9 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     );
     // one member of the entity: the map as it is
     let single = facade
-        .with_entity(VIEW, |entity, _, _| {
+        .with_entity(VIEW, |entity, _, model| {
             super::conditions_for(
-                entity,
+                (entity, model),
                 "test.product.Product",
                 &filter,
                 (false, ""),
@@ -208,8 +241,15 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     let books: std::collections::BTreeSet<&str> = ["test.product.ProductBook"].into();
     let on = |view: &str, filtered: &std::collections::BTreeSet<&str>| {
         facade
-            .with_entity(view, |entity, _, _| {
-                super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
+            .with_entity(view, |entity, _, model| {
+                super::conditions_for(
+                    (entity, model),
+                    "test.product.Product",
+                    &filter,
+                    (false, ""),
+                    false,
+                    filtered,
+                )
             })
             .unwrap()
     };
@@ -218,6 +258,98 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     assert_eq!(on("test.product.ProductBooks", &Default::default()), own);
     assert_eq!(on("test.product.ProductMaybeBooks", &books), own);
     assert_eq!(on("test.product.Product", &books), own);
+}
+
+/// A view that counts the records of a filtered field counts those the filter lets through: the condition is on the view's
+/// plain alias of the field, and on the member's own column when the count is its only alias. It is never on the count,
+/// which a find refuses, nor left out, with a set that allows a missing alias either.
+#[test]
+fn a_count_of_a_filtered_field_is_of_the_records_the_filter_lets_through() {
+    let (facade, _model_dir) = product_facade();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for id in ["P1", "P2", "P3"] {
+        create(
+            &facade,
+            "test.product.Product",
+            &[("productId", id), ("ownerPartyId", "ORG1")],
+        );
+    }
+    let held = Value::List(vec![Value::string("P1"), Value::string("P3")]);
+    let filter: std::collections::BTreeMap<String, Value> = [("productId".to_string(), held.clone())].into();
+    for (view, field) in [
+        ("test.product.ProductCounts", FieldRef::new("heldProductId")),
+        ("test.product.ProductTotals", FieldRef::aliased("PROD", "productId")),
+    ] {
+        for allow_missing in [false, true] {
+            let condition = facade
+                .with_entity(view, |entity, _, model| {
+                    super::conditions_for(
+                        (entity, model),
+                        "test.product.Product",
+                        &filter,
+                        (false, ""),
+                        allow_missing,
+                        &Default::default(),
+                    )
+                })
+                .unwrap()
+                .unwrap_or_else(|| panic!("{view} is not filtered"));
+            let Value::List(ids) = &held else { unreachable!() };
+            assert_eq!(condition, Condition::is_in(field.clone(), ids.clone()), "{view}");
+            let rows = facade.find(view).unwrap().condition(condition).list().unwrap();
+            let counts: Vec<String> = rows
+                .iter()
+                .map(|row| moqui_lib::object::to_plain_string(row.get("productCount").unwrap()))
+                .collect();
+            assert_eq!(counts, ["2"], "{view}");
+        }
+    }
+}
+
+/// Only an aggregate of the find itself is left without the condition, on each member of the filtered entity alone. A
+/// constant that a view gives the filter to compare takes it, and so does a column that a sub-select computes, which leaves
+/// out the rows whose first record is another's.
+#[test]
+fn a_filter_is_kept_off_an_alias_only_when_the_find_aggregates_it() {
+    let (facade, _model_dir) = product_facade();
+    let held = |field: FieldRef| Condition::is_in(field, vec![Value::string("ME"), Value::string("_NA_")]);
+    let on = |view: &str, filter_entity: &str, field: &str| {
+        let ids = Value::List(vec![Value::string("ME"), Value::string("_NA_")]);
+        let filter: std::collections::BTreeMap<String, Value> = [(field.to_string(), ids)].into();
+        facade
+            .with_entity(view, |entity, _, model| {
+                super::conditions_for(
+                    (entity, model),
+                    filter_entity,
+                    &filter,
+                    (false, ""),
+                    false,
+                    &Default::default(),
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        on("test.product.ProductShared", "test.product.Product", "ownerPartyId"),
+        Some(held(FieldRef::new("ownerPartyId")))
+    );
+    assert_eq!(
+        on(
+            "test.product.ProductFirstBook",
+            "test.product.ProductBook",
+            "organizationPartyId"
+        ),
+        Some(held(FieldRef::new("firstOrganizationId")))
+    );
+    assert_eq!(
+        on("test.product.ProductPairCounts", "test.product.Product", "productId"),
+        Some(Condition::and(vec![
+            held(FieldRef::new("fromProductId")),
+            held(FieldRef::aliased("TO", "productId"))
+        ]))
+    );
 }
 
 /// SEC-DAT-11: a filter term an `allowMissingAlias` set leaves out of a find on a view with no alias for its field is
@@ -231,9 +363,9 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
     let subscriber = crate::testing::LogSubscriber(std::sync::Arc::clone(&lines));
     let skipped = tracing::subscriber::with_default(subscriber, || {
         facade
-            .with_entity(VIEW, |entity, _, _| {
+            .with_entity(VIEW, |entity, _, model| {
                 super::map_conditions(
-                    entity,
+                    (entity, model),
                     "test.product.Product",
                     super::Relation::Member,
                     &filter,
@@ -249,9 +381,9 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
         logged.contains(VIEW) && logged.contains("privateOwnerTermField") && logged.contains("allowMissingAlias"),
         "{logged}"
     );
-    let refused = facade.with_entity(VIEW, |entity, _, _| {
+    let refused = facade.with_entity(VIEW, |entity, _, model| {
         super::map_conditions(
-            entity,
+            (entity, model),
             "test.product.Product",
             super::Relation::Member,
             &filter,

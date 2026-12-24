@@ -2605,8 +2605,9 @@
     component("m-dynamic-container", {
         name: "mDynamicContainer",
         inject: { mAnswer: { default: null } },
-        // answer: asked with the screen that a form or an in-place edit in the container, or in a dialog of it, was answered with;
-        // true when it shows that itself, so that the page does not go there (the peek pane of m-list-views)
+        // answer: asked with the screen that a form or an in-place edit in the container, or in a dialog of it, was answered with
+        // ("" for an in-place edit saved without one) and the element id of the edit; true when it shows that itself, so that the
+        // page does not go there (the peek pane of m-list-views)
         props: { id: { type: String, required: true }, url: String, answer: Function },
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
@@ -2670,13 +2671,14 @@
         inject: { mScreen: { default: null } },
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
-            shortcut: String, keepOpen: Boolean, keepValues: String },
+            tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
-                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn>' +
+                    ' :aria-label="!buttonText ? (tooltip || title) : undefined"' +
+                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span><q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></q-btn>' +
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
@@ -2914,7 +2916,9 @@
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
-                    if (answer.screenUrl && !(this.mAnswer && this.mAnswer(answer.screenUrl))) this.$root.setUrl(answer.screenUrl);
+                    // without a screen in the answer the peek pane it is in still reads its list's rows again
+                    const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
+                    if (answer.screenUrl && !shown) this.$root.setUrl(answer.screenUrl);
                 }, (err) => {
                     this.saving = false;
                     this.refused = true;
@@ -4591,15 +4595,39 @@
         }
     });
 
+    // The default-transition of a field: asked as the field is drawn (defaultLoadInit) and as a field it depends on changes. The
+    // component's takeDefault(text) says what the answer does; of two answers the one asked for last counts.
+    const defaultValueMixin = {
+        props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+        data() { return { loading: false, defaultAsks: 0 }; },
+        methods: {
+            populateFromUrl() {
+                if (!this.defaultUrl || !this.defaultUrl.length) return;
+                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
+                if (!hasAllParms && !this.dependsOptional) return;
+                const ask = ++this.defaultAsks;
+                this.loading = true;
+                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
+                    if (ask !== this.defaultAsks) return;
+                    this.loading = false;
+                    this.takeDefault(result.text || "");
+                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
+            }
+        },
+        mounted() {
+            if (!this.defaultUrl || !this.defaultUrl.length) return;
+            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
+            if (this.defaultLoadInit) this.populateFromUrl();
+        }
+    };
+
     component("m-text-line", {
         name: "mTextLine",
-        mixins: [fieldMixin, localValueMixin],
-        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, fields: Object, label: String,
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
+        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, label: String,
             tooltip: String, prefix: String, disable: Boolean, mask: String, fillMask: String, reverseFillMask: Boolean, rules: Array, required: Boolean,
-            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" },
-            defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" } },
         emits: ["update:modelValue"],
-        data() { return { loading: false }; },
         template:
             '<q-input dense outlined stack-label hide-bottom-space no-error-icon :label="label || undefined" :prefix="prefix" :model-value="local" @update:model-value="onInput" :type="type"' +
                     ' :for="id" :name="name" :size="size" :maxlength="maxlength" :form="form" :loading="loading" :rules="allRules" :disable="disable" :bg-color="bg"' +
@@ -4615,21 +4643,7 @@
             }
         },
         methods: {
-            populateFromUrl() {
-                if (!this.defaultUrl || !this.defaultUrl.length) return;
-                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
-                if (!hasAllParms && !this.dependsOptional) return;
-                this.loading = true;
-                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
-                    this.loading = false;
-                    if (result.text && result.text.length) this.onInput(result.text);
-                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
-            }
-        },
-        mounted() {
-            if (!this.defaultUrl || !this.defaultUrl.length) return;
-            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
-            if (this.defaultLoadInit) this.populateFromUrl();
+            takeDefault(text) { if (text) this.onInput(text); }
         }
     });
 
@@ -4884,15 +4898,16 @@
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
     // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
-        mixins: [fieldMixin, localValueMixin],
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String },
         emits: ["update:modelValue"],
         data() {
-            return { preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
+            return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
                 ["quote", "link"], ["left", "center", "right", "justify"], ["undo", "redo"], ["viewsource"]] };
         },
         template:
@@ -4926,6 +4941,11 @@
                 .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
         },
         methods: {
+            takeDefault(text) {
+                if (this.local && this.local !== this.givenText) return;
+                this.givenText = text;
+                if ((this.local || "") !== text) this.onInput(text);
+            },
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;
@@ -7848,6 +7868,21 @@
     // the page, else the tree slot). With a peek-url and from 1280 px, the Peek toggle puts a pane at the right of the views: a click on
     // a row, a card or a tree row (not on a control) loads its detail there with peek=true, Up and Down move to the next row, Escape
     // closes it; the key is in the URL as peekId, and the pane's width is kept for the tab.
+    // What the peek pane shows while the page is loaded again in place: {pref, key, url, at}; the pane made anew opens there.
+    let keptPane = null;
+    // The element of an id in a peek pane has the focus again once it is drawn anew, unless the user has gone elsewhere by then.
+    const focusDrawnAgain = (id) => {
+        const doc = root.document;
+        const old = id && doc ? doc.getElementById(id) : null;
+        if (!old) return;
+        const until = Date.now() + formFocus.MS;
+        const look = () => {
+            const el = doc.getElementById(id);
+            if (el && el !== old) { if (!doc.activeElement || doc.activeElement === doc.body) el.focus(); return; }
+            if (Date.now() < until) setTimeout(look, 100);
+        };
+        setTimeout(look, 100);
+    };
     let listViewsCount = 0;
     component("m-list-views", {
         name: "mListViews",
@@ -7858,7 +7893,7 @@
             return { current: "list", uid: "mlv" + (++listViewsCount), moved: {}, dirty: false, info: null, infoKey: "", dragging: null, dragEnded: 0,
                 calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
                 create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, rows: null },
-                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekWidth: 0, treeKeys: [], treeLevel: "" };
+                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekKept: null, peekWidth: 0, treeKeys: [], treeLevel: "" };
         },
         template:
             '<div class="m-list-views" :id="id" :class="[\'m-list-views--\' + current, {\'m-list-views--peek\': peekShown}]" :data-view="current">' +
@@ -8049,6 +8084,7 @@
             peekShown() { return this.peekAvailable && this.peekOn; },
             peekSrc() {
                 if (!this.peekShown || !this.peekKey) return "";
+                if (this.peekKept && this.peekKept.key === this.peekKey) return this.peekKept.url;
                 // the screen's own path, as the calendar's create-screen (the shell's link path is for the address bar)
                 const params = Object.assign({}, this.peek.parameters || {}, { [this.peek.keyField]: this.peekKey, peek: "true" });
                 return this.peek.url + "?" + moqui.objToSearch(params);
@@ -8194,7 +8230,7 @@
             // other rows (another page, a reload): the moves are in them now. The server-merged rows are a literal of the screen's template,
             // a new array whenever the screen draws again, so their text tells a change
             rowsKey() { this.moved = {}; this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
-            peekKey() { this.markPeekRow(); this.peekUrlParam(); },
+            peekKey() { this.peekKept = null; this.markPeekRow(); this.peekUrlParam(); },
             peekShown() { this.$nextTick(this.markPeekRow); }
         },
         created() {
@@ -8229,6 +8265,8 @@
                 this.peekOn = peekOn === "true";
                 if (Number(width) > 0) this.peekWidth = Number(width);
                 if (params.peekId) { this.peekKey = String(params.peekId); this.peekOn = true; }
+                if (keptPane && keptPane.pref === this.peekPref && Date.now() - keptPane.at <= formFocus.MS) this.peekKept = keptPane;
+                keptPane = null;
             }
             this.loadInfo();
         },
@@ -8466,17 +8504,40 @@
             },
             peekSelect(key) { this.peekKey = key ? String(key) : ""; },
             // a change made in the pane whose answer is the peeked record again stays beside the list: the list and the pane load
-            // again, or the pane alone with the dialog that the answer opens again. Any other answer is the page's
-            peekAnswer(url) {
-                const at = (text) => moqui.parseHref(this.$root.getLinkPath(text));
-                const to = at(url);
+            // again, the pane with the parameters it has now, or the pane alone with the dialog that the answer opens again; one
+            // whose answer names no screen has the rows read again. id is the element's that made it, else the one with the focus;
+            // it has the focus again. Any other answer is the page's
+            peekAnswer(url, id) {
+                if (!this.peekShown) return false;
+                const pane = this.$refs.pane;
+                const active = root.document && root.document.activeElement;
+                const held = active && active.closest && active.closest(".m-peek-pane") ? active.closest("[id]") : null;
+                const focusId = id || (held && held.closest(".m-peek-pane") ? held.id : "");
+                if (!url) {
+                    if (!this.reload) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
+                    this.reloadRows();
+                    return true;
+                }
+                const to = moqui.parseHref(this.$root.getLinkPath(url));
                 const params = moqui.searchToObj(to.search);
-                if (!this.peekShown || to.path !== at(this.peek.url).path || String(params[this.peek.keyField]) !== this.peekKey) return false;
-                if (params._openDialog) { this.$refs.pane.load(this.peek.url + "?" + moqui.objToSearch(Object.assign(params, { peek: "true" }))); return true; }
-                if (this.reload) this.$refs.pane.load(this.peekSrc);
+                if (to.path !== moqui.parseHref(this.$root.getLinkPath(this.peek.url)).path || String(params[this.peek.keyField]) !== this.peekKey) return false;
+                const next = this.paneUrl(params);
+                focusDrawnAgain(focusId);
+                if (params._openDialog) { pane.load(next); return true; }
+                if (this.reload) pane.load(next); else this.keepPane(next);
                 this.reloadRows();
                 return true;
             },
+            // the peeked record's screen with the parameters the pane has now, less a dialog opened by them, and these
+            paneUrl(params) {
+                const at = (text) => moqui.parseHref(this.$root.getLinkPath(text));
+                const now = this.$refs.pane && this.$refs.pane.curUrl ? at(this.$refs.pane.curUrl) : null;
+                const present = now && now.path === at(this.peek.url).path ? moqui.searchToObj(now.search)
+                    : Object.assign({}, this.peek.parameters, { [this.peek.keyField]: this.peekKey });
+                delete present._openDialog;
+                return this.peek.url + "?" + moqui.objToSearch(Object.assign(present, params, { peek: "true" }));
+            },
+            keepPane(url) { keptPane = url ? { pref: this.peekPref, key: this.peekKey, url, at: Date.now() } : null; },
             // the selected key in the URL as peekId, so a peeked row is a link; not for a list in a container, whose URL is its own
             peekUrlParam() {
                 const rootVm = this.$root;

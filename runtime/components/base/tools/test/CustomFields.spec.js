@@ -46,7 +46,9 @@ const define = fields => attempt(SERVICES + "store#CustomField", Object.assign({
 // the user may see the record, or change it, before the call.
 const CALLERS = {
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#store#Record": "the record is there (a test's service)",
-    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records"
+    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records",
+    "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#get#CustomFieldValues": "get#TaskAccess, or a sub-item the user sees",
+    "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#store#CustomFieldValues": "the copy that the user just made"
 }
 const VALUE_SERVICES = "component://framework/service/org/moqui/impl/CustomField"
 // Every place in `reference` and below it that names a value service, with the service around it.

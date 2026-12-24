@@ -426,6 +426,8 @@ pub struct Session {
     restoring: BTreeMap<String, (String, ComponentState)>,
     /// A display's text from its value url, by field id.
     shown_text: BTreeMap<String, String>,
+    /// The text a text area's default gave it, by field.
+    given_text: BTreeMap<String, String>,
     /// The bodies of dynamic dialogs and containers by node id, kept so a reload of the screen does not blank them.
     fragments: BTreeMap<String, Vec<Node>>,
     /// The last messages, newest last.
@@ -532,6 +534,7 @@ impl Session {
             back_kept: None,
             restoring: BTreeMap::new(),
             shown_text: BTreeMap::new(),
+            given_text: BTreeMap::new(),
             fragments: BTreeMap::new(),
             history: VecDeque::new(),
             search: String::new(),
@@ -2313,6 +2316,7 @@ impl Session {
             }
             self.timers.retain(|timer, _| !matches!(timer, Timer::Component(_)));
             self.shown_text.clear();
+            self.given_text.clear();
             self.collapsed.clear();
             if app_changed && !self.path().is_empty() {
                 let path = self.path().to_string();
