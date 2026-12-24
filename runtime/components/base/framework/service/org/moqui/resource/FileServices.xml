@@ -394,16 +394,11 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (storage === 'gitDb' || storage === 'gitLocal') {
                 ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
             } else if (storage === 'mirror') {
-                // the first fetch in its own transaction: a failure (no network, sim mode) is recorded on the repository and
-                // reported, and the drive stays; the job fetches it again
-                ec.message.pushErrors()
-                ec.service.sync().name('org.moqui.git.GitServices.fetch#GitRepository').parameter('repositoryId', repositoryId)
-                        .requireNewTransaction(true).call()
-                const fetchError = ec.message.hasError() ? ec.message.errorsString : null
-                ec.message.clearErrors()
-                ec.message.popErrors()
-                if (fetchError) ec.message.addMessage(`The first fetch of ${remoteUrl} failed: ${fetchError}`, 'warning')
-                else ec.service.sync().name('org.moqui.resource.FileServices.index#MirrorDrives').parameter('repositoryId', repositoryId).disableAuthz().call()
+                // the first fetch once the drive is committed, as a fetch has its own transactions, which do not see the
+                // repository before; one that fails is a warning, and the drive stays (its SECA indexes the drive). As the
+                // system: the caller's right to add a mirror is checked above
+                ec.artifactExecution.runAsSystem(() => ec.service.special().name('org.moqui.git.GitServices.fetch#NewMirror')
+                        .parameters({repositoryId, remoteUrl}).runOnCommit())
             }
         ]]></script></actions>
     </service>

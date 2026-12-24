@@ -149,6 +149,8 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
   read.
 - **`remote`**: a read-only mirror of `remoteUrl`, under `localPath`. Writes are refused. `fetch#GitRepository`
   replaces the mirror's branch with the remote's; the first fetch creates the mirror. A fetch is refused in sim mode.
+  A drive or wiki space made as a mirror is fetched as soon as it is committed, before the call's transition answers; a
+  fetch that fails is a warning beside it, and the fetch job tries again.
 
 ### Services
 
