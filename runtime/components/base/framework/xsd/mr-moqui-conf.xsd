@@ -1226,7 +1226,8 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
     <xs:element name="authz">
         <xs:annotation><xs:documentation>Grants that only a holder may make. No Java counterpart. The attributes hold the
-            framework's lists; a component adds to them with privileged-group and sealed-permission elements, which the
+            framework's lists; a component adds to them with privileged-group and sealed-permission elements, and names its
+            services that ask for a recent sign-in and run as a job with recent-auth-job elements, which the
             conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
         </xs:documentation></xs:annotation>
         <xs:complexType>
@@ -1237,6 +1238,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:element>
                 <xs:element name="sealed-permission">
                     <xs:annotation><xs:documentation>A UserPermission added to sealed-permissions.</xs:documentation></xs:annotation>
+                    <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
+                </xs:element>
+                <xs:element name="recent-auth-job">
+                    <xs:annotation><xs:documentation>A service (its full name) that asks a person for a recent sign-in
+                        (UserSecurityChecks.assertRecentAuth) and also runs as a job, whose run has no session to ask: who
+                        starts or changes a job of it is asked instead. The schedule is not asked.</xs:documentation></xs:annotation>
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
                 </xs:element>
             </xs:choice>

@@ -297,6 +297,7 @@ pub static CATALOG: &[Unit] = &[
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
+            keyed("recent-auth-job", &["name"], Class::Live),
         ]),
     ]),
     single(

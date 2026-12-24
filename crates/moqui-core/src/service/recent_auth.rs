@@ -278,7 +278,8 @@ impl Drop for StartConfirmed {
 /// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
 /// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
 /// entity, by itself and between dropping the foreign keys and making them; its export and a database backup, which take
-/// every record. Another job whose service calls one of these is refused there when a person started it.
+/// every record. A component names its own in the conf (`user-facade` `authz` `recent-auth-job`). Another job whose service
+/// calls one of these is refused there when a person started it.
 const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
     (
@@ -289,12 +290,22 @@ const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     (super::backup::SERVICE_NAME, None),
 ];
 
-/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
+/// Whether `service`, by its whole name, is one a component names in the conf.
+fn is_asked_by_conf(service: &str) -> bool {
+    ExecutionContext::with_current(|ec| ec.factory().authz_names("recent-auth-job"))
+        .unwrap_or_default()
+        .iter()
+        .any(|name| super::call::whole_name(name) == service)
+}
+
+/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`] or of a
+/// component's ([`is_asked_by_conf`]).
 fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {
     let service = super::call::whole_name(service);
-    ASKED_AT_JOB_START.iter().any(|(name, only)| {
-        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
-    })
+    is_asked_by_conf(&service)
+        || ASKED_AT_JOB_START.iter().any(|(name, only)| {
+            *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
+        })
 }
 
 /// Whether the job `job_name` runs a service of [`ASKED_AT_JOB_START`], as it is stored or as a write leaves it: with
@@ -326,7 +337,7 @@ pub(crate) fn job_asks(
         .into_iter()
         .filter(|service| {
             let service = super::call::whole_name(service);
-            ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
+            is_asked_by_conf(&service) || ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
         })
         .collect();
     if services.is_empty() {

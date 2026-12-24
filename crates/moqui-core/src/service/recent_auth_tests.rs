@@ -125,6 +125,22 @@ fn a_person_is_asked_at_the_start_of_the_jobs_that_ask() {
     assert!(!asked(IMPORT, ""), "who signed in a moment ago");
 }
 
+/// A component's service that asks and runs as a job is named in the conf (`recent-auth-job`): the start of its job asks.
+#[test]
+fn a_person_is_asked_at_the_start_of_a_job_the_conf_names() {
+    let conf = r#"<moqui-conf><user-facade><authz><recent-auth-job name="app.PayServices.process#Pay"/></authz></user-facade>
+        </moqui-conf>"#;
+    for (conf, expected) in [(conf, true), ("", false)] {
+        let ctx = ExecutionContextFactory::test_context_in(conf, ServicePools::idle(), crate::context::framework_dir());
+        ctx.factory().set_entity(crate::testing::open());
+        let _entered = ctx.enter();
+        let asked = |service: &str| check_job_start(service, &BTreeMap::new()).is_err();
+        assert_eq!(asked("app.PayServices.process#Pay"), expected);
+        assert_eq!(asked("app.PayServices.process-Pay"), expected, "however it is written");
+        assert!(!asked("app.PayServices.preview#Pay"));
+    }
+}
+
 /// A write of a job asks by what the job is and what the write makes it. A queued call's row is the framework's, written and
 /// removed as its caller: it asks nobody, or it would stay and run again. (Each way of writing one: the tools component's
 /// `SnapshotJobChange.spec.js`.)
