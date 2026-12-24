@@ -36,6 +36,8 @@ use moqui_lib::sync::{read, write};
 
 use crate::context::{Error, ExecutionContext};
 
+mod legacy_zones;
+
 const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const MAX_ORIGINAL: usize = 255;
 const DEFAULT_LOCALE: &str = "en_US";
@@ -126,7 +128,7 @@ pub fn with_time_zone<T>(zone: &str, body: impl FnOnce() -> T) -> T {
             HELD_ZONE.with(|held| *held.borrow_mut() = self.0.take());
         }
     }
-    let Ok(zone) = TimeZone::get(zone.trim()) else {
+    let Some(zone) = zone_by_name(zone) else {
         return body();
     };
     let _restore = Restore(HELD_ZONE.with(|held| held.borrow_mut().replace(zone)));
@@ -153,18 +155,31 @@ pub fn time_zone() -> TimeZone {
 fn user_zone(name: &str) -> Option<TimeZone> {
     static UNKNOWN: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
-    match TimeZone::get(name) {
-        Ok(zone) => Some(zone),
-        Err(err) => {
-            if moqui_lib::sync::lock(&UNKNOWN).insert(name.to_string()) {
-                tracing::error!(
-                    "The time zone {name} of a user is not known on this machine ({err}); the server's is used. An old \
-                     name may need the system's tzdata-legacy package"
-                );
-            }
-            None
+    if let Some(zone) = zone_by_name(name) {
+        return Some(zone);
+    }
+    if moqui_lib::sync::lock(&UNKNOWN).insert(name.to_string()) {
+        let err = TimeZone::get(name)
+            .err()
+            .map_or_else(|| "not a time zone name".to_string(), |err| err.to_string());
+        tracing::error!(
+            "The time zone {name} of a user is not known on this machine ({err}); the server's is used. An old name \
+             may need the system's tzdata-legacy package"
+        );
+    }
+    None
+}
+
+/// The zone a time zone name names: a current IANA name, else one of the tzdata backward links the separate
+/// `tzdata-legacy` package holds (`US/Central` is `America/Chicago`), else `None`.
+pub fn zone_by_name(name: &str) -> Option<TimeZone> {
+    let name = name.trim();
+    if let Some(canonical) = legacy_zones::canonical(name) {
+        if let Ok(zone) = TimeZone::get(canonical) {
+            return Some(zone);
         }
     }
+    TimeZone::get(name).ok()
 }
 
 /// The server's zone once [`init_server_time_zone`] has read it.
@@ -180,12 +195,12 @@ pub fn init_server_time_zone(name: &str) {
     if name.is_empty() {
         return;
     }
-    match TimeZone::get(name) {
-        Ok(zone) => {
+    match zone_by_name(name) {
+        Some(zone) => {
             *write(&SERVER_TIME_ZONE) = Some(zone);
             tracing::info!("Default time zone {name}");
         }
-        Err(err) => tracing::error!("Error setting default time zone to {name}: {err}"),
+        None => tracing::error!("Error setting default time zone to {name}: it is not known"),
     }
 }
 

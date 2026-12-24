@@ -402,7 +402,7 @@ fn default_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
 fn set_time_zone(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let zone = call.opt_text(0).filter(|zone| !zone.trim().is_empty());
     if let Some(zone) = zone.as_deref() {
-        if jiff::tz::TimeZone::get(zone).is_err() {
+        if crate::l10n::zone_by_name(zone).is_none() {
             return Err(HostError::message(format!("Time zone {zone} is not known")));
         }
     }
@@ -938,7 +938,7 @@ fn session_time_zone_name() -> String {
         .ok()
         .flatten()
         .map(|name| name.trim().to_string())
-        .filter(|name| jiff::tz::TimeZone::get(name).is_ok())
+        .filter(|name| crate::l10n::zone_by_name(name).is_some())
         .unwrap_or_else(crate::l10n::server_time_zone_name)
 }
 

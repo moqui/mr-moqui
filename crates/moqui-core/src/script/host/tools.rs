@@ -1333,7 +1333,12 @@ static METHODS: &[Method] = &[
     method!("tools", "transitionInfo", [Text, Text, Text, Text], transition_info),
     method!("tools", "valuesFromPlainMap", [Value, Text], values_from_plain_map),
     method!("tools", "isPermitted", [Text, OptText, OptText], is_permitted),
-    method!("tools", "isPermittedOwn", [Text, OptText, OptText, OptText], is_permitted_own),
+    method!(
+        "tools",
+        "isPermittedOwn",
+        [Text, OptText, OptText, OptText],
+        is_permitted_own
+    ),
     method!("tools", "disableEntityEca", [], disable_entity_eca),
     method!("tools", "enableEntityEca", [], enable_entity_eca),
     method!("tools", "artifactStack", [], None, leaf, artifact_stack),
@@ -3105,9 +3110,8 @@ fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map(|zone| zone.trim().to_string())
         .filter(|zone| !zone.is_empty())
     {
-        Some(name) => {
-            jiff::tz::TimeZone::get(&name).map_err(|_| HostError::message(format!("Time zone {name} is not known")))?
-        }
+        Some(name) => crate::l10n::zone_by_name(&name)
+            .ok_or_else(|| HostError::message(format!("Time zone {name} is not known")))?,
         None => crate::service::job_time_zone(),
     };
     match crate::service::info::next_cron_execution_in(&cron, after, zone)

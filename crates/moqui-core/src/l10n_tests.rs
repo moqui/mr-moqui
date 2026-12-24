@@ -335,6 +335,9 @@ fn timestamp_text_converts_in_the_session_zone_else_the_servers() {
         basic_convert(&Value::string("2016-11-01"), "Date").value,
         Value::Date(jiff::civil::date(2016, 11, 1))
     );
+    crate::user::session::set_time_zone(Some("US/Central"));
+    assert_eq!(time_zone().iana_name(), Some("America/Chicago"));
+    assert_eq!(basic_convert(&text, "Timestamp").value, stamp("2016-11-01T13:30:00Z"));
     crate::user::session::set_time_zone(Some("Not/AZone"));
     assert_eq!(time_zone(), server_time_zone());
     crate::user::session::set_time_zone(None);
