@@ -31,7 +31,12 @@ if [ "$(id -u)" = 0 ]; then
         (umask 077 && : >"$data/env")
     fi
     if [ -f "$data/env" ] && [ ! -L "$data/env" ]; then
-        chown -h moqui:moqui "$data/env"
+        # one mounted read only keeps its owner: enough that the moqui user reads it
+        chown -h moqui:moqui "$data/env" 2>/dev/null ||
+            setpriv --reuid=moqui --regid=moqui --init-groups test -r "$data/env" || {
+            echo "The moqui user (uid 1000) cannot read $data/env" >&2
+            exit 1
+        }
     fi
     link db "$data/db"
     link log "$data/log"

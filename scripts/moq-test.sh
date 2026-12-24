@@ -2741,6 +2741,14 @@ ln -s "$E/elsewhere" "$E/data/log" && ln -s "$E/elsewhere/env" "$E/data/env"
 : >"$E/elsewhere/env"
 lacks "what a link in the volume names keeps its owner" 'data/(log|env)' -- entrypoint
 check "and the server still starts" 0 '^started operator bind ' -- entrypoint
+# an env file mounted read only, which chown cannot give away
+rm -f "$E/data/env" && : >"$E/data/env"
+printf '#!/bin/sh\ncase "$*" in */env) exit 1 ;; esac\n' >"$E/bin/chown"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$E/bin/setpriv"
+chmod +x "$E/bin/setpriv"
+check "an env file mounted read only that the moqui user reads is enough" 0 '^started operator bind ' -- entrypoint
+printf '#!/bin/sh\nexit 1\n' >"$E/bin/setpriv"
+check "one that it cannot read stops the start, and says so" 1 'cannot read .*/data/env' -- entrypoint
 # the browser worker has the program and nothing else of the server's
 worker=$SRC/systemd/moqui-browser-worker.service
 check "the browser worker's unit has an empty runtime directory" 0 '' -- grep -qx 'TemporaryFileSystem=/opt/moqui:ro' "$worker"
