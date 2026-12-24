@@ -307,7 +307,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             let answer = to.call(json!({"command": "keyring-reset", "name": purpose, "force": accept}))?;
             println!(
-                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable.",
+                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable. No key row was \
+                 replaced: the seal they are of, restored from its recovery bundle, still reads them.",
                 answer["keyId"].as_str().unwrap_or_default()
             );
             Ok(())

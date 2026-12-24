@@ -1059,8 +1059,10 @@ moqui operator <command> [--socket PATH | --files]
     keyring-reset PURPOSE --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
-                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup instead
-                             where there is one. Refused where the rows are under a newer root key than this seal's:
+                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
+                             seal the rows are of from its recovery bundle, instead where there is one. It is the
+                             way for a database copied from another server, to be used under this one's seal. No
+                             row that does not open is replaced. Refused where the rows are under a newer root key than this seal's:
                              restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried

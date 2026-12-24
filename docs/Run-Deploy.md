@@ -2145,7 +2145,9 @@ which keeps the seal) has its keys made again, with a warning; no key row above 
 replaced so, as it says that this `seal.json` is an older one. One that lost its key rows but holds encrypted values is
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
-the values under the lost key read as `_DECRYPT_FAILED_` and a random part. That too is refused where the rows are
+the values under the lost key read as `_DECRYPT_FAILED_` and a random part. It replaces no key row that does not open, so
+the seal those rows are of, restored from its recovery bundle, still reads the values under them. A database copied from
+another server, to be used under this one's seal, is taken so, one purpose at a time as the log names them. That too is refused where the rows are
 under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
 recovery bundle, so make the bundle again after each `rotate-root`. With no seal and no bundle of that root key left, no
 command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the

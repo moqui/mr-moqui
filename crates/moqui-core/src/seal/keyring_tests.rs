@@ -462,6 +462,33 @@ fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
     assert_eq!(read_secret(&facade, "R2").as_deref(), Some("under the new key"));
 }
 
+/// An accepted reset leaves the key rows that do not open as they are and takes the first id above them.
+#[test]
+fn an_accepted_reset_keeps_the_rows_of_another_seal() {
+    let theirs = Scratch::new();
+    let other = opened(&theirs);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&other));
+    put_secret(&facade, "R1", "under the other seal");
+    rotate(&other, &facade, FIELD, false).unwrap();
+    let wrapped = || {
+        let mut rows: Vec<(String, String)> = field_rows(&facade)
+            .iter()
+            .map(|row| (text(row, "secretKeyringId"), text(row, "wrappedKey")))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let kept = wrapped();
+    assert_eq!(kept.len(), 2);
+
+    let ours = Scratch::new();
+    let keeper = opened(&ours);
+    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.3");
+    assert_eq!(wrapped()[..2], kept[..]);
+    assert_eq!(purpose_versions(&keeper, &facade, FIELD).unwrap()[0].key_id, "field.3");
+}
+
 /// Sealed, the keys are dropped and an encrypt is refused; the bundle names the keyring, and a rekey keeps it open.
 #[test]
 fn sealed_keys_are_dropped_and_the_bundle_names_the_keyring() {

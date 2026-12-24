@@ -970,7 +970,8 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                     "the database holds a {name} key of generation {}, which does not open under this server's seal, \
                      and seal.json names generation {recorded}: this seal.json is an older one, or the row is another \
                      seal's. Restore the seal from its newest recovery bundle (moqui operator init --from, on a clean \
-                     runtime); no key is made over that one",
+                     runtime); no key is made over that one. Where the database is a copy of another server's, to be \
+                     used under this seal, give up what is under that key: moqui operator keyring-reset {name} --accept",
                     read.highest
                 )));
             }
@@ -1111,9 +1112,10 @@ fn versions(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Vec<Ve
 
 /// Accept the loss of `purpose`'s keys: an operator's answer to a database that lost its key rows (or holds rows of
 /// another seal) while values written under them remain. A new active version is made above every generation recorded
-/// and every version that opens, and `seal.json` records it; the versions before it that still open only decrypt (an
-/// encryption key) or verify nothing (a signing key), and values under the lost keys stay unreadable
-/// (`_DECRYPT_FAILED_`). Returns the new key id.
+/// and every version that opens, at the first id no row has, and `seal.json` records it; the versions before it that
+/// still open only decrypt (an encryption key) or verify nothing (a signing key), and values under the lost keys stay
+/// unreadable (`_DECRYPT_FAILED_`). A row that does not open stays as it is: it may be the key another server reads this
+/// database with, or this one with its seal restored. Returns the new key id.
 ///
 /// # Errors
 ///
@@ -1127,15 +1129,24 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
     // lost one; a row that does not open cannot push it further. A signing key's is at least 2, so the key from the conf
     // (which verifies only while the floor is at most 1) verifies nothing after it.
     let signing = def.kind != Kind::Encryption;
-    let generation = read.newest().max(recorded).max(u64::from(signing)).saturating_add(1);
+    let first = read.newest().max(recorded).max(u64::from(signing)).saturating_add(1);
     let now = now_millis();
     let previous_until = signing.then_some(now);
-    let floor = signing.then_some(generation);
-    if !create_version(&keyring, facade, name, generation, previous_until, floor, true)? {
-        return Err(Error::new(format!(
-            "the {name} key of generation {generation} was not made; try again"
-        )));
+    // as many ids as there are rows can be taken
+    let last = first.saturating_add(u64::try_from(read.rows).unwrap_or(0));
+    let mut made = None;
+    for generation in first..=last {
+        let floor = signing.then_some(generation);
+        if create_version(&keyring, facade, name, generation, previous_until, floor, false)? {
+            made = Some(generation);
+            break;
+        }
     }
+    let Some(generation) = made else {
+        return Err(Error::new(format!(
+            "the {name} key of generation {first} was not made; try again"
+        )));
+    };
     keeper.record_keyring_reset(name, generation)?;
     for version in read.opened.iter().filter(|version| version.generation < generation) {
         let until = match def.kind {
@@ -1149,7 +1160,8 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
     }
     tracing::warn!(
         "Alert: an operator accepted a reset of the keyring's {name} key: generation {generation} was made, and \
-         values written under the earlier keys that do not open stay unreadable"
+         values written under the earlier keys that do not open stay unreadable. Those keys' rows stay: the seal they \
+         are of, restored from its recovery bundle, reads them again"
     );
     crate::security_events::note(
         crate::security_events::KEYRING_RESET,
