@@ -486,6 +486,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const allowed = Array.from(rules.allowedMergeMethods || [])
                 if (allowed.length && !allowed.includes(mergeMethodEnumId)) missingList.push('The branch rules allow ' + allowed.join(', '))
                 canEdit = !!ec.user.userId && (ec.user.userId === mr.authorUserId || access.canUpdate) && ['GmrDraft', 'GmrOpen'].includes(mr.statusId)
+                if (rules.mayMerge === false) missingList.push(ec.l10n.localize('Only members of the target\'s push group merge into it, as its rules ask for no approval'))
                 if (mr.hiddenDate) missingList.push('It is hidden')
                 canMerge = !!access.canUpdate && missingList.length === 0
                 if (!access.canUpdate) missingList.push(ec.l10n.localize('You may not push to the target'))

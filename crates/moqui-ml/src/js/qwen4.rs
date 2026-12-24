@@ -208,19 +208,19 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
         config.cpu_expert_layers = Some(n.max(0.0) as usize);
     }
     if let Some(n) = get_num(s, o, "engram_cache_mb")? {
-        config.engram_cache = n.max(0.0) as u64 * MIB;
+        config.engram_cache = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "reserve_others_mb")? {
-        config.reserve_others = n.max(0.0) as u64 * MIB;
+        config.reserve_others = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "reserve_mb")? {
-        config.reserve = n.max(0.0) as u64 * MIB;
+        config.reserve = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "decode_threads")? {
         config.cpu_decode_threads = Some(n.max(0.0) as usize);
     }
     config.set_second_device(get_string(s, o, "second_device")?.as_deref());
-    Ok(config)
+    Ok(config.bounded())
 }
 
 /// The device an argument names (`cuda:1`).

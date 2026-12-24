@@ -235,7 +235,8 @@ a revision and names the files its script reads.
     result) with the tools and `enable_thinking`; every added token's text (the vocabulary's control and user-defined
     tokens: `<|im_end|>`, and Qwen's `<tool_call>`, `<tool_response>` and `<think>`, which match anywhere) in a user,
     system or tool message, in the tools and in an assistant's call arguments is made ordinary text first, so a
-    document cannot close a turn or forge a call; an assistant's own text is left as the model wrote it. It ends at an end token (the config's, `generation_config.json`'s and the family's:
+    document cannot close a turn or forge a call; so is it in an assistant's own text, where only a reply sent back as
+    the model wrote it keeps the marks of its call and its thought. It ends at an end token (the config's, `generation_config.json`'s and the family's:
     `<|im_end|>`, `<|eot_id|>`, ...), a stop string (never streamed), `max_tokens` new tokens (1024 by default) or
     the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. Sampling is the
     catalog's settings (Qwen3's non-thinking ones), each overridable by an option; `seed` makes it reproducible.
@@ -344,6 +345,8 @@ selects low effort. See [Assist](Assist.md#choosing-a-model) for the independent
 
 Glimmer reserves space for its optional projector when loading. If it cannot load the projector,
 text remains available and requests with images are refused. Each image uses up to 1,024 tokens.
+A request's images are encoded one at a time, between the tokens of the model's other calls, and one
+whose images do not fit the context is refused before any is encoded.
 Turns with images are encoded again, including images from earlier messages in the prompt.
 
 ### Qwen4 images
