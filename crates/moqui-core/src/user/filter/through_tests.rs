@@ -606,6 +606,33 @@ fn a_row_is_found_by_a_record_that_names_it() {
     });
 }
 
+/// With `_not` a map holds the rows no such record names, one with nothing to be named by among them.
+#[test]
+fn a_row_is_found_when_no_record_names_it() {
+    World::new().run(|world| {
+        world.unfiltered(|| {
+            world.unbind("HOLD_ORG");
+            world.store(FILTER_SET, &[("entityFilterSetId", "HOLD_UNPLANNED")]);
+            let map = r#"({ _exists: "test.hold.Plan", _not: true, _on: { ownerPartyId: "planId" }, _where: { orderId: "1" } })"#;
+            world.filter("HOLD_UNPLANNED", "Lead", &[("filterMap", map)]);
+            world.bind("HOLD_UNPLANNED");
+            for (id, order) in [("P1", "1"), ("P2", "2")] {
+                world.store("test.hold.Plan", &[("planId", id), ("orderId", order)]);
+            }
+            for (id, owner) in [("L1", "P1"), ("L2", "P2"), ("L3", "P3")] {
+                world.store("test.hold.Lead", &[("leadId", id), ("ownerPartyId", owner)]);
+            }
+            world.store("test.hold.Lead", &[("leadId", "L4")]);
+        });
+        assert_eq!(world.found("Lead", "leadId"), ["L2", "L3", "L4"]);
+        world
+            .write("Lead", &[("leadId", "L5"), ("ownerPartyId", "P3")])
+            .create()
+            .unwrap();
+        assert_eq!(world.found("Lead", "leadId"), ["L2", "L3", "L4", "L5"]);
+    });
+}
+
 /// A record may name the row by several fields, all of which count, and the map may call its entity by its short name: a
 /// record the transaction adds counts at once.
 #[test]
