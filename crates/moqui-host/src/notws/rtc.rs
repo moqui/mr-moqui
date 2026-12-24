@@ -1261,7 +1261,7 @@ async fn run_guest(
         id,
         user_id: format!("guest:{call}:{leg}"),
         session_id: "guest".to_string(),
-        topics: Mutex::new(std::collections::HashSet::new()),
+        topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
     });
