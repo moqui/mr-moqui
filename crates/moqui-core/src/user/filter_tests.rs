@@ -736,6 +736,32 @@ fn a_profile_frame_gives_its_filters_to_finds_below_whatever_else_the_user_holds
         crate::script::eval_condition("ec.user.context.runs === 2").unwrap(),
         "the next find asks again"
     );
+
+    // a map that cannot be evaluated closes the find, and who asks is told of it once
+    {
+        let _guard = context.disable_authz();
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_BROKEN"),
+                ("entityFilterSetId", "TEST_PROFILE_ORG"),
+                ("entityName", "test.product.ProductBook"),
+                ("filterMap", "({ productId: noSuchName.of })"),
+            ],
+        );
+    }
+    super::begin_closed_filters();
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    let closed = super::end_closed_filters();
+    assert_eq!(closed.len(), 1, "{closed:?}");
+    assert_eq!(closed[0].entity_name, "test.product.ProductBook");
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    assert!(
+        super::end_closed_filters().is_empty(),
+        "none is kept that nobody asked for"
+    );
     context.pop().unwrap();
     context.user_context().clear();
 

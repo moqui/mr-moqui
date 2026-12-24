@@ -1523,6 +1523,8 @@ declare function agentTools(path: string): {
 /** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change;
  * with `inverse` {value, inverse, messages}, and with `takeBack` the call undone by that inverse. */
 declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean; inverse?: boolean; takeBack?: unknown }): unknown;
+/** In a spec: the entity filters that failed closed while `fn` ran, each entity and reason once. */
+declare function closedFilters(fn: () => unknown): { entityName: string; message: string }[];
 
 /** `ec.transaction`: the transaction of the default entity group, as Java's `TransactionFacade`. */
 interface MoquiTransactionFacade {
