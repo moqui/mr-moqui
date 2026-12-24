@@ -834,6 +834,23 @@ incremental rebuilds after an edit work as before; profiles and `CARGO_INCREMENT
 The repo's `.cargo/config.toml` does not set `rustc-wrapper`: cargo fails at once when that binary is missing. To use
 sccache outside `./moq` too, set `RUSTC_WRAPPER=sccache` in the shell.
 
+### Several checkouts on one machine
+
+Worktrees and agents that build side by side compile the same crates, and several at once are slower than one after
+the other. Two tasks help:
+
+- `./moq reuse-build [checkout]` clones the finished third-party crates from another checkout's `target/` (the main one
+  by default) into this one's: under a minute and no disk space on APFS, Btrfs and XFS. The first build then compiles
+  the workspace's crates alone. Those are never cloned, since cargo names them by their path in the workspace and would
+  take the other checkout's for this one's. Unlike sccache it needs no setting and also serves `cargo clippy` and
+  `cargo check`, but it copies what is there at that moment, where sccache fills as you build.
+- `./moq one-build <command...>` runs a command that compiles when no other `one-build` of the same user does, and says
+  what it waits for: `./moq one-build cargo test -p moqui-core --lib -- user::`, `./moq one-build ./moq build`. After
+  the compile, a test or a program runs without the lock. A build started without it neither waits nor is waited for.
+
+Delete a worktree's `target/` when its work is merged: each one grows to 100 GB and more, most of it incremental state.
+`./moq tidy-cargo` drops what the current build does not use.
+
 ### Desktop app
 
 `./moq desktop` runs, and `./moq desktop build` bundles, the desktop app in `crates/moqui-desktop`: a node, or a client of a
