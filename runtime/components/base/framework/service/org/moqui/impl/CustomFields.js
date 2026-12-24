@@ -758,12 +758,19 @@ function storeValues(p) {
     const refuseValue = (name, message) => ec.message.addValidationError(null, name, SERVICES + "store#CustomFieldValues", message)
     // a new record is given all that its form shows, what it started from too: a copy's values, or some known beforehand
     const read = p.isCreate ? null : readValues(p.values)
+    const screenPath = textOrNull(p.screenPath) || textOrNull(p.values.customFieldsScreen)
+    // a form that says no more than its screen took the record for a new one: it posts what it shows as given, over what
+    // someone else changed meanwhile
+    if (!read && !p.isCreate && !blank(p.values.customFieldsScreen)) {
+        ec.logger.error(`No custom fields stored for ${entityName}: the form on ${JSON.stringify(screenPath)} is one of a new record, as its map lacks the primary key, or the service leaves out isCreate`)
+        ec.message.addError(localize("Nothing was saved, as there is a fault in this form. Please tell an administrator"))
+        return {changedNames: []}
+    }
     // a form says what each field started from; for another caller the record is one version
     if (!read && !p.isCreate && p.lastUpdatedStamp != null && toMillis(p.lastUpdatedStamp) !== toMillis(record.lastUpdatedStamp)) {
         ec.message.addError(localize("Someone else changed this record since you opened it. Open it again and make your change"))
         return {changedNames: []}
     }
-    const screenPath = textOrNull(p.screenPath) || textOrNull(p.values.customFieldsScreen)
 
     // what a form posts, and a map of keys; any other name is the caller's own
     const given = new Map()

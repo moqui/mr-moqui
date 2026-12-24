@@ -19,6 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.get#CustomFieldValues"/>
     <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.store#CustomFieldValues"/>
     <trigger>Someone saves a form that has custom fields.</trigger>
+    <step id="tr9fk"><text>Refuse a form that took a record that is there for a new one, as it would undo what someone else
+        changed, and tell the developer in the log.</text></step>
     <step id="tdya3"><text>Take the values the form posted that are of custom fields, and refuse one the user may not change as
         one that is not there.</text></step>
     <step id="tq5hd"><text>Of a record that was there, leave alone what the form gives back as it was given, though someone else

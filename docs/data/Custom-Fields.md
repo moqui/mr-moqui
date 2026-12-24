@@ -455,13 +455,15 @@ from is posted with the others.
 | `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
 
 - **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. A map that
-  does not have the entity's primary key is a new record, which shows the defaults and asks for what is required: an empty
-  or null one, one with what the screen knows beforehand, or a copy, `Object.assign({}, task.getMap(), {workEffortId:
-  null})`. Opening a record that has no value gives it none, and does not ask for it. A field for some types of record
-  shows and is required by the form's own type field when that is an input, else by the record's type. The form also posts
-  what its fields started from and the screen they were chosen for, in two hidden fields, so the transition passes all of
-  `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a shared screen need not know
-  where it is shown.
+  does not have the entity's primary key is a new record, which shows the defaults and asks for what is required: an empty or
+  null one, one with what the screen knows beforehand, or a copy, `Object.assign({}, task.getMap(), {workEffortId: null})`.
+  **The map of a record that is there must have its key.** A form without it would post what it shows as new, over what
+  someone else changed meanwhile, so saving it is refused with a fault of the form, and the log names the entity; so is a new
+  record whose service leaves out `isCreate`. Opening a record that has no value gives it none, and does not ask for it. A
+  field for some types of record shows and is required by the form's own type field when that is an input, else by the
+  record's type. The form also posts what its fields started from and the screen they were chosen for, in two hidden fields,
+  so the transition passes all of `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a
+  shared screen need not know where it is shown.
 - **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
   choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
   compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
