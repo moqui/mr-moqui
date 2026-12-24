@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
                 let usedBytes = null
                 let storageText = null
                 if (!account.isInternal) {
-                    try { usedBytes = ec.resource.getTreeSize('dbresource://email/' + account.emailAccountId) }
+                    try { usedBytes = ec.resource.getTreeSize('dbresource://email/' + account.emailAccountId, 2000) }
                     catch (err) {
                         ec.logger.warn(`Inbox of user ${ec.user.userId}: the storage of mail account ${account.emailAccountId} could not be sized: ${err && err.message ? err.message : err}`)
                     }
@@ -463,10 +463,13 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             invitation = null
             const file = Array.from(attachmentList || []).find((item) => /text\/calendar/i.test(item.contentType || '') || /\.ics$/i.test(item.fileName || ''))
-            if (!file || !file.attachmentLocation || Number(file.fileSize || 0) > 512 * 1024) return
+            if (!file || !file.attachmentLocation) return
             if (ec.factory.getToolFactory('ICalendar') == null) return
             try {
-                const text = ec.resource.getLocationReference(file.attachmentLocation).getText()
+                // the file's own size too: the message may not have told it
+                const ref = ec.resource.getLocationReference(file.attachmentLocation)
+                if (Math.max(Number(file.fileSize || 0), Number(ref.size || 0)) > 512 * 1024) return
+                const text = ref.getText()
                 const parsed = ec.factory.getTool('ICalendar').parse(text)
                 const event = Array.from(parsed?.events || [])[0]
                 if (!event) return

@@ -162,6 +162,20 @@
         const message = control.getAttribute("data-confirm");
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
+    // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
+    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    let linkAsking = false;
+    qvt.onRecentAuthClick = (event) => {
+        const link = event.target.closest && event.target.closest("a[data-recent-auth]");
+        if (!link || event.defaultPrevented || !moqui.reauth || link.getAttribute("aria-disabled") === "true" || !link.href) return;
+        event.preventDefault();
+        if (linkAsking) return;
+        linkAsking = true;
+        const href = link.href;
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+            if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+        });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -1282,6 +1296,7 @@
         else if (modes.indexOf(jsExt) >= 0) { url += "." + jsExt; kind = jsExt; }
         else { url += "." + qvtExt; negotiate = !renderModes; }
         if (extraPath && extraPath.length > 0) url += "/" + extraPath;
+        const bareUrl = url;
         if (search && search.length > 0) url += "?" + search;
         // A client on the runtime build (no template compiler, no eval: a desktop client's shell, a page whose policy has no
         // unsafe-eval) cannot make a component of a .qvue or .qjs it has not bundled. One that handles bundled-qvue (a PASS
@@ -1309,6 +1324,12 @@
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
         if (hasBody) { options.method = "POST"; options.params = bodyParameters; }
+        // a query longer than the server takes in an address goes as the body: a screen reads its parameters from either
+        if (search && moqui.uriTooLong(url)) {
+            url = bareUrl;
+            options.method = "POST";
+            options.params = hasBody ? search + "&" + moqui.objToSearch(bodyParameters) : search;
+        }
         console.info("loadComponent " + url + (divId ? " id " + divId : ""));
 
         const done = (comp, cacheable) => {
@@ -3275,7 +3296,7 @@
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
             mAnswer: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
+            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3344,8 +3365,19 @@
                 this.fieldErrorValues = values;
             },
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
-            submitGo(reauthed) {
+            submitGo(reauthed, asked) {
                 if (this.disable) return;
+                // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
+                // sent; the server checks too, and its refusal asks as any form's does
+                if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
+                    if (this.asking) return;
+                    this.asking = true;
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+                    });
+                    return;
+                }
                 this.fieldErrors = {};
                 this.answerTold = false;
                 const formEl = this.$refs.qForm.$el;
@@ -9564,18 +9596,20 @@
         // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
         // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
         // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
-        // a #part link finds it and it is never an id of the page.
+        // a #part link finds it and it is never an id of the page. A name, as of <a name="part">, becomes such an id: a name too
+        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3).
         sanitize(purify, html, options) {
             const opts = options || {};
             const prefix = opts.headingPrefix || "md-";
             const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
             const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
                 FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
-            Array.from(fragment.querySelectorAll("[class], [id]")).forEach((el) => {
+            Array.from(fragment.querySelectorAll("[class], [id], [name]")).forEach((el) => {
                 const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
                 if (classes.length) el.setAttribute("class", classes.join(" "));
                 else el.removeAttribute("class");
-                const id = el.getAttribute("id");
+                const id = el.getAttribute("id") || el.getAttribute("name");
+                el.removeAttribute("name");
                 if (id && !id.startsWith(prefix)) el.setAttribute("id", prefix + moqui.markdown.slug(id));
             });
             const box = root.document.createElement("div");
@@ -13211,7 +13245,14 @@
             },
             reLoginSubmit() {
                 moqui.request(this.appRootPath + "/rest/login", { method: "POST", params: { username: this.username, password: this.reLoginPassword } })
-                    .then(this.reLoginHandleResponse, moqui.handleAjaxError);
+                    .then(this.reLoginHandleResponse, this.reLoginRefused);
+            },
+            // a refused password, or a sign-in that ended while its code was typed: the reason, and the password is asked again
+            reLoginRefused(err) {
+                const errors = err && err.status === 401 && err.json && err.json.errors;
+                if (!errors) return moqui.handleAjaxError(err);
+                moqui.notifyMessages(null, errors);
+                this.reLoginCheckShow();
             },
             reLoginHandleResponse(result) {
                 this.getCsrfToken(result.response);
@@ -13229,7 +13270,7 @@
             },
             reLoginVerifyOtp() {
                 moqui.request(this.appRootPath + "/rest/verifyOtp", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken, code: this.reLoginOtp } })
-                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, moqui.handleAjaxError);
+                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, this.reLoginRefused);
             },
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
@@ -13796,6 +13837,7 @@
         }
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
+        doc.addEventListener("click", qvt.onRecentAuthClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

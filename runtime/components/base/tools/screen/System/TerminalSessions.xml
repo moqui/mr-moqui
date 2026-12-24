@@ -22,24 +22,24 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="24" default-menu-group="Server" default-menu-title="Terminal Sessions" menu-image="sym_o_terminal" menu-image-type="icon">
 
-    <transition name="endSession">
+    <transition name="endSession" method="post">
         <service-call name="org.moqui.terminal.TerminalServices.end#TerminalSessionOf" in-map="{sessionId:sessionId, reason:reason}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The session was ended</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
 
-    <transition name="storeOsAccount">
+    <transition name="storeOsAccount" method="post">
         <service-call name="org.moqui.terminal.TerminalServices.store#TerminalOsAccount" in-map="{username:username, osUsername:osUsername}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="expireOsAccount">
+    <transition name="expireOsAccount" method="post">
         <service-call name="org.moqui.terminal.TerminalServices.expire#TerminalOsAccount" in-map="{username:username}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteRecording">
+    <transition name="deleteRecording" method="post">
         <service-call name="org.moqui.terminal.TerminalServices.delete#TerminalRecording" in-map="{recordingId:recordingId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The recording was deleted</message></if></actions>
         <default-response url="."/>

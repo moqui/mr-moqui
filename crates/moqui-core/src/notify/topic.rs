@@ -108,6 +108,11 @@ pub const KEYRING_RELOAD: &str = "keyring-reload";
 /// to two seconds (plans/Dogfood.md DG13). The rows that change are `cache="never"`, so no entity invalidation tells
 /// the peers.
 pub const GIT_REACH: &str = "git-reach";
+/// The link key a managed instance has on the manager changed on one member (plans/archive/Vault-Instances.md §4.4: a
+/// revoke, a pairing), `{"appInstanceId", "linkKeyHash"}` with the key pinned from now on (empty after a revoke): each
+/// member closes a link of the instance that came with another key, this one too (moqui-host `manage_link`). A member
+/// that missed it reads the pinned key at the link's next heartbeat and before each command.
+pub const INSTANCE_LINK: &str = "instance-link";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -129,6 +134,7 @@ pub const TOPICS: &[&str] = &[
     PRESENTER,
     GIT_REACH,
     CALL_ASSIST,
+    INSTANCE_LINK,
 ];
 
 const RECENT_IDS: usize = 1024;

@@ -1059,8 +1059,9 @@ fn unarchive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     none()
 }
 
-/// `update#GitRepository`: the description, the default branch (an existing branch) and the default merge method
-/// (GmmMerge or GmmSquash). Needs delete.
+/// `update#GitRepository`: the description, the default branch (an existing branch), the default merge method
+/// (GmmMerge or GmmSquash) and whether pipelines run (`pipelinesEnabled`; an operator's to turn on for the storage of a
+/// drive or a wiki space). Needs delete.
 fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((provider, id)) = allowed(parameters, "delete") else {
         return none();
@@ -1075,6 +1076,24 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         fields.push(("defaultMergeMethodEnumId", Value::string(method)));
+    }
+    if parameters.contains_key("pipelinesEnabled") {
+        let enabled = text(parameters, "pipelinesEnabled");
+        match enabled.as_deref() {
+            None | Some("N") => {}
+            Some("Y") => {
+                if crate::ci::queue::is_storage(facade, &id)?
+                    && !crate::ci::service::pools::operator("turning pipelines on for a drive or a wiki space")
+                {
+                    return none();
+                }
+            }
+            Some(_) => {
+                add_error("pipelinesEnabled is Y, N or empty");
+                return none();
+            }
+        }
+        fields.push(("pipelinesEnabled", opt(enabled)));
     }
     let branch = text(parameters, "branch").map(|branch| branch.trim_start_matches("refs/heads/").to_string());
     if let Some(branch) = &branch {
@@ -1213,7 +1232,7 @@ fn rule_value(rule: &BranchRule) -> Value {
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
-/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`.
+/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1259,10 +1278,13 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             });
         }
     }
-    let direct = text(parameters, "refName").is_none_or(|name| {
-        let full = full_ref(&name, text(parameters, "refType").as_deref());
-        rules::check_direct(&found, &full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
+    let full = text(parameters, "refName").map(|name| full_ref(&name, text(parameters, "refType").as_deref()));
+    let direct = full.as_ref().is_none_or(|full| {
+        rules::check_direct(&found, full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
     });
+    let merger = full
+        .as_ref()
+        .is_none_or(|full| rules::check_merger(&found, full, &rules::current_user_in).is_ok());
     Ok(out([
         ("ruleList", Value::List(found.iter().map(rule_value).collect())),
         ("protected", Value::Bool(!found.is_empty())),
@@ -1289,6 +1311,7 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Value::List(methods.unwrap_or_default().iter().map(Value::string).collect()),
         ),
         ("mayPushDirectly", Value::Bool(direct)),
+        ("mayMerge", Value::Bool(merger)),
     ]))
 }
 
@@ -1831,7 +1854,9 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 
 /// Whether a webhook may go to `url`, as a mirror's URL is checked: https, or http only with `git-server`
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
-/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
+/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`. A
+/// query is allowed, as some receivers take their key in it: it is kept as the rest of the address is, in clear and read
+/// by the repository's maintainers, and left out of logs and messages.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
     crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }
@@ -1972,7 +1997,11 @@ fn send_webhook_delivery(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let body = field(&message, "messageText").unwrap_or_else(|| "{}".into());
     let url = field(&webhook, "url").unwrap_or_default();
     drop(_rows);
-    match deliver(&url, &event, &message_id, field(&webhook, "secret").as_deref(), &body) {
+    let sent = match webhook.secret_text("secret") {
+        Ok(secret) => deliver(&url, &event, &message_id, secret.as_deref(), &body),
+        Err(err) => Err(err.to_string()),
+    };
+    match sent {
         Ok(status) => {
             record_attempt(facade, &webhook_id, &status.to_string());
             if (200..300).contains(&status) {
@@ -2184,7 +2213,8 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
 
 /// `GitReviewServices.merge#MergeRequest`: merge an open merge request by its method (the one given, else its own,
 /// else the repository's default) once the target's branch rules are met: the approvals (of the head, when stale
-/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on the head, a method they allow. Needs update on the
+/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on
+/// the head, a method they allow, and where they ask for no approval a caller of their push group. Needs update on the
 /// repository. The merge request becomes merged with the target's new head; the source branch is deleted when asked
 /// (a refusal there is a message, the merge stands); webhooks get a merge_request event.
 fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -2279,7 +2309,8 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
     }
-    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
+    let target_ref = format!("refs/heads/{target}");
+    let found = rules::rules_for(facade, &id, &target_ref)?;
     let dismiss = found.iter().any(|rule| rule.dismiss_stale_approvals);
     let approvals = counted_approvals(facade, &id, &row, dismiss.then(|| head.to_string()).as_deref())?.len();
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
@@ -2293,7 +2324,9 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
         method.enum_id(),
         u32::try_from(approvals).unwrap_or(u32::MAX),
         &successful,
-    ) {
+    )
+    .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
+    {
         add_error(format!(
             "merge request !{} cannot merge yet: {reason}",
             field(&row, "mergeRequestNum").unwrap_or_default()
@@ -2456,6 +2489,17 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Many receivers take their token in the address's query: no message shows it (this one stops at the internal
+    /// address).
+    #[test]
+    fn a_refused_webhook_does_not_show_its_query() {
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
     }
 
     /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.

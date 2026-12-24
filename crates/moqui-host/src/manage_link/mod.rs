@@ -298,18 +298,14 @@ impl std::fmt::Display for LinkError {
 /// The manager's address as `host` and `port`: `https://host[:port]`, 443 by default.
 pub(crate) fn parse_url(url: &str) -> Result<(String, u16), String> {
     let text = url.trim();
-    let uri: http::Uri = text
-        .parse()
-        .map_err(|_| format!("the manager URL {text} is not a URL"))?;
-    if uri.scheme_str() != Some("https") {
+    let parts = moqui_lib::net::url_parts(text).ok_or_else(|| format!("the manager URL {text} is not a URL"))?;
+    if parts.scheme != "https" {
         return Err(format!("the manager URL {text} is not https"));
     }
-    let host = uri
-        .host()
-        .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string())
-        .filter(|host| !host.is_empty())
+    let host = parts
+        .host
         .ok_or_else(|| format!("the manager URL {text} has no host"))?;
-    Ok((host, uri.port_u16().unwrap_or(443)))
+    Ok((host, parts.port.unwrap_or(443)))
 }
 
 /// What [`start`] gives the HTTPS listener: the manager's hand-off of `moqui-manage/1`, on a manager.

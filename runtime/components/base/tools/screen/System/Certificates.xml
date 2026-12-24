@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Certificates" default-menu-index="25" default-menu-group="Server" menu-image="sym_o_verified_user" menu-image-type="icon">
 
-    <transition name="setUp">
+    <transition name="setUp" method="post">
         <service-call name="org.moqui.admin.CertificateServices.setup#AcmeName" out-map="setupOut"
                 in-map="{hostName: otherHostName || hostName, directoryUrl: directoryChoice === 'other' ? otherDirectoryUrl : directoryChoice,
                     contactEmail: contactEmail, termsAgreed: termsAgreed === 'Y', skipCheck: skipCheck === 'Y'}"/>
@@ -34,22 +34,22 @@ along with this software (see the LICENSE.md file). If not, see
         </if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="renew">
+    <transition name="renew" method="post">
         <service-call name="org.moqui.admin.CertificateServices.renew#AcmeName" in-map="{hostName: hostName}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Ordering the certificate of ${hostName} again</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="stopRenewing">
+    <transition name="stopRenewing" method="post">
         <service-call name="org.moqui.admin.CertificateServices.update#AcmeName" in-map="{hostName: hostName, renewing: false}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${hostName} is no longer renewed; its certificate stays until it runs out</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="renewAgain">
+    <transition name="renewAgain" method="post">
         <service-call name="org.moqui.admin.CertificateServices.update#AcmeName" in-map="{hostName: hostName, renewing: true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${hostName} is renewed again before it runs out</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="remove">
+    <transition name="remove" method="post">
         <service-call name="org.moqui.admin.CertificateServices.remove#AcmeName" in-map="{hostName: hostName}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="removeOut?.removed"><then><message type="success">Removed ${hostName} and its certificate</message></then>

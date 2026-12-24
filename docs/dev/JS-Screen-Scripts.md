@@ -130,7 +130,8 @@ For a request to a transition (`render.rs` `run_transition_steps`), in one trans
 
 The `service-call` of a transition has defaults a `service-call` in actions does not: `in-map="true"` (the whole
 context, of which the service takes its declared parameters) and `out-map="context"` (each result is a context name
-after the call). Java also defaults it to `multi="parameter"` (a multi call when the request has `_isMulti=true`); here
+after the call; [what the request sent under such a name](JS-XML-Actions.md#an-out-map-and-the-requests-values) is not a
+result). Java also defaults it to `multi="parameter"` (a multi call when the request has `_isMulti=true`); here
 that is the default only when a multi form of the screen posts to the transition (a `form-list` with `multi="true"`, or
 a `row-selection` action not in `list-mode`; its own, a `section-include`'s or a `screen-extend`'s), so any other
 shortcut is one call whatever the request says, and a posted `<name>_0` cannot stand in for an id the screen pinned

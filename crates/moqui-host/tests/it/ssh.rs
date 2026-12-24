@@ -1783,6 +1783,13 @@ fn ssh_is_switched_off_and_on_and_moves_its_port_while_the_server_runs() {
     let gate = crate::common::start_with_properties("ssh_switched", Some(&data(&key(USER_SEED))), &ssh_on(&seed));
     let factory = gate.server.factory();
     let first = gate.server.ssh_address().expect("the SSH server listens");
+    // v5.0.0-13.4.6: what anyone who connects reads names neither the SSH library nor a version of it or of Moqui
+    let mut line = String::new();
+    let stream = std::net::TcpStream::connect(first).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line).unwrap();
+    assert_eq!(line, "SSH-2.0-Moqui\r\n");
+    drop(stream);
     let session = by_password(first, "john.doe", "moqui").expect("john.doe logs in");
     // the row counts the bind's sessions as of the last pass
     let control = moqui_core::listeners::control(factory).unwrap();

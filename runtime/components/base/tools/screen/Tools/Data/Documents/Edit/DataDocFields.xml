@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="dataDocumentId" required="true" from="dataDocumentId || dataDocumentId_0"/>
 
-    <transition name="createDataDocumentField"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
+    <transition name="createDataDocumentField" method="post"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
         <default-response url="."/></transition>
 
     <actions>

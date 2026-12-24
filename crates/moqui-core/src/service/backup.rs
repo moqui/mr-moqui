@@ -474,7 +474,7 @@ fn mirror(
         let s3 = super::backup_store::S3Remote {
             send_url: &send_url,
             access_key: &field(&remote, "username"),
-            secret_key: &field(&remote, "password"),
+            secret_key: &remote.secret_text("password")?.unwrap_or_default(),
             prefix: &send_path,
             // a remote that may not use the private network: N, or not Y on a production instance
             deny_internal: crate::outbound::deny_private_network(&field(&remote, "allowPrivateNetwork")),

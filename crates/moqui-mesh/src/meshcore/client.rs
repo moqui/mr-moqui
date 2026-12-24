@@ -32,8 +32,8 @@ use super::event::{
 use super::session::{ExchangeError, Reply};
 use crate::network::{
     AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact, MeshError,
-    MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeKey, NodeKind, PrivateKey, RadioSettings, RadioState,
-    SenderMatch,
+    MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeKey, NodeKind, PacketMark, PrivateKey, RadioSettings,
+    RadioState, SenderMatch,
 };
 
 /// MeshCore's traits (CM0): 160 bytes of text in a direct message (two fewer from the fourth attempt, which carries
@@ -398,6 +398,7 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
             // the radios authenticate the sender; its prefix is resolved among the contacts (resolve_sender)
             sender_key: None,
             sent_at: m.sender_timestamp,
+            mark: PacketMark::SenderTime,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
             snr: m.snr,
@@ -424,6 +425,7 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
             // the sender's name is in the text, as its radio put it
             from: None,
             sent_at: m.sender_timestamp,
+            mark: PacketMark::SenderTime,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
             snr: m.snr,

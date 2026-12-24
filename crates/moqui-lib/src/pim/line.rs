@@ -56,6 +56,31 @@ impl Property {
     }
 }
 
+/// What is known of a logical line's head (what is before its first colon outside quotes) while the line is put
+/// together: looked for once, going on where the last physical line ended, however many of them the value is folded over.
+#[derive(Default)]
+struct Head {
+    scanned: usize,
+    quoted: bool,
+    /// Once the colon is there: whether the parameters say quoted-printable.
+    quoted_printable: Option<bool>,
+}
+
+impl Head {
+    /// `line` is the logical line as far as it is read.
+    fn is_quoted_printable(&mut self, line: &str) -> bool {
+        if self.quoted_printable.is_none() {
+            let rest = line.get(self.scanned..).unwrap_or_default();
+            if let Some(colon) = next_colon(rest, &mut self.quoted) {
+                let head = &line[..self.scanned + colon];
+                self.quoted_printable = Some(head.to_ascii_uppercase().contains("QUOTED-PRINTABLE"));
+            }
+            self.scanned = line.len();
+        }
+        self.quoted_printable == Some(true)
+    }
+}
+
 /// Splits text into logical lines. A line ends with CRLF, LF or CR; a line that starts with a space or a tab
 /// continues the line before it (that one character dropped). A vCard 2.1 quoted-printable value that ends with `=`
 /// is a soft line break and continues on the next physical line as it is.
@@ -63,6 +88,7 @@ pub fn unfold(text: &str) -> Vec<String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines: Vec<String> = Vec::new();
     let mut soft_break = false;
+    let mut head = Head::default();
     for physical in text.split('\n') {
         let physical = physical.strip_suffix('\r').unwrap_or(physical);
         // a bare CR line end
@@ -78,10 +104,11 @@ pub fn unfold(text: &str) -> Vec<String> {
                 }
             } else {
                 lines.push(part.to_string());
+                head = Head::default();
             }
             soft_break = lines
                 .last()
-                .is_some_and(|line| is_quoted_printable(line) && line.ends_with('='));
+                .is_some_and(|line| head.is_quoted_printable(line) && line.ends_with('='));
             if soft_break {
                 if let Some(last) = lines.last_mut() {
                     last.pop();
@@ -93,19 +120,18 @@ pub fn unfold(text: &str) -> Vec<String> {
     lines
 }
 
-/// Whether the parameters of a line (before its first colon outside quotes) say quoted-printable.
-fn is_quoted_printable(line: &str) -> bool {
-    let head = &line[..value_start(line).unwrap_or(line.len())];
-    head.to_ascii_uppercase().contains("QUOTED-PRINTABLE")
-}
-
 /// The index of the colon that starts the value: the first one outside a quoted parameter value.
 fn value_start(line: &str) -> Option<usize> {
-    let mut quoted = false;
-    for (index, ch) in line.char_indices() {
-        match ch {
-            '"' => quoted = !quoted,
-            ':' if !quoted => return Some(index),
+    next_colon(line, &mut false)
+}
+
+/// The index of the first colon outside quotes; `quoted` is whether `text` starts within quotes, and then whether it ends
+/// there.
+fn next_colon(text: &str, quoted: &mut bool) -> Option<usize> {
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'"' => *quoted = !*quoted,
+            b':' if !*quoted => return Some(index),
             _ => {}
         }
     }

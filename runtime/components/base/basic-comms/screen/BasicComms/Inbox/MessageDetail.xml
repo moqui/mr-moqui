@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="emailMessageId"/>
     <parameter name="communicationEventId"/>
 
-    <transition name="resend">
+    <transition name="resend" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'get#MessageDetail', parameters: {emailMessageId: emailMessageId || null,
                 communicationEventId: communicationEventId || null}}).call()?.result || {}
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the message as an .eml file with its files (org.moqui.mail.EmailClientServices.export#EmailMessage), once
         get#MessageDetail said the user may see it: mail of an account they reach, or the system's mail for an administrator,
         which the export reads only with authorization disabled -->
-    <transition name="downloadEml" read-only="true">
+    <transition name="downloadEml" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'get#MessageDetail', parameters: {emailMessageId: emailMessageId || ''}}).call()?.result || {}
             if (!ec.message.hasError() && out?.detail?.kind !== 'email') ec.message.addError(ec.l10n.localize('Only an email downloads as an .eml file'))
@@ -66,14 +66,14 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="searchRecords" read-only="true">
+    <transition name="searchRecords" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'search#LinkRecords', parameters: {term: term || ''}}).call()?.result || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? [] : (out.optionList || []))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="linkRecord">
+    <transition name="linkRecord" method="post">
         <actions><script><![CDATA[
             const value = String(recordValue || '')
             const at = value.indexOf('|')

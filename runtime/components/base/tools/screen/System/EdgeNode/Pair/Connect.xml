@@ -13,8 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Pair step 2, connect (plans/archive/Edge-Node.md §5.7): the edge node at the address, as it answers now
-    (org.moqui.edge.EdgeServices.check#EdgeNode, as step 1 kept it in the session; asked again for an address step 1 did
-    not check): its name, the fingerprint of its link key (told over the
+    (org.moqui.edge.EdgeServices.check#EdgeNode, as step 1's POST kept it in the session; an address step 1 did not
+    check goes back to it): its name, the fingerprint of its link key (told over the
     WebPKI-checked web certificate), its versions, public names and
     features, and whether its link protocol fits this node's. Next (pair#EdgeNode) pairs with the code from step 1, kept
     in the session, refusing an edge node whose fingerprint is not the one shown here; it writes the link's settings to
@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="url"/>
 
-    <transition name="pairEdgeNode">
+    <transition name="pairEdgeNode" method="post">
         <actions><script><![CDATA[
             const pairingCode = String(code || '').trim() || ec.web.sessionAttributes.edgePairingCode || ''
             if (!pairingCode) { ec.message.addError(ec.l10n.localize('Enter the pairing code made on the edge node')); return }
@@ -45,23 +45,11 @@ along with this software (see the LICENSE.md file). If not, see
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
         checked = false
-        checkError = ''
         if (!url) return
-        // step 1's answer for this address, else a probe (Practices-App-Dev §4): a failed check is shown, not raised
-        let kept = null
-        try { kept = JSON.parse(ec.web.sessionAttributes.edgeCheck || 'null') } catch (e) { kept = null }
-        let out = kept && kept.url === url ? kept : null
-        if (!out) {
-            ec.message.pushErrors()
-            try {
-                out = ec.service.sync().name('org.moqui.edge.EdgeServices.check#EdgeNode').parameter('url', url).call() || {}
-                if (ec.message.hasError()) checkError = ec.message.getErrorsString()
-            } finally {
-                ec.message.clearErrors()
-                ec.message.popErrors()
-            }
-            if (checkError) return
-        }
+        // step 1's answer for this address: this page asks no address of its own
+        let out = null
+        try { out = JSON.parse(ec.web.sessionAttributes.edgeCheck || 'null') } catch (e) { out = null }
+        if (!out || out.url !== url) return
         checked = true
         compatible = out.compatible !== false
         compatibleMessage = out.message || ''
@@ -76,15 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
         pair = {url: url, expectFingerprint: out.fingerprint || ''}
     ]]></script></actions>
     <widgets>
-        <section name="NoAddress" condition="!url"><widgets>
+        <section name="NotChecked" condition="!checked"><widgets>
             <container-box type="warning"><box-body>
                 <label type="p" text="Enter the edge node's address first." style="q-mb-sm"/>
-                <link url="../EdgeUrl" text="Edge node" icon="sym_o_arrow_back"/>
-            </box-body></container-box>
-        </widgets></section>
-        <section name="CheckFailed" condition="url &amp;&amp; !checked"><widgets>
-            <container-box type="warning"><box-header title="The edge node did not answer"/><box-body>
-                <label type="p" text="${checkError}"/>
                 <link url="../EdgeUrl" text="Edge node" icon="sym_o_arrow_back" parameter-map="{url:url}"/>
             </box-body></container-box>
         </widgets></section>

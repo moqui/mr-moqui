@@ -161,6 +161,36 @@ fn bed() -> Bed {
     bed_with("")
 }
 
+/// alice given `permission`, by a group of its own.
+fn grant(facade: &EntityFacade, permission: &str) {
+    let group = format!("G_{permission}");
+    for (entity, fields) in [
+        ("moqui.security.UserGroup", vec![("userGroupId", text(&group))]),
+        (
+            "moqui.security.UserPermission",
+            vec![("userPermissionId", text(permission))],
+        ),
+        (
+            "moqui.security.UserGroupPermission",
+            vec![
+                ("userGroupId", text(&group)),
+                ("userPermissionId", text(permission)),
+                ("fromDate", Value::I64(0)),
+            ],
+        ),
+        (
+            "moqui.security.UserGroupMember",
+            vec![
+                ("userGroupId", text(&group)),
+                ("userId", text("alice")),
+                ("fromDate", Value::I64(0)),
+            ],
+        ),
+    ] {
+        row(facade, entity, &fields);
+    }
+}
+
 /// [`bed`] with `chat/mesh@admin-commands` at `level` (off, registered, admin).
 fn bed_at(level: &str) -> Bed {
     bed_with(&format!(
@@ -460,32 +490,7 @@ impl Bed {
 
     /// Grants alice a permission (ChatBridgeAdmin, CHAT_COMMAND) through a group of her own.
     fn grant(&self, permission: &str) {
-        let group = format!("G_{permission}");
-        for (entity, fields) in [
-            ("moqui.security.UserGroup", vec![("userGroupId", text(&group))]),
-            (
-                "moqui.security.UserPermission",
-                vec![("userPermissionId", text(permission))],
-            ),
-            (
-                "moqui.security.UserGroupPermission",
-                vec![
-                    ("userGroupId", text(&group)),
-                    ("userPermissionId", text(permission)),
-                    ("fromDate", Value::I64(0)),
-                ],
-            ),
-            (
-                "moqui.security.UserGroupMember",
-                vec![
-                    ("userGroupId", text(&group)),
-                    ("userId", text("alice")),
-                    ("fromDate", Value::I64(0)),
-                ],
-            ),
-        ] {
-            row(&self.facade, entity, &fields);
-        }
+        grant(&self.facade, permission);
     }
 
     fn close(&self) {

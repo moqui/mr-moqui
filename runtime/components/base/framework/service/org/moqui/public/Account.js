@@ -80,6 +80,9 @@ function requesterKey() {
    sign-ins and second-factor steps stay well inside both. A code asked for ('code') counts per requester here; what one
    account may have sent is send#ExternalAuthcCode's own limit. */
 const THROTTLE = {
+    // the recovery of a lost factor, apart from registration's checks, which would else hold up a Cancel
+    factorStep: { requester: 20 },
+    factorRequest: { requester: 5, message: 'Wait before asking for another link' },
     verification: { requester: 20 },
     code: { requester: 20, message: 'Wait before asking for another code' },
     session: {
@@ -151,6 +154,32 @@ function accountNamed(field, email) {
             .list(),
     )[0] || null
 }
+/* Whether an account of a registration not verified yet was taken into use another way: enabled or disabled by hand (the
+   audit log has the change), signed in to, or given a group. Its state is then the administrator's, not registration's. */
+function takenUp(userId) {
+    const rows = (entity, fields) => ec.entity.find(entity).condition(fields).useCache(false)
+    const has = (entity, fields) => rows(entity, fields).limit(1).list().length > 0
+    return (
+        has('moqui.entity.EntityAuditLog', {
+            changedEntityName: 'moqui.security.UserAccount',
+            changedFieldName: 'disabled',
+            pkPrimaryValue: userId,
+        }) ||
+        has('moqui.security.UserLoginHistory', { userId, successfulLogin: 'Y' }) ||
+        Array.from(rows('moqui.security.UserGroupMember', { userId }).list()).some((row) => row.userGroupId !== 'ALL_USERS')
+    )
+}
+/* end#OpenRegistration: an account that somebody enabled or disabled by hand waits for no first verification any more. Its
+   links stop working, and a later registration of its address makes no new one. */
+function endOpenRegistration(p) {
+    const open = find('RegistrationChallenge', { userId: p.userId, newAccount: 'Y' }).forUpdate(true).list()
+    for (const challenge of open) {
+        if (!challenge.usedDate) challenge.set('usedDate', ec.user.nowTimestamp)
+        challenge.set('newAccount', 'N')
+        challenge.update()
+    }
+    return { ended: open.length }
+}
 function beginRegistration(p) {
     // the length first (RFC 5321's longest address): the pattern's work grows with the square of it
     if (String(p.emailAddress || '').length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.emailAddress || ''))
@@ -174,7 +203,8 @@ function beginRegistration(p) {
         !!find('RegistrationChallenge', {
             userId: old.userId,
             newAccount: 'Y',
-        }).one()
+        }).one() &&
+        !takenUp(old.userId)
     // an address another account has as its user name (not its email address) cannot make an account: answered as every
     // other request is, so the answer does not tell it apart
     const nameTaken = !old && !!accountNamed('username', email)
@@ -286,6 +316,9 @@ function verifyRegistration(p) {
         .one()
     // the address compared ignoring case: an account stored with a capital is still its own (SEC-PSA-06)
     if (!ua || String(ua.emailAddress || '').toLowerCase() !== String(c.emailAddress || '').toLowerCase())
+        fail('NotFound', ec.l10n.localize('Verification link expired or not found'))
+    // the first verification sets the password and enables the account: only one that nobody has taken into use since
+    if (c.newAccount === 'Y' && takenUp(ua.userId))
         fail('NotFound', ec.l10n.localize('Verification link expired or not found'))
     if (
         !find('VerifiedAddress', {
@@ -632,6 +665,43 @@ function exchangeSso(p) {
     row.update()
     return { ...issueDelegation(p), authenticated: true, verified: verified() }
 }
+/* The recovery of a lost second factor on a PASS site (org.moqui.impl.FactorRecoveryServices, docs/security/Factor-Recovery.md),
+   by action. siteId and pageUrl (the site's own page, which the mails link to) come from the authority, never from the
+   visitor. Every answer but a right code's is the same whoever asks: whether an account may recover is not told. */
+function manageFactorRecovery(p) {
+    const recovery = (verbNoun, parameters) => {
+        const out = ec.service.sync().name('org.moqui.impl.FactorRecoveryServices.' + verbNoun).parameters(parameters).call()
+        if (ec.message.hasError()) {
+            ec.message.clearErrors()
+            fail('Unprocessable', ec.l10n.localize('The recovery did not go on: start again'))
+        }
+        return out || {}
+    }
+    if (p.action === 'request') {
+        throttle('factorRequest')
+        recovery('request#CustomerRecovery', { siteId: p.siteId, pageUrl: p.pageUrl })
+        return { requested: true }
+    }
+    if (p.action === 'start') {
+        throttle('factorStep')
+        return recovery('start#CustomerRecovery', { token: p.token, siteId: p.siteId })
+    }
+    if (p.action === 'cancel') {
+        throttle('factorStep')
+        return recovery('cancel#ByLink', { token: p.token })
+    }
+    if (p.action === 'use') {
+        throttle('session', ec.web?.sessionAttributes?.moquiPreAuthcUsername || null)
+        return recovery('use#RecoveryCode', { code: p.code, siteId: p.siteId })
+    }
+    if (p.action === 'enrolment') return recovery('get#Enrolment', { issuer: p.issuer, pageUrl: p.pageUrl })
+    if (p.action === 'confirm') {
+        throttle('factorStep')
+        const out = recovery('confirm#Enrolment', { code: p.code })
+        return out.signedIn ? { ...out, authenticated: true, verified: verified() } : out
+    }
+    fail('Unprocessable', ec.l10n.localize('Unsupported account security action'))
+}
 function execute(op, p) {
     const was = ec.artifactExecution.disableAuthz()
     try {
@@ -645,6 +715,7 @@ function execute(op, p) {
             return beginRegistration(p)
         }
         if (op === 'sendVerification') return sendVerification(p)
+        if (op === 'endOpenRegistration') return endOpenRegistration(p)
         if (op === 'verifyRegistration') {
             throttle('verification')
             return verifyRegistration(p)
@@ -675,6 +746,7 @@ function execute(op, p) {
                 message: ec.l10n.localize('If eligible, recovery instructions will be sent.'),
             }
         }
+        if (op === 'manageFactorRecovery') return manageFactorRecovery(p)
         if (op === 'manageAccount') {
             const ua = ec.user.userAccount
             if (!ua) fail('AuthenticationRequired', ec.l10n.localize('Sign in to continue'))

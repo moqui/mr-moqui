@@ -12,13 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
-//! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
-//! and `listeners` and
-//! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
-//! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
-//! and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and
-//! secret values are moved into zeroizing strings as soon as they are parsed, and never logged or answered.
+//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
+//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and
+//! `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
+//! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
+//! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
+//! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
+//! shares and secret values are moved into zeroizing strings as soon as they are parsed, and never logged or
+//! answered.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,6 +31,7 @@ use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, Rota
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use super::end_links::{self, Ask};
 use super::peer::Access;
 
 /// A request as it arrives. No `Debug`: it carries passphrases and shares, which are moved out of the parsed JSON
@@ -70,11 +73,14 @@ struct Request {
     confirm_public_http: bool,
     confirm_dependents: bool,
     persist: bool,
+    /// `end-links`: what to end, or why the request does not say it.
+    end_links: Option<Result<Ask, String>>,
 }
 
 impl Request {
     fn parse(line: &str) -> Result<Self, String> {
         let mut value: Value = serde_json::from_str(line).map_err(|err| format!("not a request: {err}"))?;
+        let end_links = (value["command"] == "end-links").then(|| Ask::of(&value).map_err(|err| err.to_string()));
         let mut text = |name: &str| match value.get_mut(name).map(Value::take) {
             Some(Value::String(text)) => Some(text),
             _ => None,
@@ -130,6 +136,7 @@ impl Request {
             confirm_public_http: value["confirm_public_http"] == Value::Bool(true),
             confirm_dependents: value["confirm_dependents"] == Value::Bool(true),
             persist: value["persist"] != Value::Bool(false),
+            end_links,
         })
     }
 }
@@ -243,11 +250,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
+            let warning = settled(keeper);
             Ok(json!({
                 "ok": true,
                 "method_shares": texts(&issued.method_shares),
                 "recovery_shares": texts(&issued.recovery_shares),
                 "status": status(keeper),
+                "warning": warning,
             }))
         }
         "rotate-root" => {
@@ -268,7 +277,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 shares: request.shares,
                 passphrase: request.passphrase,
             })?;
-            Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
+            let warning = settled(keeper);
+            Ok(json!({
+                "ok": true,
+                "method_shares": texts(&issued.method_shares),
+                "status": status(keeper),
+                "warning": warning,
+            }))
         }
         "export-seal" => {
             let bundle = keeper.export_bundle()?;
@@ -314,6 +329,15 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "end-links" => {
+            let ask = request
+                .end_links
+                .unwrap_or_else(|| Err("name the kinds to end".to_string()))
+                .map_err(Error::new)?;
+            end_links::serving(&serving(keeper)?, &ask, uid).map_err(|err| Error::new(err.to_string()))
+        }
+        "factor-recovery" => factor_recovery(keeper, uid, request.name.as_deref().map_or("", str::trim)),
+        "factor-recovery-start" => factor_recovery_start(keeper, uid, &request),
         "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
@@ -373,6 +397,20 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             }
             Ok(answer)
         }
+        "retire" => {
+            let key_id = request.name.as_deref().map_or("", str::trim);
+            if key_id.is_empty() {
+                return Err(Error::new("name the replaced key: retire <purpose>.<generation>"));
+            }
+            let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
+            moqui_core::seal::keyring::retire(keeper, &facade, key_id)?;
+            moqui_core::service::keys::audit_rotation(
+                &facade,
+                key_id.rsplit_once('.').map_or(key_id, |(purpose, _)| purpose),
+                &format!("{key_id} destroyed by moqui operator (uid {uid})"),
+            );
+            Ok(json!({"ok": true}))
+        }
         "keyring-reset" => {
             let purpose = request
                 .name
@@ -390,6 +428,75 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         }
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
     }
+}
+
+/// A service of the recovery of a lost second factor, run for this command (docs/security/Factor-Recovery.md); its refusal,
+/// `applied` false with a reason, is an error.
+fn recovery_call(keeper: &Keeper, uid: u32, service: &str, parameters: &[(&str, String)]) -> Result<Value, Error> {
+    let factory = serving(keeper)?;
+    let parameters = parameters
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), moqui_lib::object::Value::string(value.as_str())))
+        .collect();
+    let name = format!("org.moqui.impl.FactorRecoveryServices.{service}");
+    let out = moqui_core::service::call_as_operator(&factory, uid, &name, &parameters)?;
+    let out = moqui_lib::json::to_json(&moqui_lib::object::Value::Map(out.into_iter().collect()));
+    if out["applied"].as_bool() == Some(false) {
+        return Err(Error::new(out["reason"].as_str().unwrap_or("refused")));
+    }
+    Ok(out)
+}
+
+/// `factor-recovery`: the recoveries of lost second factors that wait for a second administrator (`recoveries`), or with a
+/// recovery's id its approval, which the service gives only where no second administrator could. It writes the audit row,
+/// with this `uid`.
+fn factor_recovery(keeper: &Keeper, uid: u32, id: &str) -> Result<Value, Error> {
+    if id.is_empty() {
+        let out = recovery_call(keeper, uid, "find#WaitingApprovals", &[])?;
+        return Ok(json!({"ok": true, "recoveries": out["recoveryList"]}));
+    }
+    recovery_call(
+        keeper,
+        uid,
+        "approve#ByOperator",
+        &[("factorRecoveryId", id.to_string())],
+    )?;
+    Ok(json!({"ok": true, "approved": id}))
+}
+
+/// `factor-recovery-start`: the recovery of the account `name` by the operator, who verified the person (`method`, and the
+/// note in `reason`), only where no administrator could do it; the code is in the answer, this once.
+fn factor_recovery_start(keeper: &Keeper, uid: u32, request: &Request) -> Result<Value, Error> {
+    let text = |value: &Option<String>| value.as_deref().map_or("", str::trim).to_string();
+    let method = match text(&request.method).as_str() {
+        "in-person" => "FvmInPerson",
+        "video-call" => "FvmVideoCall",
+        "phone-call" => "FvmPhoneCall",
+        _ => {
+            return Err(Error::new(
+                "say how you verified the person: --verified in-person|video-call|phone-call",
+            ))
+        }
+    };
+    let out = recovery_call(
+        keeper,
+        uid,
+        "start#ByOperator",
+        &[
+            ("username", text(&request.name)),
+            ("verifyMethodEnumId", method.to_string()),
+            ("verifyNote", text(&request.reason)),
+            // the address the links of the server's mails start with
+            ("rootUrl", serving(keeper)?.webapp_root_url("webroot")),
+        ],
+    )?;
+    Ok(json!({
+        "ok": true,
+        "username": out["username"],
+        "code": out["recoveryCode"],
+        "expires": out["codeExpireText"],
+        "told": out["personTold"],
+    }))
 }
 
 /// `listener`: one listener turned on or off, moved or set, or with `service` one service carried on it turned on or
@@ -584,6 +691,29 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
                  as the conf and runtime/.env say",
             )
         })
+}
+
+/// Move the database's rows to the keys of a new root key now, where this server serves, and the rest of the way in the
+/// background: what the operator has to do for it, if anything. With no server the next start does it.
+fn settled(keeper: &Keeper) -> Option<String> {
+    use moqui_core::seal::settle::{self, Settled};
+    let factory = serving(keeper).ok()?;
+    let facade = factory.entity()?;
+    let answer = match settle::settle(keeper, &facade) {
+        Ok(Settled::Waiting(members)) => Some(format!(
+            "the keyring's keys and the stored secrets stay under the keys the old root key opened until {} are \
+             restored from this server's new recovery bundle: rotate the keys after that",
+            members.join(", ")
+        )),
+        Ok(Settled::Done | Settled::Moving) => None,
+        Err(err) => Some(format!(
+            "the keyring's keys and the stored secrets were not all moved to the new root key's keys: {} (it is tried \
+             again each minute; the log says when it is done)",
+            err.message()
+        )),
+    };
+    settle::start(&factory);
+    answer
 }
 
 /// The name a `secret` command gives.

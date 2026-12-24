@@ -151,14 +151,20 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
 - **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
-  those at one source address, 20 times for all (past any a stanza is dropped); stanza size and depth as the client
-  streams'. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
+  those at one source address, 20 times for all: past any the stream is read no faster than that, so its server's stanzas
+  wait with it, and one whose turn is more than 10 seconds off is dropped. Stanza size and depth as the client streams',
+  and on both a stanza has at most 8192 parts (elements, attributes and texts), and at most 16 KiB until its sender is
+  authenticated. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
   streams are not read until there is room, so nothing is lost and web requests keep the rest. `s2s-max-domains`
   outbound streams, of which the domains under one parent have at most a quarter: past either, the stream unused the
   longest closes for the new one and opens again when needed. A stream opened only to verify a dialback key closes 30
   seconds after its last answer; those have a quarter of the places, a source address or parent domain an eighth of
-  that. An idle stream closes. A stanza that cannot go within 30 seconds
-  comes back to its sender as `remote-server-timeout`.
+  that. An idle stream closes. What waits for a remote domain's stream is at most 2048 stanzas and about 16 MiB, about
+  128 MiB for all of them; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
+  cannot go within 30 seconds comes back to its sender as `remote-server-timeout`, those of one server one after another
+  with the other servers' stanzas. A user sends other servers at most 10 times `routed-burst` at once and `routed-rate` a
+  second (a server with no stream yet counts for 8), past it refused `resource-constraint`; with every stream's place
+  taken, one user's stanzas take the place of another's stream only while they had less than a quarter of them started.
 - **The server's own.** Its iqs (XEP-0199 ping, XEP-0030 disco#info), push notifications to app servers
   ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (the JMP bridge).
 - **People on other servers** (J2c, `XmppFederation.js`). A conversation of a user and a remote JID is a room of type
@@ -182,13 +188,16 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   `<chatRoomId>@rooms.<domain>/<nick>` by presence (XEP-0045): refused `registration-required` while it is closed,
   `forbidden` when a moderator took them out, `conflict` for a nickname another occupant has or that is a member's
   username or shown name (case, letter width, spaces and characters that show nothing do not tell two names apart),
-  `service-unavailable` while the room has 1000 people of other servers, or 500 of theirs. A person has at most 10 apps in
-  a room: past that the one that joined longest ago is out. The members see an occupant as `<nick> (<server>)`. A
+  `service-unavailable` while the room has 1000 people of other servers, or 500 of theirs, or 2000 apps of them all, or
+  1000 of theirs. A person has at most 10 apps in a room: past that, or in a room with no place for one more, the one of
+  theirs that joined longest ago is out. The members see an occupant as `<nick> (<server>)`. A
   joiner is a `moqui.xmpp.XmppRemoteOccupant`
   and gets the other remote occupants' presence, its own (status 110) and the subject; the room is mapped to the
   federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
-  and reflected to every occupant from its nickname; what the room's people write goes to each occupant from the
+  and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
+  to, corrects, takes back or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
   told (unavailable, status 301) and join again only after a moderator's or owner's invitation from an XMPP app or
@@ -319,7 +328,8 @@ with a second factor signs in with an app password, which is made after it.
 - A connection must sign in and bind a resource within a minute (closed at the next 30-second tick), and one with
   nothing from the client for 10 minutes is closed.
 - At most 20 connections from one source (an IPv4 address or an IPv6 /64; over WebSocket, the client a trusted proxy
-  names) and 10,000 in all, TCP and WebSocket counted together. Failed sign-ins are counted per address, as above.
+  names; a trusted proxy's own TCP connections, a load balancer's, are not held to it) and 10,000 in all, TCP and
+  WebSocket counted together. Failed sign-ins are counted per address, as above.
 - Stream management keeps at most 1,000 unacknowledged stanzas; past that the oldest go and the session cannot be
   resumed. A user has at most 10 sessions waiting for resumption.
 - A stanza acts on at most 20 reactions, invitations or linked uploads; a session asks a client about at most 4
@@ -478,13 +488,14 @@ count only, at most once a minute. The app servers are other XMPP servers, so th
 ## What is served
 
 Service discovery answers one list (`moqui-xmpp` `features.rs`), and `session::tests::every_advertised_feature_answers`
-sends a request for each advertised feature and checks it is served.
+sends a request for each advertised feature and checks it is served. A query for the server's software version (XEP-0092)
+is answered `service-unavailable`: any user of a federated server may ask.
 
 | | Served |
 | --- | --- |
 | Streams | RFC 6120 c2s (STARTTLS, SASL, binding), RFC 7395 WebSocket, XEP-0368 direct TLS, XEP-0198 stream management with resumption |
 | Sign-in | SCRAM-SHA-256(-PLUS), PLAIN over TLS, XEP-0388 SASL2, XEP-0386 Bind 2, XEP-0484 FAST, XEP-0440 tls-exporter |
-| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0092, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
+| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
 | Rooms | XEP-0045 (members-only and public rooms, no configuration or private messages), XEP-0249, XEP-0410 |
 | History | XEP-0313 (rooms and the user's archive, RSM, `start` and `end`) |
 | Messages | XEP-0308, XEP-0424, XEP-0444, XEP-0461, XEP-0333 (displayed), XEP-0085, XEP-0359, XEP-0066 links to uploads |

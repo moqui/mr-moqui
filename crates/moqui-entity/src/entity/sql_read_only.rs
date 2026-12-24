@@ -19,34 +19,29 @@
 //! superuser's `COPY … TO PROGRAM`, `pg_read_file`, `pg_terminate_backend` or `pg_notify` run in one, and on MySQL
 //! `SELECT … INTO OUTFILE` and `LOAD_FILE` (SEC-TLS-86). So a read-only run takes only a query ([`refusal`]), refuses
 //! the calls that reach the server's files and programs, other sessions, the cluster's notify channel, the session's
-//! settings and role, or run SQL text of their own, and on Postgres a superuser's run becomes [`READER_ROLE`] for its
-//! transaction ([`reduce`]): the embedded cluster makes it at its start ([`READER_ROLE_SQL`]), and an external
-//! server's administrator makes it the same way, or a superuser's read-only run is refused.
+//! settings and role, or run SQL text of their own, and on Postgres the run becomes [`READER_ROLE`] for its
+//! transaction ([`reduce`]) when the connection may take that role. The embedded cluster makes it at its start and lets
+//! its own role take it; an external server's administrator makes it, or not: a run then stays the connection's own
+//! role, and a superuser's is refused.
 //!
-//! The refused calls are load-bearing with the role too: the session's authenticated user is still the superuser, so
-//! `set_config('session_authorization', …)` (or `role`), alone or inside SQL text a function runs, switches back to it
-//! within the statement (Postgres 18). And the role reads more than the application's tables: `pg_read_all_data` reads
-//! every table, `pg_authid`'s password verifiers among them, and `pg_monitor` every setting (`pg_read_all_settings`)
-//! and every session's statement. A holder of `SQL_RUNNER_WEB` reads all of that; what the role takes away is the
-//! server's files, programs and signals.
+//! The refused calls are load-bearing with the role too: the session's authenticated user is still the connection's,
+//! so `set_config('role', …)` (or `session_authorization`), alone or inside SQL text a function runs, switches back to
+//! it within the statement (Postgres 18). On the embedded cluster the role reads the application's tables, every
+//! setting (`pg_read_all_settings`), and every session's statement and the statement stats (`pg_monitor`), not the
+//! roles' password verifiers: neither `pg_authid`, nor the statements that set them, which the superuser's connection
+//! keeps out of both (moqui_drivers' `roles.rs`). A holder of `SQL_RUNNER_WEB` reads all of that; what the role takes away is every write and the
+//! signals to the server's other sessions. The server's files and programs are no one's there but the superuser's,
+//! which no pool signs in as.
 
 use moqui_lib::error::Error;
 
 use super::exec::{blank_sql, SqlSyntax};
 use crate::driver::DbConnection;
 
-/// The role a superuser's read-only run takes for its transaction: no login and no superuser, reading every table
-/// (`pg_read_all_data`, the catalogs' `pg_authid` among them) and the settings and statistics views (`pg_monitor`),
-/// and none of the server's files or programs.
+/// The role a read-only run takes for its transaction: no login and no superuser, reading the application's tables and
+/// the settings and statistics views (`pg_monitor`), and none of the server's files or programs. The embedded cluster's
+/// start makes it (moqui-drivers `embedded/cluster/roles.rs`).
 pub const READER_ROLE: &str = "moqui_sql_reader";
-
-/// The statements that make [`READER_ROLE`], run again at each start of the embedded cluster.
-pub const READER_ROLE_SQL: &[&str] = &[
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'moqui_sql_reader') THEN \
-     CREATE ROLE moqui_sql_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; \
-     END IF; END $$",
-    "GRANT pg_read_all_data, pg_monitor TO moqui_sql_reader",
-];
 
 /// Postgres functions a read-only run does not call: the server's files, signals to other sessions and the server,
 /// the notify channel, the session's settings (`set_config` sets `role` and `session_authorization` too), and
@@ -198,19 +193,24 @@ fn names(sql: &str, blanked: &str, syntax: SqlSyntax) -> Vec<String> {
     words
 }
 
-/// On Postgres, make the read-only transaction just begun on `conn` [`READER_ROLE`]'s when the connection is a
-/// superuser's (`SET LOCAL SESSION AUTHORIZATION`, which ends with the transaction; the connection is closed after it
-/// anyway). Nothing for a connection of any other role.
+/// On Postgres, make the read-only transaction just begun on `conn` [`READER_ROLE`]'s when the connection's role may
+/// take it (`SET LOCAL ROLE`; a superuser's, which may take any, `SET LOCAL SESSION AUTHORIZATION`), which ends with
+/// the transaction; the connection is closed after it anyway. Nothing for a role that may not, on a server whose
+/// administrator made no such role for it.
 ///
 /// # Errors
 ///
 /// Returns the database's error, and a refusal for a superuser's connection to a server without the role: the run
 /// does not go on as the superuser.
 pub(crate) fn reduce(conn: &mut dyn DbConnection) -> Result<(), Error> {
+    // a membership may leave out SET from Postgres 16 on, where pg_has_role tells; the CASE keeps the word from an
+    // older server, which does not know it
     let rows = conn.query(
         &format!(
             "SELECT current_setting('is_superuser') AS superuser, \
-             (SELECT count(*) FROM pg_roles WHERE rolname = '{READER_ROLE}')::text AS reader"
+             (SELECT CASE WHEN current_setting('server_version_num')::int >= 160000 \
+              THEN pg_has_role(session_user, r.oid, 'SET') ELSE pg_has_role(session_user, r.oid, 'MEMBER') END::text \
+              FROM pg_roles r WHERE r.rolname = '{READER_ROLE}') AS reader"
         ),
         &[],
     )?;
@@ -220,19 +220,25 @@ pub(crate) fn reduce(conn: &mut dyn DbConnection) -> Result<(), Error> {
             .map(moqui_lib::object::to_plain_string)
             .unwrap_or_default()
     };
-    if column("superuser") != "on" {
+    // empty when the server has no such role
+    let may_take = column("reader") == "true";
+    let take = if column("superuser") == "on" {
+        if !may_take {
+            tracing::error!(
+                "A read-only SQL run on a superuser's connection was refused: the server has no role {READER_ROLE}"
+            );
+            return Err(Error::new(format!(
+                "a read-only run on this connection needs the role {READER_ROLE}, which the server does not have: its \
+                 administrator makes it (NOLOGIN, granted pg_read_all_data and pg_monitor)"
+            )));
+        }
+        "SESSION AUTHORIZATION"
+    } else if may_take {
+        "ROLE"
+    } else {
         return Ok(());
-    }
-    if column("reader") == "0" {
-        tracing::error!(
-            "A read-only SQL run on a superuser's connection was refused: the server has no role {READER_ROLE}"
-        );
-        return Err(Error::new(format!(
-            "a read-only run on this connection needs the role {READER_ROLE}, which the server does not have: its \
-             administrator makes it (NOLOGIN, granted pg_read_all_data and pg_monitor)"
-        )));
-    }
-    conn.execute(&format!("SET LOCAL SESSION AUTHORIZATION {READER_ROLE}"), &[])
+    };
+    conn.execute(&format!("SET LOCAL {take} {READER_ROLE}"), &[])
         .map(|_| ())
 }
 

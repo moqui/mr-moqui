@@ -554,7 +554,11 @@ along with this software (see the LICENSE.md file). If not, see
                 redirect is done for the transition response.
             </xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="method" default="any">
+        <xs:attribute name="method">
+            <xs:annotation><xs:documentation>The HTTP method the transition takes; any other is answered 405 with an
+                Allow header, and a HEAD is answered as a GET without its body. With none it takes what links and forms
+                send: GET, HEAD and POST. any takes PUT, PATCH and DELETE too, for a transition that dispatches by the
+                method itself, as the REST ones do.</xs:documentation></xs:annotation>
             <xs:simpleType>
                 <xs:restriction base="xs:token">
                     <xs:enumeration value="any"/>

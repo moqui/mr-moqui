@@ -50,7 +50,7 @@ function renderTab() {
     return {status: str.status, output, broken: /Error rendering|Exception in render/.test(output)}
 }
 function setThroughTab() {
-    const str = ec.screen.makeTest().rootScreen(monitorRoot).render("Conf/Logging/setSetting", CHANGE, null)
+    const str = ec.screen.makeTest().rootScreen(monitorRoot).render("Conf/Logging/setSetting", CHANGE, "post")
     const errors = str.errorMessages.join(" | ") + " " + ec.message.getErrorsString()
     ec.message.clearErrors()
     return errors

@@ -1002,23 +1002,35 @@ pub fn lint(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
 }
 
 /// Registration failures for `paths`, or the configured service files when `paths` is empty,
-/// without changing the services that are registered. This is what `moqui lint` runs.
+/// without changing the services that are registered.
 ///
 /// # Errors
 ///
 /// Returns an error when a file cannot be read.
 pub fn check(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
+    Ok(check_with_notes(paths)?.0)
+}
+
+/// [`check`], and what is worth a line but is no failure: the services whose Rust function was not found here
+/// ([`functions_not_found`]). This is what `moqui lint` runs.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be read.
+pub fn check_with_notes(paths: &[PathBuf]) -> Result<(Vec<String>, Vec<String>), Error> {
     if paths.is_empty() {
         let registry = build(&configured_paths()?)?;
+        let notes = functions_not_found(&registry);
         let mut failures = registry.failures;
         failures.extend(comment_failures(&registry.loaded.files));
-        return Ok(failures);
+        return Ok((failures, notes));
     }
     // The files given, then the files of the services they implement, found by name as a server finds them (an
     // interface of another file, such as the framework's EmailServices.xml): only the failures of the given files'
     // services, and of the files themselves, are theirs to report.
     let mut registry = build(paths)?;
     let own = registry.failures.clone();
+    let notes = functions_not_found(&registry);
     let comments = comment_failures(&registry.loaded.files);
     let names: Vec<String> = registry
         .loaded
@@ -1028,14 +1040,46 @@ pub fn check(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
         .chain(registry.loaded.includes.iter().map(|included| included.local.clone()))
         .collect();
     registry.merge_implemented();
-    Ok(registry
+    let failures = registry
         .failures
         .into_iter()
         .filter(|failure| {
             own.contains(failure) || names.iter().any(|name| failure.contains(&format!("service {name} ")))
         })
         .chain(comments)
-        .collect())
+        .collect();
+    Ok((failures, notes))
+}
+
+/// The services of `registry` whose Rust function is not there, which a boot for the artifacts alone reads as any other
+/// ([`load_service`]): each by name when its crate is linked here, so the name is likely wrong, and one line for all of a
+/// crate that is not.
+fn functions_not_found(registry: &Registry) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut unlinked: BTreeMap<&str, usize> = BTreeMap::new();
+    for def in registry.services.values() {
+        let missing = def.kind == ServiceKind::Rust
+            && def.rust_fn.is_none()
+            && super::rust_services::missing_feature(&def.location).is_none();
+        if !missing {
+            continue;
+        }
+        let of_crate = def.location.split("::").next().unwrap_or_default();
+        if super::rust_services::has_crate(of_crate) {
+            notes.push(format!(
+                "note: service {} rust location {}: its function was not found here",
+                def.name, def.location
+            ));
+        } else {
+            *unlinked.entry(of_crate).or_default() += 1;
+        }
+    }
+    notes.extend(unlinked.iter().map(|(name, count)| {
+        format!(
+            "note: the crate {name} is not linked here, so the functions of its {count} service(s) were not looked up"
+        )
+    }));
+    notes
 }
 
 /// The comments of `files` that hold `--`, which this reader takes and other XML parsers refuse the file for

@@ -54,8 +54,8 @@ function makeUser(userId) {
         }
     })
 }
-function json(path, parameters) {
-    const str = ec.screen.makeTest().rootScreen(root).render("Chat/" + path, parameters || {}, null)
+function json(path, parameters, method) {
+    const str = ec.screen.makeTest().rootScreen(root).render("Chat/" + path, parameters || {}, method || null)
     ec.message.clearErrors()
     try { return JSON.parse(String(str.output || "")) } catch (err) { return null }
 }
@@ -259,10 +259,10 @@ feature("Create from, File on record and the terminal's send refuse an encrypted
     when() {
         ec.user.internalLoginUser(username(A))
         const last = Number(roomRow(secret).lastMessageSeq)
-        const made = json("createFrom", {chatRoomId: secret, eventSeq: last, kind: "task"})
-        const filed = json("fileOnRecord", {chatRoomId: secret, eventSeq: last, recordEntityName: "moqui.security.UserAccount", recordId: A})
+        const made = json("createFrom", {chatRoomId: secret, eventSeq: last, kind: "task"}, "post")
+        const filed = json("fileOnRecord", {chatRoomId: secret, eventSeq: last, recordEntityName: "moqui.security.UserAccount", recordId: A}, "post")
         const before = Number(roomRow(secret).lastEventSeq)
-        ec.screen.makeTest().rootScreen(root).renderMode("tui").render("ChatTui/send", {chatRoomId: secret, bodyText: SECRET}, null)
+        ec.screen.makeTest().rootScreen(root).renderMode("tui").render("ChatTui/send", {chatRoomId: secret, bodyText: SECRET}, "post")
         ec.message.clearErrors()
         const after = Number(roomRow(secret).lastEventSeq)
         const page = tui("ChatTui", {chatRoomId: secret})
@@ -290,10 +290,10 @@ feature("an outsider sending the same reaction, Create from or File on record to
         const outsiderKey = as(C, "react#Message", {chatRoomId: secret, eventSeq: sent.eventSeq, key: "👍"})
         const outsiderSealed = as(C, "react#Message", {chatRoomId: secret, eventSeq: sent.eventSeq, encrypted: sealed("o2")})
         ec.user.internalLoginUser(username(C))
-        const made = json("createFrom", {chatRoomId: secret, eventSeq: sent.eventSeq, kind: "task"})
-        const filed = json("fileOnRecord", {chatRoomId: secret, eventSeq: sent.eventSeq, recordEntityName: "moqui.security.UserAccount", recordId: C})
+        const made = json("createFrom", {chatRoomId: secret, eventSeq: sent.eventSeq, kind: "task"}, "post")
+        const filed = json("fileOnRecord", {chatRoomId: secret, eventSeq: sent.eventSeq, recordEntityName: "moqui.security.UserAccount", recordId: C}, "post")
         const before = Number(roomRow(secret).lastEventSeq)
-        ec.screen.makeTest().rootScreen(root).renderMode("tui").render("ChatTui/send", {chatRoomId: secret, bodyText: SECRET}, null)
+        ec.screen.makeTest().rootScreen(root).renderMode("tui").render("ChatTui/send", {chatRoomId: secret, bodyText: SECRET}, "post")
         const tuiErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
         return {memberKey, outsiderKey, outsiderSealed, made, filed, tuiErrors, before, after: Number(roomRow(secret).lastEventSeq)}
@@ -377,8 +377,8 @@ feature("a new direct or private room is encrypted when everyone in it has a dev
         const plainFirst = as(A, SCREEN, {roomTypeEnumId: "direct", memberUserIdList: [E], encrypted: false})
         const plainAgain = as(A, SCREEN, {roomTypeEnumId: "direct", memberUserIdList: [E]})
         ec.user.internalLoginUser(username(A))
-        const switched = json("createDirect", {userIds: E, encrypted: "true"})
-        const afterSwitch = json("createDirect", {userIds: E})
+        const switched = json("createDirect", {userIds: E, encrypted: "true"}, "post")
+        const afterSwitch = json("createDirect", {userIds: E}, "post")
         // a second encrypted room of the same people (a writer that did not wait for the lock): the unique index refuses
         // it, and the open answers the first
         const twin = sys(() => {
@@ -396,7 +396,7 @@ feature("a new direct or private room is encrypted when everyone in it has a dev
             }
         })
         ec.user.internalLoginUser(username(A))
-        const withTwin = json("createDirect", {userIds: E})
+        const withTwin = json("createDirect", {userIds: E}, "post")
         // the encrypted direct room is answered after a device of theirs went
         sys(() => ec.entity.find("moqui.chat.ChatDevice").condition("userId", D).updateAll({revokedDate: ec.user.nowTimestamp}))
         const afterRevoke = as(A, SCREEN, {roomTypeEnumId: "direct", memberUserIdList: [D]})

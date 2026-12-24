@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.chat.ChatPrivacyServices): in Chat.xml keepCode (a code's message kept past its day) and roomScreenSecure (the
     member's own Block screenshots here); in Settings/Chat.xml savePrivacy (the two settings). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="keepCode">
+    <transition name="keepCode" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPrivacyServices.keep#CodeMessage').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0)}).call() || {}
@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="roomScreenSecure">
+    <transition name="roomScreenSecure" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPrivacyServices.set#RoomScreenSecure').parameters({chatRoomId: chatRoomId || '',
                 on: String(on) === 'true'}).call() || {}
@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="savePrivacy">
+    <transition name="savePrivacy" method="post">
         <service-call name="org.moqui.chat.ChatPrivacyServices.store#ChatPrivacyPrefs" in-map="{screenSecurity: screenSecurity, otpDelete: otpDelete, fromForm: true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Privacy settings saved</message></if></actions>
         <default-response url="."/>

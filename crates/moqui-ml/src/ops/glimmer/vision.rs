@@ -139,6 +139,19 @@ impl Vision {
         })
     }
 
+    /// The rows [`Vision::encode`] gives for an image, from its headers alone.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn tokens(bytes: &[u8]) -> Result<usize> {
+        let (width, height) = crate::ops::qwen4::vision::prepare::size_of(bytes)?;
+        let (w, h) = grid_size(width, height);
+        Ok(w * h / 4)
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn tokens(_: &[u8]) -> Result<usize> {
+        Err(Error::invalid(OP, "vision decoding is unavailable on this platform"))
+    }
+
     /// One f32 row per 28 by 28 pixels, with the input RMS normalization used by the text decoder.
     pub fn encode(&self, bytes: &[u8]) -> Result<Tensor> {
         let (pixels, w, h) = prepare(bytes)?;
@@ -352,7 +365,13 @@ fn grid_size(width: usize, height: usize) -> (usize, usize) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn prepare(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize)> {
     use image::{imageops, RgbImage};
-    crate::ops::qwen4::vision::prepare::with_decoded(bytes, |rgb, width, height| {
+    // the pixels, the first pass in 32 bit floats of four channels, and the resized image
+    let resampling = |width: usize, height: usize| {
+        let (w, h) = grid_size(width, height);
+        let (width, height, w, h) = (width as u64, height as u64, (w * PATCH) as u64, (h * PATCH) as u64);
+        3 * width * height + 16 * width * h + 3 * w * h
+    };
+    crate::ops::qwen4::vision::prepare::with_decoded(bytes, resampling, |rgb, width, height| {
         let (w, h) = grid_size(width, height);
         let image = RgbImage::from_raw(width as u32, height as u32, rgb)
             .ok_or_else(|| Error::invalid(OP, "invalid RGB frame"))?;
@@ -402,6 +421,21 @@ mod tests {
             }
         }
         assert!(gathered.next().is_none());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn an_images_tokens_are_known_from_its_headers() {
+        use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+        for (w, h) in [(56_u32, 84_u32), (30, 200)] {
+            let mut png = Vec::new();
+            PngEncoder::new(&mut png)
+                .write_image(&vec![200; (w * h * 3) as usize], w, h, ExtendedColorType::Rgb8)
+                .unwrap();
+            let (_, columns, rows) = prepare(&png).unwrap();
+            assert_eq!(Vision::tokens(&png).unwrap(), columns * rows / 4);
+        }
+        assert!(Vision::tokens(b"not an image").is_err());
     }
 
     #[test]

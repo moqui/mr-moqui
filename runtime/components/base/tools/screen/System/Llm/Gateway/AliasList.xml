@@ -18,9 +18,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Aliases" default-menu-index="3">
 
-    <transition name="storeAlias"><service-call name="store#moqui.llm.LlmModelAlias"/>
+    <transition name="storeAlias" method="post"><service-call name="store#moqui.llm.LlmModelAlias"/>
         <default-response url="."/></transition>
-    <transition name="deleteAlias"><service-call name="delete#moqui.llm.LlmModelAlias"/>
+    <transition name="deleteAlias" method="post"><service-call name="delete#moqui.llm.LlmModelAlias"/>
         <default-response url="."/></transition>
 
     <widgets>

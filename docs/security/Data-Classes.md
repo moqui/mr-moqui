@@ -21,6 +21,22 @@ protects a value is what the table says.
 | Kept | Until it is replaced or removed | A chat room's by the room's own retention; conversations with an agent, recordings and captions as [Logs](Logs.md#tables-of-events) says; mail and the rest until someone deletes it | Logs, conversations and self audits as [Logs](Logs.md) says; the rest until someone deletes it | Until changed | Until changed |
 | In a backup | Yes, still encrypted; the key is in the recovery bundle, not in the backup | Yes | Yes | Yes | Yes |
 
+### Fields named for a secret
+
+A field of the framework's entities whose name says password, secret, token, key of a login or an API, credential or cookie
+is encrypted by the server, or its name says that it is a hash, a wrap or an id, or it is one of these:
+
+- A hash: `UserLoginKey.loginKey`, and what names a device by it: `UserLoginKeyUse.loginKey`, `AgentMcpOAuthGrant.loginKey`,
+  `LlmApiClient.loginKey`, `WebPushSubscription.loginKey`, `MapPackageDownload.userLoginKey`, `ChatBridge.deviceLoginKey`,
+  `ChatAddress.commandLoginKey`, `ClientPairingCode.usedByLoginKey`, `UserAppPassword.deviceLoginKey`; `UserAccount.currentPassword`,
+  `UserAccount.resetPassword`, `UserPasswordHistory.password`, `UserResetPassword.resetPassword`.
+- What tells one holder of a lock from another, and opens nothing: `NamedLock.leaseToken`, `AlertRuleLock.leaseToken`,
+  `ScreenScheduledLock.leaseToken`, `RecoveryAction.leaseToken`, `ResourceLock.lockToken`.
+- A name, an address or a hint: `SecretValue.secretName`, `InstanceKindSecret.secretName`, `AppInstanceSecret.secretName`,
+  `RecoveryAdapter.secretProperty`, `MapProvider.apiKeyParameter`, `EdgeHost.stickyCookie`, `EmailOAuthProvider.tokenUrl`,
+  `OauthFlow.tokenUrl`; `UserAccount.passwordHint`, which its user writes.
+- `HttpSession.sessionToken`: the token against forged requests, which is good only with the session's own signed cookie.
+
 A value that is only encoded (Base64 in a header, a signed cookie's text) is in the class of what it holds: encoding
 and signing hide nothing.
 
@@ -34,7 +50,7 @@ code does less today; an application's own document names its fields.
 | --- | --- | --- | --- |
 | **Secret** | Encryption, integrity | Stored only encrypted with authentication (AES-256-GCM), or as a hash; TLS on the network | - |
 | | Access, privacy | Read by the server's code; not shown again, but for a card or account number to its owner and to who has the permission for such numbers | - |
-| | Logging, retention | Never in a log; each read recorded; removed when it is replaced or no longer needed | An old version of a keyring key is not destroyed |
+| | Logging, retention | Never in a log; each read recorded; removed when it is replaced or no longer needed | An old version of a keyring key stays until an operator destroys it (`moqui operator retire`) |
 | **Restricted** | Encryption | Identification numbers and door codes encrypted by the server; the rest at least by an encrypted disk, which the deployer sets up | Fields an application's document names as not encrypted; the answers of a filed W-2 or 1099 form, which hold the taxpayer's number (`FormResponseAnswer.valueText`); content whose document says it relies on the disk |
 | | Access, privacy | The person, those it is shared with, and a named permission; an identification number by its last four characters; to an AI model outside the server only when the user is told | Only some fields are kept from AI models |
 | | Integrity, logging | A change is in the audit log; the content is never in a log line | Not every field has an audit log, and a log line is masked by a parameter's name only |
@@ -49,3 +65,6 @@ code does less today; an application's own document names its fields.
 
 Whether the disk and the database's volume are encrypted; how long personal data is kept where the table says "until
 someone deletes it"; and whether a law puts one of these fields in a stricter class.
+
+`SecurityDocuments` (`runtime/components/base/framework/test/`) fails when an entity of the framework has a field named for a
+secret that is neither encrypted nor in [the list](#fields-named-for-a-secret).

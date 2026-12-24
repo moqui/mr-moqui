@@ -30,10 +30,11 @@ use str0m::media::{
     Direction, KeyframeRequest, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Rid, Rids, Simulcast,
     SimulcastLayer,
 };
-use str0m::{Event, IceConnectionState, Input, Output, Rtc};
+use str0m::{Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
 use super::relay::{Relay, RelayMessage, RelayTrack};
 use super::{Layer, LegKey, PeerId, Proto, SfuConfig, SfuError, SfuEvent, SfuOutput, Source, Transmit};
+use crate::allowance::Allowance;
 use crate::tap::Kind;
 
 /// A keyframe is asked of a publisher's layer at most this often.
@@ -255,6 +256,8 @@ pub(super) struct Peer {
     loudness: HashMap<Arc<str>, (f32, Instant)>,
     /// A relay link to another media node, not a leg (W7).
     pub relay: Option<Relay>,
+    /// What is left of the datagrams it may send ([`SfuConfig::leg_packets_per_second`]).
+    pub allowance: Allowance,
 }
 
 impl Peer {
@@ -282,6 +285,7 @@ impl Peer {
             events: Vec::new(),
             loudness: HashMap::new(),
             relay: None,
+            allowance: Allowance::default(),
         }
     }
 
@@ -433,13 +437,20 @@ impl Peer {
             return;
         }
         if let Err(e) = self.rtc.handle_input(input) {
-            tracing::warn!(
-                "call {} leg {}: media input failed, leg disconnected: {e}",
-                self.key.room,
-                self.key.leg
-            );
-            self.rtc.disconnect();
+            self.failed(&e);
         }
+    }
+
+    /// An error of the peer's media ends its leg, but for a payload that is not what its codec says: str0m has taken it
+    /// off its queue, so that packet alone is lost and the leg goes on.
+    fn failed(&mut self, e: &RtcError) {
+        let (room, leg) = (&self.key.room, &self.key.leg);
+        if matches!(e, RtcError::Packet(..)) {
+            tracing::debug!("call {room} leg {leg}: a malformed media payload was dropped: {e}");
+            return;
+        }
+        tracing::warn!("call {room} leg {leg}: media failed, leg disconnected: {e}");
+        self.rtc.disconnect();
     }
 
     /// Polls the peer until its next timeout, sending what is for the caller to `out` and what is for the other peers
@@ -469,15 +480,8 @@ impl Peer {
                     contents: t.contents.into(),
                 })),
                 Ok(Output::Event(e)) => self.handle_event(e, config, now, out, propagated),
-                Err(e) => {
-                    tracing::warn!(
-                        "call {} leg {}: media failed, leg disconnected: {e}",
-                        self.key.room,
-                        self.key.leg
-                    );
-                    self.rtc.disconnect();
-                    return now;
-                }
+                // an ended leg is seen as the loop starts again
+                Err(e) => self.failed(&e),
             }
         }
     }

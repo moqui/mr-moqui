@@ -82,8 +82,6 @@ const VAULT_ITEM: &str = "moqui.security.vault.VaultItem";
 const LINK_COMMAND: &str = "org.moqui.dev.InstanceLinkServices.call#InstanceCommand";
 /// How often a rotation asks whether a restarted instance is up.
 const POLL: Duration = Duration::from_secs(2);
-/// The longest operation a lease names.
-const MAX_OPERATION: usize = 255;
 
 /// What a rotation does to a credential; the order in which a rotation of several runs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,6 +133,11 @@ pub struct Plan {
     pub environment_id: String,
     pub vault_id: String,
     pub machine_access: bool,
+    /// The login that would go to another Docker host or image repository than before, which takes the environment's
+    /// machine access away from this rotation until an approver opened one lease of it ([`plan::changed_place`]).
+    pub changed: Option<String>,
+    /// The logins that go into a container, with their places ([`plan::places`]).
+    pub places: Vec<(String, String)>,
     pub lease_limit: Option<Duration>,
     pub credentials: Vec<Credential>,
     pub not_rotated: Vec<NotRotated>,
@@ -172,9 +175,7 @@ pub fn plan(facade: &EntityFacade, environment_id: &str, bindings: &[String]) ->
                     }
                 }
                 for destination in to {
-                    if !destinations.iter().any(|known| known.binding == destination.binding) {
-                        destinations.push(destination);
-                    }
+                    plan::add_destination(&mut destinations, destination);
                 }
                 credentials.push(credential);
             }
@@ -186,11 +187,14 @@ pub fn plan(facade: &EntityFacade, environment_id: &str, bindings: &[String]) ->
     }
     // a database's users first: their change signs in with the admin login the lease holds before it is rotated
     credentials.sort_by_key(|credential| credential.method);
-    let operation = operation(environment_id, &credentials, &destinations);
+    let operation = operation(environment_id, &credentials, &destinations)?;
+    let changed = plan::changed_place(facade, &environment, &destinations)?;
     Ok(Plan {
         environment_id: environment_id.to_string(),
         vault_id,
-        machine_access: field(&environment, "machineAccess") == "Y",
+        machine_access: plan::has_machine_access(&environment) && changed.is_none(),
+        changed,
+        places: plan::places(&destinations),
         lease_limit: plan::lease_limit(&environment),
         credentials,
         not_rotated,
@@ -199,27 +203,51 @@ pub fn plan(facade: &EntityFacade, environment_id: &str, bindings: &[String]) ->
     })
 }
 
-/// The operation a rotation's lease names: the credential and where each leased item goes when it fits a lease, else
-/// how many credentials of which environment (the lease lists each item).
-fn operation(environment_id: &str, credentials: &[Credential], destinations: &[Destination]) -> String {
+/// Due bindings that wait for an approver because of one login: what `changed` of it, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub changed: String,
+    pub bindings: Vec<String>,
+}
+
+/// The due `bindings` of an environment as they are rotated: those that go where they went before, together, and apart
+/// from them those of each login that would go to another Docker host or image repository, by what changed. Each of these
+/// waits for an approver on its own, and holds back no other. A database's users are with its admin login, which their
+/// change signs in with.
+pub fn split_changed(
+    facade: &EntityFacade,
+    environment_id: &str,
+    bindings: Vec<String>,
+) -> Result<(Vec<String>, Vec<Waiting>), LibError> {
+    let mut unchanged = Vec::new();
+    let mut waiting: Vec<Waiting> = Vec::new();
+    for binding in bindings {
+        match plan(facade, environment_id, std::slice::from_ref(&binding))?.changed {
+            None => unchanged.push(binding),
+            Some(changed) => match waiting.iter_mut().find(|known| known.changed == changed) {
+                Some(known) => known.bindings.push(binding),
+                None => waiting.push(Waiting {
+                    changed,
+                    bindings: vec![binding],
+                }),
+            },
+        }
+    }
+    Ok((unchanged, waiting))
+}
+
+/// The operation a rotation's lease names: the credential, or how many of which environment, and where each leased
+/// item goes ([`plan::operation_text`]).
+fn operation(
+    environment_id: &str,
+    credentials: &[Credential],
+    destinations: &[Destination],
+) -> Result<String, LibError> {
     let head = match credentials {
         [one] => format!("rotate {}", one.binding),
         many => format!("rotate {} credentials of environment {environment_id}", many.len()),
     };
-    let to: Vec<String> = destinations
-        .iter()
-        .map(|destination| format!("{} to {}", destination.binding, destination.to))
-        .collect();
-    let full = if to.is_empty() {
-        head.clone()
-    } else {
-        format!("{head}; {}", to.join(", "))
-    };
-    if full.len() <= MAX_OPERATION && !full.chars().any(char::is_control) {
-        full
-    } else {
-        head.chars().take(MAX_OPERATION).collect()
-    }
+    plan::operation_text(&head, destinations, &[])
 }
 
 /// The instance id and secret name of a binding `AppInstance:<id>:<secret>`.
@@ -305,18 +333,12 @@ fn credential(
     let (method, source, source_kind) = match (conf_name.as_str(), kind_id.as_str(), secret_name) {
         ("postgres" | "mysql" | "mysql8", _, "admin") => {
             let network = network_of(facade, &instance, &kind, &mut more, &mut to).map_err(text)?;
-            to.push(Destination {
-                binding: binding.to_string(),
-                to: format!("{}:{}", network.server, network.port),
-            });
+            to.push(network.destination(binding));
             (Method::DatabaseAdmin, Source::DatabaseAdmin(network), kind_id.clone())
         }
         (_, "opensearch", "admin") => {
             let network = network_of(facade, &instance, &kind, &mut more, &mut to).map_err(text)?;
-            to.push(Destination {
-                binding: binding.to_string(),
-                to: format!("{}:{}", network.server, network.port),
-            });
+            to.push(network.destination(binding));
             (Method::SearchAdmin, Source::SearchAdmin(network), kind_id.clone())
         }
         (_, _, "dbPassword") => {
@@ -329,10 +351,7 @@ fn credential(
                 ));
             };
             more.push(admin_binding.clone());
-            to.push(Destination {
-                binding: admin_binding.clone(),
-                to: format!("{}:{}", database.expect_host, database.expect_port),
-            });
+            to.push(database.admin_destination(&admin_binding));
             if let Reach::Network { host, .. } = &database.reach {
                 if host_needs_key(host) {
                     let destination = plan::host_destination(host);
@@ -340,10 +359,10 @@ fn credential(
                     to.push(destination);
                 }
             }
-            to.push(Destination {
-                binding: binding.to_string(),
-                to: format!("user {} on {}", database.user, database.on),
-            });
+            to.push(Destination::new(
+                binding,
+                format!("user {} on {}", database.user, database.on),
+            ));
             let source_kind = match &database.on {
                 on if on.starts_with("AppInstance ") => on
                     .strip_prefix("AppInstance ")
@@ -385,10 +404,7 @@ fn credential(
             .is_some();
         if transport == "ssh" || (transport == "both" && has_ssh_key) {
             more.push(ssh_key.clone());
-            to.push(Destination {
-                binding: ssh_key,
-                to: format!("ssh {}", field(&row, "sshAddress")),
-            });
+            to.push(Destination::new(ssh_key, format!("ssh {}", field(&row, "sshAddress"))));
             // over SSH the instance is restarted through its container's host
             let host = crate::lifecycle::host_of(facade, &row).map_err(text)?;
             if host_needs_key(&host) {
@@ -397,10 +413,7 @@ fn credential(
                 to.push(destination);
             }
         }
-        to.push(Destination {
-            binding: binding.to_string(),
-            to: format!("AppInstance {}", used.instance_id),
-        });
+        to.push(Destination::new(binding, format!("AppInstance {}", used.instance_id)));
     }
     Ok((
         Credential {
@@ -423,8 +436,8 @@ fn credential(
     ))
 }
 
-/// A server instance on its environment's network, reached by a one-shot of its own image; its host's client key, when
-/// it has one, is added to the lease.
+/// A server instance on its environment's network, reached by a one-shot of the image it runs; its host's client key,
+/// when it has one, is added to the lease.
 fn network_of(
     facade: &EntityFacade,
     instance: &EntityValue,
@@ -445,7 +458,7 @@ fn network_of(
     Ok(Network {
         host,
         network: field(instance, "networkName"),
-        image: field(&image, "imageName"),
+        image: plan::server_image(instance, &image),
         server: field(instance, "instanceName"),
         port: field(kind, "containerPort"),
         conf_name: field(kind, "confName"),
@@ -758,6 +771,7 @@ pub fn run(
         &plan.vault_id,
         plan.machine_access,
         &plan.bindings,
+        &plan.places,
         &plan.operation,
         lease_id,
     ) {
@@ -1124,6 +1138,9 @@ pub fn request(
             },
             plan,
         ));
+    }
+    if let Some(changed) = &plan.changed {
+        tracing::warn!("Instances: a rotation of environment {environment_id} needs an approved lease once: {changed}");
     }
     // a binding another rotation holds asks the approvers for nothing
     for credential in &plan.credentials {

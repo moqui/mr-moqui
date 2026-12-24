@@ -16,11 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-index="1">
 
-    <transition name="callDetail"><default-response url="../Calls/CallDetail"/></transition>
-    <transition name="callList"><default-response url="../Calls/CallList"/></transition>
-    <transition name="runDetail"><default-response url="../Runs/RunDetail"/></transition>
-    <transition name="usage"><default-response url="../Usage"/></transition>
-    <transition name="models"><default-response url="../Models"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../Calls/CallDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../Calls/CallList"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../Runs/RunDetail"/></transition>
+    <transition name="usage" method="get"><default-response url="../Usage"/></transition>
+    <transition name="models" method="get"><default-response url="../Models"/></transition>
 
     <actions>
         <service-call name="org.moqui.agent.AgentAdminServices.get#DashboardTotals" out-map="totals"/>

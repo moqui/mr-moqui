@@ -24,9 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="status"/>
     <parameter name="startedFrom"/>
 
-    <transition name="runDetail"><default-response url="../Run"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../Run"/></transition>
     <!-- the selected runs, as one parameter Compare reads -->
-    <transition name="compare">
+    <transition name="compare" method="post">
         <actions><set field="compareRunIds" from="[].concat(context.runIds || []).map(String).filter(Boolean).join(',')"/></actions>
         <default-response url="../Compare"><parameter name="runIds" from="compareRunIds"/></default-response>
     </transition>

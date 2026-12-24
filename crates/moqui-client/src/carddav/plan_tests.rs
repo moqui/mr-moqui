@@ -40,6 +40,8 @@ struct Fake {
     tick: RefCell<u32>,
     /// The id a PUT's photo is kept under (`X-MOQUI-ID`), as Mantle gives a new photo one.
     photo_id: RefCell<Option<String>>,
+    /// Books that are there though the home does not list them.
+    unlisted: RefCell<Vec<String>>,
     /// A PUT answers no `ETag`, as a server does when it stored the card otherwise than sent.
     no_etag: RefCell<bool>,
 }
@@ -114,6 +116,12 @@ impl Dav for Fake {
                 .map(|(href, (etag, _))| (href.clone(), etag.clone()))
                 .collect(),
         })
+    }
+
+    fn has_book(&self, book: &str) -> Result<bool, DavError> {
+        self.asked.borrow_mut().push(format!("has {book}"));
+        Ok(self.books.borrow().iter().any(|known| known.href == book)
+            || self.unlisted.borrow().iter().any(|known| known == book))
     }
 
     fn multiget(&self, book: &str, hrefs: &[String]) -> Result<Vec<Fetched>, DavError> {
@@ -553,6 +561,52 @@ fn a_gone_book_takes_its_group_and_contacts_and_a_401_stops_the_sync() {
         ..Fake::new()
     };
     assert_eq!(super::plan(&refused, &local), Err(DavError::Unauthorized));
+}
+
+#[test]
+fn a_book_left_out_of_the_list_but_still_there_keeps_its_contacts_and_edits() {
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    fake.card(&format!("{MINE}b.vcf"), "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Ann Edited");
+    fake.books.borrow_mut().retain(|book| book.href != MINE);
+    fake.unlisted.borrow_mut().push(MINE.to_string());
+    let plan = super::plan(&fake, &local).unwrap();
+    assert!(plan.deletes.is_empty() && plan.groups_remove.is_empty() && plan.clean.is_empty());
+    assert!(fake.puts.borrow().is_empty());
+    assert_eq!(plan.stats.failed, 1);
+    // listed again: the edit goes up
+    fake.add_book(MINE, "Contacts", "c1", false);
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!((plan.stats.uploaded, plan.stats.failed), (1, 0));
+    assert_eq!(plan.clean[0].source_id, format!("{MINE}a.vcf"));
+}
+
+#[test]
+fn an_edit_not_sent_when_its_book_went_goes_up_to_the_default_book() {
+    const OLD: &str = "/dav/addressbooks/joe/OLD/";
+    let fake = Fake::new();
+    fake.add_book(OLD, "Old", "o1", false);
+    fake.card(&format!("{OLD}a.vcf"), "\"1\"", "Ann");
+    fake.card(&format!("{OLD}b.vcf"), "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{OLD}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Ann Edited");
+    let (ann, bob) = (local.contacts[0].id, local.contacts[1].id);
+    fake.books.borrow_mut().retain(|book| book.href != OLD);
+    fake.cards.borrow_mut().clear();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.groups_remove, vec![3]);
+    assert_eq!(plan.deletes, vec![bob]);
+    assert_eq!((plan.clean[0].id, plan.clean[0].book.as_str()), (ann, MINE));
+    assert!(fake.puts.borrow()[0].1.contains("Ann Edited"));
+    let card = written(&plan, &plan.clean[0].source_id);
+    assert_eq!((card.id, card.version), (Some(ann), Some(1)));
+    assert!(card.rows.iter().any(|row| rows::column(row, "group_sourceid") == MINE));
 }
 
 #[test]

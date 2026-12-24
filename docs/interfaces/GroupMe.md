@@ -41,7 +41,7 @@ bridge syncs.
 - The token is write-only: it is kept encrypted in the bridge's `configJson` and never shown again.
 - The section shows the bridge's status: Connected (with its room count, and the room limit when it is reached), Not
   connected (with the reason), or Disconnected. The adapter keeps its last error as a code and a text (`tokenRefused`,
-  `connectFailed`, `noToken`, `roomLimit`, `disconnected`); the section says the code's text in the user's language.
+  `connectFailed`, `noToken`, `roomLimit`, `disconnected`, `disabled`); the section says the code's text in the user's language.
 - **Disconnect** stops the bridge's connection and forgets its token. Its rooms stay, with their history, and no longer
   sync. Connecting again needs a token.
 - Only the owner, and an administrator with `ChatBridgeAdmin` (System, Chat Bridges), see or change the bridge.
@@ -75,7 +75,7 @@ The bridge's settings (`configJson`; a user's own bridge has the defaults, an ad
 | `maxRooms` | 200 | The most rooms the bridge makes (groups, Topics and conversations together) |
 | `maxDirectRooms` | 50 | The most direct conversations among them, so the groups the owner joins come before strangers' messages |
 | `syncMinutes` | 60 | How often the catch-up runs while connected |
-| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins) |
+| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins). Bridges on one account share the provider's limit |
 | `maxImageBytes` | 10 MB | The largest picture sent |
 | `maxInboundMediaBytes` | 20 MiB | The largest picture or video fetched |
 | `catchUpPageSize`, `catchUpPages` | 100, 5 | The messages a catch-up reads per page, and the pages a room per run |
@@ -147,7 +147,7 @@ the others go to other nodes.
     Paste a new one (Settings, Chat, GroupMe, or the bridge's `configJson`). The bridge tries again every 5 minutes, and
     within seconds when the token changes.
   - Another failure after three in a row (GroupMe down, the network). Each try waits twice as long, up to 5 minutes.
-- **Disconnected**: the owner disconnected it, or an administrator disabled it.
+- **Disconnected**: the owner disconnected it, or an administrator disabled it, which only an administrator undoes.
 - **The room limit.** Past `maxRooms`, or `maxDirectRooms` for a direct conversation, no room is made, and the status
   says "room limit reached" (`roomLimit`) while it lasts. A conversation refused is not asked again for an hour.
 - Only the node that holds the connection writes the status, so it is always the latest real outcome; a status is

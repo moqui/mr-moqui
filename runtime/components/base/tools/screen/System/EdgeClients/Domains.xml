@@ -27,20 +27,20 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Domains" default-menu-index="2">
 
-    <transition name="addHost">
+    <transition name="addHost" method="post">
         <service-call name="org.moqui.edge.EdgeServices.add#EdgeHost" in-map="Object.assign({hostName:hostName, pairedNodeId:pairedNodeId, modeEnumId:modeEnumId}, stickyCookie ? {stickyCookie:stickyCookie} : {})" out-map="hostOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${hostOut.hostName} now goes to ${pairedNodeId}</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <!-- a cookie left empty here clears the host's own, for the conf's; Add a host name leaves it as it is -->
-    <transition name="setStickyCookie">
+    <transition name="setStickyCookie" method="post">
         <service-call name="org.moqui.edge.EdgeServices.add#EdgeHost" in-map="{hostName:hostName, pairedNodeId:pairedNodeId, modeEnumId:modeEnumId, stickyCookie:stickyCookie ?? ''}" out-map="hostOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${hostOut.hostName} is sticky by ${hostOut.stickyCookie || 'the default cookie'}</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeHost">
+    <transition name="removeHost" method="post">
         <service-call name="org.moqui.edge.EdgeServices.remove#EdgeHost" in-map="{hostName:hostName}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="removeOut?.removed"><then><message type="success">Removed ${hostName}</message></then>
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="recheckConflicts">
+    <transition name="recheckConflicts" method="post">
         <service-call name="org.moqui.edge.EdgeServices.recheck#ReplicaConflicts" out-map="recheckOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Checked again: ${recheckOut?.applied ?? 0} applied</message></if></actions>
         <default-response url="."/>

@@ -15,11 +15,11 @@
 //! The server's secrets out of `.env` (plans/archive/Sealed-Secrets.md §3.1, S4). A secret has a name: a conf selector
 //! (`webapp-list/webapp[webroot]/session-config@cookie-key`) or one of its own (`edge-member-key`, `tls-key/<name>`).
 //! The secrets needed before the database opens, the **bootstrap secrets** ([`is_bootstrap`]: the crypt passes, the
-//! datasource passwords, the embedded Postgres password, which is the transactional datasource's, and the edge member
-//! key), are kept in `seal.json` under a key derived from the root key (`super::bootstrap`); every other one is a
-//! `moqui.security.SecretValue` row, sealed with AES-256-GCM under the SecretValue data key with "SecretValue", the
-//! name and the generation as associated data. A secret the conf schema marks generated, left at `CHANGEME`, is made
-//! on first use into its place, never into `.env`.
+//! datasource passwords, the embedded Postgres passwords (the superuser's is the transactional datasource's) and the
+//! edge member key), are kept in `seal.json` under a key derived from the root key (`super::bootstrap`); every other
+//! one is a `moqui.security.SecretValue` row, sealed with AES-256-GCM under the SecretValue data key with
+//! "SecretValue", the name and the generation as associated data. A secret the conf schema marks generated, left at
+//! `CHANGEME`, is made on first use into its place, never into `.env`.
 //!
 //! The rule of a conf secret: a value the conf files, the environment or `runtime/.env` give wins (an operator's, read
 //! as before and named in a warning when it is `.env`'s); the store answers when the conf leaves it empty or at
@@ -49,7 +49,8 @@ use moqui_vault::keys::Key32;
 use moqui_vault::rng::OsRng;
 use zeroize::Zeroizing;
 
-use super::{decode, encode, Keeper};
+use super::settle::RowKeys;
+use super::{decode, encode, keyring, Keeper};
 use crate::context::conf_schema;
 use crate::context::{Error, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -68,6 +69,25 @@ pub const DATASOURCE_PASSWORD: &str = "entity-facade/datasource[transactional]@p
 pub const EDGE_MEMBER_KEY: &str = "edge-member-key";
 /// The superuser password of a dedicated embedded search cluster (`runtime/db/search`).
 pub const SEARCH_CLUSTER_PASSWORD: &str = "search-cluster-password";
+/// The password of the embedded cluster's application role, which every pool of the server signs in with (ASVS 13.2.2).
+/// The start that runs the postmaster gives the role the seal's, so one put or removed here takes effect there.
+pub const EMBEDDED_APP_PASSWORD: &str = "embedded-app-password";
+/// The password of the embedded cluster's replication role, which a physical backup signs in with.
+pub const EMBEDDED_REPLICATION_PASSWORD: &str = "embedded-replication-password";
+/// [`EMBEDDED_APP_PASSWORD`] of a dedicated embedded search cluster.
+pub const SEARCH_CLUSTER_APP_PASSWORD: &str = "search-cluster-app-password";
+/// [`EMBEDDED_REPLICATION_PASSWORD`] of a dedicated embedded search cluster.
+pub const SEARCH_CLUSTER_REPLICATION_PASSWORD: &str = "search-cluster-replication-password";
+/// The bootstrap secrets that have a name of their own, not a conf selector. The server makes each again when it is
+/// removed; a search cluster's data is rebuilt from the database's.
+const OWN_BOOTSTRAP: [&str; 6] = [
+    EDGE_MEMBER_KEY,
+    SEARCH_CLUSTER_PASSWORD,
+    EMBEDDED_APP_PASSWORD,
+    EMBEDDED_REPLICATION_PASSWORD,
+    SEARCH_CLUSTER_APP_PASSWORD,
+    SEARCH_CLUSTER_REPLICATION_PASSWORD,
+];
 /// The prefix of a TLS private key an operator puts for `runtime/cert/<name>.crt`: `tls-key/<name>`.
 pub const TLS_KEY_PREFIX: &str = "tls-key/";
 /// The cluster's TLS certificate and key, made together.
@@ -140,12 +160,12 @@ pub fn canonical(name: &str) -> String {
 }
 
 /// Whether `name` is a bootstrap secret, kept in `seal.json` (§6 "What the root key wraps before S1"): the crypt
-/// passes, a datasource's password (the embedded cluster's superuser's is the transactional one's) and the edge member
-/// key.
+/// passes, a datasource's password (the embedded cluster's superuser's is the transactional one's), the passwords of
+/// the embedded clusters' other roles and the edge member key.
 #[must_use]
 pub fn is_bootstrap(name: &str) -> bool {
     let name = canonical(name);
-    if name.eq_ignore_ascii_case(EDGE_MEMBER_KEY) || name.eq_ignore_ascii_case(SEARCH_CLUSTER_PASSWORD) {
+    if has_own_name(&name) {
         return true;
     }
     let Ok(parsed) = AttrPath::parse(&name) else {
@@ -157,6 +177,10 @@ pub fn is_bootstrap(name: &str) -> bool {
         ["entity-facade", "datasource"] => parsed.attribute == "password",
         _ => false,
     }
+}
+
+fn has_own_name(name: &str) -> bool {
+    OWN_BOOTSTRAP.iter().any(|own| name.eq_ignore_ascii_case(own))
 }
 
 /// How a generated secret is made.
@@ -218,10 +242,10 @@ fn seal_value(key: &Key32, name: &str, generation: u64, value: &[u8]) -> String 
 }
 
 /// The value a row keeps.
-fn open_value(key: &Key32, name: &str, generation: u64, sealed: &str) -> Result<Zeroizing<String>, Error> {
+fn open_value(keys: &RowKeys, name: &str, generation: u64, sealed: &str) -> Result<Zeroizing<String>, Error> {
     let ad = ad(name, generation);
     let parts: Vec<&[u8]> = ad.iter().map(Vec::as_slice).collect();
-    let opened = moqui_vault::aead::open(key, &parts, &decode(sealed)?).map_err(|_| {
+    let opened = keys.open(&parts, &decode(sealed)?).ok_or_else(|| {
         Error::new(format!(
             "the SecretValue {name} does not open (moved, changed, or of another root key)"
         ))
@@ -256,7 +280,7 @@ fn unchecked<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
 /// When there are rows and none opens, this member's seal is not the cluster's (a member that made a seal of its own
 /// against a shared database): that is refused, with an alert, so it neither makes secrets of its own beside the
 /// cluster's nor writes fields under another crypt pass.
-fn load_all(key: &Key32, facade: &EntityFacade) -> Result<HashMap<String, Zeroizing<String>>, Error> {
+fn load_all(key: &RowKeys, facade: &EntityFacade) -> Result<HashMap<String, Zeroizing<String>>, Error> {
     let rows = unchecked(|| Ok(facade.find(ENTITY)?.list()?))?;
     let mut out = HashMap::new();
     for row in rows.iter() {
@@ -283,12 +307,70 @@ fn load_all(key: &Key32, facade: &EntityFacade) -> Result<HashMap<String, Zeroiz
 }
 
 /// The row `name` from the database itself, opened.
-fn read_row(key: &Key32, facade: &EntityFacade, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
+fn read_row(key: &RowKeys, facade: &EntityFacade, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
     let row = unchecked(|| Ok(facade.find(ENTITY)?.eq("secretName", Value::string(name)).one()?))?;
     let Some(row) = row else {
         return Ok(None);
     };
     open_value(key, name, generation_of(&row), &field(&row, "sealedValue")).map(Some)
+}
+
+/// Move every row under an earlier one of `keys` to the one written now, each in a transaction of its own: how many were
+/// moved, and how many were not, each logged.
+pub(super) fn move_rows(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize, usize), Error> {
+    let written = keys.written();
+    let open = |keys: &RowKeys, row: &crate::entity::EntityValue| {
+        let name = field(row, "secretName");
+        open_value(keys, &name, generation_of(row), &field(row, "sealedValue")).ok()
+    };
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.list()?))?;
+    let (mut moved, mut left) = (0, 0);
+    for row in rows.iter() {
+        // one that opens under no key is another seal's, or changed: each load of the rows says so
+        if open(&written, row).is_some() || open(keys, row).is_none() {
+            continue;
+        }
+        let name = field(row, "secretName");
+        let done = facade
+            .transactions_for(ENTITY)?
+            .run(TransactionAttribute::ForceNew, None, || {
+                let _authz = (moqui_entity::hooks::get().disable_authz)();
+                let Some(mut row) = facade
+                    .find(ENTITY)?
+                    .eq("secretName", Value::string(name.as_str()))
+                    .for_update(true)
+                    .one()?
+                else {
+                    return Ok(false);
+                };
+                if open(&written, &row).is_some() {
+                    return Ok(false);
+                }
+                let Some(value) = open(keys, &row) else {
+                    return Ok(false);
+                };
+                let sealed = seal_value(&keys.write, &name, generation_of(&row), value.as_bytes());
+                row.set("sealedValue", Value::string(sealed));
+                row.update(facade)?;
+                Ok(true)
+            });
+        match done {
+            Ok(done) => moved += usize::from(done),
+            Err(err) => {
+                left += 1;
+                tracing::error!(error = %err, "the {ENTITY} row {name} was not moved to the new root key's keys");
+            }
+        }
+    }
+    Ok((moved, left))
+}
+
+/// The key a row is written under now: refused where the rows are under a root key this seal does not have, as no other
+/// server would open the one written here ([`keyring::refuse_another_root`]).
+fn writing_key(keeper: &Keeper, facade: &EntityFacade) -> Result<Key32, Error> {
+    let seal = keeper.seal_file().ok_or_else(|| no_seal("no secret is kept"))?;
+    keyring::refuse_another_root(&seal.root_ids(), facade)?;
+    Ok(keeper.secret_value_key()?.write)
 }
 
 /// Write `value` as the row `name`, its generation one more than the row's, in a transaction of its own.
@@ -430,8 +512,9 @@ pub fn row_or_create(
     if let Some(kept) = read_row(&key, facade, &name)? {
         return Ok(kept);
     }
+    let write = writing_key(keeper, facade)?;
     let value = make();
-    if matches!(create_rows(&key, facade, &[(name.clone(), value.clone())]), Ok(true)) {
+    if matches!(create_rows(&write, facade, &[(name.clone(), value.clone())]), Ok(true)) {
         return Ok(value);
     }
     // a row another member made at the same time: its value, which is the one kept
@@ -457,8 +540,7 @@ pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, valu
         return Ok(());
     }
     let facade = facade.ok_or_else(|| Error::new(format!("the secret {name} is kept once the database is open")))?;
-    let key = keeper.secret_value_key()?;
-    write_row(&key, facade, &name, value)?;
+    write_row(&writing_key(keeper, facade)?, facade, &name, value)?;
     let mut cache = lock(&keeper.secret_values);
     if cache.loaded_at.is_some() {
         cache.values.insert(name, Zeroizing::new(value.to_string()));
@@ -469,7 +551,7 @@ pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, valu
 /// Whether `name` is a pass the database's encrypted fields or its connection depend on: the crypt passes and the
 /// datasource passwords, which an operator neither removes nor replaces unknowingly.
 fn guarded(name: &str) -> bool {
-    is_bootstrap(name) && name != EDGE_MEMBER_KEY && name != SEARCH_CLUSTER_PASSWORD
+    is_bootstrap(name) && !has_own_name(name)
 }
 
 /// `moqui operator secret put`: [`write_to`], refusing to replace the crypt pass unless `force`, and then keeping the
@@ -605,7 +687,7 @@ fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Re
         return Ok(Some(found));
     }
     let made = make(name, how)?;
-    let created = create_rows(&key, facade, &made);
+    let created = create_rows(&writing_key(keeper, facade)?, facade, &made);
     // what is there now: these, or another member's made first (its transaction won, and this one's left nothing)
     let mut kept = Vec::with_capacity(made.len());
     for (made_name, _) in &made {

@@ -25,28 +25,28 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
-    <transition name="builtInModel"><default-response url="../BuiltInModel"/></transition>
-    <transition name="download">
+    <transition name="builtInModel" method="get"><default-response url="../BuiltInModel"/></transition>
+    <transition name="download" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId, vision: vision}" out-map="downloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="remove">
+    <transition name="remove" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.remove#LocalModel" in-map="{localModelId: localModelId}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${removeOut.removedText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="load">
+    <transition name="load" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.load#LocalModel" in-map="{localModelId: localModelId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Loaded ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="unload">
+    <transition name="unload" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.unload#LocalModel" in-map="{localModelId: localModelId}" out-map="unloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Unloaded ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="addModel">
+    <transition name="addModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.add#LocalModel" out-map="addOut"
                 in-map="{localModelId: localModelId, location: location, mode: mode, description: description,
                     scriptLocation: ownScript || scriptLocation}"/>
@@ -57,38 +57,38 @@ along with this software (see the LICENSE.md file). If not, see
         </then></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="confirmScript">
+    <transition name="confirmScript" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.confirm#LocalModelScript" in-map="{localModelId: localModelId, scriptHash: scriptHash}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Confirmed the script of ${localModelId}: it runs until the file changes</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="storeSettings">
+    <transition name="storeSettings" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelSettings"
                 in-map="{localModelId: localModelId, contextLength: contextLength, device: device, dtype: dtype,
                     idleUnloadMinutes: idleUnloadMinutes, settingsJson: settingsJson}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved the settings of ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="storeFilesLocation">
+    <transition name="storeFilesLocation" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelFilesLocation" out-map="filesOut"
                 in-map="{localModelId: localModelId, filesLocation: filesLocation, filesInPlace: filesInPlace}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The files of ${localModelId} are read from ${filesOut.filesText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="tryModel">
+    <transition name="tryModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.try#LocalModel" out-map="tryOut"
                 in-map="{localModelId: localModelId, text: text, labels: labels, audioFile: audioFile}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${tryOut.summary}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="bind">
+    <transition name="bind" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.bind#LocalModel" in-map="{localModelId: localModelId, featureId: featureId}" out-map="bindOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Feature ${featureId} is bound to ${bindOut.modelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
     <!-- what the caller's last Try of a text to speech model said: try#LocalModel keeps one file per user, named by the
         first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_file_path) -->
-    <transition name="tryAudio" read-only="true" begin-transaction="false">
+    <transition name="tryAudio" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             const location = 'runtime://tmp/ml-try/' + user + '.wav'
@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- and what the caller's last Try of an image model made, kept the same way -->
-    <transition name="tryImage" read-only="true" begin-transaction="false">
+    <transition name="tryImage" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             const location = 'runtime://tmp/ml-try/' + user + '.png'

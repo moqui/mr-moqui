@@ -543,12 +543,12 @@ fn scrape_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> Result
         "Accept".to_string(),
         "text/plain;version=0.0.4;q=0.9,application/openmetrics-text;q=0.5,*/*;q=0.1".to_string(),
     )];
-    let token = text(row, "bearerToken");
-    if !token.is_empty() {
-        headers.push(("Authorization".into(), format!("Bearer {token}")));
-    }
     let started = Instant::now();
-    let response = crate::outbound::check_listed(url).and_then(|()| {
+    let response = row.secret_text("bearerToken").and_then(|token| {
+        if let Some(token) = token {
+            headers.push(("Authorization".into(), format!("Bearer {token}")));
+        }
+        crate::outbound::check_listed(url)?;
         crate::outbound::send(crate::outbound::Request {
             method: crate::outbound::Method::Get,
             url: url.to_string(),
@@ -966,7 +966,7 @@ after_eof 1
     #[cfg(feature = "telemetry")] // without it a scrape has nowhere to write and says only that
     #[test]
     fn a_target_and_a_check_go_only_to_a_listed_host() {
-        crate::outbound::install_hosts();
+        crate::outbound::install_conf();
         let facade = crate::testing::open();
         for (hosts, listed) in [("api.example.com", false), ("127.0.0.1", true)] {
             let context = crate::context::ExecutionContextFactory::test_context_in(

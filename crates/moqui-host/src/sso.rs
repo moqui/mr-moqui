@@ -117,12 +117,8 @@ impl ReqwestTransport {
         for (name, value) in &parts.headers {
             builder = builder.header(name.as_str(), value.as_bytes());
         }
-        let mut response = builder
-            .body(body.to_vec())
-            .send()
-            .await
-            // the resolver's refusal of an address is the reason, under reqwest's own text
-            .map_err(|err| moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
+        let mut sent = moqui_lib::http::send_limited(builder.body(body.to_vec())).await?;
+        let response = &mut sent.response;
         let status = http::StatusCode::from_u16(response.status().as_u16()).map_err(|err| err.to_string())?;
         let mut headers = http::HeaderMap::new();
         for (name, value) in response.headers() {

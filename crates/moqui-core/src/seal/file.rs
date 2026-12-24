@@ -23,7 +23,8 @@
 //! Every field outside the wrapped values is plain text, so the file carries a MAC under a key from the root key
 //! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and keyring
 //! generations are not changed by a writer of the file who has not the root key. Each write the keeper makes sets it
-//! ([`stage`]); each unseal checks it (`super::check_root`).
+//! ([`stage`]); each unseal checks it (`super::check_root`), and so does each read before a write while the server is
+//! unsealed (`Keeper::refresh`).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -69,6 +70,10 @@ pub struct SealFile {
     /// newest generation of each purpose's data key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyring: Option<KeyringSeal>,
+    /// The keys the database's rows were kept under before each new root key, newest first, while rows may still be
+    /// under them (`super::settle`); empty once all are moved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<PreviousKeys>,
     /// The entities marked "v2 only" (S1.5, `super::v2_only`): each holds no value of an encrypted field in a format
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -81,6 +86,23 @@ pub struct SealFile {
     /// written before it, which its first unseal gives one (the dev seal, or one opened by its recovery shares).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
+}
+
+/// The keys a new root key replaced ([`SealFile::previous`]), each wrapped by the root key now.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PreviousKeys {
+    /// Names the root key they were made under, as [`SealFile::root_id`].
+    pub root_id: String,
+    /// The keyring key before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring: Option<SealedValue>,
+    /// The data key of `SecretValue` rows before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_value_key: Option<SealedValue>,
+    /// Since when the rows are written under the keys that replaced these (epoch milliseconds). None while a live
+    /// member of the cluster may not hold those: the rows are written under these until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched: Option<i64>,
 }
 
 /// The keyring's part of the seal (plans/archive/Sealed-Secrets.md §3.1): the data keys themselves are
@@ -143,6 +165,15 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The root keys whose keys this seal has, by their ids: its own, then the ones before while rows may be under
+    /// their keys ([`SealFile::previous`]).
+    pub(super) fn root_ids(&self) -> Vec<String> {
+        std::iter::once(&self.root_id)
+            .chain(self.previous.iter().map(|before| &before.root_id))
+            .cloned()
+            .collect()
+    }
+
     /// The MAC of this file as `root` writes it: HMAC-SHA256, under HKDF(root, "file-mac/1"), of the file's text with no
     /// MAC.
     ///

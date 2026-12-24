@@ -413,7 +413,8 @@ $EMBED_OPTIONS_HELP"'
 
 LOAD_HELP='Words without "=" are data types, joined into types=a,b. name=value words go to moqui load as
 they are: components=a,b, timeout=<seconds>, raw=true, disableEntityEca=true,
-disableAuditLog=true, disableFkCreate=true, disableDataFeed=true.
+disableAuditLog=true, disableFkCreate=true, disableDataFeed=true. Demo data on an instance whose
+purpose is production needs confirmDemoData=true.
 
 Options (as for run): --lite, --debug, --release, --enterprise, -c FILE, -D name=value, --nobuild, and
   -l, --location FILE  Load only this data file (location=<absolute path>)'

@@ -47,7 +47,7 @@ fn empty_db_startup_persists_audit_artifact_stack() {
     std::fs::create_dir_all(runtime.join("conf")).unwrap();
     std::fs::write(
         runtime.join("conf/MoquiDevConf.xml"),
-        r#"<moqui-conf><tools empty-db-load="seed,seed-initial,install,demo"/></moqui-conf>"#,
+        r#"<moqui-conf><tools empty-db-load="seed,seed-initial,install,demo" demo-data-confirmed="true"/></moqui-conf>"#,
     )
     .unwrap();
     let base =
@@ -71,7 +71,7 @@ fn empty_db_startup_persists_audit_artifact_stack() {
     // not a value computed by an entity read or a stack supplied by the test.
     let mut options = StartOptions::new(20);
     options.install_dir = Some(moqui_host::db::embedded::install_dir(&runtime));
-    options.password = crate::common::cluster_password(&runtime);
+    options.passwords = crate::common::cluster_passwords(&runtime);
     let (_cluster, driver) = EmbeddedCluster::start_with(&cluster_dir, &options).unwrap();
     let mut conn = driver.connect_postgres().unwrap();
     let audits = conn
@@ -118,6 +118,7 @@ fn rest_enum_types_login_and_session_survive_restart() {
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     let demo_report = load_data(&runtime, &framework, &cluster_dir, &demo_flags);

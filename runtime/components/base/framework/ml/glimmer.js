@@ -109,7 +109,8 @@ function start(m, messages, opts, onToken) {
     const job = {ctx, ids}
     if (stop && ctx.position === stop) snapshot(m, job, shared)
     return {
-        ids, ctx, room, started, onToken, r, key: reply, base, shared, stop, sampling, sampler, images: prompt.images, cached: ctx.position,
+        ids, ctx, room, started, onToken, r, key: reply, base, shared, stop, sampling, sampler, images: prompt.images, turns: 0,
+        cached: ctx.position,
         echo: o.echo && {text: prompt.text, ids},
         drafts: o.schema ? 0 : Math.min(m.drafts, drafts),
         stats: {steps: 0, drafted: 0, accepted: 0}
@@ -142,9 +143,11 @@ function advance(m, j, verified) {
     const prefill = at < j.ids.length
     let tokens
     if (prefill || !j.drafts) {
-        const image = prefill && j.images.find(i => i.start + i.embeds.shape[0] > at)
+        const image = prefill && j.images.find(i => i.start + i.count > at)
         const inside = image && at >= image.start
-        const end = image ? (inside ? image.start + image.embeds.shape[0] : image.start)
+        // Its rows are not made yet: another call's image had this step.
+        if (inside && !image.embeds) return null
+        const end = image ? (inside ? image.start + image.count : image.start)
             : j.stop > at ? j.stop : j.ids.length
         // A multi-context scheduler yields to the other jobs after each chunk. Keep vision
         // embeddings and the shared-prefix boundary on their own side of every handoff.
@@ -156,6 +159,8 @@ function advance(m, j, verified) {
             if (prefill && j.onToken() === false) return finish(m, j, true)
             const chunk = prefill ? j.ids.slice(at, Math.min(at + m.chunk, end)) : [j.anchor]
             logits = inside ? ctx.forward(chunk, image.embeds, at - image.start, chunk.length) : ctx.forward(chunk)
+            // The rows are of no more use once the decoder has them all.
+            if (inside && ctx.position >= end) image.embeds = null
         }
         if (j.stop && ctx.position === j.stop) snapshot(m, j, j.shared)
         if (ctx.position < j.ids.length) return null
@@ -181,7 +186,31 @@ function advance(m, j, verified) {
     return null
 }
 
+// The image a call's prompt has come to and that is not encoded yet.
+function due(j) {
+    if (j.done || !j.images.length) return undefined
+    const at = j.ctx.position
+    return j.images.find(i => i.bytes && at >= i.start && at < i.start + i.count)
+}
+
+// One image a step, whatever the calls with images: the projector runs an image whole, and the other calls' tokens wait
+// for it. The call that had the fewest goes first.
+function see(m, jobs) {
+    let job = null
+    for (const j of jobs) if (due(j) && (!job || j.turns < job.turns)) job = j
+    if (!job) return
+    job.turns++
+    try {
+        if (job.onToken() === false) job.done = finish(m, job, true)
+        else V.encode(m, due(job))
+    } catch (e) {
+        job.ctx.dispose()
+        job.done = {error: String((e && e.message) || e)}
+    }
+}
+
 function step(m, jobs) {
+    see(m, jobs)
     // Only decode jobs enter the shared verifier. Prompts and schema-constrained jobs advance under
     // their own grammar and never expose keys to a different sequence.
     const batch = jobs.filter(j => !j.done && j.drafts && j.ctx.position >= j.ids.length)

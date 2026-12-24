@@ -186,9 +186,11 @@ pub static CATALOG: &[Unit] = &[
         "tools",
         Class::Restart("the tool factories and the worker and request pools start at boot"),
     )
-    // read on each use: the audit's days at its purge, the external databases' address rule at each pool
+    // read on each use: the audit's days at its purge, the external databases' address rule at each pool, the demo
+    // data's confirmation at each load
     .attrs(&[
         ("database-audit-days", Class::Live),
+        ("demo-data-confirmed", Class::Live),
         ("external-database-private-network", Class::Live),
     ])
     .children(&[keyed(
@@ -291,6 +293,7 @@ pub static CATALOG: &[Unit] = &[
         single("password", Class::Live),
         single("login-key", Class::Live),
         single("login", Class::Live).secrets(&[("initial-admin-secret", Secret::Kept)]),
+        single("factor-recovery", Class::Live),
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
@@ -318,6 +321,8 @@ pub static CATALOG: &[Unit] = &[
             single("document-reader", Class::Live),
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
+            // the scan of files people give the server (resource::malware)
+            single("malware-scan", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
@@ -409,6 +414,7 @@ pub static CATALOG: &[Unit] = &[
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
+        .attrs(&[("sync-account-identity", Class::Live)])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(

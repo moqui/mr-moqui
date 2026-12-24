@@ -23,6 +23,7 @@ org.moqui.report.ReportServices: audit#Export copy#Definition create#Annotation 
 org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard recheck#MeetingBoards save#CollabDocument save#MeetingBoard
 org.moqui.resource.DavServices: serve#DavRequest
 org.moqui.resource.ElFinderServices: run#Command
+org.moqui.resource.MalwareServices: scan#File
 org.moqui.sftp.SftpMessageServices: poll#SystemMessageSftp send#SystemMessageSftp
 org.moqui.terminal.TerminalServices: expire#TerminalOsAccount open#TerminalSession revoke#TerminalSessionShare share#TerminalSession store#TerminalOsAccount update#TerminalSession wait#TerminalSession
 org.moqui.ui.NotificationServices: ack#Push delete#WebPushSubscription forget#UserWebPush register#PushDevice send#TestPush send#WebPush store#WebPushSubscription unregister#PushDevice

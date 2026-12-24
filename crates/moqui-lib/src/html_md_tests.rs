@@ -17,7 +17,12 @@
 
 use url::Url;
 
-use super::{convert, Pick};
+use super::{Converted, Pick};
+
+/// With room enough for any page of these tests.
+fn convert(html: &str, base: &Url, pick: Pick) -> Converted {
+    super::convert(html, base, pick, 1 << 20).unwrap()
+}
 
 fn md(html: &str) -> String {
     convert(html, &Url::parse("https://example.com/a/page.html").unwrap(), Pick::All).markdown
@@ -131,4 +136,40 @@ fn the_article_is_picked_and_the_chrome_dropped() {
     assert_eq!(convert(main_only, &base, Pick::Article).markdown, "Main text.\n");
     let neither = "<body><p>Just text.</p></body>";
     assert_eq!(convert(neither, &base, Pick::Article).markdown, "Just text.\n");
+}
+
+/// Text with fences of its own stays one block, in a fence longer than any of them.
+#[test]
+fn a_preformatted_text_with_fences_stays_one_block() {
+    let page = "<pre>Write:\n```\ncode\n```\nor\n~~~~\ncode\n~~~~</pre><p>After.</p>";
+    assert_eq!(
+        md(page),
+        "````\nWrite:\n```\ncode\n```\nor\n~~~~\ncode\n~~~~\n````\n\nAfter.\n"
+    );
+}
+
+/// A page is converted when its markdown fits, a wide table and nested lists in it too, and not at all when it does not.
+#[test]
+fn the_markdown_has_a_limit() {
+    let base = Url::parse("https://example.com/").unwrap();
+    let row = format!("<tr>{}</tr>", "<td>1</td>".repeat(40));
+    let page = format!(
+        "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul><table>{}</table>",
+        row.repeat(50)
+    );
+    let whole = super::convert(&page, &base, Pick::All, 100_000).unwrap().markdown;
+    assert!(whole.starts_with("- a\n  - b\n    - c\n"), "{whole}");
+    assert_eq!(whole.lines().filter(|line| line.starts_with("| 1 |")).count(), 50);
+    assert_eq!(super::convert(&page, &base, Pick::All, whole.len() / 2), None);
+}
+
+/// A link's address is one destination whatever is in it.
+#[test]
+fn an_address_is_written_as_one_destination() {
+    assert_eq!(
+        md(
+            r#"<p><a href="mailto:a@example.com?subject=Plan (draft)">write</a> <a href="/w/Plan_(draft)">read</a></p>"#
+        ),
+        "[write](mailto:a@example.com?subject=Plan%20%28draft%29) [read](https://example.com/w/Plan_%28draft%29)\n"
+    );
 }

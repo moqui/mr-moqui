@@ -19,8 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Call" default-menu-index="2" default-menu-include="false">
 
     <parameter name="callId" required="true"/>
-    <transition name="callList"><default-response url="../CallList"/></transition>
-    <transition name="modelDetail"><default-response url="../../Models/ModelDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../CallList"/></transition>
+    <transition name="modelDetail" method="get"><default-response url="../../Models/ModelDetail"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.llm.LlmCall" value-field="llmCall"/>

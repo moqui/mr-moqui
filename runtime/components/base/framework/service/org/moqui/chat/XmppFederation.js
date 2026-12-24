@@ -53,6 +53,9 @@ const MAX_ROOM_PEOPLE = 1000
 const MAX_DOMAIN_PEOPLE = 500
 /** The most of one person's apps in a room: past it the one that joined longest ago goes, which a lost connection may have left. */
 const MAX_APPS = 10
+/** The most apps in a room, of everyone and of one server's people: each gets a copy of every message. */
+const MAX_OCCUPANTS = 2000
+const MAX_DOMAIN_OCCUPANTS = 1000
 /** The people of other networks as actors and members (ChatExternal.js). */
 const people = (op, p) => ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js').execute(op, p)
 
@@ -416,7 +419,7 @@ function receiveRemote(p) {
     externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
     displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
     media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
-  const transactionId = ('xmpp:' + fromJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
+  const transactionId = transactionIdOf(fromJid, item.externalEventId)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
   const outcome = ingestMarked(transactionId, item)
   return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || null,
@@ -621,6 +624,19 @@ function ensureRoomMapping(chatRoomId, roomJid) {
 }
 
 /**
+ * The occupant rows that go for one more app of `jid`: past MAX_APPS, or in a room with no place for another app, those of
+ * theirs that joined longest ago. Null when the room has no place and none of the apps in it is theirs.
+ */
+function appsToLetGo(chatRoomId, jid) {
+  const all = rows(OCCUPANT, { chatRoomId })
+  const theirs = all.filter((row) => bare(row.occupantJid) === jid).sort((a, b) => Number(a.joinedDate) - Number(b.joinedDate))
+  const domain = domainOf(jid)
+  const full = all.length >= MAX_OCCUPANTS || all.filter((row) => domainOf(row.occupantJid) === domain).length >= MAX_DOMAIN_OCCUPANTS
+  if (full && !theirs.length) return null
+  return theirs.slice(0, Math.max(theirs.length - MAX_APPS + 1, full ? 1 : 0))
+}
+
+/**
  * A presence of a user of another server to a room (XEP-0045), in a transaction: available joins it (or changes the
  * nickname) when the room is open to other servers and has room, nobody took them out and the nickname is free and not
  * like a member's name, unavailable leaves it (they stay an outside member, whom a moderator may take out). outcome:
@@ -646,19 +662,19 @@ function roomPresence(p) {
   // the room's row lock: two joins with one nickname at once take it once
   find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
   if (nickTaken(p.chatRoomId, occupantJid, nick)) return { outcome: 'refused', reasonCode: 'nickTaken' }
+  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  const goneApps = existing ? [] : appsToLetGo(p.chatRoomId, jid)
+  if (!goneApps) return { outcome: 'refused', reasonCode: 'roomFull' }
   ensureRoomMapping(p.chatRoomId, p.roomJid)
   // an outside member from now on, before a first message: the members see them, and the room counts as one with people from outside
   if (people('ensureMember', { chatRoomId: p.chatRoomId, chatActorId, chatBridgeId: FEDERATION, comeBack: true }).removed)
     return { outcome: 'refused', reasonCode: 'removed' }
   people('externalActor', { chatBridgeId: FEDERATION, externalUserId: jid, displayName: outsideName(nick, jid) })
-  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
   if (existing) {
     existing.setFields({ nick }, true, null, null)
     existing.update()
   } else {
-    const apps = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).filter((row) => bare(row.occupantJid) === jid)
-      .sort((a, b) => Number(a.joinedDate) - Number(b.joinedDate))
-    for (const row of apps.slice(0, Math.max(apps.length - MAX_APPS + 1, 0))) row.delete()
+    for (const row of goneApps) row.delete()
     const row = ec.entity.makeValue(OCCUPANT)
     row.setFields({ chatRoomId: p.chatRoomId, occupantJid, nick, joinedDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
@@ -666,7 +682,7 @@ function roomPresence(p) {
   return { outcome: 'joined', occupantList: occupantsOf(p.chatRoomId), subject: room.topic || '' }
 }
 
-/** A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect). */
+/** A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect), its body and links as they were taken. */
 function roomMessage(p) {
   const occupantJid = String(p.from || '').trim().toLowerCase()
   const occupant = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
@@ -680,10 +696,16 @@ function roomMessage(p) {
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
     externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
     media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
-  const transactionId = ('xmpp:' + occupantJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
+  const transactionId = transactionIdOf(occupantJid, item.externalEventId)
   const outcome = ingestMarked(transactionId, item)
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
-  return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId }
+  return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId,
+    body: String(p.body || '').slice(0, MAX_TEXT), oobList: media }
+}
+
+/** The id a sender's message is taken in once by, whatever the length of their address and of the id they gave it. */
+function transactionIdOf(jid, eventId) {
+  return 'xmpp:' + String(ec.resource.digestText(jid + '\n' + eventId, 'sha256')).slice(0, 40)
 }
 
 /** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome. */
@@ -719,7 +741,10 @@ function attachmentUrls(p) {
   const files = Array.from(find('moqui.chat.ChatAttachment').condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq)
     .orderBy('chatAttachmentId').list())
   for (const file of files) {
-    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+    // an address that was ended (admin/GivenLinks.js) keeps its row, so the next one is another
+    const ended = find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', file.chatAttachmentId).condition('tokenHash', 'like', 'ended-%').count()
+    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId + (ended ? ':' + ended : '')))
+      .replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
     const tokenHash = ec.user.singleUseCodeHash(token)
     if (!find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).count()) {
       const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')

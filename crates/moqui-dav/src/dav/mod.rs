@@ -47,6 +47,7 @@ use std::collections::BTreeMap;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::resource::malware;
 use moqui_core::web::multipart::UploadedFile;
 use xml::{Element, CALDAV, CARDDAV, DAV};
 
@@ -308,6 +309,9 @@ pub fn serve(factory: &ExecutionContextFactory, request: &DavRequest) -> DavResp
         Err(_) if method == "PUT" => None,
         Err(err) => return DavResponse::text(400, &err),
     };
+    if let Some(refusal) = request.upload.as_ref().and_then(UploadedFile::refusal) {
+        return moqui_core::user::with_client_ip(&request.client_ip, || refused_file(&segments, refusal));
+    }
     let Some(area) = segments.first() else {
         return root(request, &method, &username, body.as_ref());
     };
@@ -334,6 +338,25 @@ pub fn serve(factory: &ExecutionContextFactory, request: &DavRequest) -> DavResp
         "addressbooks" if segments.len() == 1 => area_root(&context, &method, "addressbooks"),
         "addressbooks" => pim::handle(factory, &context, &method, pim::Kind::Contacts),
         _ => DavResponse::status(404),
+    }
+}
+
+/// The answer to a `PUT` of a file the malware scan refused: nothing is stored.
+fn refused_file(segments: &[String], refusal: &malware::Refusal) -> DavResponse {
+    let place = format!("DAV {}", segments.join("/"));
+    let err = malware::refuse(
+        &malware::Incoming {
+            name: segments.last().map_or("", String::as_str),
+            place: &place,
+            giver: malware::Giver::Caller,
+        },
+        refusal,
+    );
+    let status = if refusal.is_for_now() { 503 } else { 422 };
+    let response = DavResponse::text(status, err.message());
+    match err.retry_after() {
+        Some(seconds) => response.with_header("Retry-After", seconds.to_string()),
+        None => response,
     }
 }
 

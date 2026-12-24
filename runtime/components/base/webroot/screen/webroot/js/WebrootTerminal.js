@@ -182,9 +182,7 @@
         const shell = shellVm();
         const scheme = root.location.protocol === "https:" ? "wss://" : "ws://";
         const host = shell.appHost || root.location.host;
-        const ticket = currentTicket();
-        return scheme + host + (shell.appRootPath || "") + "/termws?session=" + encodeURIComponent(key) + (ticket ? "&ticket=" + ticket : "") +
-            (observe ? "&observe=1" : "");
+        return scheme + host + (shell.appRootPath || "") + "/termws?session=" + encodeURIComponent(key) + (observe ? "&observe=1" : "");
     }
 
     // A session shared with this user that does not let them type: its windows only watch (§4.4).
@@ -288,7 +286,10 @@
     function attach(session) {
         if (!session.opened || session.attachSent || !session.socket || session.socket.readyState !== 1) return;
         session.attachSent = true;
-        control(session, { type: "attach", cols: session.term.cols, rows: session.term.rows, have: session.everAttached ? session.received : null });
+        control(session, {
+            type: "attach", cols: session.term.cols, rows: session.term.rows, have: session.everAttached ? session.received : null,
+            ticket: currentTicket() || undefined,
+        });
     }
 
     function fit(session) {

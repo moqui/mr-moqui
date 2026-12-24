@@ -548,11 +548,15 @@ function lay_out(model, job) {
     const extra = given(effort) ? {reasoning_effort: effort} : {}
     const messages = bare_images(job.messages)
     const prompt = C.prompt_of(model, messages, tools, thinking, o.neutral_assistant === true, true, extra)
-    const {ids, images, at: placed} = place_images(model, Array.from(prompt.ids), job.read)
+    // past the context before an image is placed (a text past the template's limit has none of their tokens)
+    const over = prompt.ids.length >= model.context
+    const {ids, images, at: placed} = over
+        ? {ids: Array.from(prompt.ids), images: [], at: i => i}
+        : place_images(model, Array.from(prompt.ids), job.read)
     job.messages = null
     job.read = null
     // all of it now: a piece queued later runs beside other calls
-    if (model.slots[0].root.check) model.slots[0].root.check(ids, images)
+    if (!over && model.slots[0].root.check) model.slots[0].root.check(ids, images)
     const base = placed(prompt.base)
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const card = thinking

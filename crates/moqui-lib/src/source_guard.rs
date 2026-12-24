@@ -444,13 +444,25 @@ impl SourceSlots {
     ///
     /// [`SlotRefused`] when every slot is held, or the source holds its share.
     pub fn take(&self, source: IpAddr) -> Result<SourceSlot, SlotRefused> {
+        self.take_within(source, self.inner.per_source.load(Ordering::SeqCst))
+    }
+
+    /// A slot for a connection from `source`, a trusted proxy the clients of many come through: no share holds for it.
+    ///
+    /// # Errors
+    ///
+    /// [`SlotRefused::Full`] when every slot is held.
+    pub fn take_proxied(&self, source: IpAddr) -> Result<SourceSlot, SlotRefused> {
+        self.take_within(source, 0)
+    }
+
+    fn take_within(&self, source: IpAddr, per_source: usize) -> Result<SourceSlot, SlotRefused> {
         let key = key_of(source);
         let mut state = crate::sync::lock(&self.inner.state);
         if state.held >= self.inner.total.load(Ordering::SeqCst) {
             return Err(SlotRefused::Full);
         }
         let from_source = state.by_source.get(&key).copied().unwrap_or(0);
-        let per_source = self.inner.per_source.load(Ordering::SeqCst);
         if per_source > 0 && from_source >= per_source {
             return Err(SlotRefused::Source);
         }

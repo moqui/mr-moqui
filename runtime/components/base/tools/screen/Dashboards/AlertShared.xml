@@ -9,8 +9,8 @@
 <!-- hemp: tools:outline/AlertRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Shared alert item" default-menu-include="false">
     <parameter name="definitionId"/><parameter name="sharedType"/>
-    <transition name="alerts"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('alerts')}"/></transition>
-    <transition name="rule"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('alertRule')}"/></transition>
+    <transition name="alerts" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('alerts')}"/></transition>
+    <transition name="rule" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('alertRule')}"/></transition>
     <transition name="save" method="post" authz-action="update">
         <actions><script><![CDATA[
             ec.resource.script('component://tools/template/ReportAlerts.js').requireSet()

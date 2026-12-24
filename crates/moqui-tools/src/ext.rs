@@ -102,25 +102,25 @@ pub fn forget(connection_id: &str) {
     crate::group_db::forget_server(&format!("ext:{connection_id}"));
 }
 
-/// A connection row's fields as the conf connection factory takes them.
-fn conf_of(row: &moqui_core::entity::EntityValue) -> moqui_core::driver::ConfDb {
+/// A connection row's fields as the conf connection factory takes them; an error when its password did not open.
+fn conf_of(row: &moqui_core::entity::EntityValue) -> Result<moqui_core::driver::ConfDb, Error> {
     let field = |name: &str| {
         row.get(name)
             .filter(|value| !is_empty(value))
             .map(to_plain_string)
             .unwrap_or_default()
     };
-    moqui_core::driver::ConfDb {
+    Ok(moqui_core::driver::ConfDb {
         db_type: field("dbType"),
         host: field("host"),
         port: field("port"),
         database: field("databaseName"),
         user: field("userName"),
-        password: field("password"),
+        password: row.secret_text("password")?.unwrap_or_default(),
         ssl_mode: field("sslMode"),
         ssl_root_cert: field("sslRootCert"),
         address_guard: address_guard(&moqui_core::context::conf_env::setting(PRIVATE_NETWORK_SETTING)),
-    }
+    })
 }
 
 /// The addresses a connection may reach: public ones, or with [`PRIVATE_NETWORK_SETTING`] true any but link-local and
@@ -185,7 +185,7 @@ pub fn open(facade: &EntityFacade, connection_id: &str) -> Result<GroupDb, Error
         } else {
             // a pool of an older row, or none: what was learned of its server goes with it
             crate::group_db::forget_server(&name);
-            let conf = conf_of(&row);
+            let conf = conf_of(&row)?;
             if !DB_TYPES.contains(&conf.db_type.as_str()) {
                 return Err(Error::new(format!(
                     "database conf {} is not postgres, mysql or mysql8",

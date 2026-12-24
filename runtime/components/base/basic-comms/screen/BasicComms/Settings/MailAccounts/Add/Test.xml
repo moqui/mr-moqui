@@ -17,8 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
     each step with what the server said and, when it failed, what it most likely means and what to try, with the provider's
     help; on success how the server's folders map to Inbox, Sent, Drafts, Spam, Trash and Archive, and Send a test message
     (org.moqui.comms.MailSettingsServices.send#AccountTestMessage: to the account's own address, back in the Inbox with the first
-    sync once the wizard ends, as its message says). The test runs each time the
-    step shows (Test again reloads it). An account with no incoming server (hosted, or shared and delivered here) is not
+    sync once the wizard ends, as its message says). The test runs on a POST, never
+    as the step loads: Connect's Next runs it once the account is saved, a sign-in with Google or Microsoft once it is done, and
+    Test the connection (Test again) here; the step shows the last result (template/MailTest.js). An account with no incoming server (hosted, or shared and delivered here) is not
     signed in to: the step says the gateway delivers, and Next goes on. Otherwise Next goes on when the test passed, or with
     "Continue anyway" (the account stays as it is and its sync reports the problem). -->
 <!-- hemp: basic-comms:outline/AddMailAccount -->
@@ -27,7 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="emailAccountId"/>
 
-    <transition name="confirmTest">
+    <transition name="testAccount" method="post" begin-transaction="false">
+        <actions><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.WIZARD, emailAccountId)</script></actions>
+        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <transition name="confirmTest" method="post">
         <actions><script><![CDATA[
             if (!emailAccountId) { ec.message.addError(ec.l10n.localize('Connect the account first')); return }
             if (testPassed !== 'Y' && continueAnyway !== 'Y') ec.message.addValidationError(null, 'continueAnyway', null,
@@ -36,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="sendTestMessage">
+    <transition name="sendTestMessage" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.send#AccountTestMessage" in-map="{emailAccountId:emailAccountId}" out-map="testMessageOut"/>
         <actions><script>if (!ec.message.hasError() &amp;&amp; testMessageOut?.resultText) ec.message.addMessage(testMessageOut.resultText, testMessageOut.sent ? 'success' : 'danger')</script></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
@@ -62,14 +68,19 @@ along with this software (see the LICENSE.md file). If not, see
             confirm = {emailAccountId: emailAccountId, testPassed: 'Y', continueAnyway: ''}
             return
         }
-        const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.test#MailAccount').parameter('emailAccountId', emailAccountId).call()
-        if (ec.message.hasError()) { testError = ec.message.getErrorsString(); ec.message.clearErrors(); return }
+        const test = ec.resource.script('component://basic-comms/template/MailTest.js')
+        const last = test.kept(test.WIZARD, emailAccountId)
+        if (last?.error) { testError = last.error; return }
         hasAccount = true
-        testRan = true
+        testRan = !!last
+        const out = last?.result
         passed = out?.success === true
+        resultType = !testRan ? 'info' : passed ? 'success' : 'danger'
+        resultTitle = !testRan ? L('Not tested yet') : passed ? L('It works') : L('It did not work yet')
+        testButtonText = testRan ? L('Test again') : L('Test the connection')
         stepRows = Array.from(out?.stepList || [])
         folderRows = Array.from(out?.folderMap || [])
-        adviceText = out?.adviceText || ''
+        adviceText = testRan ? (out?.adviceText || '') : L('Test the connection signs in to the mail servers and says what they answer.')
         const provider = out?.provider || null
         helpText = !passed && provider?.helpText ? provider.helpText : null
         helpUrl = !passed && provider?.helpUrl ? provider.helpUrl : null
@@ -97,11 +108,11 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
         <section name="Result" condition="hasAccount &amp;&amp; !gatewayDelivery"><widgets>
-            <container-box type="${passed ? 'success' : 'danger'}"><box-header title="${passed ? 'It works' : 'It did not work yet'}"/>
+            <container-box type="${resultType}"><box-header title="${resultTitle}"/>
                 <box-toolbar>
                     <link url="sendTestMessage" link-type="hidden-form" text="Send a test message" icon="sym_o_send" condition="passed"
                             parameter-map="{emailAccountId:emailAccountId}"/>
-                    <link url="." text="Test again" icon="sym_o_refresh" parameter-map="{emailAccountId:emailAccountId}"/>
+                    <link url="testAccount" link-type="hidden-form" text="${testButtonText}" icon="sym_o_network_check" parameter-map="{emailAccountId:emailAccountId}"/>
                 </box-toolbar>
                 <box-body>
                     <render-mode><text type="qvt"><![CDATA[<q-list dense class="q-mb-sm">]]></text><text type="tui" template="false">[]</text></render-mode>
@@ -128,7 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <render-mode><text type="qvt"><![CDATA[</q-btn>]]></text><text type="tui" template="false">[]</text></render-mode>
                         </widgets></section>
                     </widgets></section>
-                    <section name="FixLink" condition="!passed"><widgets>
+                    <section name="FixLink" condition="testRan &amp;&amp; !passed"><widgets>
                         <link url="../Connect" text="Change the password or the server settings" icon="sym_o_edit" parameter-map="{emailAccountId:emailAccountId}"/>
                     </widgets></section>
                     <!-- hemp: basic-comms:outline/AddMailAccount#e6q2p -->

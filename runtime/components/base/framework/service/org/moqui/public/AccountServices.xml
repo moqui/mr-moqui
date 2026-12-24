@@ -49,6 +49,18 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("beginRegistration", input || {})</script>
     </actions>
   </service>
+  <service verb="end" noun="OpenRegistration" authenticate="false" allow-remote="false">
+    <description>An account enabled or disabled by hand is no longer a registration waiting for its first verification: its open
+      new-account challenges end, and a later registration of its address makes no new one. The UserAccountIssuedAccess rule
+      calls it for a change of UserAccount.disabled, and enable#UserAccount and disable#UserAccount for an account that was so
+      already.</description>
+    <in-parameters>
+      <parameter name="userId" required="true"/>
+    </in-parameters>
+    <actions>
+      <script>ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("endOpenRegistration", {userId})</script>
+    </actions>
+  </service>
   <service verb="send" noun="RegistrationVerification" authenticate="false" allow-remote="false">
     <description>After begin#Registration commits (registerOnCommit): a new code for the challenge and its verification mail, so
       no code is in a call queued to the database (SEC-PSA-06). No route names it.</description>
@@ -115,6 +127,21 @@
     </out-parameters>
     <actions>
       <script>result=ec.resource.script('component://framework/service/org/moqui/public/Account.js').execute('manageAccount',input || {})</script>
+    </actions>
+  </service>
+  <!-- hemp: framework:process/AccountRecovery -->
+  <service verb="manage" noun="FactorRecovery" authenticate="anonymous-all" allow-remote="false">
+    <description>The recovery of a lost second factor on a PASS site, by input.action: request (the link, for the sign-in
+      whose password was right), start and cancel (input.token, of a mail's link), use (input.code, beside the password),
+      enrolment and confirm (the new authenticator). The caller, not the visitor, gives input.siteId and input.pageUrl.</description>
+    <in-parameters>
+      <parameter name="input" type="Map"/>
+    </in-parameters>
+    <out-parameters>
+      <parameter name="result" type="Map"/>
+    </out-parameters>
+    <actions>
+      <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("manageFactorRecovery", input || {})</script>
     </actions>
   </service>
   <service verb="prepare" noun="Sso" authenticate="anonymous-all" allow-remote="false">

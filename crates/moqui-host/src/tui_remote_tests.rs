@@ -204,7 +204,10 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
         }
     );
     assert_eq!(http.send_code("ada", "Secret1!", "F1").unwrap(), "F1");
-    assert!(matches!(http.login("ada", "Secret1!", "000000"), Err(LinkError::Code(_))));
+    assert!(matches!(
+        http.login("ada", "Secret1!", "000000"),
+        Err(LinkError::Code(_))
+    ));
     assert_eq!(http.user(), None);
     http.login("ada", "Secret1!", "123456").unwrap();
     assert_eq!(http.user().as_deref(), Some("ada"));
@@ -214,7 +217,13 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
     let paths: Vec<&str> = taken.iter().map(|request| request.path.as_str()).collect();
     assert_eq!(
         paths,
-        ["/rest/login", "/rest/login", "/rest/sendOtp", "/rest/login", "/rest/login"]
+        [
+            "/rest/login",
+            "/rest/login",
+            "/rest/sendOtp",
+            "/rest/login",
+            "/rest/login"
+        ]
     );
     // the pre-authenticating login asks for no key
     assert_eq!(taken[1].form.get("createLoginKey"), None);

@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="recordId"/>
 
     <!-- the form's text as the composer's chips and HTML, then the composer's send -->
-    <transition name="send">
+    <transition name="send" method="post">
         <actions><script><![CDATA[
             // a recipient line split at commas and semicolons outside quotes and angle brackets, each part a chip
             const chips = (text) => {

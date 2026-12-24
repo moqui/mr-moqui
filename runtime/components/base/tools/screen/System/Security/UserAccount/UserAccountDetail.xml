@@ -19,18 +19,18 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="userId" required="true" from="userId || userId_0"/>
 
-    <transition name="updateUserAccount"><service-call name="org.moqui.impl.UserServices.update#UserAccount"/>
+    <transition name="updateUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.update#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="updatePassword"><service-call name="org.moqui.impl.UserServices.update#Password"/>
+    <transition name="updatePassword" method="post"><service-call name="org.moqui.impl.UserServices.update#Password"/>
         <default-response url="."/></transition>
-    <transition name="enableUserAccount"><service-call name="org.moqui.impl.UserServices.enable#UserAccount"/>
+    <transition name="enableUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.enable#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="disableUserAccount"><service-call name="org.moqui.impl.UserServices.disable#UserAccount"/>
+    <transition name="disableUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.disable#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="resetPassword"><service-call name="org.moqui.impl.UserServices.reset#Password"/>
+    <transition name="resetPassword" method="post"><service-call name="org.moqui.impl.UserServices.reset#Password"/>
         <default-response url="."/></transition>
 
-    <transition name="loginAs">
+    <transition name="loginAs" method="post">
         <parameter name="loginAsUsername"/>
         <actions>
             <if condition="!ec.user.hasPermission('ADMIN_LOGIN_AS')">
@@ -60,47 +60,71 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
-    <transition name="visitList"><default-response url="../../../Visit/VisitList"/></transition>
-    <transition name="visitDetail"><default-response url="../../../Visit/VisitDetail"/></transition>
+    <transition name="visitList" method="get"><default-response url="../../../Visit/VisitList"/></transition>
+    <transition name="visitDetail" method="get"><default-response url="../../../Visit/VisitDetail"/></transition>
 
-    <transition name="userGroupDetail"><default-response url="../../../Access/GroupDetail"/></transition>
-    <transition name="createUserGroupMember"><service-call name="create#moqui.security.UserGroupMember"/>
+    <transition name="userGroupDetail" method="get"><default-response url="../../../Access/GroupDetail"/></transition>
+    <transition name="createUserGroupMember" method="post"><service-call name="create#moqui.security.UserGroupMember"/>
         <default-response url="."/></transition>
-    <transition name="updateUserGroupMember"><service-call name="update#moqui.security.UserGroupMember"/>
+    <transition name="updateUserGroupMember" method="post"><service-call name="update#moqui.security.UserGroupMember"/>
         <default-response url="."/></transition>
 
-    <transition name="createUserAuthcFactorTotp"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"/>
+    <transition name="createUserAuthcFactorTotp" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"/>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorSingleUse">
+    <transition name="createUserAuthcFactorSingleUse" method="post">
         <service-call name="org.moqui.impl.UserServices.create#SingleUseAuthcCodes" />
         <actions><script>ec.web.sessionAttributes.put("singleUseCodes", singleUseCodes)</script></actions>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorEmail"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorEmail"/>
+    <transition name="createUserAuthcFactorEmail" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorEmail"/>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorSms"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorSms"/>
+    <transition name="createUserAuthcFactorSms" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorSms"/>
         <default-response url="."/></transition>
-    <transition name="factorSubmit"><service-call name="org.moqui.impl.UserServices.invalidate#UserAuthcFactorEntry"/>
+    <transition name="factorSubmit" method="post"><service-call name="org.moqui.impl.UserServices.invalidate#UserAuthcFactorEntry"/>
+        <default-response url="."/></transition>
+    <!-- A lost second factor of another user (docs/security/Factor-Recovery.md): the user's own factors are not ended or added
+        for them. step: request, approve, reveal or cancel; the code shows once, on the page after the redirect -->
+    <transition name="recoverFactor" method="post">
+        <parameter name="step"/>
+        <actions><script><![CDATA[
+            const services = {request: 'request#StaffRecovery', approve: 'approve#StaffRecovery', reveal: 'reveal#StaffCode', cancel: 'cancel#Recovery'}
+            const call = (name, parameters) => ec.service.sync().name('org.moqui.impl.FactorRecoveryServices.' + name).parameters(parameters).call()
+            if (!Object.hasOwn(services, step)) ec.message.addError(ec.l10n.localize('Unknown step'))
+            else {
+                let out = call(services[step], {userId, factorRecoveryId: context.factorRecoveryId, verifyMethodEnumId: context.verifyMethodEnumId, verifyNote: context.verifyNote})
+                if (step === 'request' && !ec.message.hasError() && out.applied) {
+                    if (!out.personTold) ec.message.addMessage(ec.l10n.localize('The server cannot mail the person about this. Tell them yourself that a recovery started. Readiness says what the mails lack.'), 'warning')
+                    if (!out.approvalRequired) out = call(services.reveal, {factorRecoveryId: out.factorRecoveryId})
+                    else ec.message.addMessage(out.operatorApproves
+                        ? ec.l10n.localize('No other administrator can approve this: on the server, moqui operator factor-recovery approves it. Then show the code here.')
+                        : ec.l10n.localize('A second administrator approves this first, on this page. Then show the code here.'), 'info')
+                }
+                if (!ec.message.hasError() && !out.applied) ec.message.addMessage(out.reason, 'warning')
+                else if (out?.recoveryCode) ec.web.sessionAttributes.put('recoveryCodeShown', out.username + ': ' + out.recoveryCode)
+            }
+        ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <transition name="createUserPreference" method="post"><service-call name="create#moqui.security.UserPreference"/>
+        <default-response url="."/></transition>
+    <transition name="updateUserPreference" method="post"><service-call name="update#moqui.security.UserPreference"/>
+        <default-response url="."/></transition>
+    <transition name="deleteUserPreference" method="post"><service-call name="delete#moqui.security.UserPreference"/>
         <default-response url="."/></transition>
 
-    <transition name="createUserPreference"><service-call name="create#moqui.security.UserPreference"/>
-        <default-response url="."/></transition>
-    <transition name="updateUserPreference"><service-call name="update#moqui.security.UserPreference"/>
-        <default-response url="."/></transition>
-    <transition name="deleteUserPreference"><service-call name="delete#moqui.security.UserPreference"/>
-        <default-response url="."/></transition>
-
-    <transition name="topicSubscriptions"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
+    <transition name="topicSubscriptions" method="post"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
         <default-response url="."/></transition>
 
     <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
-    <transition name="endFileLinks">
+    <transition name="endFileLinks" method="post">
         <parameter name="shareId"/>
         <parameter name="allLinks"/>
         <actions><service-call name="org.moqui.admin.IdentityServices.end#AccountFileLinks"
                 in-map="{userId:userId, shareIdList:(shareId ? [shareId] : []), allLinks:allLinks == 'Y'}"/></actions>
         <default-response url="."/></transition>
 
-    <transition name="releaseTarpitNow">
+    <transition name="releaseTarpitNow" method="post">
         <service-call name="update#moqui.security.ArtifactTarpitLock"
                 in-map="{artifactTarpitLockId:artifactTarpitLockId, releaseDateTime:ec.user.nowTimestamp}"/>
         <default-response url="."/></transition>
@@ -143,6 +167,9 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="mayEndFileLinks" from="mayViewFileLinks &amp;&amp; ec.user.hasPermission('ADMIN_IDENTITY_MANAGE')"/>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="nowStamp" from="ec.user.nowTimestamp"/>
+        <set field="recoveryCodeShown" from="ec.web?.sessionAttributes.remove('recoveryCodeShown')"/>
+        <if condition="mayViewFileLinks || ec.user.hasPermission('ADMIN_IDENTITY_MANAGE')">
+            <service-call name="org.moqui.impl.FactorRecoveryServices.find#Recoveries" in-map="{userId:userId}" out-map="recoveryFound"/></if>
         <set field="yearOutStamp" from="String(Number(ec.user.nowTimestamp) + 365 * 86400000)"/>
     </actions>
     <widgets>
@@ -424,8 +451,43 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
+                        <container-dialog id="RecoverFactorDialog" button-text="Recover Second Factor" condition="recoveryFound?.canRequest">
+                            <label type="p" text="Only after you verified the person yourself. Never act on a mail or a chat message: whoever has their account can send those."/>
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
+                            <form-single name="RecoverFactor" transition="recoverFactor">
+                                <field name="userId"><default-field><hidden/></default-field></field>
+                                <field name="step"><default-field><hidden default-value="request"/></default-field></field>
+                                <field name="verifyMethodEnumId"><default-field title="How you verified them"><drop-down allow-empty="true">
+                                    <option key="FvmInPerson" text="In person"/>
+                                    <option key="FvmVideoCall" text="Video call with someone who knows them"/>
+                                    <option key="FvmPhoneCall" text="Call to the number on their employee record"/></drop-down></default-field></field>
+                                <field name="verifyNote"><default-field title="What you did"><text-line size="50" maxlength="255"/></default-field></field>
+                                <field name="submitButton"><default-field title="Recover"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- the code of a recovery just made: whoever reads it with the password signs in, so no model does -->
+                        <section name="RecoveryCodeShown" condition="recoveryCodeShown" ai-opt-out="true"><widgets>
+                            <label type="h5" text="Recovery code for ${recoveryCodeShown}"/>
+                            <label type="p" text="Give it to the person now, in the conversation in which you verified them. They sign in with their password, choose that they lost their second factor, and enter it. It sets up one new app and is shown only now."/>
+                        </widgets></section>
+                        <section name="FactorRecoverySection" condition="recoveryFound?.recoveryList?.length"><widgets>
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
+                            <form-list name="FactorRecoveryList" list="recoveryFound.recoveryList" skip-form="true">
+                                <field name="requestedDate"><default-field title="Recovery Of"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                                <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
+                                <field name="verifyMethod"><default-field title="Verified"><display text="${verifyMethod}: ${verifyNote}"/></default-field></field>
+                                <field name="requestedBy"><default-field title="By"><display text="${requestedBy}${approvedBy ? ', ' + approvedBy : ''}"/></default-field></field>
+                                <field name="actions"><default-field title=" ">
+                                    <link url="recoverFactor" text="Approve" condition="canApprove" parameter-map="{userId:userId, step:'approve', factorRecoveryId:factorRecoveryId}"
+                                            confirmation="You vouch that the person was verified as described. Approve?"/>
+                                    <link url="recoverFactor" text="Show the Code" condition="canReveal" parameter-map="{userId:userId, step:'reveal', factorRecoveryId:factorRecoveryId}"
+                                            confirmation="Make the code now? It is shown once."/>
+                                    <link url="recoverFactor" text="Cancel" condition="canCancel" parameter-map="{userId:userId, step:'cancel', factorRecoveryId:factorRecoveryId}"/>
+                                </default-field></field>
+                            </form-list>
+                        </widgets></section>
                         <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                         <form-list name="UserAuthcFactorList" list="userAuthcFactorList" transition="factorSubmit">
                             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">

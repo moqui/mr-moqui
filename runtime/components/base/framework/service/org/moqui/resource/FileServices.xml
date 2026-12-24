@@ -659,8 +659,9 @@ along with this software (see the LICENSE.md file). If not, see
             member drives by name, each with the user's level and permission, its quota, member count and storage.
             Archived drives only with includeArchived. The bytes used (usedBytes) only with includeUsage, as sizing a drive
             reads every file row or tree under it: null otherwise, for a records drive (a walk of every record's files)
-            unless includeRecordsUsage too, and when the drive's storage cannot be read (logged). A screen that shows the
-            usage of one drive asks get#DriveUsage when it shows it.</description>
+            unless includeRecordsUsage too, when the drive's storage cannot be read (logged), and for those not sized in
+            the three seconds the whole list may take, the user's own drive first. A screen that shows the usage of one
+            drive asks get#DriveUsage when it shows it.</description>
         <in-parameters>
             <parameter name="includeArchived" type="Boolean" default="false"/>
             <parameter name="includeUsage" type="Boolean" default="false"/>
@@ -692,28 +693,34 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!access.drive || access.level < 1) continue
                 const drive = access.drive
                 if (skipPersonalCreation && drive.driveKindEnumId === "RdkPersonal" && access.isOwner) personalDriveId = row.driveId
-                let usedBytes = null
-                if (includeUsage && (drive.driveKindEnumId !== 'RdkRecords' || includeRecordsUsage)) {
-                    try { usedBytes = ec.resource.getTreeSize(drive.rootLocation) }
-                    catch (e) { ec.logger.warn(`Drive ${row.driveId} at ${drive.rootLocation} could not be sized: ${e}`) }
-                }
                 const memberCount = ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', row.driveId)
                         .conditionDate('fromDate', 'thruDate', null).count()
                 driveList.push(Object.assign({}, drive, {level: access.level, permissionEnumId: access.permissionEnumId,
-                    isOwner: access.isOwner, canWrite: access.canWrite, usedBytes: usedBytes, memberCount: memberCount,
+                    isOwner: access.isOwner, canWrite: access.canWrite, usedBytes: null, memberCount: memberCount,
                     isPersonal: drive.driveKindEnumId === 'RdkPersonal'}))
             }
             driveList.sort((left, right) => {
                 if (left.isPersonal !== right.isPersonal) return left.isPersonal ? -1 : 1
                 return String(left.driveName || '').localeCompare(String(right.driveName || '')) || String(left.driveId).localeCompare(String(right.driveId))
             })
+            if (includeUsage) {
+                const {treeBytes} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+                // the list answers whatever its drives hold: a size not counted by then is asked with get#DriveUsage
+                const until = Date.now() + 3000
+                for (const drive of driveList) {
+                    if (drive.driveKindEnumId === 'RdkRecords' && !includeRecordsUsage) continue
+                    const left = until - Date.now()
+                    if (left <= 0) break
+                    drive.usedBytes = treeBytes(drive, left)
+                }
+            }
         ]]></script></actions>
     </service>
 
     <service verb="get" noun="DriveUsage">
         <description>The bytes the files of drives use, for a quota bar shown when it is needed rather than on every list:
-            driveId, or driveIdList. usageList has driveId, usedBytes (null when the storage cannot be read, which is
-            logged), quotaBytes and usedPercent (with a quota). View permission; a records drive (its total is a walk of
+            driveId, or driveIdList. usageList has driveId, usedBytes (null when the storage cannot be read or was
+            not sized in the ten seconds the call may take, which is logged), quotaBytes and usedPercent (with a quota). View permission; a records drive (its total is a walk of
             every record's files) for its managers only. A drive the user cannot reach is left out.</description>
         <in-parameters>
             <parameter name="driveId"/>
@@ -721,10 +728,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="usageList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            // a personal drive's owner's call recordings count toward its quota (CallRecordings.js)
-            const recordingBytesOf = (drive) => drive.driveKindEnumId === 'RdkPersonal' && drive.ownerUserId
-                ? Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
-                    .parameter('userId', drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0) : 0
+            const paths = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const until = Date.now() + 10000
             usageList = []
             const ids = Array.from(new Set((driveIdList ? Array.from(driveIdList) : (driveId ? [driveId] : [])).map((id) => String(id))))
             let reached = 0
@@ -733,9 +738,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!access.drive || access.level < 1) continue
                 reached++
                 if (access.drive.driveKindEnumId === 'RdkRecords' && access.level < 3) continue
-                let usedBytes = null
-                try { usedBytes = ec.resource.getTreeSize(access.drive.rootLocation) + recordingBytesOf(access.drive) }
-                catch (e) { ec.logger.warn(`Drive ${id} at ${access.drive.rootLocation} could not be sized: ${e}`) }
+                const usedBytes = paths.usedBytes(access.drive, Math.max(0, until - Date.now()))
                 const quota = access.drive.quotaBytes != null ? Number(access.drive.quotaBytes) : null
                 usageList.push({driveId: id, usedBytes: usedBytes, quotaBytes: quota,
                     usedPercent: quota && usedBytes != null ? Math.min(100, Math.round(usedBytes * 100 / quota)) : null})
@@ -1314,6 +1317,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (String(path.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             const files = fileList ? Array.from(fileList) : (file ? [file] : [])
             if (!files.length) { ec.message.addError(ec.l10n.localize('No files to upload')); return }
+            // an uploaded file was scanned for malware as it arrived; text and bytes, which a request may give too, were not
+            const unscanned = files.map((item, index) => ({content: item, fileName: String((relativePathList && relativePathList[index]) || '')}))
+                    .filter(({content}) => typeof content === 'string' || content instanceof Uint8Array)
+            const refused = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js').refused(unscanned, `drive ${driveId}`)
+            if (refused) { ec.message.addError(refused.message); return }
             if (!['replace', 'keepBoth', 'skip'].includes(conflictPolicy)) { ec.message.addError(`Unknown conflict policy ${conflictPolicy}`); return }
             if (asInternal && !ec.artifactExecution.authzDisabled()) { ec.message.addError('asInternal is for internal calls'); return }
             // Only a checked record path or public share arrives with the internal flag and authorization disabled.
@@ -1390,10 +1398,12 @@ along with this software (see the LICENSE.md file). If not, see
                 uploadedList.push(row)
             })
             if (drive.quotaBytes != null && written.length) {
-                // a personal drive's owner's call recordings count toward its quota (CallRecordings.js)
-                const used = ec.resource.getTreeSize(root) + (drive.driveKindEnumId === 'RdkPersonal' && drive.ownerUserId
-                    ? Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
-                        .parameter('userId', drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0) : 0)
+                const used = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').usedBytes(drive)
+                if (used == null) {
+                    ec.message.addError(ec.l10n.localize('Refused: how much of its quota the drive uses is not known now') + ` (${drive.driveName})`)
+                    uploadedList = []
+                    return
+                }
                 if (used - replacedBytes + newBytes > drive.quotaBytes) {
                     ec.message.addError(ec.l10n.localize('Upload refused: it would pass the quota of drive') +
                             ` ${drive.driveName} (${drive.quotaBytes} bytes; ${used} used, ${newBytes - replacedBytes} more)`)
@@ -1497,10 +1507,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- hemp: framework:process/SaveFile -->
-    <service verb="save" noun="Text">
+    <service verb="save" noun="Text" transaction="ignore">
         <description>Write a text file of a drive (a new note, or an edit) with a version note. Edit permission. Refused when
             the drive has a quota the write would pass (the text's UTF-8 bytes less the file it replaces, as upload#Resource
-            counts, a personal drive's owner's call recordings included).</description>
+            counts, a personal drive's owner's call recordings included). With a malware scanner set
+            (resource-facade/malware-scan) the text is scanned first, outside the transaction that writes it: call it with none
+            in place where you can.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -1510,10 +1522,28 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="versionName"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
-            versionName = null
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             if (String(path).includes('#')) { ec.message.addError(ec.l10n.localize('A file name may not have # in it')); return }
             path = clean(path)
+            // the name is the person's, so the text may be any kind of file: scanned for malware as an uploaded one is
+            const refused = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
+                    .refused(text ? [{content: String(text), fileName: path.split('/').pop()}] : [], `drive ${driveId}`)
+            if (refused) { ec.message.addError(refused.message); return }
+            versionName = ec.service.sync().name('org.moqui.resource.FileServices.write#Text')
+                    .parameters({driveId: driveId, path: path, text: text, versionNote: versionNote}).call()?.versionName ?? null
+        ]]></script></actions>
+    </service>
+    <service verb="write" noun="Text" allow-remote="false">
+        <description>Internal, for save#Text, which has the rules and checked the path: write the text, in one transaction.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="versionNote"/>
+        </in-parameters>
+        <out-parameters><parameter name="versionName"/></out-parameters>
+        <actions><script><![CDATA[
+            versionName = null
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
@@ -1526,10 +1556,11 @@ along with this software (see the LICENSE.md file). If not, see
                 const existing = ec.resource.getLastChange(`${root}/${path}`)
                 const replacedBytes = existing && existing.isFile !== false ? Number(existing.size) || 0 : 0
                 if (newBytes > replacedBytes) {
-                    // a personal drive's owner's call recordings count toward its quota (CallRecordings.js)
-                    const used = ec.resource.getTreeSize(root) + (access.drive.driveKindEnumId === 'RdkPersonal' && access.drive.ownerUserId
-                        ? Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
-                            .parameter('userId', access.drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0) : 0)
+                    const used = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').usedBytes(access.drive)
+                    if (used == null) {
+                        ec.message.addError(ec.l10n.localize('Refused: how much of its quota the drive uses is not known now') + ` (${access.drive.driveName})`)
+                        return
+                    }
                     if (used - replacedBytes + newBytes > access.drive.quotaBytes) {
                         ec.message.addError(ec.l10n.localize('Save refused: it would pass the quota of drive') +
                                 ` ${access.drive.driveName} (${access.drive.quotaBytes} bytes; ${used} used, ${newBytes - replacedBytes} more)`)
@@ -1621,6 +1652,12 @@ along with this software (see the LICENSE.md file). If not, see
             if (bytes.length > MAX) { ec.message.addError(ec.l10n.localize(shared ? 'A shared file is at most 20 MB' : 'A capture is at most 20 MB')); return }
             // the file's start says what it is: a PNG's signature, a PDF's header, and the others'
             if (!type.is(bytes)) { ec.message.addError(ec.l10n.localize(shared ? 'The shared file is not the file it says it is' : 'The capture is not the file it says it is')); return }
+            // bytes in base64 have not been scanned as an uploaded file has
+            if ((file == null || file === '') && ec.factory.getConfValue('resource-facade/malware-scan@address')) {
+                const scanned = ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({content: bytes, place: 'Files',
+                    fileName: String(fileName || title || '').slice(0, 200) || `capture.${extension}`}).call()
+                if (scanned?.message) { ec.message.addError(scanned.message); return }
+            }
             const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call()
             if (ec.message.hasError() || !drive.driveId) return
             driveId = drive.driveId
@@ -1647,8 +1684,11 @@ along with this software (see the LICENSE.md file). If not, see
                 for (let number = 2; !free(path) && number < 1000; number++) path = `Shared/${base} ${stamp} (${number}).${extension}`
             }
             if (access.drive.quotaBytes != null) {
-                const used = ec.resource.getTreeSize(root) + Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
-                    .parameter('userId', access.drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0)
+                const used = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').usedBytes(access.drive)
+                if (used == null) {
+                    ec.message.addError(ec.l10n.localize('Refused: how much of its quota the drive uses is not known now') + ` (${access.drive.driveName})`)
+                    return
+                }
                 if (used + bytes.length > access.drive.quotaBytes) {
                     ec.message.addError(ec.l10n.localize('Save refused: it would pass the quota of drive') +
                         ` ${access.drive.driveName} (${access.drive.quotaBytes} bytes; ${used} used, ${bytes.length} more)`)
@@ -1890,8 +1930,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="copy" noun="Resource">
         <description>Copy files and folders (path, or pathList) into a folder (toPath) of the same drive or another
             (toDriveId), as one change set in the target. A name already there gets a free name ("name (2).ext") with
-            conflictPolicy keepBoth (the default), else that item is refused. copiedList has each item's path, newPath and
-            outcome. View permission on the source, edit on the target.</description>
+            conflictPolicy keepBoth (the default), else that item is refused. One copy takes at most 100000 files and
+            folders, 32 folders deep, and 4 GB, and what is left of the target's quota: past one of them nothing is copied.
+            copiedList has each item's path, newPath and outcome. View permission on the source, edit on the target.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -1902,7 +1943,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="copiedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const {clean, reachable} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const {clean, reachable, usedBytes} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             copiedList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to copy')); return }
@@ -1917,7 +1958,21 @@ along with this software (see the LICENSE.md file). If not, see
             const targetRoot = targetAccess.drive.rootLocation.replace(/\/+$/, '')
             const changeSet = ec.resource.makeChangeSet(targetRoot)
             const taken = new Set()
+            // the change set holds what it copies, so the limits are asked before each file is read, not once it is whole:
+            // one folder of a git drive may be there under many paths
             let bytes = 0
+            let entries = 0
+            let refusal = null
+            const refuse = (text) => { refusal = text; throw new Error(text) }
+            let room = null
+            if (targetAccess.drive.quotaBytes != null) {
+                const used = usedBytes(targetAccess.drive)
+                if (used == null) {
+                    ec.message.addError(ec.l10n.localize('Refused: how much of its quota the drive uses is not known now') + ` (${targetAccess.drive.driveName})`)
+                    return
+                }
+                room = Number(targetAccess.drive.quotaBytes) - used
+            }
             const planned = []
             for (const raw of items) {
                 const item = clean(raw)
@@ -1944,13 +1999,17 @@ along with this software (see the LICENSE.md file). If not, see
                 // a records drive below the manage level: the folders of records the user may not see stay behind
                 const gated = access.drive.driveKindEnumId === 'RdkRecords' && access.level < 3
                 const copyTree = (sourcePath, targetPath, isFile, depth) => {
+                    if (++entries > 100000) refuse(ec.l10n.localize('Copy refused: one copy takes at most 100000 files and folders'))
                     if (isFile) {
                         const ref = ec.resource.getLocationReference(`${sourceRoot}/${sourcePath}`)
-                        bytes += ref.size || 0
+                        bytes += Number(ref.size || 0)
+                        if (room != null && bytes > room)
+                            refuse(ec.l10n.localize('Copy refused: it would pass the quota of drive') + ` ${targetAccess.drive.driveName}`)
+                        if (bytes > 4294967296) refuse(ec.l10n.localize('Copy refused: one copy takes at most 4 GB'))
                         changeSet.write(targetPath, ref.openStream())
                         return
                     }
-                    if (depth > 32) return
+                    if (depth > 32) refuse(ec.l10n.localize('Copy refused: one copy takes folders at most 32 deep'))
                     let children = ec.resource.getChildChanges(`${sourceRoot}/${sourcePath}`)
                     if (gated && children.length) {
                         const infos = ec.service.sync().name('org.moqui.resource.FileServices.check#RecordPaths').parameters({driveId: driveId,
@@ -1968,18 +2027,12 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
                 try { copyTree(item, target, top.isFile, 0) }
-                catch (e) { copiedList.push({path: item, outcome: 'failed', error: String(e)}); continue }
+                catch (e) {
+                    if (refusal != null) { ec.message.addError(refusal); copiedList = []; return }
+                    copiedList.push({path: item, outcome: 'failed', error: String(e)}); continue }
                 planned.push({path: item, newPath: target})
             }
             if (!planned.length) return
-            const recordingBytes = targetAccess.drive.driveKindEnumId === 'RdkPersonal' && targetAccess.drive.ownerUserId
-                ? Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
-                    .parameter('userId', targetAccess.drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0) : 0
-            if (targetAccess.drive.quotaBytes != null && ec.resource.getTreeSize(targetRoot) + recordingBytes + bytes > targetAccess.drive.quotaBytes) {
-                ec.message.addError(ec.l10n.localize('Copy refused: it would pass the quota of drive') + ` ${targetAccess.drive.driveName}`)
-                copiedList = []
-                return
-            }
             const result = changeSet.commit(planned.length === 1 ? `Copy ${planned[0].path} to ${planned[0].newPath}` : `Copy ${planned.length} items`)
             const failed = new Set(result.failures.map((failure) => failure.path))
             for (const row of planned) {
@@ -2028,7 +2081,7 @@ along with this software (see the LICENSE.md file). If not, see
                 trash.setSequencedIdPrimary()
                 const name = item.slice(item.lastIndexOf('/') + 1)
                 let size = change.size ?? null
-                if (!change.isFile) { try { size = ec.resource.getTreeSize(`${root}/${item}`) } catch (e) { size = null } }
+                if (!change.isFile) { try { size = ec.resource.getTreeSize(`${root}/${item}`, 2000) } catch (e) { size = null } }
                 const row = {path: item, trashId: trash.trashId, isDirectory: !change.isFile, size: size,
                     versionName: isGit ? (change.versionName ?? null) : null,
                     trashPath: isGit ? null : `.trash/${trash.trashId}/${name}`, value: trash}
@@ -3475,7 +3528,8 @@ along with this software (see the LICENSE.md file). If not, see
             (SEC-FIL-06), within the resource-facade/drive-share settings: upload-max-files and upload-max-bytes in one
             call (20, 100 MiB); upload-link-max-files and upload-link-max-bytes through the link in all (1000, 2 GiB;
             uploadCount and uploadBytes of its ResourceShare); and upload-calls-per-link and upload-calls-per-requester
-            calls an hour (30, 60).</description>
+            calls an hour (30, 60). A file is an uploaded one: a text in its place, which was not scanned for malware as it
+            arrived, is refused.</description>
         <in-parameters>
             <parameter name="token" required="true"/>
             <parameter name="grant"/>
@@ -3487,6 +3541,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="uploadedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             uploadedList = []
+            const files = fileList ? Array.from(fileList) : (file ? [file] : [])
+            if (files.some((item) => typeof item?.getInputStream !== 'function')) { ec.message.addError(ec.l10n.localize('Choose a file to upload')); return }
             const check = ec.service.sync().name('org.moqui.resource.FileServices.check#PublicShareToken').parameter('token', token).call()
             if (!check.valid) { ec.message.addError(ec.l10n.localize('This link has expired or was not found.')); return }
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
@@ -3511,9 +3567,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const MAX_FILES = conf('upload-max-files', 20), MAX_BYTES = conf('upload-max-bytes', 100 * 1024 * 1024)
             const LINK_FILES = conf('upload-link-max-files', 1000), LINK_BYTES = conf('upload-link-max-bytes', 2 * 1024 * 1024 * 1024)
-            const files = fileList ? Array.from(fileList) : (file ? [file] : [])
             if (!files.length) { ec.message.addError(ec.l10n.localize('No files to upload')); return }
-            const sizeOf = (item) => item == null ? 0 : (typeof item === 'string' || item instanceof Uint8Array ? item.length : (Number(item.size) || 0))
+            const sizeOf = (item) => Number(item.size) || 0
             const bytes = files.reduce((sum, item) => sum + sizeOf(item), 0)
             if (files.length > MAX_FILES || bytes > MAX_BYTES) {
                 ec.message.addError(ec.resource.expand('Too much for one upload through a link (${files} files, ${mb} MB)', '', {files: MAX_FILES, mb: MAX_BYTES / 1048576})); return

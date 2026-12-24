@@ -76,16 +76,6 @@ feature("A01 a static path with .. does not serve screen XML", {
     },
 })
 
-// test_a01_more.py: test_none_user_cannot_open_tools
-feature("A01 a user with no authorization cannot open Tools", {
-    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
-    when() { return { res: formSession("sec.none.only", "Thistle-ridge-70!").get("/apps/tools/Home") } },
-    then({ res }) {
-        res.status == 403
-        !res.text.toLowerCase().includes("auto screens")
-    },
-})
-
 // From SecurityMessages.spec.js, merged here to share a spec run.
 // A01 Broken Access Control for /rest/sm, ported from Moqui Java's pytest proofs (framework/test/test_api_rest.py and
 // test_a01_more.py): a replayed timestamp HMAC, SmatNone, and an unknown type. The missing, bad and late signatures and

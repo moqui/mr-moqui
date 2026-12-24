@@ -20,20 +20,20 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Models" default-menu-index="1">
 
-    <transition name="modelDetail"><default-response url="../ModelDetail"/></transition>
-    <transition name="endpointDetail"><default-response url="../EndpointDetail"/></transition>
-    <transition name="createEndpoint"><service-call name="store#moqui.llm.LlmEndpoint"/>
+    <transition name="modelDetail" method="get"><default-response url="../ModelDetail"/></transition>
+    <transition name="endpointDetail" method="get"><default-response url="../EndpointDetail"/></transition>
+    <transition name="createEndpoint" method="post"><service-call name="store#moqui.llm.LlmEndpoint"/>
         <default-response url="../EndpointDetail" parameter-map="{endpointId:llmEndpointId}"/></transition>
-    <transition name="createModel"><service-call name="store#moqui.llm.LlmModel"/>
+    <transition name="createModel" method="post"><service-call name="store#moqui.llm.LlmModel"/>
         <default-response url="../ModelDetail" parameter-map="{modelId:modelId}"/></transition>
-    <transition name="storeBinding">
+    <transition name="storeBinding" method="post">
         <actions>
             <if condition="!modelId"><return error="true" message="Pick the model to bind to the feature"/></if>
             <service-call name="store#moqui.llm.LlmFeatureBinding" in-map="{featureId: featureId, modelId: modelId,
                 fallbackModelId: fallbackModelId, reasoningLevel: reasoningLevel, localOnly: localOnly}"/>
         </actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="deleteBinding"><service-call name="delete#moqui.llm.LlmFeatureBinding"/>
+    <transition name="deleteBinding" method="post"><service-call name="delete#moqui.llm.LlmFeatureBinding"/>
         <default-response url="."/></transition>
 
     <actions>

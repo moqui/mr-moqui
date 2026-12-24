@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::sync::lock;
@@ -47,6 +47,8 @@ const INPUT_WAIT: Duration = Duration::from_millis(10);
 const WRITE_STALL: Duration = Duration::from_secs(60);
 /// Log lines a session's pane holds while it is closed.
 const LOG_LINES: usize = 500;
+/// How often the right to the log pane is asked again while its lines come.
+const LOG_CHECK: Duration = Duration::from_secs(60);
 
 /// Frames to the stream task: each `flush` sends what was written since as one chunk, so a frame goes out whole. The
 /// channel is bounded, so a client that reads slowly holds up the session's thread rather than filling memory.
@@ -72,24 +74,31 @@ impl Write for FrameWriter {
 }
 
 /// Whether `username` may read Monitor Logs: view the System app (`component://tools/screen/System.xml`, which Monitor and its
-/// Logs screen inherits) and the `otel_logs` dataset that screen reads, checked on the request pool as that user. A
-/// check that fails is a no. Blocks until the pool answers.
-fn may_read_log_now(factory: &Weak<ExecutionContextFactory>, username: &str) -> bool {
-    let Some(factory) = factory.upgrade() else {
-        return false;
-    };
+/// Logs screen inherits) and the `otel_logs` dataset that screen reads, checked on the request pool as that user; none
+/// when it could not be asked. Blocks until the pool answers.
+fn log_right(factory: &Weak<ExecutionContextFactory>, username: &str) -> Option<bool> {
+    let factory = factory.upgrade()?;
     let username = username.to_string();
     let owner = Arc::clone(&factory);
-    let Ok(rx) = factory.request_pool().try_submit(owner, move || {
-        moqui_core::user::internal_login_user(&username)?;
-        Ok(
-            moqui_core::user::authorize("AT_XML_SCREEN", "component://tools/screen/System.xml", "view").is_ok()
-                && moqui_core::user::authorize("AT_SERVICE", "org.moqui.report.dataset.otel_logs", "view").is_ok(),
-        )
-    }) else {
-        return false;
-    };
-    matches!(rx.recv(), Ok(Ok(true)))
+    let rx = factory
+        .request_pool()
+        .try_submit(owner, move || {
+            if moqui_core::user::username_account_closed(&username)? {
+                return Ok(false);
+            }
+            moqui_core::user::internal_login_user(&username)?;
+            Ok(
+                moqui_core::user::authorize("AT_XML_SCREEN", "component://tools/screen/System.xml", "view").is_ok()
+                    && moqui_core::user::authorize("AT_SERVICE", "org.moqui.report.dataset.otel_logs", "view").is_ok(),
+            )
+        })
+        .ok()?;
+    rx.recv().ok()?.ok()
+}
+
+/// [`log_right`], a check that fails being a no.
+fn may_read_log_now(factory: &Weak<ExecutionContextFactory>, username: &str) -> bool {
+    log_right(factory, username) == Some(true)
 }
 
 async fn may_read_log(factory: &Weak<ExecutionContextFactory>, username: &str) -> bool {
@@ -100,15 +109,32 @@ async fn may_read_log(factory: &Weak<ExecutionContextFactory>, username: &str) -
         .unwrap_or(false)
 }
 
-/// The log pane's lines, WARN and ERROR only, forwarded to the session until it is gone.
-fn forward_log(events: &mpsc::Sender<SessionEvent>, username: &str) {
+/// The log pane's lines, WARN and ERROR only, forwarded to the session of `username` until it is gone, another user
+/// logged in to it, or theirs is no longer the right to read them, asked again each [`LOG_CHECK`] (a check that could not
+/// be made changes nothing): the pane closes then.
+fn forward_log(gate: &Gate, username: &str) {
     let lines = crate::logging::tap_at(LOG_LINES, tracing::Level::WARN);
-    let to_session = events.clone();
+    let to_session = gate.events.clone();
+    let factory = Weak::clone(&gate.factory);
+    let logins = Arc::clone(&gate.logins);
+    let login = logins.load(Ordering::Acquire);
+    let user = username.to_string();
     let _ = std::thread::Builder::new()
         .name(format!("term-log-{username}"))
         .spawn(move || {
+            let mut checked = Instant::now();
             // Ends when the session's inbox is gone, at the next line after it.
             while let Ok(line) = lines.recv() {
+                if logins.load(Ordering::Acquire) != login {
+                    break;
+                }
+                if checked.elapsed() >= LOG_CHECK {
+                    checked = Instant::now();
+                    if log_right(&factory, &user) == Some(false) {
+                        let _ = to_session.send(SessionEvent::LogOffered(false));
+                        break;
+                    }
+                }
                 if to_session.send(SessionEvent::Log(line)).is_err() {
                     break;
                 }
@@ -124,6 +150,8 @@ struct Gate {
     events: mpsc::Sender<SessionEvent>,
     label: String,
     logged_in: AtomicBool,
+    /// The dialog's logins so far: the log pane's lines are the last one's.
+    logins: Arc<AtomicUsize>,
     /// The transport's part in a dialog login.
     done: Option<Arc<dyn super::DialogLogin>>,
     failures: AtomicUsize,
@@ -224,13 +252,14 @@ impl ScreenLink for GatedLink {
         match self.link.login(username, password, code) {
             Ok(()) => {
                 gate.logged_in.store(true, Ordering::Release);
+                gate.logins.fetch_add(1, Ordering::AcqRel);
                 if let (Some(done), Some(standing)) = (&gate.done, self.link.take_password_standing()) {
                     done.done(username, standing);
                 }
                 tracing::info!("{}: {username} logged in", gate.label);
                 let log = may_read_log_now(&gate.factory, username);
                 if log {
-                    forward_log(&gate.events, username);
+                    forward_log(gate, username);
                 }
                 let _ = gate.events.send(SessionEvent::LogOffered(log));
                 Ok(())
@@ -355,6 +384,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
         events: events.clone(),
         label: label.clone(),
         logged_in: AtomicBool::new(matches!(start.who, Who::User(_))),
+        logins: Arc::default(),
         done: match &start.who {
             Who::Login { done, .. } => done.clone(),
             Who::User(_) => None,
@@ -367,7 +397,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
         Who::User(username) => {
             let log = may_read_log(&start.factory, username).await;
             if log {
-                forward_log(&events, username);
+                forward_log(&gate, username);
             }
             let link = HostLink::weak_as_user(Weak::clone(&start.factory), username.clone())
                 .over_listener(start.listener.clone());

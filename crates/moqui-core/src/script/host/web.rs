@@ -362,7 +362,9 @@ fn web_set_header(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text(0).unwrap_or_default();
     let value = call.text(1);
     check_header(name, value.unwrap_or(""))?;
-    crate::web::set_header(name, value);
+    if !is_framing(name) {
+        crate::web::set_header(name, value);
+    }
     Ok(Ret::Undefined)
 }
 
@@ -370,8 +372,28 @@ fn web_add_header(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let value = call.text_or_empty(1);
     check_header(&name, &value)?;
-    crate::web::add_header(name, value);
+    if !is_framing(&name) {
+        crate::web::add_header(name, value);
+    }
     Ok(Ret::Undefined)
+}
+
+/// A header that says how the body is framed or the connection used. The server writes those from the body it sends, so one
+/// a script sets is left out, as `setContentLength` is: a length that is not the body's would have the rest read as another
+/// response (OWASP ASVS 4.2.2).
+fn is_framing(name: &str) -> bool {
+    [
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "upgrade",
+    ]
+    .iter()
+    .any(|framing| name.eq_ignore_ascii_case(framing))
 }
 
 /// A header name of token characters and a value with no line break, so a script cannot split the response.

@@ -199,7 +199,7 @@ where
     let session = Session::new(Arc::clone(&server), peer.ip(), Transport::Tcp { tls: direct }, binding);
     let link = Link::Stream(Box::new(StreamLink {
         io,
-        reader: StreamReader::new(server.config().max_stanza_bytes),
+        reader: StreamReader::new(longest(&session)),
         acceptor,
     }));
     run(server, session, link).await;
@@ -216,6 +216,16 @@ pub async fn serve_frames(
 ) {
     let session = Session::new(Arc::clone(&server), peer, Transport::WebSocket { tls }, binding);
     run(server, session, Link::Frames(frames)).await;
+}
+
+/// The longest stanza taken from `session`'s client now, in bytes: the setting's, and less before it signed in.
+fn longest(session: &Session) -> usize {
+    let longest = session.config.max_stanza_bytes;
+    if session.account.is_some() {
+        longest
+    } else {
+        longest.min(framing::UNAUTHENTICATED_MAX)
+    }
 }
 
 async fn next_inbound(rx: &mut Option<mpsc::Receiver<Inbound>>) -> Option<Inbound> {
@@ -302,7 +312,7 @@ async fn run(server: Arc<Server>, mut session: Session, mut link: Link) {
         }
         let overflow = session.overflow();
         tokio::select! {
-            read = read_frames(&mut link, &mut buf) => {
+            read = read_frames(&mut link, &mut buf, longest(&session)) => {
                 match read {
                     Read::Frames(frames) => {
                         last_heard = Instant::now();
@@ -359,17 +369,22 @@ enum Read {
     Gone,
 }
 
-async fn read_frames(link: &mut Link, buf: &mut [u8]) -> Read {
+/// The next frames, none of a stanza longer than `longest` bytes.
+async fn read_frames(link: &mut Link, buf: &mut [u8], longest: usize) -> Read {
     match link {
         Link::Stream(link) => match link.io.read(buf).await {
             Ok(0) | Err(_) => Read::Gone,
-            Ok(n) => match link.reader.feed(&buf[..n]) {
-                Ok(frames) => Read::Frames(frames),
-                Err(err) => Read::Error(err),
-            },
+            Ok(n) => {
+                link.reader.set_max(longest);
+                match link.reader.feed(&buf[..n]) {
+                    Ok(frames) => Read::Frames(frames),
+                    Err(err) => Read::Error(err),
+                }
+            }
         },
         Link::Frames(frames) => match frames.recv().await {
             None => Read::Gone,
+            Some(text) if text.len() > longest => Read::Error(FramingError::TooLarge),
             Some(text) => match framing::parse_frame(&text) {
                 Ok(frame) => Read::Frames(vec![frame]),
                 Err(err) => Read::Error(err),

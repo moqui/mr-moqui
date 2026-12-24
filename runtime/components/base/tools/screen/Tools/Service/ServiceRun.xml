@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="serviceName"/>
 
-    <transition name="run" begin-transaction="false" authz-action="all">
+    <transition name="run" method="post" begin-transaction="false" authz-action="all">
         <actions>
             <script><![CDATA[
                 ec.web.sessionAttributes.remove('toolsServiceRunResults')
@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." save-parameters="true"><parameter name="doingRun" value="Y"/></default-response>
         <error-response url="." save-parameters="true"/>
     </transition>
-    <transition name="runJson" begin-transaction="false" authz-action="all">
+    <transition name="runJson" method="post" begin-transaction="false" authz-action="all">
         <!-- Because the run transition doesn't actually return json and make things confusing when calling via rest -->
         <actions>
             <script>

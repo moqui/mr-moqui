@@ -32,12 +32,12 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="screenThemeId"/>
     <parameter name="colorSchemeId"/>
 
-    <transition name="storeResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenThemeResource"/>
+    <transition name="storeResource" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenThemeResource"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenThemeResource"/>
+    <transition name="deleteResource" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenThemeResource"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
     <!-- a parent's rows of one type, copied into the theme: its own from then on, so they replace the parent's -->
-    <transition name="overrideResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
+    <transition name="overrideResource" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions><script><![CDATA[
             const rows = ec.entity.find('moqui.screen.ScreenThemeResource')
                     .condition({screenThemeId: fromThemeId, resourceTypeEnumId}).orderBy('sequenceNum').list()
@@ -47,17 +47,17 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="storeScheme"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorScheme"/>
+    <transition name="storeScheme" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorScheme"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteScheme"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
+    <transition name="deleteScheme" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions>
             <entity-delete-by-condition entity-name="moqui.screen.ScreenColorSchemeColor"><econdition field-name="colorSchemeId"/></entity-delete-by-condition>
             <service-call name="delete#moqui.screen.ScreenColorScheme" in-map="{colorSchemeId:colorSchemeId}"/>
         </actions>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId}"/></transition>
-    <transition name="storeColor"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorSchemeColor"/>
+    <transition name="storeColor" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorSchemeColor"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteColor"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenColorSchemeColor"/>
+    <transition name="deleteColor" method="post"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenColorSchemeColor"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
 
     <actions>

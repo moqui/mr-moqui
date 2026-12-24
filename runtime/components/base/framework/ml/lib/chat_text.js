@@ -17,7 +17,7 @@
 //
 // - `chat_model(tok, template, conf, extra)`: the fields the rest read (the tokenizer, the template, the tool call
 //   format and tokens, the think tokens, the added tokens' pattern), with `extra`'s on top.
-//   `media`, a list of the texts of the template's media tokens, has them made ordinary in an assistant's own text too.
+//   `media`, a list of the texts of the template's media tokens, has them made ordinary with the added tokens.
 // - `prompt_of(model, messages, tools, thinking, all, base)`: `{text, ids}`, the prompt rendered and encoded, untrusted
 //   text made ordinary (chat.js's header, "Untrusted text"); with `base`, `base` too: the tokens the messages alone
 //   (no generation prompt) share with it, the part of the prompt a later turn starts with.
@@ -61,9 +61,22 @@ function tool_format(template) {
     return null
 }
 
+// What a model of each format writes itself in a reply that is sent back as it wrote it: the marks of its calls, and
+// those of its thought in any. No other added token stands in an assistant's text: a turn's or a role's there is text
+// that the model repeated.
+const THOUGHT = ["<think>", "</think>", "[THINK]", "[/THINK]"]
+const CALLS = {
+    hermes: ["<tool_call>", "</tool_call>"],
+    qwen_xml: ["<tool_call>", "</tool_call>", "<function=", "</function>", "<parameter=", "</parameter>"],
+    llama3: ["<|python_tag|>"],
+    mistral: ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]"],
+    atem: ["<atem:", "</atem:"]
+}
+
 // A RegExp of every added token's text (the longest first), or null.
-function added_pattern(tok, format) {
+function added_pattern(tok, format, media) {
     const texts = tok.added_tokens.filter(t => t.length > 1 && t.trim() === t && t.trim().length > 0)
+    texts.push(...(media || []))
     if (format === "atem") {
         // The tool markup and recipient boundaries remain special even on a tokenizer that lists only BOS and EOS.
         texts.push("<|patch|>", "<|image_start|>", "<|image_end|>", "<|video|>", "<|start|>", "<|message|>", "<|eom|>", "<|eot|>", "<atem:", "</atem:", "<tool_output", "</tool_output>")
@@ -75,7 +88,7 @@ function added_pattern(tok, format) {
 }
 
 function chat_model(tok, template, conf, extra) {
-    const format = conf.tool_format || tool_format(template)
+    const format = (extra && extra.format) || conf.tool_format || tool_format(template)
     return Object.assign(
         {
             tok,
@@ -85,7 +98,8 @@ function chat_model(tok, template, conf, extra) {
             tool_call: tok.token_to_id("<tool_call>"),
             python_tag: tok.token_to_id("<|python_tag|>"),
             bos_token: "",
-            added: added_pattern(tok, format),
+            added: added_pattern(tok, format, extra && extra.media),
+            own: new Set(THOUGHT.concat(CALLS[format] || [])),
             think_open: tok.token_to_id("<think>"),
             think_close: tok.token_to_id("</think>")
         },
@@ -93,41 +107,42 @@ function chat_model(tok, template, conf, extra) {
     )
 }
 
-// `text` with every added token's text made ordinary text (a zero-width non-joiner after its first character).
-function neutral_text(model, text) {
+// `text` with every added token's text made ordinary text (a zero-width non-joiner after its first character), but those
+// of the set `but`.
+function neutral_text(model, text, but) {
     if (typeof text !== "string" || !model.added) return text
     model.added.lastIndex = 0
-    return text.replace(model.added, t => t.slice(0, 1) + "‌" + t.slice(1))
+    return text.replace(model.added, t => but && but.has(t) ? t : t.slice(0, 1) + "‌" + t.slice(1))
 }
 
-// A value with every string in it, and every key, made ordinary text (a message's parts, tools, call arguments).
+// A value with every string in it, and every key, made ordinary text (a message's parts, tools, call arguments). What
+// is nested deeper than 32 is its JSON as text.
 function neutral(model, value, depth) {
     if (typeof value === "string") return neutral_text(model, value)
-    if (value === null || typeof value !== "object" || (depth || 0) > 32) return value
+    if (value === null || typeof value !== "object") return value
+    if ((depth || 0) > 32) return neutral_text(model, JSON.stringify(value))
     if (Array.isArray(value)) return value.map(v => neutral(model, v, (depth || 0) + 1))
     const out = {}
     for (const k of Object.keys(value)) out[neutral_text(model, k)] = neutral(model, value[k], (depth || 0) + 1)
     return out
 }
 
-// A message as the template gets it: untrusted text made ordinary; an assistant's own text as it is (unless `all`, when
-// a caller outside wrote it too) but for a media token's, which stands for an image the prompt does not have; its calls
-// not.
+// A message as the template gets it, its text made ordinary. An assistant's is too when its calls are apart from its text
+// (`tool_calls`), when a caller outside wrote it (`all`), or when the message says so (`neutral_assistant`); any other
+// assistant's text may be a reply sent back as the model wrote it, so the marks of its own calls and thought (`own`) stay.
 function neutral_message(model, m, all) {
     if (!m || typeof m !== "object") return m
-    if (m.role !== "assistant" || all) return neutral(model, m)
-    const out = {}
-    if (Array.isArray(m.tool_calls)) out.tool_calls = neutral(model, m.tool_calls)
-    const bare = text =>
-        model.media.reduce((t, token) => t.replaceAll(token, token.slice(0, 1) + "‌" + token.slice(1)), text)
-    // a part's text, where the content is a list of them
-    const bare_part = p => (p && typeof p.text === "string" ? Object.assign({}, p, {text: bare(p.text)}) : p)
-    for (const part of model.media ? ["content", "reasoning_content"] : []) {
-        const said = m[part]
-        if (typeof said === "string") out[part] = bare(said)
-        else if (Array.isArray(said)) out[part] = said.map(p => (typeof p === "string" ? bare(p) : bare_part(p)))
+    const {neutral_assistant, ...message} = m
+    if (m.role !== "assistant" || all || neutral_assistant === true || (Array.isArray(m.tool_calls) && m.tool_calls.length))
+        return neutral(model, message)
+    const bare = said => {
+        if (typeof said === "string") return neutral_text(model, said, model.own)
+        if (Array.isArray(said)) return said.map(bare)
+        // a part's text, where the content is a list of them
+        return said && typeof said.text === "string" ? Object.assign({}, said, {text: bare(said.text)}) : said
     }
-    return Object.keys(out).length ? Object.assign({}, m, out) : m
+    for (const part of ["content", "reasoning_content"]) if (given(message[part])) message[part] = bare(message[part])
+    return message
 }
 
 function prompt_of(model, messages, tools, thinking, all, base, extra) {
@@ -135,7 +150,14 @@ function prompt_of(model, messages, tools, thinking, all, base, extra) {
     // `extra`: other arguments the template takes (Qwen4's `reasoning_effort`)
     const opts = Object.assign({}, extra || {}, {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token})
     if (tools && tools.length) opts.tools = neutral(model, tools)
-    const text = ec.ml.chat_template(model.template, safe, opts)
+    let text
+    try {
+        text = ec.ml.chat_template(model.template, safe, opts)
+    } catch (e) {
+        // more text than a template may give: as many tokens as the context, so the caller answers context_overflow
+        if (!model.context || !String((e && e.message) || e).includes("the rendered text passes")) throw e
+        return {text: "", ids: new Array(model.context).fill(0), base: 0}
+    }
     const ids = model.tok.encode(text, {add_special_tokens: false})
     if (!base) return {text, ids}
     // the messages alone (no generation prompt): the part of the prompt a later turn starts with
@@ -173,14 +195,17 @@ function common_prefix(a, b) {
     return i
 }
 
+// The tokens of a reply decoded again with each new one.
+const WINDOW = 64
+
 function is_high_surrogate(code) {
     return code >= 0xd800 && code <= 0xdbff
 }
 
-function first_stop(text, stops) {
+function first_stop(text, stops, from) {
     let at = -1
     for (const s of stops) {
-        const i = text.indexOf(s)
+        const i = text.indexOf(s, from)
         if (i >= 0 && (at < 0 || i < at)) at = i
     }
     return at
@@ -219,6 +244,27 @@ function reply(model, o, tools, ids, started, onToken) {
     // such a reply's text starts with the tag the prompt opened, so a reader sees a whole thought (Qwen4's template
     // opens <think> itself)
     const opened = thinking_now ? model.tok.decode([model.think_open]) : ""
+    // The text decoded so far, in time that grows with the reply and not with its square: `settled` is that of the tokens
+    // before a window, and the window's own is what comes after `before`, the text of its first tokens, which are in
+    // `settled` too and are decoded again for what a decoder makes of a token by the one before it.
+    let settled = ""
+    let from = 0
+    let before = ""
+    const decoded = () => {
+        const text = model.tok.decode(from ? r.generated.slice(from) : r.generated)
+        const whole = settled + text.slice(before.length)
+        if (r.generated.length - from >= WINDOW && !text.endsWith("�")) {
+            // from where a character starts: a decoder that joins byte tokens takes none of a run that starts within one
+            const start = r.generated.length - WINDOW / 8
+            const head = model.tok.decode(r.generated.slice(start))
+            if (!head.includes("�")) {
+                settled = whole
+                from = start
+                before = head
+            }
+        }
+        return whole
+    }
     const emit = at => {
         // never between the halves of a surrogate pair (a stop string's hold may end there)
         const upto = at < r.text.length && at > 0 && is_high_surrogate(r.text.charCodeAt(at - 1)) ? at - 1 : at
@@ -275,8 +321,9 @@ function reply(model, o, tools, ids, started, onToken) {
             }
         }
         r.generated.push(id)
-        r.text = opened + model.tok.decode(r.generated)
-        const stop_at = stops.length ? first_stop(r.text, stops) : -1
+        const had = r.text.length
+        r.text = opened + decoded()
+        const stop_at = stops.length ? first_stop(r.text, stops, Math.max(0, had - hold - 8)) : -1
         if (stop_at >= 0) {
             r.text = r.text.slice(0, stop_at)
             emit(r.text.length)

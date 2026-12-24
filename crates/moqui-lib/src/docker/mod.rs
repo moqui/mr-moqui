@@ -287,16 +287,17 @@ impl DockerHost {
     pub fn pull(&self, image: &str) -> Result<(), Error> {
         let turn = std::sync::Arc::clone(crate::sync::lock(&PULLS).entry(self.key.clone()).or_default());
         let _turn = crate::sync::lock(&turn);
-        let (name, tag) = match image.rsplit_once(':') {
-            Some((name, tag)) if !tag.contains('/') => (name, tag),
-            _ => (image, "latest"),
+        // a digest is pulled whole; a name by its repository and tag
+        let target = if image.contains('@') {
+            format!("/images/create?fromImage={}", encode(image))
+        } else {
+            let (name, tag) = match image.rsplit_once(':') {
+                Some((name, tag)) if !tag.contains('/') => (name, tag),
+                _ => (image, "latest"),
+            };
+            format!("/images/create?fromImage={}&tag={}", encode(name), encode(tag))
         };
-        let response = self.send(
-            Method::Post,
-            &format!("/images/create?fromImage={}&tag={}", encode(name), encode(tag)),
-            None,
-            PULL_TIMEOUT,
-        )?;
+        let response = self.send(Method::Post, &target, None, PULL_TIMEOUT)?;
         if response.status() >= 300 {
             return Err(Self::problem(&format!("pulling image {image}"), &response));
         }

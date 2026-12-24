@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Archives" default-menu-index="3" menu-image="sym_o_layers" menu-image-type="icon">
 
-    <transition name="registerArchive">
+    <transition name="registerArchive" method="post">
         <service-call name="org.moqui.maps.MapSourceServices.register#ArchiveLayer" out-map="registered"
                 in-map="{layerId:layerId, resourceLocation:(resourceLocation || null),
                     alsoLayerIds:(alsoLayerIds ? (Array.isArray(alsoLayerIds) ? alsoLayerIds : String(alsoLayerIds).split(',')) : null)}"/>
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeProfile">
+    <transition name="storeProfile" method="post">
         <service-call name="org.moqui.maps.MapServices.store#ProfileSettings" out-map="stored"
                 in-map="{profileId:profileId, enabled:(enabled || null), makeDefault:(makeDefault === 'Y')}"/>
         <actions>

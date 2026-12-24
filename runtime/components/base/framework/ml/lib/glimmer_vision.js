@@ -14,6 +14,8 @@
 
 // The template inserts one patch marker per image. Keep media IDs out of ordinary text,
 // replace each marker in token space, and pass the corresponding rows to the decoder.
+// `prompt` reads only the images' headers, so a prompt that does not fit is told before any image is
+// encoded; `encode` runs one image through the projector, a step of the call's for each.
 ;(() => {
 const C = ec.ml.require("lib/chat_text.js")
 const media = ["<|patch|>", "<|image_start|>", "<|image_end|>", "<|video|>"]
@@ -33,8 +35,7 @@ function prompt(m, messages, opts, tools, level) {
     }
     if (parts.length && !m.q.vision) throw refused("Glimmer was loaded without its vision projector")
     const rendered = C.prompt_of(m, messages, tools, true, opts.neutral_assistant === true, false, {reasoning_effort: level})
-    // The caller reports context_overflow before it opens the context. Never run the
-    // projector for an already full text prompt. Each image needs at least two delimiters.
+    // The caller reports context_overflow before it opens the context. Each image needs at least two delimiters.
     if (!parts.length || rendered.ids.length >= m.context) return {text: rendered.text, ids: rendered.ids, images: []}
 
     if (rendered.ids.length + 2 * parts.length >= m.context) throw refused("image markers exceed the model context")
@@ -51,17 +52,26 @@ function prompt(m, messages, opts, tools, level) {
         const part = parts[images.length]
         if (!part || !Number.isInteger(part.image) || !Array.isArray(opts.images) || !opts.images[part.image])
             throw refused("missing image bytes")
-        const embeds = m.q.encode(opts.images[part.image])
-        total += embeds.shape[0] + 1
+        const bytes = opts.images[part.image]
+        const count = m.q.image_tokens(bytes)
+        total += count + 1
         if (total >= m.context) throw refused("images exceed the model context")
         ids.push(begin)
-        images.push({start: ids.length, embeds})
-        for (let i = 0; i < embeds.shape[0]; i++) ids.push(patch)
+        images.push({start: ids.length, count, bytes, embeds: null})
+        for (let i = 0; i < count; i++) ids.push(patch)
         ids.push(end)
     }
     if (images.length !== parts.length) throw refused("the template did not place every image")
     return {text: rendered.text, ids, images}
 }
 
-return {prompt, media}
+// The rows of one image of `prompt`'s, kept on it until the decoder has them.
+function encode(m, image) {
+    const embeds = m.q.encode(image.bytes)
+    if (embeds.shape[0] !== image.count) throw refused("its pixels are not of the size it says")
+    image.embeds = embeds
+    image.bytes = null
+}
+
+return {prompt, encode, media}
 })()

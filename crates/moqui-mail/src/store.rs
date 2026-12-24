@@ -18,7 +18,7 @@
 //! by In-Reply-To and References into `rootEmailMessageId` and `parentEmailMessageId`. A reply that arrived before
 //! the message it answers is taken into that message's thread when it comes.
 
-use mail_parser::{Message, MessageParser, PartRole, TextList};
+use mail_parser::{Message, MessageParser, TextList};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
@@ -164,10 +164,7 @@ pub(super) fn parse_message(raw: &[u8]) -> Result<Parsed, String> {
     let snippet = snippet_of(text.as_deref().unwrap_or_default());
     let mut files = Vec::new();
     // The attachments (RFC 8621), and media shown in both bodies, which the RFC leaves out of them: each is a file.
-    let stored = message
-        .root()
-        .parts()
-        .filter(|part| part.is_attachment() || part.role() == PartRole::MediaBody);
+    let stored = message.root().parts().filter(super::scan::is_file);
     for (index, part) in stored.enumerate() {
         files.push(part_file(&part, index + 1));
     }

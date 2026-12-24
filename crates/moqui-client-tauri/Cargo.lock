@@ -386,7 +386,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "accelerate-src",
  "byteorder",
@@ -416,7 +416,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "block2",
  "half",
@@ -431,7 +431,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "accelerate-src",
  "candle-core",
@@ -3399,7 +3399,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 dependencies = [
  "num-bigint",
  "num-traits",
@@ -3410,7 +3410,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-core"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -3420,7 +3420,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-regexp"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 
 [[package]]
 name = "quinn"

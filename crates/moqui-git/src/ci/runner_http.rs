@@ -255,6 +255,9 @@ fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Resul
         .into_iter()
         .map(|given| (given.env, json!(given.value)))
         .collect();
+    if !secrets.is_empty() {
+        artifact::note_secrets(entity, job)?;
+    }
     let commit = field(run, "commitId").unwrap_or_default();
     let ref_name = field(run, "refName").unwrap_or_default();
     Ok(json!({
@@ -363,7 +366,11 @@ fn put_artifact(
     };
     match artifact::store(entity, run, job, &upload, body) {
         Ok(id) => Ok(json!({ "artifactId": id, "stored": id.is_some() })),
-        Err(err) => Err(Refused::new(422, err.message())),
+        // one that may pass later (the malware scanner did not answer) says so
+        Err(err) => Err(Refused::new(
+            if err.retry_after().is_some() { 503 } else { 422 },
+            err.message(),
+        )),
     }
 }
 
@@ -372,6 +379,7 @@ fn get_cache(
     entity: &EntityFacade,
     request: &RunnerHttpRequest,
     run: &EntityValue,
+    job: &EntityValue,
     out: &mut dyn HttpResponder,
 ) -> Result<(), Refused> {
     let key = query_value(&request.query, "key").ok_or_else(|| Refused::new(400, "key is required"))?;
@@ -383,6 +391,9 @@ fn get_cache(
     else {
         return Err(Refused::new(404, format!("no cache for the key {key}")));
     };
+    if super::is_yes(&row, "mayHoldSecrets") {
+        artifact::note_secrets(entity, job)?;
+    }
     artifact::touch_cache(entity, &row);
     let headers = [
         ("Content-Type", "application/gzip".to_string()),
@@ -466,7 +477,7 @@ fn job_request(
             post_result(entity, &job, &body).map(Some)
         }
         ("PUT", "artifacts") => put_artifact(entity, request, &run, &job, body).map(Some),
-        ("GET", "caches") => get_cache(entity, request, &run, out).map(|()| None),
+        ("GET", "caches") => get_cache(entity, request, &run, &job, out).map(|()| None),
         ("POST", step) if step.starts_with("steps/") => {
             let body = read_json(request, body)?;
             post_step(entity, &job, step.trim_start_matches("steps/"), &body).map(Some)

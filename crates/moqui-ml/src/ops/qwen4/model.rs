@@ -174,9 +174,9 @@ impl Gguf {
         }
     }
 
-    /// A tensor dequantized to f32 on `device`.
-    fn dense_on(&mut self, name: &str, device: &Device) -> Result<Tensor> {
-        let t = self.dense(name, None)?;
+    /// A tensor dequantized to f32 on `device`, reshaped to `dims`.
+    fn dense_on(&mut self, name: &str, dims: &[usize], device: &Device) -> Result<Tensor> {
+        let t = self.dense(name, Some(dims))?;
         t.to_device(device).op(OP, &[(name, &t)])
     }
 
@@ -193,6 +193,23 @@ impl Gguf {
     fn stacked(&mut self, name: &str, device: &Device) -> Result<QMatMul> {
         let q = self.qtensor_on(name, device)?;
         QMatMul::from_qtensor(q).map_err(|e| self.fail(e))
+    }
+
+    /// The number of experts of the stacked `gate`, `up` (each `(experts, width, d)`) and `down` (`(experts, d, width)`)
+    /// tensors of block `block`: a file whose three do not fit each other is refused, and its router is loaded with a
+    /// row for each of them, since the products take the router's choices as they come.
+    fn experts(&self, block: usize, [gate, up, down]: [&QMatMul; 3], d: usize) -> Result<usize> {
+        let dims = |m: &QMatMul| match m {
+            QMatMul::QTensor(q) => q.shape().dims().to_vec(),
+            QMatMul::Tensor(t) | QMatMul::TensorF16(t) => t.dims().to_vec(),
+        };
+        let (gate, up, down) = (dims(gate), dims(up), dims(down));
+        match gate[..] {
+            [experts, width, to] if to == d && up == gate && down == [experts, d, width] => Ok(experts),
+            _ => Err(self.fail(format!(
+                "block {block}'s experts are {gate:?}, {up:?} and {down:?}, for rows of {d}"
+            ))),
+        }
     }
 
     fn hyper(&mut self, prefix: &str, hc: usize, d: usize, low_rank: usize, eps: f64) -> Result<HyperConnection> {
@@ -514,6 +531,11 @@ impl Qwen4 {
         let index_dim = g.usize("attention.indexer.key_length").unwrap_or(0);
         let index_top_k = g.usize("attention.indexer.top_k").unwrap_or(0);
         let compress = g.u64s("attention.compress_ratios").unwrap_or_default();
+        if rope_dims > head_dim || (index_heads > 0 && rope_dims > index_dim) {
+            return Err(g.fail(format!(
+                "{rope_dims} dims turn, of keys of {head_dim} and an indexer's of {index_dim}"
+            )));
+        }
         let top_k = g.usize("expert_used_count")?;
 
         // The MTP block's layer is loaded as the layers are, on the main device, after them.
@@ -565,8 +587,8 @@ impl Qwen4 {
                     q: g.linear(&p("attn_q.weight"))?,
                     k: g.linear(&p("attn_k.weight"))?,
                     v: g.linear(&p("attn_v.weight"))?,
-                    q_norm: g.dense(&p("attn_q_norm.weight"), None)?,
-                    k_norm: g.dense(&p("attn_k_norm.weight"), None)?,
+                    q_norm: g.dense(&p("attn_q_norm.weight"), Some(&[head_dim]))?,
+                    k_norm: g.dense(&p("attn_k_norm.weight"), Some(&[head_dim]))?,
                     o: g.linear(&p("attn_output.weight"))?,
                     heads,
                     kv_heads,
@@ -581,8 +603,8 @@ impl Qwen4 {
                             Some(Indexer {
                                 q: g.linear(&p("indexer.q_proj.weight"))?,
                                 k: g.linear(&p("indexer.k_proj.weight"))?,
-                                q_norm: g.dense(&p("indexer.q_norm.weight"), None)?,
-                                k_norm: g.dense(&p("indexer.k_norm.weight"), None)?,
+                                q_norm: g.dense(&p("indexer.q_norm.weight"), Some(&[index_dim]))?,
+                                k_norm: g.dense(&p("indexer.k_norm.weight"), Some(&[index_dim]))?,
                                 heads: index_heads,
                                 dim: index_dim,
                                 rope_dims,
@@ -604,18 +626,19 @@ impl Qwen4 {
                 layer_device.clone()
             };
             let on_cpu = at.is_cpu();
-            let experts = Experts::Stacked {
-                gate: g.stacked(&p("ffn_gate_exps.weight"), &at)?,
-                up: g.stacked(&p("ffn_up_exps.weight"), &at)?,
-                down: g.stacked(&p("ffn_down_exps.weight"), &at)?,
-                on_cpu,
-            };
+            let (gate, up, down) = (
+                g.stacked(&p("ffn_gate_exps.weight"), &at)?,
+                g.stacked(&p("ffn_up_exps.weight"), &at)?,
+                g.stacked(&p("ffn_down_exps.weight"), &at)?,
+            );
+            let routes = [g.experts(il, [&gate, &up, &down], d)?, d];
+            let experts = Experts::Stacked { gate, up, down, on_cpu };
             let moe = Moe {
-                router: g.dense(&p("ffn_gate_inp.weight"), None)?,
+                router: g.dense(&p("ffn_gate_inp.weight"), Some(&routes))?,
                 // A copy on the CPU for experts there: a decode step routes on the host's copy of its input.
                 router_host: if on_cpu && !placement.device.is_cpu() {
                     Some(Linear::dense(
-                        g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?,
+                        g.dense_on(&p("ffn_gate_inp.weight"), &routes, &Device::Cpu)?,
                         None,
                     ))
                 } else {
@@ -1029,24 +1052,25 @@ impl Qwen4 {
 
     /// Layer `il`'s experts read again from the body for `on`, the CPU or the layer's GPU, in place of those it has.
     fn place_experts(&mut self, il: usize, on: &Device) -> Result<()> {
-        let g = &mut self.body;
+        let (d, g) = (self.d, &mut self.body);
         let before = std::mem::take(&mut g.mapped_bytes);
         let p = |name: &str| format!("blk.{il}.{name}");
         let mut read = || -> Result<(Experts, Option<Linear>)> {
-            let experts = Experts::Stacked {
-                gate: g.stacked(&p("ffn_gate_exps.weight"), on)?,
-                up: g.stacked(&p("ffn_up_exps.weight"), on)?,
-                down: g.stacked(&p("ffn_down_exps.weight"), on)?,
-                on_cpu: on.is_cpu(),
-            };
-            let router = match on.is_cpu() {
+            let (gate, up, down, on_cpu) = (
+                g.stacked(&p("ffn_gate_exps.weight"), on)?,
+                g.stacked(&p("ffn_up_exps.weight"), on)?,
+                g.stacked(&p("ffn_down_exps.weight"), on)?,
+                on.is_cpu(),
+            );
+            let routes = [g.experts(il, [&gate, &up, &down], d)?, d];
+            let router = match on_cpu {
                 true => Some(Linear::dense(
-                    g.dense_on(&p("ffn_gate_inp.weight"), &Device::Cpu)?,
+                    g.dense_on(&p("ffn_gate_inp.weight"), &routes, &Device::Cpu)?,
                     None,
                 )),
                 false => None,
             };
-            Ok((experts, router))
+            Ok((Experts::Stacked { gate, up, down, on_cpu }, router))
         };
         let read = read();
         let mapped = std::mem::replace(&mut g.mapped_bytes, before);

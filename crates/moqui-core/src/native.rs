@@ -273,9 +273,10 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
             })
             .collect())
     }
-    /// The bytes of every file under a location (one file: its size), for a quota.
-    fn tree_size(&self, location: &str) -> Result<u64, Error> {
-        crate::context::tree_size_by_walk(self, location)
+    /// The bytes of every file under a location (one file: its size), for a quota: an error when there are more files
+    /// than `walk` counts, each counted as it is read.
+    fn tree_size(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
+        crate::context::tree_size_by_walk(self, location, walk)
     }
     /// Write a file as it was in `version_name` back as its newest version, with a note; the new version's name. `git`
     /// puts back a directory with everything under it too, in one commit.
@@ -344,10 +345,11 @@ impl NativeRegistry {
         crate::telemetry::register(&mut registry)?;
         // the framework's own tool factories (MailCapture; VCard and ICalendar are moqui-dav's), which
         // MoquiDefaultConf.xml selects
-        // and the mail and notification captures for specs (MailCapture, NotificationCapture)
+        // and those for specs (MailCapture, HttpFixtures, NotificationCapture, MalwareScanner)
         crate::service::mail_capture::register(&mut registry)?;
         crate::service::http_fixtures::register(&mut registry)?;
         crate::notify::capture::register(&mut registry)?;
+        crate::resource::malware::stand_in::register(&mut registry)?;
         for extension in crate::extension::linked() {
             (extension.register_native)(&mut registry)?;
         }

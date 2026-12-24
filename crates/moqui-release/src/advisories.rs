@@ -18,8 +18,9 @@
 //! check fails, to remind the maintainers, on one past its goal, and with `--release` on everything found, since the goal
 //! of what has no day of its own is the next release. CI runs it every night in a job of its own, not on a push (ci.xml).
 //!
-//! It sees crates only (`./moq audit-js` has the JavaScript libraries). The programs the packages carry (Postgres,
-//! OpenSearch, the browser engine) and the crates taken from git forks are in no advisory check.
+//! It sees crates only (`./moq audit-js` has the JavaScript libraries), the GPL helper's among them. The programs the
+//! packages carry (Postgres, OpenSearch, the browser engine, the GPL helper's FFmpeg and codecs) and the crates taken
+//! from git forks are in no advisory check.
 
 use std::path::PathBuf;
 
@@ -36,7 +37,7 @@ const HIGH_DAYS: i64 = 30;
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub root: PathBuf,
-    /// The apps outside the workspace: each directory and target.
+    /// The apps outside the workspace, and the GPL helper: each directory and target.
     pub apps: Vec<(String, String)>,
     /// A release is being made: everything found fails.
     pub release: bool,

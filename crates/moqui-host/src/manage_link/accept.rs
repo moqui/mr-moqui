@@ -23,9 +23,13 @@
 //! own edge node's passthrough host name when it is behind a firewall (docs/Run-Deploy.md "Managed instances").
 //!
 //! A link's calls: Pair on a pairing connection alone, a few times an hour from one address; on a link connection the
-//! instance's key must be pinned on a row (looked up again at its Hello, so a revoke in between holds), Hello comes
-//! first, and while its last Hello or Status said sealed only Hello, Status, Bootstrap, Unseal and SealedShares are
-//! answered.
+//! instance's key must be pinned on a row, Hello comes first, and while its last Hello or Status said sealed only Hello,
+//! Status, Bootstrap, Unseal and SealedShares are answered.
+//!
+//! **A key no longer pinned ends its link** on whichever cluster member holds it: a revoke and a pairing tell every
+//! member at their commit (`moqui_core::notify::INSTANCE_LINK`, [`ManagerServer::key_changed`]), and the pinned key is read
+//! again at the link's Hello, at each heartbeat and other call of the instance, and before each command to it
+//! ([`ManagerServer::call`]).
 //!
 //! **Unsealed, as the manager takes it** (M6). The instance's own claim of unsealed is not enough: a command that
 //! needs an unsealed instance (all but status and seal) runs only on a link generation whose unseal this manager made
@@ -123,6 +127,8 @@ type Waiting = std::sync::mpsc::SyncSender<CommandReply>;
 /// A linked instance.
 struct Linked {
     generation: u64,
+    /// Its link key, as the connection presented it.
+    fingerprint: String,
     status: InstanceStatus,
     /// The manager takes this link's "unsealed" (M6): it unsealed it by transit, or the instance proved it.
     verified: bool,
@@ -359,6 +365,7 @@ pub(crate) fn acceptor(
         Some(Err(err)) => tracing::error!("Manager link: the pinned keys were not read at start: {err}"),
         None => {}
     }
+    listen(factory, &server);
     *lock(&factory.extension(|_| Kept::default()).0) = Some(Arc::clone(&server));
     let acceptor = Arc::new(Acceptor {
         tls: Arc::new(tls),
@@ -366,6 +373,29 @@ pub(crate) fn acceptor(
     });
     *lock(&factory.extension(|_| KeptAcceptor::default()).0) = Some(Arc::clone(&acceptor));
     Some(acceptor)
+}
+
+/// The factory's listener on `INSTANCE_LINK`, kept with it.
+#[derive(Default)]
+struct Listening(Mutex<Option<moqui_core::notify::Subscription>>);
+
+/// Take what this server and the other cluster members tell of the instances' link keys.
+fn listen(factory: &ExecutionContextFactory, server: &Arc<ManagerServer>) {
+    let held = Arc::downgrade(server);
+    let listener: moqui_core::notify::Listener = Arc::new(move |message: &moqui_core::notify::TopicMessage| {
+        let text = |name: &str| message.body.get(name).and_then(serde_json::Value::as_str);
+        if let (Some(server), Some(instance)) = (held.upgrade(), text("appInstanceId")) {
+            server.key_changed(instance, text("linkKeyHash").unwrap_or_default());
+        }
+    });
+    match moqui_core::notify::subscribe(moqui_core::notify::INSTANCE_LINK, listener) {
+        Ok(subscription) => *lock(&factory.extension(|_| Listening::default()).0) = Some(subscription),
+        Err(err) => tracing::error!(
+            "Manager link: the link keys' topic was not subscribed (a changed key ends its link at the next \
+             heartbeat): {}",
+            err.message()
+        ),
+    }
 }
 
 impl Acceptor {
@@ -764,6 +794,7 @@ impl ManagerServer {
             conn.instance.clone(),
             Linked {
                 generation: conn.generation,
+                fingerprint: conn.fingerprint.clone(),
                 status,
                 verified: false,
                 remote: conn.remote,
@@ -944,9 +975,51 @@ impl ManagerServer {
         });
     }
 
-    /// Close `instance`'s link (a revoke, a pairing again).
-    pub fn close(&self, instance: &str) {
-        lock(&self.linked).remove(instance);
+    /// `instance`'s pinned link key is `fingerprint` now (empty: revoked): its link of another key, if one is up here,
+    /// ends, and after a revoke the bootstrap bundle held for it goes.
+    pub fn key_changed(&self, instance: &str, fingerprint: &str) {
+        self.end_link(instance, |link| link.fingerprint != fingerprint);
+        if fingerprint.is_empty() {
+            moqui_instance::link::drop_bundle(instance);
+        }
+    }
+
+    /// Close `instance`'s link when `ends` says so of it: its connection ends as the entry drops.
+    fn end_link(&self, instance: &str, ends: impl FnOnce(&Linked) -> bool) {
+        let ended = {
+            let mut linked = lock(&self.linked);
+            if linked.get(instance).is_some_and(ends) {
+                linked.remove(instance)
+            } else {
+                None
+            }
+        };
+        if let Some(link) = ended {
+            tracing::info!(
+                "Manager link of AppInstance {instance} (generation {}) ends: its key is no longer pinned",
+                link.generation
+            );
+        }
+    }
+
+    /// Whether the key of `instance`'s link here is still the pinned one, read before a command; a link whose key is not
+    /// is closed.
+    fn check_key(&self, instance: &str, fingerprint: &str) -> Result<(), String> {
+        let facade = self
+            .factory
+            .upgrade()
+            .and_then(|factory| factory.entity())
+            .ok_or("the manager's database is not open")?;
+        match moqui_instance::link::is_pinned(&facade, instance, fingerprint) {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.end_link(instance, |link| link.fingerprint == fingerprint);
+                Err(format!(
+                    "AppInstance {instance} is not linked: its link was revoked, or it paired again"
+                ))
+            }
+            Err(err) => Err(format!("the link key of AppInstance {instance} was not read: {err}")),
+        }
     }
 
     /// Run `body` on `instance` over its link and wait for the answer, up to the command's time. While the instance
@@ -958,10 +1031,16 @@ impl ManagerServer {
             body: Some(body),
         };
         let kind = CommandKind::of(&command).ok_or("not a command of the manager link")?;
+        let fingerprint = lock(&self.linked)
+            .get(instance)
+            .map(|link| link.fingerprint.clone())
+            .ok_or_else(|| format!("AppInstance {instance} is not linked"))?;
+        self.check_key(instance, &fingerprint)?;
         let (sender, waiting, status, verified) = {
             let linked = lock(&self.linked);
             let link = linked
                 .get(instance)
+                .filter(|link| link.fingerprint == fingerprint)
                 .ok_or_else(|| format!("AppInstance {instance} is not linked"))?;
             (
                 link.commands.clone(),
@@ -1036,16 +1115,50 @@ impl Service {
         let (instance, remote) = (self.conn.instance.clone(), self.conn.remote.ip().to_string());
         tracing::info!("Manager link: AppInstance {instance} is {effective}");
         let conn = Arc::clone(&self.conn);
-        self.server
+        let pinned = self
+            .server
             .on_pool(move |facade| {
-                moqui_instance::link::note_state(facade, &instance, "linked", Some(&effective), &remote);
+                if !moqui_instance::link::note_linked(facade, &instance, &conn.fingerprint, &effective, &remote) {
+                    return Ok(false);
+                }
                 conn.noted_at.store(moqui_core::user::now_millis(), Ordering::Release);
                 if effective == "unsealed" {
                     moqui_instance::shares::drop_relay(facade, &instance);
                 }
-                Ok(())
+                Ok(true)
             })
+            .await?;
+        if pinned {
+            Ok(())
+        } else {
+            Err(self.not_pinned())
+        }
+    }
+
+    /// Whether the link's key is still pinned for its instance, read again.
+    async fn is_pinned(&self) -> Result<bool, Status> {
+        let (instance, fingerprint) = (self.conn.instance.clone(), self.conn.fingerprint.clone());
+        self.server
+            .on_pool(move |facade| moqui_instance::link::is_pinned(facade, &instance, &fingerprint))
             .await
+    }
+
+    /// Close the link, whose key is no longer pinned, and what its call is told.
+    fn not_pinned(&self) -> Status {
+        let generation = self.conn.generation;
+        self.server
+            .end_link(&self.conn.instance, |link| link.generation == generation);
+        Status::permission_denied(NOT_PAIRED)
+    }
+
+    /// A call that reads or writes for the instance runs only while the link's key is pinned: a revoke or a pairing
+    /// again since its Hello, on any cluster member, ends the link here.
+    async fn require_pinned(&self) -> Result<(), Status> {
+        if self.is_pinned().await? {
+            Ok(())
+        } else {
+            Err(self.not_pinned())
+        }
     }
 
     /// The recovery share calls run only on a link the manager takes as unsealed (M6): a holder of the link key alone
@@ -1080,9 +1193,8 @@ impl Manager for Service {
             .server
             .on_pool(move |facade| moqui_instance::link::pair(facade, &secret, &key, &bundle_key))
             .await?;
+        // a link of the key it replaces, if one is up, ended with the pairing's commit (`key_changed`)
         self.server.refused_up.note_known(&fingerprint);
-        // a link of the key it replaces, if one is up, ends now
-        self.server.close(&paired.app_instance_id);
         Ok(Response::new(PairReply {
             app_instance_id: paired.app_instance_id,
             environment_id: paired.environment_id,
@@ -1096,17 +1208,7 @@ impl Manager for Service {
         let status = request.into_inner().status.unwrap_or_default();
         check_versions(LINK_VERSION, status.link_version, "instance").map_err(Status::failed_precondition)?;
         // the key again: a revoke or a pairing again between this connection's start and its Hello holds
-        let (lookup, instance) = (self.conn.fingerprint.clone(), self.conn.instance.clone());
-        let pinned = self
-            .server
-            .on_pool(move |facade| {
-                Ok(moqui_instance::link::linked(facade, &lookup)?
-                    .is_some_and(|linked| linked.app_instance_id == instance))
-            })
-            .await?;
-        if !pinned {
-            return Err(Status::permission_denied(NOT_PAIRED));
-        }
+        self.require_pinned().await?;
         if let Err(why) = self.server.admit(&self.conn.instance, self.conn.remote).await? {
             tracing::error!(
                 "Manager link of AppInstance {} from {} refused: {why}",
@@ -1179,6 +1281,16 @@ impl Manager for Service {
 
     async fn status(&self, request: Request<InstanceStatus>) -> Result<Response<StatusReply>, Status> {
         refuse(Call::Status, &self.conn)?;
+        // the key again at each heartbeat; when the row does not read the link goes on, and the next one asks again
+        match self.is_pinned().await {
+            Ok(true) => {}
+            Ok(false) => return Err(self.not_pinned()),
+            Err(err) => tracing::error!(
+                "Manager link: the link key of AppInstance {} was not read: {}",
+                self.conn.instance,
+                err.message()
+            ),
+        }
         let status = request.into_inner();
         let sealed = status.seal_state != "unsealed";
         self.conn.sealed.store(sealed, Ordering::Release);
@@ -1262,6 +1374,7 @@ impl Manager for Service {
 
     async fn bootstrap(&self, request: Request<BootstrapRequest>) -> Result<Response<BootstrapReply>, Status> {
         refuse(Call::Bootstrap, &self.conn)?;
+        self.require_pinned().await?;
         let _ = request;
         let Some(values) = moqui_instance::link::take_bundle(&self.conn.instance) else {
             return Ok(Response::new(BootstrapReply { sealed: Vec::new() }));
@@ -1367,6 +1480,7 @@ impl Manager for Service {
     async fn holders(&self, request: Request<HoldersRequest>) -> Result<Response<HoldersReply>, Status> {
         refuse(Call::Holders, &self.conn)?;
         self.require_verified(Call::Holders)?;
+        self.require_pinned().await?;
         let _ = request;
         let instance = self.conn.instance.clone();
         let holders = self
@@ -1403,6 +1517,7 @@ impl Manager for Service {
     async fn shares(&self, request: Request<SharesRequest>) -> Result<Response<SharesReply>, Status> {
         refuse(Call::Shares, &self.conn)?;
         self.require_verified(Call::Shares)?;
+        self.require_pinned().await?;
         let request = request.into_inner();
         let instance = self.conn.instance.clone();
         let sent: Vec<moqui_instance::shares::SentShare> = request
@@ -1459,6 +1574,7 @@ impl Manager for Service {
     ) -> Result<Response<ShareConfirmationsReply>, Status> {
         refuse(Call::ShareConfirmations, &self.conn)?;
         self.require_verified(Call::ShareConfirmations)?;
+        self.require_pinned().await?;
         let set_id = request.into_inner().set_id;
         let instance = self.conn.instance.clone();
         let confirmations = self
@@ -1479,6 +1595,7 @@ impl Manager for Service {
 
     async fn event(&self, request: Request<EventRequest>) -> Result<Response<EventReply>, Status> {
         refuse(Call::Event, &self.conn)?;
+        self.require_pinned().await?;
         let event = request.into_inner();
         if !matches!(event.kind.as_str(), "started" | "sealed" | "unsealed" | "failed") {
             return Err(Status::invalid_argument(
@@ -1504,6 +1621,7 @@ impl Manager for Service {
 
     async fn serve(&self, request: Request<Streaming<CommandReply>>) -> Result<Response<Self::ServeStream>, Status> {
         refuse(Call::Serve, &self.conn)?;
+        self.require_pinned().await?;
         let mut replies = request.into_inner();
         let (sender, commands) = tokio::sync::mpsc::unbounded_channel::<Command>();
         let waiting = {

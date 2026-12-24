@@ -16,15 +16,15 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false">
 
-    <transition name="editDataDocument"><default-response url="../EditDataDocument"/></transition>
+    <transition name="editDataDocument" method="get"><default-response url="../EditDataDocument"/></transition>
 
-    <transition name="createDataDocument"><service-call name="org.moqui.impl.EntityServices.create#DataDocument"/>
+    <transition name="createDataDocument" method="post"><service-call name="org.moqui.impl.EntityServices.create#DataDocument"/>
         <default-response url="../EditDataDocument"/></transition>
 
     <actions>
         <!-- example: <set field="excludeFilter" value="(moqui\\.|mantle\\.).*"/> -->
         <set field="entityInfoList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true).filter(info => !info.deprecated)"/>
-        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !info.fullEntityName.match(new RegExp('^(?:' + excludeFilter + ')$')))"/></if>
+        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !StringUtilities.regexTest('^(?:' + excludeFilter + ')$', info.fullEntityName, false))"/></if>
     </actions>
     <widgets>
         <container-dialog id="CreateDialog" button-text="Create Data Document">

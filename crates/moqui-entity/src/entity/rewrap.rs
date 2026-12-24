@@ -233,6 +233,32 @@ pub fn first_old_value(facade: &EntityFacade) -> Result<Option<OldValue>, Error>
     }
 }
 
+/// The first encrypted field that holds a value sealed under the key version `key_id`, as `entity.field`, or the audit
+/// log's column that does (a copy of a field no longer audited too): the version cannot go while there is one.
+///
+/// # Errors
+///
+/// A table could not be read: whether it holds one is not known.
+pub fn first_value_under(facade: &EntityFacade, key_id: &str) -> Result<Option<String>, Error> {
+    let holds = |entity: &str, column: &str| {
+        let under = Condition::Begins(FieldRef::new(column), Value::string(format!("{V2_PREFIX}{key_id}:")));
+        first_text(facade, entity, column, &under).map(|found| found.is_some())
+    };
+    for name in encrypted_entity_names(facade) {
+        for field in facade.with_entity(&name, |entity, _, _| Ok(encrypted_names(entity)))? {
+            if holds(&name, &field)? {
+                return Ok(Some(format!("{name}.{field}")));
+            }
+        }
+    }
+    for column in [AuditSide::Old.column(), AuditSide::New.column()] {
+        if holds(AUDIT_ENTITY, column)? {
+            return Ok(Some(format!("{AUDIT_ENTITY}.{column}")));
+        }
+    }
+    Ok(None)
+}
+
 /// The stored text of `column` in one row of `entity_name` that meets `condition`, if there is one.
 fn first_text(
     facade: &EntityFacade,
