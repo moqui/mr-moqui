@@ -404,8 +404,8 @@ along with this software (see the LICENSE.md file). If not, see
                     item.quotaBytes = row?.quotaBytes != null ? Number(row.quotaBytes) : null
                     item.quotaFull = item.deliveredHere && row?.quotaFullDate != null
                     try {
-                        item.usedBytes = ec.resource.getTreeSize('dbresource://email/' + id)
-                        item.storageText = fmtSize(item.usedBytes)
+                        item.usedBytes = ec.resource.getTreeSize('dbresource://email/' + id, 2000)
+                        if (item.usedBytes != null) item.storageText = fmtSize(item.usedBytes)
                     } catch (sizeErr) {
                         ec.logger.warn(`Mail account ${id}: its storage could not be sized: ${sizeErr && sizeErr.message ? sizeErr.message : sizeErr}`)
                     }

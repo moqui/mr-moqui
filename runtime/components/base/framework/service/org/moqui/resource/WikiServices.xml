@@ -2247,6 +2247,8 @@ along with this software (see the LICENSE.md file). If not, see
                     const walk = (pageRef, basePath, treeList, depth) => {
                         if (depth > 32) return
                         for (const child of names.childPages(pageRef, true, pageNameOf)) {
+                            // more than any page shows; a git folder may be there under many paths
+                            if (allChildFileFlatList.length >= 50000) return
                             const path = (basePath ? basePath + '/' : '') + child.name
                             const childList = []
                             allChildFileFlatList.push({path, name: child.name, location: child.ref.location})
@@ -2883,10 +2885,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.resource.getLocationReference(targetLocation).exists) { ec.message.addError(`There is a file at ${targetLocation} already`); return }
             const dirOf = (location) => location.replace(/\.[^/.]*$/, '')
             const files = [{source: sourceLocation, target: targetLocation, rel: ''}]
+            // asked while the tree is read, as one folder of a git drive may be there under many paths
+            const MAX_ENTRIES = 100000
+            let entries = 0
             const walk = (source, target, base, depth) => {
                 const dir = ec.resource.getLocationReference(source)
                 if (!dir.exists || !dir.isDirectory() || depth > 32) return
                 for (const entry of dir.getDirectoryEntries()) {
+                    if (++entries > MAX_ENTRIES) return
                     const name = entry.fileName
                     if (name === '.gitkeep' || skip.has(name)) continue
                     if (pageOnly && depth === 0 && name !== '_attachments') continue
@@ -2898,6 +2904,10 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             if (dirOf(sourceLocation) !== sourceLocation) walk(dirOf(sourceLocation), dirOf(targetLocation), '', 0)
+            if (entries > MAX_ENTRIES) {
+                ec.message.addError(ec.l10n.localize('Refused: more than 100000 files and folders are under this page'))
+                return
+            }
             // a script page (.fancy) runs for whoever views it: only a holder of DATABASE_ADMIN writes one, a copy too
             // (check#WikiPageType, SEC-SCR-81)
             const script = files.find((file) => /\.fancy$/i.test(file.target))

@@ -101,7 +101,7 @@ function trashLocation(p) {
   const change = ec.resource.getLastChange(dbLocation)
   if (change == null) refuse('Nothing to trash at ${location}', {location})
   let size = change.size ?? null
-  if (!change.isFile) { try { size = ec.resource.getTreeSize(dbLocation) } catch (e) { size = null } }
+  if (!change.isFile) { try { size = ec.resource.getTreeSize(dbLocation, 2000) } catch (e) { size = null } }
   return withoutAuthz(() => {
     const trash = ec.entity.makeValue(TRASH)
     trash.setSequencedIdPrimary()

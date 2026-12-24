@@ -294,6 +294,7 @@ use gix::objs::tree::EntryKind;
 use gix::objs::Kind;
 use gix::ObjectId;
 use moqui_lib::object::{basic_convert, Value};
+use moqui_lib::resource::SizeWalk;
 
 use self::index::{BranchIndex, SharedIndex};
 use self::ops::{Author, Edit};
@@ -2356,7 +2357,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         })
     }
 
-    fn tree_size(&self, location: &str) -> Result<u64, Error> {
+    fn tree_size(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         let (repo, path) = self.located(location)?;
         let Some(head) = Self::head(&repo)? else {
             return Ok(0);
@@ -2367,15 +2368,69 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         if !mode.is_tree() {
             return self.file_size(&repo, &id);
         }
-        let mut total = 0;
-        let mut pending = vec![id];
-        while let Some(tree) = pending.pop() {
-            for entry in ops::read_tree(repo.store.as_ref(), &tree)?.entries {
+        self.directory_size(&repo, id, walk)
+    }
+}
+
+/// The directory an import fetches into, removed with this.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        match std::fs::remove_dir_all(&self.0) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("cannot remove {}: {err}", self.0.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A directory whose size is being added up.
+struct OpenTree {
+    id: ObjectId,
+    /// Of its files, and of the directories in it that are done.
+    bytes: u64,
+    /// The directories still to add.
+    trees: Vec<ObjectId>,
+}
+
+impl GitProvider {
+    /// The bytes of every file under tree `root`. One directory may be there under many paths: it is read once, and
+    /// what it holds counts at each of them.
+    fn directory_size(&self, repo: &Repo, root: ObjectId, walk: &mut SizeWalk) -> Result<u64, Error> {
+        let mut read = |id: ObjectId| -> Result<OpenTree, Error> {
+            let mut open = OpenTree {
+                id,
+                bytes: 0,
+                trees: Vec::new(),
+            };
+            for entry in ops::read_tree(repo.store.as_ref(), &id)?.entries {
+                walk.count()?;
                 if entry.mode.is_tree() {
-                    pending.push(entry.oid);
+                    open.trees.push(entry.oid);
                 } else if !entry.mode.is_commit() {
-                    total += self.file_size(&repo, &entry.oid)?;
+                    open.bytes = open.bytes.saturating_add(self.file_size(repo, &entry.oid)?);
                 }
+            }
+            Ok(open)
+        };
+        let mut known: HashMap<ObjectId, u64> = HashMap::new();
+        let mut open = vec![read(root)?];
+        let mut total = 0;
+        while let Some(top) = open.last_mut() {
+            if let Some(next) = top.trees.last().copied() {
+                if let Some(bytes) = known.get(&next) {
+                    top.bytes = top.bytes.saturating_add(*bytes);
+                    top.trees.pop();
+                } else {
+                    let below = read(next)?;
+                    open.push(below);
+                }
+            } else {
+                total = top.bytes;
+                known.insert(top.id, total);
+                open.pop();
             }
         }
         Ok(total)

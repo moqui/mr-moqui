@@ -25,7 +25,7 @@
 //! ec.resource.getLastChange(location)      -> {isFile, size, versionName, date, userId, note} or null
 //! ec.resource.getChildChanges(location)    -> [{name, isFile, size, versionName, date, userId, note}]
 //! ec.resource.getChangeLog(location, limit)-> [{versionName, previousVersionName, versionDate, userId, note, paths}]
-//! ec.resource.getTreeSize(location)        -> bytes
+//! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
@@ -56,11 +56,13 @@
 
 #[cfg(feature = "image")]
 use std::io::Cursor;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
 use crate::context::{ResourceChange, VersionAuthor};
@@ -105,7 +107,10 @@ macro_rules! files_js {
     ec.resource.getLastChange = (location) => host.filesLastChange(String(location));
     ec.resource.getChildChanges = (location) => host.filesChildChanges(String(location));
     ec.resource.getChangeLog = (location, limit) => host.filesChangeLog(String(location), limit == null ? 100 : Number(limit));
-    ec.resource.getTreeSize = (location) => host.filesTreeSize(String(location));
+    ec.resource.getTreeSize = (location, maxMillis) =>
+        maxMillis == null
+            ? host.filesTreeSize(String(location))
+            : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
@@ -166,7 +171,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesLastChange", [Text], files_last_change),
     method!("tools", "filesChildChanges", [Text], files_child_changes),
     method!("tools", "filesChangeLog", [Text, Number], files_change_log),
-    method!("tools", "filesTreeSize", [Text], files_tree_size),
+    method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesContentAddress", [Text], files_content_address),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
@@ -509,10 +514,20 @@ fn files_content_type(call: &mut Call<'_>) -> Result<Ret, HostError> {
     ))
 }
 
+/// `getTreeSize(location, maxMillis)`: the bytes of every file under a location. When there are too many files to count
+/// that is an error, so a quota is never judged by part of a drive; with `maxMillis` it is null, as it is when they were
+/// not counted in that time, for a page that shows the size.
 fn files_tree_size(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let location = call.text_or_empty(0);
-    let size = with_resources(|resources| resources.tree_size(&location))?;
-    Ok(Ret::Value(Value::I64(i64::try_from(size).unwrap_or(i64::MAX))))
+    let within = call.number(1);
+    // a minute is the longest a page waits
+    let until = within.map(|millis| Instant::now() + Duration::from_millis(millis.clamp(0.0, 60_000.0) as u64));
+    let mut walk = SizeWalk::new(SizeWalk::MAX_ENTRIES, until);
+    let size = with_resources(|resources| resources.tree_size_within(&location, &mut walk));
+    if within.is_some() && size.is_err() && walk.stopped() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    Ok(Ret::Value(Value::I64(i64::try_from(size?).unwrap_or(i64::MAX))))
 }
 
 /// `getContentAddress(location)`: what the storage names the content by, for a reader to pin

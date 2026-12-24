@@ -870,7 +870,10 @@ interface MoquiResourceFacade {
     getChildChanges(location: string): (MoquiResourceChange & { name: string })[];
     /** The versions under a location, newest first; on git:// each commit under the path with the paths it changed. */
     getChangeLog(location: string, limit?: number | null): { versionName: string; previousVersionName: string | null; versionDate: unknown; userId: string | null; note: string | null; paths: string[] }[];
+    /** The bytes of every file under a location; more files than are counted (a million) throw. */
     getTreeSize(location: string): number;
+    /** The same for a page that shows it: null when they were not counted in maxMillis, or are too many. */
+    getTreeSize(location: string, maxMillis: number | null): number | null;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
      * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
