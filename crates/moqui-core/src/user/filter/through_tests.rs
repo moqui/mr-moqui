@@ -346,6 +346,8 @@ fn a_reservation_is_found_by_its_order_or_its_asset() {
             }
         });
         assert_eq!(world.found("Reservation", "reservationId"), ["asset", "both", "order"]);
+        let mine = world.facade.find("test.hold.Reservation").unwrap();
+        assert_eq!(mine.count().unwrap(), 3);
         world
             .write(
                 "Reservation",
