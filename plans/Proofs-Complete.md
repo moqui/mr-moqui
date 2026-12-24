@@ -47,7 +47,9 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 | Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |
 | Data protection | Goals for each class of data, in [Data-Classes](../docs/security/Data-Classes.md#goals) |
 | Migration | None between builds: no live systems, every database starts fresh ([README](../README.md)). The Java import stays |
+| Keys | Replaced after a year, and after three for the identities another end pins: goals, in [Key-Policy](../docs/security/Key-Policy.md#when-each-is-replaced). Members of a cluster go on sharing their private keys |
 | Recent sign-in | Asked, with a five minute window, for snapshots (upload, import, download, a job that imports one), data exports, backups, the SQL Runner and the command line when opened, component deploys, conf edits and grants of access; never of a schedule, or of access given by single sign-on, hiring or seed data ([Recent-Auth](../docs/security/Recent-Auth.md)) |
+| Added 2026-12-24 | Yes: a recent sign-in for System and BOSS settings, authorization filters, payment runs, payroll and bank details, terminals on the server's own machine, and approving an agent's conf write; mails about suspicious sign-ins, changed sign-in details and credentials that end soon; a method named on each transition of Marble and Dev-AIDE; the most files of a drive in BOSS. No: a recent sign-in for conf files that git writes. Later: pushed authorization requests, certificates of a few days |
 | Tests | Focused tests for each commit and merge; the whole regression suite once, at the end. Budgets and the 15 second limit are not looked at until then |
 | Builds | One Rust build on the machine at a time: batches are committed unbuilt, merged in one worktree, and linted, built and tested there once ([Build-Test](../docs/Build-Test.md#several-checkouts-on-one-machine)) |
 
