@@ -192,6 +192,33 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- Who else has the records open that the page's screens are about (moqui.watch, docs/logic/Entity-Watch.md), as the user may
+        see them: records is JSON, [[entityName, id], ...]. What org.moqui.ui.WatchServices.get#People answers. -->
+    <transition name="watchPeople" method="get" read-only="true" begin-transaction="false">
+        <parameter name="records"/><parameter name="lastChange"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) {
+                ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            } else {
+                let recordList = []
+                try { recordList = JSON.parse(records || '[]') } catch (err) { recordList = [] }
+                const out = ec.service.sync().name('org.moqui.ui.WatchServices.get#People')
+                        .parameters({recordList: Array.isArray(recordList) ? recordList : [], lastChange: lastChange === 'true'}).call()
+                ec.web.sendJsonResponse({recordList: Array.from(out?.recordList || [])})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- A chat with one of them (userId), or with all: {chatRoomId} -->
+    <transition name="watchChat" method="post">
+        <parameter name="recordEntityName"/><parameter name="recordId"/><parameter name="userId"/>
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.ui.WatchServices.open#PeopleChat')
+                    .parameters({recordEntityName: recordEntityName, recordId: recordId, userId: userId || null}).call()
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {chatRoomId: out.chatRoomId})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- The badge counts alone, for the shell's poll while the notification socket is down: {counts}, what
         org.moqui.ui.ShellServices.get#ShellCounts answers for the current user (null without a counts service). 401
         without a user. -->

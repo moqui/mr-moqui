@@ -143,6 +143,8 @@ fn only_a_plain_conditioned_find_is_cached() {
         pk_fields: Vec::new(),
         one_keys: Vec::new(),
         json: None,
+        watch: std::sync::OnceLock::new(),
+        watch_members: std::sync::OnceLock::new(),
     };
     let lookup = |condition: Option<Condition>, limit: Option<i64>, offset: Option<i64>, filtered: bool| FindLookup {
         entity_name: "E".to_string(),

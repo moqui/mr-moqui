@@ -16,7 +16,8 @@ Rust code here.
 
 ## Test and check
 
-While working, `cargo test -p <crate>` for the crate you change. Before a commit, for any change here:
+While working and before a commit, `cargo test -p <crate>` for the crate you change. Once, in
+[the full run](../docs/Build-Test.md#the-full-run) at the end of a batch or work session, for all that changed here:
 
 ```sh
 cargo lint          # clippy on the workspace, warnings denied

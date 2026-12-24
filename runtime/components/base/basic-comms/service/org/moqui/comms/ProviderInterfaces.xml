@@ -205,6 +205,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="consent" type="Boolean"/>
         </out-parameters>
     </service>
+    <service verb="same" noun="Organization" type="interface">
+        <description>same-organization: which of the users in userIdList are of the current user's organization
+            (org.moqui.ui.WatchServices get#People), for whom that user's screens show their full names. Registered in a
+            component's conf (screen-facade shell-providers), so it is asked for every user, with authorization disabled: it
+            answers only ids it was asked of. With no provider everyone is; with several each must say so; one that fails
+            answers for nobody.</description>
+        <in-parameters>
+            <parameter name="userIdList" type="List" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="sameUserIdList" type="List"/>
+        </out-parameters>
+    </service>
     <service verb="call" noun="Target" type="interface">
         <description>call-target: which of the users in userIdList the current user may not call, transfer a call to or add
             to a call (org.moqui.call.CallTransferServices transfer#Call and add#CallParticipant, CallServices start#Call),

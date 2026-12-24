@@ -62,6 +62,7 @@ mod urls;
 mod user;
 mod utilities;
 mod vectors;
+mod watch;
 mod web;
 
 pub(crate) use l10n::rounding_strategy_named;

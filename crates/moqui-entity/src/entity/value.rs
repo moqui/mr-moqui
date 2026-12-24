@@ -2364,7 +2364,8 @@ impl EntityFacade {
             )?;
         }
         // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the write already ran.
-        if let Err(err) = cache::on_write_shared(self, entity_name, operation, &cache_values) {
+        if let Err(err) = cache::on_write_shared(self, entity_name, operation, &cache_values, write_columns.as_deref())
+        {
             tracing::error!(error = %err, "Could not clear or publish the cache for {operation} of {entity_name}");
         }
         after_statement(self, &tx, true);

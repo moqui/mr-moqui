@@ -42,7 +42,7 @@ const viewsPage = () => {
             const saved=()=>new Response('{}',{status:200,headers:json});
             if(!path.endsWith('.qvt')) return hold?new Promise((done)=>held.push(()=>done(saved()))):Promise.resolve(saved());
             signals.push(init.signal);
-            return new Promise((done)=>answers.push((text)=>done(text?new Response(text,{status:200,headers:{'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'}})
+            return new Promise((done)=>answers.push((text)=>done(text?new Response(text,{status:200,headers:{'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment','X-Moqui-Watch':'1'}})
                 :new Response(JSON.stringify({errorCode:404,errors:'The list is gone'}),{status:404,headers:json}))));};
         // the cards of the names, a row's title and a cell only the server's slot has
         window.cards=(names)=>'<m-list-view-rows view="board" :rows="['+names.map((name)=>"{id:'"+name+"',name:'"+name+"',stage:'todo'}").join(',')+
@@ -119,6 +119,66 @@ feature("a list's other view is read when it is picked, and the view before it s
         page.evaluate(() => { answers[3](cards(["Late"])); answers[4](tree); return true })
         page.waitFor(() => look().view === "tree")
         assert.deepEqual(look().cards, [])
+    },
+})
+
+feature("the rows of a view read on their own are read again when Entity Watch tells of a change to them", {
+    expect() {
+        const page = viewsPage()
+        // nothing to answer, which expect would take for a condition not met
+        const run = (fn) => { page.evaluate(fn) }
+        run(() => moqui.loadScript("/js/WebrootWatch.js", null, () => !!moqui.watch))
+        page.waitFor(() => !!moqui.watch)
+        run(() => {
+            Object.assign(moqui.watch, { on: true, tab: "t", random: () => 0 })
+            window.parts = () => Array.from(moqui.watch.parts.values())
+            window.told = () => { const part = parts()[0]; part.step = 0; moqui.watch.tell(part, { scope: part.id, load: part.load, changed: true, records: [] }, 0) }
+        })
+        page.locator("#Items_views_board").click()
+        page.waitFor(() => answers.length === 1)
+        run(() => answers[0](cards(["One"])))
+        page.waitFor(() => look().view === "board" && parts().length === 1 && parts()[0].live)
+
+        // looked for, then offered and not put in unasked; taken, the rows are read again and the cards stay until they are here
+        run(() => told())
+        page.waitFor(() => answers.length === 2)
+        run(() => answers[1](cards(["One", "Two"])))
+        page.waitFor(() => moqui.watch.state.lists === 1)
+        assert.deepEqual(page.evaluate(() => look().cards), ["One cell"])
+        run(() => moqui.watch.apply({ lists: true }))
+        page.waitFor(() => answers.length === 3)
+        assert.deepEqual(page.evaluate(() => look().cards), ["One cell"])
+        run(() => answers[2](cards(["One", "Two"])))
+        page.waitFor(() => look().cards.length === 2)
+
+        // while the list shows nothing is asked; picked again, the board is read anew
+        page.locator("#Items_views_list").click()
+        page.waitFor(() => look().view === "list")
+        run(() => told())
+        page.waitFor(() => parts().length === 0)
+        assert.equal(page.evaluate(() => answers.length), 3)
+        page.locator("#Items_views_board").click()
+        page.waitFor(() => answers.length === 4)
+
+        // gone with the list
+        run(() => { answers[3](cards(["Two"])) })
+        page.waitFor(() => look().cards.length === 1 && parts().length === 1)
+        run(() => { vm.here = false })
+        page.waitFor(() => parts().length === 0)
+    },
+})
+
+feature("a list made anew from the page's first answer is at the view the user picked since", {
+    expect() {
+        const page = viewsPage()
+        // nothing to answer, which expect would take for a condition not met
+        const run = (fn) => { page.evaluate(fn) }
+        // the page was asked for with view=list, which chosen says; its parameters have the view picked by now
+        run(() => { vm.here = false; vm.currentParameters = { view: "board", stage: "open" } })
+        page.waitFor(() => !document.getElementById("Items_views"))
+        run(() => { vm.here = true })
+        page.waitFor(() => answers.length === 1)
+        assert.equal(page.evaluate(() => sent[0].params.moquiListRows), "Items.board")
     },
 })
 

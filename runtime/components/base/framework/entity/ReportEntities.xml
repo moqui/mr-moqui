@@ -3,7 +3,8 @@
     <!-- The report definitions (plans/archive/data-model-review/Framework-Content.md 6.5, #14): Definition, DefinitionVersion and
         DefinitionReference until December 2026, renamed for their domain so the bare name stays free. -->
     <!-- hemp: framework:data-statement/Report#d4ge0 -->
-    <entity entity-name="ReportDefinition" package="moqui.report" use="configuration" cache="never">
+    <!-- watched, though it is configuration: people have one open and edit it together (a CalcGrid document) -->
+    <entity entity-name="ReportDefinition" package="moqui.report" use="configuration" cache="never" watch="true">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="definitionType" type="text-short"/>
         <field name="title" type="text-medium"/>

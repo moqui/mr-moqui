@@ -45,6 +45,11 @@
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').documents())</script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- the viewer has a saved document open (definitionId): those who do see each other (Entity Watch) -->
+    <transition name="calcOpened" method="get" read-only="true" begin-transaction="false">
+        <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').opened())</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="calcShareGroups" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/CalcGrid.js').shareGroups())</script></actions>
         <default-response type="none"/>

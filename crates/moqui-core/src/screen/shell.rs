@@ -169,7 +169,7 @@ pub struct PageAction {
 /// The provider hooks an app root's `shell-providers` may declare (plans/archive/Comms-Framework.md §3.3): services the framework
 /// calls through [`crate::service`]'s `call#Providers` and combines, so several apps answer one hook. Each is declared
 /// with a provider-qualified `name`, a `service` and a `sequence`, and merged by `name` in a screen-extend.
-pub const PROVIDER_HOOKS: [&str; 18] = [
+pub const PROVIDER_HOOKS: [&str; 19] = [
     "inbox-source",
     "recipient-source",
     "record-lookup",
@@ -197,6 +197,8 @@ pub const PROVIDER_HOOKS: [&str; 18] = [
     "fill-source",
     // the screens whose custom fields the current user manages (CustomFieldServices store#CustomField)
     "custom-field-screens",
+    // which users are of the current user's organization, so their full names are shown (WatchServices get#People)
+    "same-organization",
 ];
 
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root
@@ -206,8 +208,9 @@ pub const PROVIDER_HOOKS: [&str; 18] = [
 ///
 /// `shell-indicator` too, so an indicator is the same for every signed-in user whatever apps they may open: the
 /// framework's conf answers live location's "Sharing location" (plans/archive/Location-Sharing.md §3.3), a provider that reads
-/// only the caller's own rows, as a conf's provider must, since it runs with authorization disabled.
-pub const CONF_PROVIDER_HOOKS: [&str; 2] = ["sms-consent", "shell-indicator"];
+/// only the caller's own rows, as a conf's provider must, since it runs with authorization disabled. And
+/// `same-organization`, which is asked for a user whatever apps they may open.
+pub const CONF_PROVIDER_HOOKS: [&str; 3] = ["sms-consent", "shell-indicator", "same-organization"];
 
 /// A provider of one of the [`PROVIDER_HOOKS`].
 #[derive(Clone, Debug, Default)]

@@ -41,7 +41,7 @@ The helpers, all in `scripts/` ([Mobile-Client, Tests](../../../docs/ui/Mobile-C
 | --- | --- |
 | `android-env.sh` | SDK, NDK, JDK paths |
 | `android-smoke.sh` | Install, start, frame check, refused notification tap, restart |
-| `check-android.sh` | Clippy for both Android targets, then the plugin crates' Kotlin by Gradle (the sim-dialer's JVM tests, the sim-sms compile; skipped without a JDK or SDK); run after a Rust or plugin Kotlin change |
+| `check-android.sh` | Clippy for both Android targets, then the plugin crates' Kotlin by Gradle (the sim-dialer's JVM tests, the sim-sms compile; skipped without a JDK or SDK); for a Rust or plugin Kotlin change, in the [full run](../../../docs/Build-Test.md#the-full-run) |
 | `android-location-share.sh` (+ `.py`) | Live location walk: server half, sign-in, share, notification, Stop |
 | `android-vault.sh` (+ `.py`) | The vault's device memory walk (Mobile-Desktop-Exit-Checks V5-2, -5, -6, -7): PIN and fingerprint, the app's dialog, the BiometricPrompt by finger and PIN, the refusals, a new fingerprint, the power button, Lock, sign-out, taken off and revoked; evidence per step |
 | `android-md6.sh` (+ `.py`, `android_drop_relay.py`) | The exit checks MD6 on the emulator (Mobile-Desktop-Exit-Checks MD6-3 to -7, -11, -12): two fixture servers, a relay that cuts the connection or drops the answers of POSTs, a Chromium as the other person; MD4's and MD5's checks offline (airplane mode and the relay cut, swiped away), the process killed mid-queue and WorkManager's send, two accounts, rings on a PIN-locked phone by ntfy (Answer, Decline, ended, Doze), revocation, an upgrade; evidence per step |
@@ -162,8 +162,8 @@ mr-moqui's docs and plans do not link evidence. They say what a test checks, and
 1. Reproduce. Run the same check again. Keep the `before` bundle.
 2. Trace. Read logcat and the code the item names. Find the line that causes the failure, not only where it shows.
 3. Fix. Change as few lines as you can. Keep the structure of the code. Follow AGENTS.md.
-4. Test. Add the regression test that would have caught the bug (testing skill). Run `scripts/check-android.sh`
-   after a Rust change.
+4. Test. Add the regression test that would have caught the bug (testing skill) and run it. The
+   APK build of step 5 compiles a Rust change for Android; `scripts/check-android.sh` is for the full run.
 5. Rebuild and install the APK. Re-run the same check, with the same steps.
 6. Keep the `after` bundle. Compare it with `before`.
 7. Update the item in `plans/Testing-Needed.md`: remove the row when all of it passed; keep it, with only the open

@@ -36,6 +36,7 @@ use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
 use moqui_core::screen::agent_tools::{self, for_agent};
 use moqui_core::service::call::{sync_checked, CallOptions};
+use moqui_core::watch::names;
 use moqui_core::workbook;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::json::{from_json, to_json};
@@ -1095,18 +1096,12 @@ fn get_calc_cells(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             let selection = parameters
                 .get("selection")
                 .map_or(Json::Null, |selection| together::place_of(&to_json(selection)));
-            presence.set(
-                &key,
-                &client,
-                &user,
-                &together::display_name(facade, &user),
-                Some(sheet),
-                selection,
-            );
-            out.insert(
-                "peers".to_string(),
-                Value::List(presence.peers(&key, &client).iter().map(from_json).collect()),
-            );
+            presence.set(&key, &client, &user, &names::public(&user), Some(sheet), selection);
+            let peers = presence.peers(&key, &client);
+            names::ask(&user, peers.iter().filter_map(|peer| peer["userId"].as_str()));
+            let peers = json!({ "peers": peers });
+            let peers = names::told(&user, &peers).unwrap_or(peers);
+            out.insert("peers".to_string(), from_json(&peers["peers"]));
             // the view's own user, to tell its user's other clients among the peers
             out.insert("userId".to_string(), Value::String(user));
         }

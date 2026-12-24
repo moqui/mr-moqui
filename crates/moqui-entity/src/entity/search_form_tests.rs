@@ -256,6 +256,24 @@ fn text_that_does_not_convert_is_left_out_with_a_message_naming_the_field() {
     );
 }
 
+/// A find form's number is read as its user writes it, as an edit form's is.
+#[test]
+fn a_number_to_find_may_have_the_users_separators() {
+    let found = search(&[("testNumberInteger", "60,000"), ("testNumberDecimal_from", "1,234.5")]);
+    let found = conditions(&found);
+    assert!(
+        found.contains(&Condition::equals("testNumberInteger", Value::I64(60_000))),
+        "{found:?}"
+    );
+    let from = Value::Decimal("1234.5".parse().unwrap());
+    assert!(
+        found
+            .iter()
+            .any(|condition| matches!(condition, Condition::GreaterEqual(_, value) if *value == from)),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn a_period_makes_a_half_open_range() {
     let found = conditions(&search(&[

@@ -29,7 +29,7 @@
     const MAX_AGE_SECONDS = 300;
 
     function request(name, body) {
-        const headers = { Accept: "application/json" };
+        const headers = Object.assign({ Accept: "application/json" }, moqui.tabHeaders && moqui.tabHeaders());
         const init = { method: body ? "POST" : "GET", headers, credentials: "same-origin" };
         if (body) {
             headers["Content-Type"] = "application/json";

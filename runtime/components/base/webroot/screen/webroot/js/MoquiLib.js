@@ -182,7 +182,7 @@
                 const value = obj[key];
                 (Array.isArray(value) ? value : [value]).forEach((item) => {
                     if (item === null || item === undefined) return;
-                    parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(item));
+                    parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(item)));
                 });
             });
             return parts.join("&");
@@ -291,13 +291,34 @@
             }
             return true;
         },
+        // A number as the user's locale writes it, or as a program does (65000.5) where that is not one the locale groups, as the
+        // server reads it (moqui_lib::format::parse_decimal).
         parseNumber: (value) => {
+            const text = String(value).trim();
+            if (/^[-+]?\d*\.\d+$/.test(text) && !(moqui.thousandSeparator === "." && /^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(text))) return parseFloat(text);
             const replValue = String(value).split(moqui.thousandSeparator).join("");
             return replValue.indexOf(moqui.decimalSeparator) === -1 ? parseInt(replValue, 10) : parseFloat(replValue.replace(moqui.decimalSeparator, "."));
         },
+        // The values of a form's number inputs as they are sent, which is 65000.5 in every locale. Where the user's numbers have a
+        // decimal comma the server would read 1.234 as 1,234, so that is sent as 1.2340. moqui-html.js does the same.
+        sendNumbers: (form, data) => {
+            if (moqui.decimalSeparator === ".") return;
+            Array.from((form && form.elements) || []).forEach((field) => {
+                const value = field.type === "number" && field.name ? data.get(field.name) : null;
+                if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
+            });
+        },
+        // A value as a request sends it: a number (not a text) of a script or of a screen's data written as sendNumbers writes one.
+        sentNumber: (value) => (moqui.decimalSeparator !== "." && typeof value === "number" && /^-?\d{1,3}\.\d{3}$/.test(String(value)) ? value + "0" : value),
+        // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
+        // it groups with a space in de_AT and pt_PT, and gives none for 1000.5 in Spanish. Without that file, the browser's.
         setNumberSeparators: (locale) => {
+            if (moqui.l10n && moqui.l10n.separators) {
+                [moqui.thousandSeparator, moqui.decimalSeparator] = moqui.l10n.separators(locale);
+                return;
+            }
             try {
-                const parts = new Intl.NumberFormat(locale).formatToParts(1000.5);
+                const parts = new Intl.NumberFormat(locale).formatToParts(1234567.5);
                 parts.forEach((part) => {
                     if (part.type === "group") moqui.thousandSeparator = part.value;
                     if (part.type === "decimal") moqui.decimalSeparator = part.value;
@@ -881,7 +902,10 @@
             try { const at = new URL(url, root.location.href); return at.pathname.length + at.search.length > max; } catch (_) { return url.length > max; }
         },
 
-        // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
+        // The header that says which tab of the browser a request to this server is of (WebrootWatch.js), for a fetch of one's own.
+        tabHeaders: () => (moqui.watch ? moqui.watch.headers() : {}),
+
+        // load (options): the act that this request is made for. watch: the part of the page it loads (WebrootWatch.js). fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         // reauth (options): an answer refused for want of a recent sign-in (X-Moqui-Reauth, docs/security/Recent-Auth.md) asks the
         // user to confirm who they are and the request is sent once more, as a form is; a cancel gives the refusal.
@@ -922,6 +946,7 @@
                 return Promise.reject({ ok: false, status: 414, statusText: "URI Too Long", headers: new root.Headers(), text: "",
                     error: new Error("The address is longer than the server takes") });
             }
+            const watched = moqui.watch ? moqui.watch.asks(target, method, opts, headers) : null;
             const load = opts.load || moqui.actLoad;
             return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {
                 let json;
@@ -937,12 +962,17 @@
                 if (preferences && moqui.onPreferences) {
                     try { moqui.onPreferences(JSON.parse(decodeURIComponent(preferences))); } catch (err) { console.info("X-Moqui-Preferences not read", err); }
                 }
+                if (watched) {
+                    if (response.ok) moqui.watch.answered(watched, result);
+                    else moqui.watch.failed(watched);
+                }
                 const settle = () => { if (!response.ok) throw result; return result; };
                 if (opts.reauth && moqui.reauth && response.headers.get("X-Moqui-Reauth") === "required")
                     return moqui.reauth.confirm().then(() => true, () => false)
                         .then((confirmed) => (confirmed ? moqui.request(url, Object.assign({}, opts, { reauth: false })) : settle()));
                 return settle();
             }), (error) => {
+                if (watched) moqui.watch.failed(watched);
                 if (error && error.name === "AbortError") throw { aborted: true, status: 0, error };
                 moqui.noteAnswer(0, null);
                 throw { ok: false, status: 0, error, text: "" };
@@ -1148,12 +1178,14 @@
                     this.initWebSocket();
                 }
             };
-            // back online: a socket that was made and closed opens now, with its six tries again
-            if (root.addEventListener) root.addEventListener("online", () => {
+            // a socket that was made and closed opens now, with its six tries again: the browser is back online, or the user is
+            // back at the page (WebrootWatch.js)
+            this.wake = () => {
                 if (!this.webSocket) return;
                 this.tryReopenCount = 0;
                 this.tryReopen();
-            });
+            };
+            if (root.addEventListener) root.addEventListener("online", this.wake);
             this.displayNotify = (jsonObj) => {
                 if (!this.displayEnable) return;
                 if (jsonObj.title && jsonObj.showAlert === true) moqui.notifyNotification(jsonObj, moqui.notifyGrowl);

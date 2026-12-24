@@ -229,6 +229,8 @@ pub(crate) struct Inner {
     pub(crate) tables: super::meta::TableState,
     /// Definitions built at runtime, consulted when the file model has no such name. See [`super::derived`].
     pub(crate) derived: super::derived::DerivedDefinitions,
+    /// The records the open browser tabs show. See [`super::watch`].
+    watches: Arc<super::watch::Watches>,
 }
 
 /// Why a value in a format of Moqui Java is not read by default (`entity-facade` `crypt-read-java`), and what to do.
@@ -420,6 +422,8 @@ impl EntityFacade {
         };
         // read before the model is kept, so a profile that cannot be stored stops the start with its reason
         let embedding_profiles = super::vector::profiles_from_conf(conf.first_named("entity-facade").as_ref())?;
+        let watches = Arc::new(super::watch::Watches::default());
+        watches.configure(conf);
         let facade = Self {
             inner: Arc::new(Inner {
                 model: SharedModel::new(model, conf.write_string()),
@@ -452,6 +456,7 @@ impl EntityFacade {
                 slots: RwLock::new(HashMap::new()),
                 tables: super::meta::TableState::default(),
                 derived: super::derived::DerivedDefinitions::default(),
+                watches,
             }),
         };
         facade.set_embedding_profiles(embedding_profiles);
@@ -546,6 +551,16 @@ impl EntityFacade {
     /// `load-entity` files stay the ones the facade opened with: a new `load-entity` entry waits for a restart.
     pub fn replace_conf_text(&self, text: &str) {
         self.inner.model.replace_conf_text(text);
+        match MNode::parse_text("the merged conf", text) {
+            Ok(conf) => self.inner.watches.configure(&conf),
+            Err(err) => tracing::error!(error = %err, "The entity watch keeps its settings: the conf does not parse"),
+        }
+    }
+
+    /// The registry of the records the open browser tabs show ([`super::watch`]).
+    #[must_use]
+    pub fn watches(&self) -> &Arc<super::watch::Watches> {
+        &self.inner.watches
     }
 
     pub fn sim_active(&self) -> bool {

@@ -449,6 +449,32 @@ test("a qvt answer goes where its JSON says only when it is application/json, an
     }
 });
 
+test("an m-form sends the values of its number inputs as the server reads them in the user's locale", async () => {
+    const formOptions = qvt.components["m-form"];
+    const originalFetch = globalThis.fetch;
+    const el = document.createElement("form");
+    el.innerHTML = '<input type="number" step="any" name="weight"><input type="number" step="any" name="amount"><input name="total">';
+    const form = Object.assign(formOptions.data.call({ fieldsInitial: { weight: "1.234", amount: "65000.5", total: "1.234" } }), formOptions.methods, {
+        method: "POST", action: "/save", $refs: { qForm: { $el: el } }, $emit() {},
+        $root: { loading: 0, appRootPath: "", moquiSessionToken: "t", getCsrfToken() {} }
+    });
+    let sent;
+    try {
+        moqui.setNumberSeparators("de-DE");
+        await new Promise((resolve) => {
+            globalThis.fetch = (url, init) => { sent = init.body; return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })); };
+            form.handleResponse = resolve;
+            form.submitGo();
+        });
+    } finally {
+        moqui.setNumberSeparators("en-US");
+        globalThis.fetch = originalFetch;
+    }
+    assert.deepEqual(["weight", "amount", "total"].map((name) => sent.get(name)), ["1.2340", "65000.5", "1.234"]);
+    // what the form shows stays as it was typed
+    assert.equal(form.fields.weight, "1.234");
+});
+
 test("an m-form answer is read as JSON only when it is application/json, and its redirect followed only when it is a followable link", async () => {
     const formOptions = qvt.components["m-form"];
     const originalFetch = globalThis.fetch;

@@ -17,10 +17,11 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Dialogs of the page around an application; a theme can lock what they offer.</description>
     <link type="code" file="screen/webroot/js/WebrootFloats.js"/>
     <link type="code" file="screen/webroot/js/WebrootLayouts.js"/>
+    <link type="code" file="screen/webroot/js/WebrootWatch.js"/>
     <section id="sw280" title="Appearance">
         <element id="eikz8" kind="form" label="Appearance…">
             <shows>light or dark, colors, fonts, sizes, density and motion, as far as the theme leaves them to the
-                user</shows>
+                user, and whether to be told when others change what is open</shows>
             <response>the page changes at once</response>
             <link type="designs" ref="story/FindTheWay#atoam"/>
         </element>

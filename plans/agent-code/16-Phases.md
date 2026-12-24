@@ -8,7 +8,8 @@ Part of [Agent Code](README.md).
   servers (single node and cluster). A feature is not done when it works only in the browser.
 - A phase is done when:
   - its regression tests for the rules it added pass ([15](15-Tests.md));
-  - `./moq test-framework` passes within the `agent-code` budget;
+  - the specs of what it touched pass; `./moq test-framework` and the `agent-code` budget are the
+    [full run](../../docs/Build-Test.md#the-full-run)'s, after the last phase;
   - `moqui lint --screens` is clean;
   - the attack-surface rows for its routes, processes and tools are in `docs/security/` ([14 §8](14-Security.md#8-attack-surface-docs));
   - the user docs for it are in `docs/ai/Agent-Code*.md`;
