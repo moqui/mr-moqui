@@ -367,6 +367,14 @@ along with this software (see the LICENSE.md file). If not, see
                 </if>
             </if>
 
+            <!-- One proof makes one change: of two changes at once on the same mailed reset password (or old password) the
+                second waits here for the row, finds the password changed since it read the account, and is refused. -->
+            <if condition="!adminPath">
+                <entity-find-one entity-name="moqui.security.UserAccount" value-field="lockedAccount" for-no-key-update="true"/>
+                <if condition="lockedAccount == null || ec.user.timestampMillis(lockedAccount.get('passwordSetDate')) !== ec.user.timestampMillis(userAccount.get('passwordSetDate'))">
+                    <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+            </if>
+
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="context"
                     in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify}"/>
             <if condition="updateSuccessful &amp;&amp; !ec.message.hasError()">
