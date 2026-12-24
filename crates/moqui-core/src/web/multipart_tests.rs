@@ -449,3 +449,57 @@ fn an_uploaded_file_name_is_safe_in_a_location() {
         "C_ notes.md"
     );
 }
+
+/// A file is let by the rules for what arrives as a piece of one only where the pieces are joined and held to them: in the
+/// field of that name on that route, and then it is none of `_fileUploadList`, which elFinder keeps every file of.
+#[test]
+fn only_a_piece_on_its_own_route_waits_for_the_rules() {
+    // the start of a zip, which cannot be read as one
+    let data = body(&[
+        (
+            "Content-Disposition: form-data; name=\"chunk\"; filename=\"a.zip\"",
+            b"PK\x03\x04 and more",
+        ),
+        (
+            "Content-Disposition: form-data; name=\"note\"; filename=\"b.txt\"",
+            b"a text",
+        ),
+    ]);
+    let rules = Rules {
+        refuse_archive_links: true,
+        remove_image_metadata: false,
+    };
+    let dir = std::env::temp_dir().join(format!("moqui-spool-piece-{}", std::process::id()));
+    let spool = Spool {
+        dir: dir.clone(),
+        memory_limit: 1000,
+        field_limit: 100,
+        fields_total: usize::MAX,
+        memory_total: usize::MAX,
+        max_total: u64::MAX,
+    };
+    for (path, taken) in [
+        ("/apps/BasicComms/Chat/uploadChunk", true),
+        ("/apps/BasicComms/Chat/upload", false),
+        ("/apps/BasicComms/Chat/uploadChunk/more", false),
+        ("/uploadChunk/apps/tools/ElFinder/command", false),
+    ] {
+        let mut parsed = parse(TYPE, &data).unwrap();
+        parsed.arrive(rules, &spool, path);
+        assert_eq!(parsed.files[0].refusal().is_none(), taken, "{path}");
+
+        let mut request = crate::web::WebRequest::new("POST", path);
+        request.set_header("content-type", TYPE);
+        request.body.clone_from(&data);
+        let files = match crate::web::parse_body(&request) {
+            Ok(read) => read.multipart,
+            Err(_) => panic!("{path}: a form with two files"),
+        };
+        assert!(files.contains_key("chunk") && files.contains_key("note"), "{path}");
+        let Some(Value::List(all)) = files.get("_fileUploadList") else {
+            panic!("{path}: no list of files");
+        };
+        assert_eq!(all.len(), if taken { 1 } else { 2 }, "{path}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -32,13 +32,14 @@ const UPLOAD_FEED: usize = 1024 * 1024;
 /// A `multipart/form-data` body read as it arrives, up to `limit` bytes: its fields, and its files in memory or (past
 /// 256 KiB) spooled to `runtime/tmp/upload`. Each chunk must come within `webapp-list/webapp[webroot]/web-protection/requests@upload-idle-timeout`.
 /// With a malware scanner set, each file has been scanned when this returns, or the first one refused: no request worker
-/// waits for the scanner. `client` is whom it comes from. `_slot` is the upload's place among those arriving
+/// waits for the scanner. `path` is the request's, `client` whom it comes from. `_slot` is the upload's place among those arriving
 /// ([`Uploads::take`]), held until then.
 pub(crate) async fn read_multipart(
     state: &HttpState,
     body: axum::body::Body,
     limit: usize,
     content_type: &str,
+    path: &str,
     client: IpAddr,
     _slot: UploadSlot,
 ) -> Result<moqui_core::web::multipart::Parsed, BodyRefused> {
@@ -93,7 +94,8 @@ pub(crate) async fn read_multipart(
                 return Ok(parsed);
             }
             let spool = Spool::under(state.factory.runtime_dir());
-            let parsed = crate::scan::arrived(parsed, move |parsed, rules| parsed.arrive(rules, &spool))
+            let path = path.to_string();
+            let parsed = crate::scan::arrived(parsed, move |parsed, rules| parsed.arrive(rules, &spool, &path))
                 .await
                 .map_err(|err| BodyRefused::Failed(err.to_string()))?;
             return crate::scan::scanned(&owner_of(client), parsed, |parsed, round| parsed.scan(round))
