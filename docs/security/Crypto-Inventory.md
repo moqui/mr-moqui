@@ -39,6 +39,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-core/src/seal/mod.rs` | derive, hash, random | Makes the root key, and derives keys from it |
 | `crates/moqui-core/src/seal/recovery.rs` | encrypt, hash, random | The recovery key, its shares and the salted hash of each |
 | `crates/moqui-core/src/seal/secrets.rs` | encrypt, hash, random | Seals the `SecretValue` rows (AES-256-GCM), and makes generated secrets |
+| `crates/moqui-core/src/seal/settle.rs` | encrypt | Opens what a key from before a new root key sealed, until every row is under the new ones (AES-256-GCM) |
 | `crates/moqui-core/src/service/call_media.rs` | mac, hash | TURN credentials (HMAC-SHA1, as TURN defines them) |
 | `crates/moqui-core/src/service/chat_bridge_edge.rs` | mac, hash | The MAC of a webhook an edge node hands on |
 | `crates/moqui-core/src/service/chat_bridge_web.rs` | mac, hash, random | The addresses a network fetches a message's files at (HMAC-SHA256) |
@@ -176,8 +177,9 @@ tokens, nonces), by directory.
 - `crates/moqui-core/src/seal/methods`: `kms.rs` hash
 - `crates/moqui-core/src/search/postgres`: `mod.rs` random
 - `crates/moqui-core/src/service`: `chat_bridge.rs` hash; `chat_bridge_relay.rs` hash; `chat_link.rs` hash; `images.rs` random; `replay_store.rs` hash; `semaphore.rs` hash; `sip_credential.rs` hash, random; `speech.rs` hash; `sso_app.rs` hash; `user_keys.rs` hash, random; `web_push.rs` hash
-- `crates/moqui-core/src/telemetry`: `ingest.rs` hash; `mod.rs` hash, random
+- `crates/moqui-core/src/telemetry`: `ingest.rs` hash; `mod.rs` hash, random; `volume.rs` random
 - `crates/moqui-core/src/user`: `factor.rs` random; `login.rs` random; `screen.rs` hash; `totp.rs` hash
+- `crates/moqui-core/src/user/filter`: `maps.rs` hash
 - `crates/moqui-core/src/web`: `multipart.rs` hash
 - `crates/moqui-dav/src/dav`: `locks.rs` random; `mod.rs` hash
 - `crates/moqui-desktop/acceptance`: `tools-walk.mjs` hash
@@ -185,12 +187,13 @@ tokens, nonces), by directory.
 - `crates/moqui-devkit/src/deploy`: `conf_edit.rs` hash
 - `crates/moqui-devkit/src/entity_lint`: `rules.rs` hash
 - `crates/moqui-devkit/src/index`: `mod.rs` hash
-- `crates/moqui-entity/src/entity`: `sequence.rs` random
+- `crates/moqui-entity/src/entity`: `field_rw.rs` random; `sequence.rs` random
 - `crates/moqui-entity/src/entity/value`: `grant_period.rs` hash
 - `crates/moqui-entity/src/resource`: `blob.rs` hash, random
 - `crates/moqui-entity/src/transaction`: `manager.rs` random
 - `crates/moqui-git/src`: `archive.rs` hash, random; `db.rs` hash; `lease.rs` random; `merge.rs` hash; `ops.rs` hash; `reach.rs` hash
 - `crates/moqui-git/src/ci`: `token.rs` hash, random
+- `crates/moqui-git/src/ci/driver`: `mod.rs` hash
 - `crates/moqui-git/src/ci/runner`: `mod.rs` hash, random
 - `crates/moqui-git/src/gc`: `local.rs` hash
 - `crates/moqui-git/src/server`: `pack_in.rs` hash; `pack_out.rs` hash; `push.rs` hash; `receive.rs` hash; `upload.rs` hash
@@ -205,7 +208,7 @@ tokens, nonces), by directory.
 - `crates/moqui-host/src/test_client`: `browser.rs` hash; `prelude.js` hash
 - `crates/moqui-host/src/test_client/load`: `pace.rs` random
 - `crates/moqui-host/src/vault_cmd`: `client.rs` random; `mod.rs` random
-- `crates/moqui-instance/src`: `common.rs` random; `deploy.rs` random; `monitor.rs` hash, random; `provision.rs` hash, random; `ssh.rs` random
+- `crates/moqui-instance/src`: `common.rs` random; `deploy.rs` random; `monitor.rs` hash, random; `plan.rs` hash; `provision.rs` hash, random; `ssh.rs` random
 - `crates/moqui-instance/src/rotate`: `mod.rs` random
 - `crates/moqui-lib/src`: `json.rs` hash; `private_fs.rs` random; `s3.rs` hash; `tls_pin.rs` hash
 - `crates/moqui-lib/src/docker`: `podman.rs` random
@@ -252,6 +255,7 @@ tokens, nonces), by directory.
 - `runtime/components/base/framework/service/org/moqui/admin`: `Access.js` hash; `ConfigurationConnections.js` hash; `ConfigurationProviders.js` hash; `DataTransferBatch.js` random; `DataTransferExports.js` random; `DataTransferLib.js` hash
 - `runtime/components/base/framework/service/org/moqui/call`: `CallRecordings.js` hash; `Calls.js` hash, random; `MeetingBoardAccess.js` hash
 - `runtime/components/base/framework/service/org/moqui/chat`: `ChatBlocks.js` hash; `ChatInvites.js` hash, random; `ChatKeys.js` random; `ChatServices.xml` hash; `ChatSticker.js` hash; `IMessage.js` random; `Mesh.js` hash, random; `Sim.js` hash; `XmppServices.xml` hash, random
+- `runtime/components/base/framework/service/org/moqui/impl`: `AccountNotice.js` hash
 - `runtime/components/base/framework/service/org/moqui/maps`: `LocationShares.js` hash, random; `MapGeocoders.js` hash; `MapOgc.js` hash; `MapOverlays.js` hash; `MapPackages.js` hash, random; `MapProviders.js` hash; `MapSources.js` hash
 - `runtime/components/base/framework/service/org/moqui/resource`: `WikiServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui/ui`: `UnitPolicy.js` hash
@@ -269,5 +273,5 @@ tokens, nonces), by directory.
 - `runtime/components/dev/dev-aide/service/org/moqui/devaide`: `Boards.js` hash
 - `runtime/components/dev/dev-aide/src`: `buffers.rs` hash; `changeset.rs` hash; `coedit.rs` hash; `data_load.rs` hash; `dbform.rs` hash; `eca_specs.rs` hash; `local_run.rs` hash; `replace.rs` hash; `repo.rs` hash; `screens.rs` hash; `services.rs` hash; `types.rs` hash; `workspace.rs` hash
 - `runtime/components/dev/dev-aide/src/agent`: `container_files.rs` hash; `plan_files.rs` hash; `propose.rs` hash
-- `runtime/components/dev/dev-aide/src/container_run`: `base.rs` hash; `mod.rs` hash; `tree.rs` hash
+- `runtime/components/dev/dev-aide/src/container_run`: `base.rs` hash; `tree.rs` hash
 - `runtime/components/dev/dev-aide/src/hosting`: `connect.rs` hash
