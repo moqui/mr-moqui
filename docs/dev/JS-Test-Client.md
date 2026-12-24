@@ -305,7 +305,7 @@ response and a session are objects the calls return; their classes are not globa
 | Request option | |
 |---|---|
 | `params` | Query parameters; an array value repeats the name |
-| `form`, `json`, `body`, `multipart` | The body: URL-encoded, JSON, text, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
+| `form`, `json`, `body`, `base64`, `multipart` | The body: URL-encoded, JSON, text, bytes in Base64, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
 | `headers` | Request headers. A header given here wins over the session's; a `Cookie` given here replaces the jar's |
 | `follow` | Follow redirects, up to 10. Off by default, so a test sees each 3xx and its `Location` |
 | `csrf` | The session token on POST, PUT, PATCH and DELETE: sent when the session has one by default, `false` to leave it out, or a text to send instead |

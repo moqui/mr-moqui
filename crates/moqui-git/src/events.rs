@@ -187,6 +187,10 @@ impl GitProvider {
                     if origin.review_push {
                         update.set("reviewPush", Value::string("Y"));
                     }
+                    // the rules after the change run in another context, which knows of the agent only by this
+                    if let Some(agent_id) = moqui_core::user::withhold::agent_at_work() {
+                        update.set("agentId", Value::string(agent_id));
+                    }
                     update.set("ecaStatus", Value::string(status));
                     update.create(&entity)?;
                     for (reference, result) in refs {
@@ -648,16 +652,17 @@ impl GitProvider {
         // the caller's transaction, and the caller's own context (a screen's Run again, a test) comes back when it is
         // dropped, a panic in a rule included, so the rest of the caller's request is never the pusher's; a pusher who
         // may not sign in, one whose account is gone, and an update with no user have the events run with no user,
-        // never as the caller (SEC-GIT-94)
+        // never as the caller (SEC-GIT-94); a change an agent made has them run as that agent's work
         let run = || match self.run_post_events(&update, &refs) {
             Ok(errors) => errors,
             Err(err) => vec![err.message().to_string()],
         };
         let pusher = text(update.get("userId"));
         let caller = moqui_core::user::current_user_id().ok().flatten();
+        let agent = text(update.get("agentId"));
         let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()));
         let errors = match factory {
-            Some(factory) if pusher.is_none() || pusher != caller => {
+            Some(factory) if pusher.is_none() || pusher != caller || agent.is_some() => {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 match pusher.as_deref().map(|user_id| (user_id, username_of(entity, user_id))) {
@@ -674,6 +679,13 @@ impl GitProvider {
                     }
                     None => {}
                 }
+                context.set_agent_origin(agent.map(|agent_id| moqui_core::context::AgentOrigin {
+                    agent_id,
+                    run_id: None,
+                    withheld: None,
+                    floor_scope: None,
+                    mesh_session: None,
+                }));
                 run()
             }
             _ => run(),
@@ -1020,7 +1032,7 @@ fn post_base(
     let mut base = BTreeMap::new();
     base.insert("repositoryId".to_string(), Value::string(repository_id));
     base.insert("source".to_string(), Value::string(source));
-    for name in ["transport", "userId", "updateId"] {
+    for name in ["transport", "userId", "agentId", "updateId"] {
         base.insert(
             name.to_string(),
             text(update.get(name)).map_or(Value::Null, Value::string),

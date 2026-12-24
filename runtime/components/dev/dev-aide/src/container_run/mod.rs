@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_git::ci::driver::docker::{ContainerInfo, DockerHost, Engine};
-use moqui_git::ci::driver::{server_id, server_name_part, LABEL_SERVER};
+use moqui_git::ci::driver::{runtime_key, server_id, server_name_part, LABEL_SERVER};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
@@ -61,14 +61,6 @@ pub const LABEL_CONVERSATION: &str = "moqui.devaide.conversation";
 
 /// How long an ended run in a job's image stays for its user to read its log, when they do not remove it.
 const KEPT_ENDED: i64 = 24 * 3600;
-
-/// What tells the containers of the server of `runtime` from another's on this machine.
-fn runtime_key(runtime: &Path) -> String {
-    let runtime = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
-    let mut key = crate::workspace::sha256(runtime.as_os_str().as_encoded_bytes());
-    key.truncate(16);
-    key
-}
 
 /// The labels every run's container has.
 pub(crate) fn labels(runtime: &Path, name: &str, user: &str) -> Vec<(String, String)> {
@@ -939,12 +931,18 @@ pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `sweep#ContainerRuns`: the job that removes what runs left behind ([`sweep`]).
+/// `sweep#ContainerRuns`: the job that removes what runs left behind ([`sweep`]). A test run (`moqui test --serve` too) sweeps
+/// nothing: the machine's engine is not a scratch one.
 fn sweep_container_runs(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
     _parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
+    if moqui_core::seal::test_run() {
+        let mut out = Parameters::new();
+        out.insert("removedCount".into(), Value::I64(0));
+        return Ok(out);
+    }
     let runtime = ec.factory().runtime_dir().to_path_buf();
     let engines = engines(&runtime);
     let removed = sweep(&engines, &runtime);

@@ -817,7 +817,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     generated (`linguist-generated` in a committed `.gitattributes`; a worktree's own counts for nothing) comes back up to
     `generated-max-bytes`, where another stops at `max-edit-bytes`: make one again with its generator, never by an edit.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
-- `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
+- `vcs` (git reads and writes, each write an approval, a push's naming the work items in its commits' messages with the words before
+  them and the time after; the server is told that an agent pushed (`-o moqui-agent`), so those words move no task of an MR Moqui server; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are; `worktree`, `merge_main` and
   `land` for [work in a worktree](#work-in-a-worktree)) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -1052,7 +1053,8 @@ A whole build of the framework takes minutes the first time (four on eight CPUs,
 in `moqui-core` some ten seconds. A slot takes about 17 GB after `cargo build -p moqui` and a check, 21 GB with `cargo lint`, on the
 disk where the engine keeps its volumes (`/var/lib/docker`, or `~/.local/share/containers` for a rootless Podman), and the Rust of the image 1 GB.
 A build past `agent-build-target-mb`, or two million files, or that leaves the disk too little, is stopped and its slot emptied; the five-minute job empties those that are too large or were not built
-in for 14 days, and `./moq tidy-cargo` all of them.
+in for 14 days, and `./moq tidy-cargo` all of them. A server's job removes only what that server made for its runtime: the slots of a
+deleted checkout stay until you remove them (`docker volume rm`; the label `moqui.devaide.runtime-dir` says whose a volume was).
 
 Once a build has left a `moqui` (`cargo build -p moqui`), `run_specs` and `container` run that one in place of the server's, as long as no
 file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build, and drops it when the

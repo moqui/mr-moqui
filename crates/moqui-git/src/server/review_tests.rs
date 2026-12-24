@@ -167,6 +167,8 @@ fn a_reader_pushes_for_review_and_gets_a_merge_request() {
         "title=Docs first",
         "-o",
         "draft",
+        "-o",
+        crate::server::AGENT_OPTION,
         "origin",
         "HEAD~1:refs/for/main",
     ]);
@@ -195,6 +197,9 @@ fn a_reader_pushes_for_review_and_gets_a_merge_request() {
             .list()
             .unwrap();
         assert_eq!(pushes.len(), 3, "the three pushes for review that were taken");
+        let agents: Vec<String> = pushes.iter().map(|push| field(push, "agentId")).collect();
+        assert_eq!(agents.iter().filter(|agent| *agent == "_NA_").count(), 1, "{agents:?}");
+        assert_eq!(agents.iter().filter(|agent| agent.is_empty()).count(), 2, "{agents:?}");
         let provider = crate::provider(fixture.context.factory()).unwrap();
         let used = provider.review_bytes_of(READER, 60_000);
         assert!(used > 0 && used < 6000, "{used}");

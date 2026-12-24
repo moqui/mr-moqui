@@ -114,8 +114,9 @@ along with this software (see the LICENSE.md file). If not, see
             the containers of agents' runs this server made and follows no more, as after it was killed, those of Run locally
             that ended a day ago, and the folders and executables their runs worked on; the build slots (the volumes agents'
             builds have as target) that take more than agent-build-target-mb, were not built in for 14 days or are more than
-            agent-build-slots, and those of a server whose runtime was deleted; the volumes of clean builds that this server has
-            none of now (src/container_run/clean.rs); and the kept spec runs (DevAideSpecRun) older than 30 days.</description>
+            agent-build-slots; the volumes of clean builds that this server has none of now (src/container_run/clean.rs); and the
+            kept spec runs (DevAideSpecRun) older than 30 days. Only what has the labels of this server and its runtime, never
+            another's, and nothing in a test run.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
     <!-- hemp: dev-aide:process/CleanBuild -->
