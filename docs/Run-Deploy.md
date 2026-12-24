@@ -820,6 +820,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | Setting | Default | What it does |
 |---|---|---|
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
+| `entity-facade@sync-account-identity` | `false` | Whether an entity sync may change who an account here is (its username, email address, external id, end date, disabled flag and the rest), for a replica that follows its source's accounts: whoever controls the source then decides who signs in here. Off, an account here keeps its own (the log names it) and the rest of the sync is stored; a new account is taken either way, and a password never is |
 | `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
@@ -1083,6 +1084,7 @@ given `--nobuild`.
 | `timeout=SECONDS` | Transaction timeout of each file (default 600; each file is one transaction) |
 | `raw=true` | For an empty database: no entity ECA rules, audit log, foreign keys or data feed |
 | `disableEntityEca`, `disableAuditLog`, `disableFkCreate`, `disableDataFeed` | Each of those alone (`=true`) |
+| `confirmDemoData=true` | On an instance whose purpose is production: load demo data after all. Without it a load that has demo data (`all` has) names the demo accounts, whose passwords are published, and loads nothing |
 
 ## Data and the first start
 
@@ -1094,6 +1096,12 @@ and the log has:
 Found 0 Enumeration records, loading empty-db-load data types (seed,seed-initial,install)
 Data loaded into empty DB, re-initializing ExecutionContextFactory
 ```
+
+Demo data has accounts whose passwords are published with the program (`john.doe` with `moqui`). On an instance whose
+`instance@purpose` is production it loads only when that is confirmed, after a warning that names those accounts: with the
+box on Tools › Data › Load and on System › Components, `confirmDemoData` of the services and of the scripts' data loader, and
+`confirmDemoData=true` of `moqui load`. A first start has nobody to ask: it leaves the demo data out and says so in the
+log. A server made to be a demo sets `tools@demo-data-confirmed` to `true`, as `conf/MoquiDemoConf.xml` does.
 
 Every start checks the tables. A datasource's `startup-add-missing` (default `true`) creates missing tables and adds
 missing columns and indexes. Columns are never dropped or changed.
@@ -1115,7 +1123,7 @@ Two requests at once make one account: the create takes a row lock and asks agai
 | `seed` | What the code needs: enumerations, status flows, security groups, jobs |
 | `seed-initial` | Starting rows a deployment may change |
 | `install` | Setup for a new instance |
-| `demo` | Demo data and users (`john.doe`); never in production |
+| `demo` | Demo data and users (`john.doe`); not for production, which [asks first](#data-and-the-first-start) |
 | others | Components add their own, such as `test` |
 
 To load more on a server that already has data, stop it and run `moqui load types=...` (or `./moq load-production
@@ -1768,9 +1776,13 @@ with the binary in it.
 
 - **What goes in**: the package's binary; `runtime/conf/MoquiProductionConf.xml` as `MoquiConf.xml` (`--conf FILE` puts
   in another, such as `conf/edge/MoquiEdgeConf.xml`); `README.txt`; and all of `runtime/` except `log/`, `tmp/`, `save/` and `install/`.
-- **`--no-data`** leaves out the database, the OpenSearch data, `.env`, `cert/`, the local models (`models/`) and the
-  instance's other files (`sftp/`, the exports, the Dev AIDE's worktrees), for a fresh instance or an upgrade.
-  Without it the embedded database goes in as files, so stop the server first.
+- **`--no-data`** is for a fresh instance or an upgrade: of `runtime/` only `components/`, `conf/` and the downloaded
+  programs (OpenSearch without its data, Chromium) go in. Every other entry is the instance's data and stays out: the
+  database, `.env`, `cert/`, the hosted repositories (`git/`), the terminal recordings (`terminal/`), `models/`, `sftp/`,
+  `import/`, `export/`, and any directory a setting names there. It names what it left out, and `--with-dir NAME` puts
+  one of them in, such as a directory of the site's own. A `.env` or `.env.*` file deeper in is left out too, and the
+  files of `conf/` that the repository does not have go in and are named. Without `--no-data` the embedded database goes
+  in as files, so stop the server first.
 - **`--no-downloads`** leaves out what was downloaded into the runtime: OpenSearch, Chromium and the local models.
 - **The seal** (`db/seal.json`) goes in only with the embedded database whose keys it keeps, whatever its method: with
   no database in the archive (an external one, none made yet, or `--no-data`) it is left out, and the archive's first
@@ -2173,6 +2185,32 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
 ([Constitution](ai/Constitution.md#which-document-applies)).
+
+**Demo data on a production instance** loads only when it is confirmed ([Data and the first
+start](#data-and-the-first-start)). A demo server with a conf of its own sets `tools@demo-data-confirmed="true"`: without it a
+first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
+all types there adds `confirmDemoData=true`. Development and test instances load it as before.
+
+**Accounts, approvals and generic writes** ask more since December 2026:
+
+- On their own account a user changes their name, locale, time zone, currency, username and email address. The end date, the
+  allowed addresses, a password change asked for and any other field take `ADMIN_IDENTITY_MANAGE`, on one's own account too.
+- A mailed reset password, a code sent for a sign-in and a registration's link end when an administrator disables the account
+  or it passes to another email address; whoever still needs one asks again. An account that was enabled or disabled by hand
+  is no longer opened or closed by a registration for its address.
+- An approval of a merge request names the commit its reviewer read: `expectedHeadCommitId`, the `headCommitId` that
+  `get#MergeRequest` answered, by service and REST. One without it is refused (`GitHeadRequired`), so a client or script that
+  approves has to send it.
+- More tables that carry a sign-in or a right (sessions, keys, tokens, shares, invitations, members, approvals, work done as a
+  user; `generic-access` on the entity) are written by their own services only: Tools › Data › Load, the generic REST, the
+  entity tools and an ETL refuse their rows. `moqui load`, the loads at a start and those of a component take them as
+  before. An entity sync leaves such entities out, also those that a name pattern includes, and its log names them; an
+  account that the replica has keeps its own sign-in fields (username, address, end date, flags) while the rest is
+  stored. A replica that has to follow the changes of its source's accounts sets
+  `entity-facade@sync-account-identity="true"`. Update both servers of a sync together: an older source still sends such
+  rows, and the replica then refuses that sync.
+- A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
+  no longer changes or removes them: edit those in Tools › Data Document.
 
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 

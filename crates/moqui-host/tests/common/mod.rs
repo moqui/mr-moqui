@@ -865,6 +865,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(runtime, &framework, cluster_dir, &demo_flags);
@@ -1204,6 +1205,7 @@ fn start_seeded_under(
         let extra_flags = LoadFlags {
             location: Some(extra.display().to_string()),
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
+            confirm_demo_data: true,
             ..LoadFlags::default()
         };
         load_data(&runtime, &framework, &cluster_dir, &extra_flags);

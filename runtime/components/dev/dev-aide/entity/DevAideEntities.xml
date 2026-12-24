@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DEV_AIDE_SERVER_STATE"><index-field name="pendingState"/></index>
     </entity>
     <!-- hemp: dev-aide:data-statement/ServerConnection#dagyv -->
-    <entity entity-name="DevAideCredential" package="moqui.dev" use="configuration">
+    <entity entity-name="DevAideCredential" package="moqui.dev" use="configuration" generic-access="none">
         <description>Shared mode (D19): a deploy token for a root's remote, or a user's HTTPS token, set by an admin; and
             a group server's login key (serverId), sent only to that server's address (urlPrefix).</description>
         <field name="credentialId" type="id" is-pk="true"/>
@@ -216,7 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.dev.DevAideServer"/>
     </entity>
     <!-- hemp: dev-aide:data-statement/ServerConnection#d2ytu -->
-    <entity entity-name="DevAideTaskSource" package="moqui.dev" use="configuration">
+    <entity entity-name="DevAideTaskSource" package="moqui.dev" use="configuration" generic-access="none">
         <description>A user's task source (plans/archive/design-dev-aide.md 14): another Moqui instance, such as the team's Projects
             server, read over its REST API with the user's own access token. This instance's Mantle tasks need no row.</description>
         <field name="taskSourceId" type="id" is-pk="true"/>

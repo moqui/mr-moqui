@@ -215,6 +215,7 @@ const accessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
+    "issuedAccess",
     "agents"
 ]
 const signedInUser = () => {
@@ -693,6 +694,25 @@ function leftOfAccount(userId) {
     return left
 }
 
+// What was mailed or handed out for the account, or for every one (null), and lets its holder in later: reset passwords,
+// codes, verification links and the invitations of an application's own rule (UserServices end#IssuedAccess, which ends each on
+// its own; one that failed is given to onError, or with none thrown). The number ended.
+function endIssuedAccess(userId, onError) {
+    const out = ec.service
+        .sync()
+        .name("org.moqui.impl.UserServices.end#IssuedAccess")
+        .parameters(userId ? {userId} : {allAccounts: true})
+        .disableAuthz()
+        .call()
+    if (!out) throw new Error("What was issued for the account was not ended")
+    for (const kind of Array.from(out.failedKinds || [])) {
+        const error = new Error("see the log")
+        if (!onError) throw error
+        onError(kind, error)
+    }
+    return Object.values(out.endedCounts || {}).reduce((sum, count) => sum + Number(count), 0)
+}
+
 // End one credential of the account, or every one of its kind: the number that were current. With onError a row that one
 // write ends and that cannot be written is given to it and the rest go on; any other error is thrown.
 function endCredential(userId, kind, credentialId, onError = null) {
@@ -724,6 +744,8 @@ function endCredential(userId, kind, credentialId, onError = null) {
         ended += Number(out.revokedCount || 0)
     } else if (Object.hasOwn(heldRows, kind) && !credentialId) {
         ended += endHeldRows(kind, userId, onError)
+    } else if (kind === "issuedAccess" && !credentialId) {
+        ended += endIssuedAccess(userId, onError)
     } else if (kind === "agents") {
         // the triggers that run as the user (theirs, or their agent's run-as user) pause with their cron jobs
         const agentIds = new Set(rows("moqui.agent.AgentDefinition", {runAsUserId: userId}).map(row => row.agentId))
@@ -755,10 +777,10 @@ function endCredential(userId, kind, credentialId, onError = null) {
 }
 
 // revoke#AccountAccess: another user's access ended at once (impl-admin F3, F42): their sessions on every server, login keys,
-// app passwords, SSH keys, phones and mesh radios, their other tokens and the links they made (accessKinds), the agent
-// triggers that run as them paused and their open agent runs asked to cancel; or one credential (credentialKind and
-// credentialId). What they set that others may use is left and answered in leftList (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's
-// (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
+// app passwords, SSH keys, phones and mesh radios, their other tokens, the links they made and what was mailed or handed out
+// for the account (accessKinds), the agent triggers that run as them paused and their open agent runs asked to cancel; or one
+// credential (credentialKind and credentialId). What they set that others may use is left and answered in leftList
+// (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
 // target and asks for ADMIN_IDENTITY_GLOBAL where the identity is shared); the caller's own credentials are Commons
 // Account's self-service. Each kind on its own, as endAccess has it: one that fails is named and the others still end.
 function revokeAccountAccess(p) {
@@ -938,8 +960,9 @@ function revokeOwnAccess(p) {
 // sign-in too), sshKeys, sipDevices, meshRadios (the radios linked to accounts, with their command keys and the link codes
 // not used yet), fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's delegated sessions),
 // ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
-// (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
-// job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
+// (file share links and chat invite links), callLinks (call links and guests), issuedAccess (what was mailed or handed out
+// for an account and lets its holder in later: reset passwords, codes, links, invitations), agents (every trigger paused
+// with its job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
 const allAccessKinds = [
     "sessions",
     "loginKeys",
@@ -954,6 +977,7 @@ const allAccessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
+    "issuedAccess",
     "agents",
     "jobs"
 ]
@@ -973,11 +997,13 @@ function endBrowserPushes(me) {
     }
 }
 
-function endEverywhere(kind, me, pausedJobNames) {
+// partFailed(name, error): a part of a kind that failed, whose others ended and stay ended
+function endEverywhere(kind, me, pausedJobNames, partFailed) {
     const now = ec.user.nowTimestamp
     const logged = (entity, error) => ec.logger.error("revoke#AllAccess: a row of " + entity + " was not ended: " + error.message)
     const endAll = (entity, live, set) => endRows(entity, {}, live, set, logged)
     if (Object.hasOwn(heldRows, kind)) return endHeldRows(kind, null, logged)
+    if (kind === "issuedAccess") return endIssuedAccess(null, partFailed)
     if (kind === "sessions") {
         let ended = 0
         const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
@@ -1111,8 +1137,12 @@ function revokeAllAccess(p) {
     // each kind in a transaction of its own, so the counts are what committed
     for (const kind of kinds) {
         const paused = []
+        const partFailed = (name, error) => {
+            ec.logger.error("revoke#AllAccess: " + name + " (" + kind + ") not revoked: " + error.message)
+            if (!failed.includes(kind)) failed.push(kind)
+        }
         try {
-            counts[kind] = endKind("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused))
+            counts[kind] = endKind("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused, partFailed))
             pausedJobNames.push(...paused)
         } catch (error) {
             ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)

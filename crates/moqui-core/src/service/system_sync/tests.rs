@@ -184,6 +184,75 @@ fn entity_sync_data_keeps_login_keys_and_password_hashes_from_a_partner() {
     assert!(err.to_string().contains("moqui.service.job.ServiceJob"), "{err}");
 }
 
+/// A sync that names, by a pattern say, entities only their own services write brings the others: the source leaves those
+/// out, and an account that is on the replica keeps its sign-in fields there while its other fields follow.
+#[test]
+fn an_entity_sync_brings_what_a_replica_takes_and_leaves_out_the_rest() {
+    let setup = setup("entity-sync-kept");
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    let facade = &setup.facade;
+    seed(
+        facade,
+        "moqui.basic.EnumerationType",
+        &[("enumTypeId", "SyncKind"), ("description", "Kinds")],
+    );
+    seed(
+        facade,
+        "moqui.resource.ResourceDrive",
+        &[("driveId", "SYNC_DRIVE"), ("driveName", "Shared")],
+    );
+    seed(
+        facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", "SYNC_U"),
+            ("username", "sync.u"),
+            ("userFullName", "Before"),
+            ("hasLoggedOut", "N"),
+        ],
+    );
+    let include = |name: &str| Value::Map([("entityName".to_string(), Value::string(name))].into_iter().collect());
+    let mut parameters = params(&[("delayBufferMillis", "-60000")]);
+    parameters.insert(
+        "entityIncludeList".to_string(),
+        Value::List(vec![
+            include("moqui.basic.EnumerationType"),
+            include("moqui.resource.ResourceDrive"),
+            include("moqui.security.UserAccount"),
+        ]),
+    );
+    let out = super::entity_sync::get_data(&parameters, facade).unwrap();
+    let data = out.get("entityData").map(to_plain_string).unwrap_or_default();
+    assert!(data.contains("SyncKind") && data.contains("sync.u"), "{data}");
+    assert!(!data.contains("SYNC_DRIVE"), "{data}");
+
+    // the source as it is a day later: the person signed out there and has another name
+    let later = data
+        .replace("\"Kinds\"", "\"Kinds of things\"")
+        .replace("\"Before\"", "\"After\"")
+        .replace("hasLoggedOut=\"N\"", "hasLoggedOut=\"Y\"");
+    assert!(later.contains("hasLoggedOut=\"Y\""), "{later}");
+    super::entity_sync::put_data(&params(&[("entityData", &later)]), facade).unwrap();
+    let field = |entity: &str, key: &str, id: &str, name: &str| {
+        let row = facade.find(entity).unwrap().eq(key, Value::string(id)).one().unwrap();
+        row.and_then(|row| row.get(name).map(to_plain_string))
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        field("moqui.basic.EnumerationType", "enumTypeId", "SyncKind", "description"),
+        "Kinds of things"
+    );
+    assert_eq!(
+        field("moqui.security.UserAccount", "userId", "SYNC_U", "userFullName"),
+        "After"
+    );
+    assert_eq!(
+        field("moqui.security.UserAccount", "userId", "SYNC_U", "hasLoggedOut"),
+        "N"
+    );
+}
+
 /// A partner's replica holds an encrypted field as the text it is stored as, also when the read joins a transaction whose
 /// cache is on (a sync that a service of XML actions runs), where a find answers with rows already opened: those were
 /// left out, so the partner's copy lost the value.
@@ -202,17 +271,13 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     let _entered = setup.context.enter();
     let _authz = setup.context.disable_authz();
     let facade = &setup.facade;
-    seed(facade, "moqui.basic.email.EmailServer", &[("emailServerId", "SY1")]);
     seed(
         facade,
-        "moqui.basic.email.EmailServerAccessToken",
-        &[("emailServerId", "SY1"), ("accessToken", "the plain token")],
+        "moqui.maps.MapProvider",
+        &[("providerId", "SY1"), ("apiKey", "the plain key")],
     );
     let include: BTreeMap<String, Value> = [
-        (
-            "entityName".to_string(),
-            Value::string("moqui.basic.email.EmailServerAccessToken"),
-        ),
+        ("entityName".to_string(), Value::string("moqui.maps.MapProvider")),
         ("dependents".to_string(), Value::string("Y")),
     ]
     .into();
@@ -223,7 +288,7 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     );
     let read = |attribute| {
         facade
-            .transactions_for("moqui.basic.email.EmailServerAccessToken")
+            .transactions_for("moqui.maps.MapProvider")
             .unwrap()
             .run(attribute, None, || super::entity_sync::get_data(&parameters, facade))
             .unwrap()
@@ -234,7 +299,7 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     for attribute in [TransactionAttribute::UseOrBegin, TransactionAttribute::Cache] {
         let data = read(attribute);
         assert!(
-            data.contains("accessToken=\"v2:") && !data.contains("the plain token"),
+            data.contains("apiKey=\"v2:") && !data.contains("the plain key"),
             "{data}"
         );
     }

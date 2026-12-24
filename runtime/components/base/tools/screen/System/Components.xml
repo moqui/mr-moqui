@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="loadComponent" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#Component"
-                in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes}" out-map="loadOut"/>
+                in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes, confirmDemoData:confirmDemoData}" out-map="loadOut"/>
         <actions><if condition="!ec.message.hasError()">
             <if condition="loadOut.restarting"><then>
                 <message type="success">${componentName} is loaded at the start the server is restarting into, with its data</message>
@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="loadData" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#ComponentData"
-                in-map="{componentName:componentName, dataTypes:dataTypes}" out-map="dataOut"/>
+                in-map="{componentName:componentName, dataTypes:dataTypes, confirmDemoData:confirmDemoData}" out-map="dataOut"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="${(dataOut.report?.problems || []).length ? 'warning' : 'success'}">${componentName}: ${dataOut.report?.records ?? 0} records loaded, ${(dataOut.report?.problems || []).length} problems</message>
         </if></actions>
@@ -214,6 +214,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 tooltip="Data files that declare no type load with any choice; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                             <drop-down allow-multiple="true"><list-options list="dataTypeOptions" key="${type}" text="${label}"/></drop-down>
                         </default-field></field>
+                        <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
+                            <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
                         <field name="mode"><default-field title="When"><radio no-current-selected-key="now">
                             <list-options list="modeOptions" key="${key}" text="${text}"/></radio></default-field></field>
                         <field name="submitButton"><default-field title="Load"><submit/></default-field></field>
@@ -283,6 +285,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="componentName"><default-field><hidden default-value="${dataComponent}"/></default-field></field>
                     <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                         <text-line size="40" default-value="seed"/></default-field></field>
+                    <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
+                        <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
                     <field name="submitButton"><default-field title="Load Data"><submit/></default-field></field>
                 </form-single>
             </box-body></container-box>

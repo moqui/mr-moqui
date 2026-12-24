@@ -617,14 +617,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="submit" noun="MergeRequestReview">
         <description>A review of a merge request at its current head by the current user, who may view the repository:
             approve, request changes or comment, with a summary. Only a user who may push (update on the repository)
-            approves; a viewer comments or requests changes. The author does not approve their own. A reviewer not
-            requested becomes one. Webhooks get a merge_request event (reviewed).</description>
+            approves; a viewer comments or requests changes. The author does not approve their own. An approval names the
+            commit its reviewer read (expectedHeadCommitId). A reviewer not requested becomes one. Webhooks get a
+            merge_request event (reviewed).</description>
         <in-parameters>
             <parameter name="mergeRequestId" required="true"/>
             <parameter name="decision" required="true"><description>approve, request_changes or comment</description></parameter>
             <parameter name="expectedHeadCommitId"><description>The head the reviewer read (the one whose diff was
-                shown): when the merge request's head is another now, an approval is not recorded and the error is
-                GitStaleRef</description></parameter>
+                shown), which an approval must name: without it the approval is not recorded and the error is
+                GitHeadRequired; when the merge request's head is another now, GitStaleRef</description></parameter>
             <parameter name="note" allow-html="any"/>
         </in-parameters>
         <out-parameters><parameter name="statusId"/></out-parameters>
@@ -645,7 +646,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (statusId === 'GmrrApproved' && !access.canUpdate) {
                     ec.message.addError(ec.l10n.localize('Approving needs the right to push to the repository: you may comment or request changes')); return }
                 // an approval is of the commit its reviewer read, never of one pushed since
-                if (statusId === 'GmrrApproved' && expectedHeadCommitId && expectedHeadCommitId !== mr.headCommitId) {
+                if (statusId === 'GmrrApproved' && !expectedHeadCommitId) {
+                    ec.message.addError('GitHeadRequired: ' + ec.l10n.localize('An approval names the commit its reviewer read: give the headCommitId of the merge request as expectedHeadCommitId')); return }
+                if (statusId === 'GmrrApproved' && expectedHeadCommitId !== mr.headCommitId) {
                     ec.message.addError(`GitStaleRef: the head of merge request !${mr.mergeRequestNum} is ${mr.headCommitId}, not ${expectedHeadCommitId}: it moved since it was read`); return }
                 let row = ec.entity.find('moqui.resource.GitMergeRequestReviewer').condition({mergeRequestId, userId: me}).disableAuthz().one()
                 const fields = {statusId, reviewedCommitId: mr.headCommitId, reviewedDate: ec.user.nowTimestamp, reviewNote: note || null}

@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Agents and policy ========== -->
 
     <!-- hemp: framework:data-statement/AgentRecord#dmc8t -->
-    <entity entity-name="AgentDefinition" package="moqui.agent" use="configuration" cache="true">
+    <entity entity-name="AgentDefinition" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>An agent: its instructions (Markdown, inline or at instructionsLocation), the model it uses (a feature
             binding, else a tier), its default reasoning level, the role group that bounds what it may do (its
             authority is the user's, intersected with the group's and the tool policy), the surfaces it serves (a
@@ -281,7 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
-    <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>One user request carried to an end, across pauses; it is an A2A task (agentRunId is the task id). Its status
             is an A2A task state (AgentRun status type; llm/run/state.rs). A paused run (input or auth required) names what
             it waits for: pauseKindEnumId, pauseRef and pauseExpireDate. The node running it holds a lease (leaseOwner,
@@ -640,7 +640,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Approvals, questions and hand-offs ========== -->
 
     <!-- hemp: framework:data-statement/AgentRunRecord#dtmpb -->
-    <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A write the agent asked to make, decided by its user (userId) in an interactive session, or in their place as
             decisionChannel says: bound to
             the tool and the canonical hash of its arguments, single use and expiring (expireDate). targetKind and
@@ -702,7 +702,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_APPR_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
-    <entity entity-name="AgentDocumentGrant" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentDocumentGrant" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A user's leave for their agent to change one document (documentField, the id field of its kind, and
             documentId) with the tools of one screen, in one conversation, without asking again: given by approving the first
             change (agentApprovalId). audienceJson is who saw the document when the user was last asked; someone new from
@@ -964,7 +964,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Triggers ========== -->
 
     <!-- hemp: framework:data-statement/AgentRecord#d0fe0 -->
-    <entity entity-name="AgentTrigger" package="moqui.agent" use="configuration" cache="true">
+    <entity entity-name="AgentTrigger" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>An agent run started on a schedule (cronExpression, through the ServiceJob agent_trigger_[triggerId]
             that store#AgentTrigger keeps) or by a record change (a DataDocument the AgentTriggers DataFeed delivers): its
             instructions, the user it runs as (runAsUserId, else the agent's), a batch window that gathers events into
@@ -1059,7 +1059,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== A2A and MCP ========== -->
 
-    <entity entity-name="AgentPushConfig" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentPushConfig" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>An A2A push notification config of a task: where to post its updates, with a token and credentials that
             are stored encrypted and never returned.</description>
         <field name="pushConfigId" type="id" is-pk="true"/>
@@ -1126,7 +1126,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
-    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
+    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>Where a remote member of chat rooms is woken (docs/ai/Assist.md "Remote members"): an outside agent,
             an agent's chatUserId whose AgentDefinition names this row in remoteEndpointId, is posted each message it would
             answer and replies over the MCP server. kindEnumId ArekWebhook posts an A2A push shaped JSON body to url with
@@ -1146,7 +1146,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="kindEnumId"/></relationship>
     </entity>
 
-    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A remote member's turn: the message that woke it (the room, the message and its thread root, who sent
             it) and the token it was given, kept as its SHA-256 hash. Over MCP the member replies in the turn
             (chat_reply, at most mcp@turn-replies times, which closes it) and its writes carry the token, so their
@@ -1354,7 +1354,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="draining" type="text-indicator"/>
     </entity>
 
-    <entity entity-name="AgentMcpUserToken" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentMcpUserToken" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>A user's own token for a remote MCP server (encrypted).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -1367,7 +1367,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== The MCP server's OAuth 2.1 authorization server (docs/ai/MCP.md "OAuth") ========== -->
 
     <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
-    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
             the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
             after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
@@ -1389,7 +1389,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
-    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>A user's consent to an OAuth client of the MCP server (GET /oauth/mcp/authorize): its single-use code
             (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on
             each use; it names its grant, so any but the current one presented revokes the grant) and the current access

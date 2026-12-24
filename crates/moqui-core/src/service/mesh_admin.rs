@@ -1598,10 +1598,10 @@ pub fn mesh_origin() -> Option<String> {
 /// templates' settings, ETL mappings, report definitions, the agents and their triggers, tools and policies, the jobs'
 /// and listeners' settings), and the entities of [`GUARDED_ENTITIES`], by name, of any other use (credentials,
 /// sessions, authorization and access grants, the mesh admin's own rows, work that runs later, code and script
-/// holders). The entity layer refuses them under [`mesh_origin`], but for the framework's own bookkeeping of the
-/// entities it names ([`FrameworkWrites`]). Ordinary business data (an order's status, a party) is written as the user
-/// may; within an unlocked session the command line otherwise has the user's full authority, for emergency
-/// administration.
+/// holders), or that its definition closes to generic access. The entity layer refuses them under [`mesh_origin`], but
+/// for the framework's own bookkeeping of the entities it names ([`FrameworkWrites`]). Ordinary business data (an
+/// order's status, a party) is written as the user may; within an unlocked session the command line otherwise has the
+/// user's full authority, for emergency administration.
 #[must_use]
 pub fn guarded_write(entity_name: &str) -> bool {
     let simple = entity_name.rsplit('.').next().unwrap_or(entity_name);
@@ -1616,10 +1616,13 @@ pub fn guarded_write(entity_name: &str) -> bool {
     facade
         .and_then(|facade| {
             facade
-                .with_entity(entity_name, |entity, _, _| Ok(entity.entity_use.clone()))
+                .with_entity(entity_name, |entity, _, _| {
+                    Ok(entity.entity_use == "configuration"
+                        || entity.generic_access == Some(moqui_db::model::GenericUse::Closed))
+                })
                 .ok()
         })
-        .is_none_or(|entity_use| entity_use == "configuration")
+        .unwrap_or(true)
 }
 
 /// The entities of [`guarded_write`] by name, of any use but `configuration` (refused by their use):

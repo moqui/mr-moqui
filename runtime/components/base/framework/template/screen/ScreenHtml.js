@@ -1342,7 +1342,8 @@
                 }
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
-                (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
+                // nor to find by
+                (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find && !(f.hide && f.hide())) f.dialogField(); });
                 // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md).
                 // headerSubmit is the header-field's alone: submit falls back to the default-field, a row's submit.
                 const findFields = cfg.summaryFields || cols.flat();

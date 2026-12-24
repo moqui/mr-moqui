@@ -498,7 +498,7 @@
     <tools worker-queue="65535" worker-pool-core="16" worker-pool-max="22" worker-pool-alive="60"
             request-pool-max="16" request-queue="64"
             empty-db-load="seed,seed-initial,install"
-            on-start-load-types="none" on-start-load-components=""
+            demo-data-confirmed="false" on-start-load-types="none" on-start-load-components=""
             database-audit-days="90" external-database-private-network="false">
         <!-- Native components select linked ToolFactory implementations here.
              The cache facade is built in; Java H2/JCR/SMTP factories do not run in MR. -->
@@ -2121,7 +2121,10 @@
             crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128"
             crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME"
             crypt-read-plain="false" crypt-read-java="false"
-            disable-fk-create="false">
+            disable-fk-create="false" sync-account-identity="false">
+        <!-- sync-account-identity: true lets an entity sync change the username, email address, disabled flag and the
+            other identity fields of an account that is here, for a replica that follows its source's accounts; off, an
+            account here keeps its own and the rest of the sync is stored -->
         <!-- crypt-read-plain: true reads the stored text of an encrypted field that is not ciphertext as its value
             (logged), for a migration of values stored before their field was encrypted; off, such text is
             _DECRYPT_FAILED_ (SEC-DAT-10) -->
