@@ -1068,6 +1068,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
+            <parameter name="mayMerge" type="Boolean"><description>False for a user outside the ref's push group while
+                no rule asks for an approval: only its members merge there</description></parameter>
         </out-parameters>
     </service>
     <!-- hemp: framework:process/ProcessPush -->

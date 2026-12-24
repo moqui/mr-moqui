@@ -748,12 +748,14 @@ error (`fs::fetch_error_kind`).
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
-to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly).
+to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
+and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
+anyone with the update right merges one that has its approvals).
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update
 right passes and is logged. `store#`, `delete#GitBranchRule` and `get#GitBranchRules` (what the rules of a ref ask
-together, and whether the user may push to it directly).
+together, and whether the user may push to it directly, `mayPushDirectly`, or merge into it, `mayMerge`).
 
 ### Archive
 

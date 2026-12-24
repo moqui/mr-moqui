@@ -258,7 +258,7 @@ only when its run is trusted and the secret's scope is met:
 
 | Scope | Given when |
 | --- | --- |
-| `protected` | The run's ref is protected: a branch rule that names it keeps direct pushes to a push group (`pushUserGroupId`) or to merge requests with at least one approval (`requireMergeRequest` and `requiredApprovals` 1 or more; with none, a Developer merges their own). A rule that only forbids a force push or a delete protects nothing. Never for a merge request's run. |
+| `protected` | The run's ref is protected: a branch rule that names it keeps changes to a push group (`pushUserGroupId`: its members push, and merge where no approval is asked) or to merge requests with at least one approval (`requireMergeRequest` and `requiredApprovals` 1 or more; with none, a Developer merges their own). A rule that only forbids a force push or a delete protects nothing. Never for a merge request's run. |
 | `tags` | The run's ref is a protected tag. |
 | `environment` | The job's `environment` is the secret's environment, and the environment allows the run: never a merge request's run; a run of a protected ref, or of a branch its `allowedRefs` names; with `approvalRequired`, only an approved run. |
 
@@ -629,8 +629,8 @@ that commit only, while the branch it fetches is still there ([the gate](../tool
 
 **What a passed run attests.** The pipeline that ran is read from `ci.xml` at the deployed commit, as for any run: a
 person who may push to the branch chooses both the change and the tests that pass it. A protected branch takes a
-change only by its rule (a merge request with its approvals, or its push group); a branch only `allowedRefs` names has
-no such rule, which is why its deployment always waits for an approver.
+change only by its rule (a merge request with its approvals, or a push or merge by its push group); a branch only
+`allowedRefs` names has no such rule, which is why its deployment always waits for an approver.
 
 **Events.** Each move writes the commit status `deploy/<environment>`: `pending` (requested, waiting for its pipeline
 or approval, deploying), then `success` (deployed), `failure` (failed) or `error` (refused, cancelled), with the run's

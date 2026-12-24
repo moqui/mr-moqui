@@ -70,8 +70,8 @@ pub fn is_trusted(event: Event, origin: &Origin<'_>) -> bool {
 }
 
 /// Whether `ref_name` is protected: a branch rule that names it restricts who pushes to it directly (a push group,
-/// or a merge request required with at least one approval), so what is on it was pushed by one of those or merged by
-/// review. A merge request with no approval required is no review (a Developer merges their own), and a rule that only
+/// or a merge request required with at least one approval), so what is on it was pushed or merged by one of those
+/// ([`check_merger`](crate::rules::check_merger)) or merged by review. A merge request with no approval required is no review (a Developer merges their own), and a rule that only
 /// keeps a branch from a force push or a delete protects nothing a secret needs. A secret of the `protected` or
 /// `tags` scope is given only then. Never for a merge request's run, whose commits are not the protected branch's yet.
 pub fn is_protected(entity: &EntityFacade, repository_id: &str, event: Event, ref_name: &str) -> Result<bool, Error> {

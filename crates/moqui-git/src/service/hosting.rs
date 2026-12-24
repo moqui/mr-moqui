@@ -1213,7 +1213,7 @@ fn rule_value(rule: &BranchRule) -> Value {
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
-/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`.
+/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1259,10 +1259,13 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             });
         }
     }
-    let direct = text(parameters, "refName").is_none_or(|name| {
-        let full = full_ref(&name, text(parameters, "refType").as_deref());
-        rules::check_direct(&found, &full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
+    let full = text(parameters, "refName").map(|name| full_ref(&name, text(parameters, "refType").as_deref()));
+    let direct = full.as_ref().is_none_or(|full| {
+        rules::check_direct(&found, full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
     });
+    let merger = full
+        .as_ref()
+        .is_none_or(|full| rules::check_merger(&found, full, &rules::current_user_in).is_ok());
     Ok(out([
         ("ruleList", Value::List(found.iter().map(rule_value).collect())),
         ("protected", Value::Bool(!found.is_empty())),
@@ -1289,6 +1292,7 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Value::List(methods.unwrap_or_default().iter().map(Value::string).collect()),
         ),
         ("mayPushDirectly", Value::Bool(direct)),
+        ("mayMerge", Value::Bool(merger)),
     ]))
 }
 
@@ -2184,7 +2188,8 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
 
 /// `GitReviewServices.merge#MergeRequest`: merge an open merge request by its method (the one given, else its own,
 /// else the repository's default) once the target's branch rules are met: the approvals (of the head, when stale
-/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on the head, a method they allow. Needs update on the
+/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on
+/// the head, a method they allow, and where they ask for no approval a caller of their push group. Needs update on the
 /// repository. The merge request becomes merged with the target's new head; the source branch is deleted when asked
 /// (a refusal there is a message, the merge stands); webhooks get a merge_request event.
 fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -2279,7 +2284,8 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
     }
-    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
+    let target_ref = format!("refs/heads/{target}");
+    let found = rules::rules_for(facade, &id, &target_ref)?;
     let dismiss = found.iter().any(|rule| rule.dismiss_stale_approvals);
     let approvals = counted_approvals(facade, &id, &row, dismiss.then(|| head.to_string()).as_deref())?.len();
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
@@ -2293,7 +2299,9 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
         method.enum_id(),
         u32::try_from(approvals).unwrap_or(u32::MAX),
         &successful,
-    ) {
+    )
+    .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
+    {
         add_error(format!(
             "merge request !{} cannot merge yet: {reason}",
             field(&row, "mergeRequestNum").unwrap_or_default()

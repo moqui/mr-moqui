@@ -433,7 +433,8 @@ along with this software (see the LICENSE.md file). If not, see
             must be success on the head before a merge</description></field>
         <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any
             when empty</description></field>
-        <field name="pushUserGroupId" type="id"><description>Only members of this group may push directly</description></field>
+        <field name="pushUserGroupId" type="id"><description>Only members of this group may push directly, and merge a
+            merge request where no rule of the ref asks for an approval</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Push" related="moqui.security.UserGroup">
             <key-map field-name="pushUserGroupId" related="userGroupId"/></relationship>
