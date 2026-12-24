@@ -75,6 +75,19 @@ test("the components compile, and the handles are available before a window open
     assert.equal(floats.target("note", "a"), null);
 });
 
+test("a kind for the bottom right corner opens there, clear of what is at the top right, and a second one a step up and in", async () => {
+    floats.register("corner", { title: "Corner", icon: "sym_o_note", defaultSize: { w: 320, h: 170 }, place: "bottom-right", opensItself: true, dock: () => {} });
+    const ids = ["one", "two"].map((key) => floats.open("corner", key));
+    await settle();
+    const [one, two] = ids.map((id) => rect(floats.get(id)));
+    assert.deepEqual(one, { x: 1200 - 320 - 8, y: 850 - 170 - 8, w: 320, h: 170 });
+    assert.ok(two.x < one.x && two.y < one.y);
+    // one that opens by itself is no dialog, to a screen reader or to who looks for the page's own
+    assert.equal(win(ids[0]).getAttribute("role"), "region");
+    assert.equal(win(ids[0]).hasAttribute("aria-modal"), false);
+    await reset();
+});
+
 test("a kind's content moves into its window and back with its draft; Close docks it closed and Dock shown", async () => {
     const input = $("[data-input=a]");
     input.value = "half typed";

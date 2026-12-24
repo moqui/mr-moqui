@@ -41,9 +41,10 @@ default may set too): their tabs are then not watched. How a screen of its own d
 
 ### Who else is here
 
-When someone else opens the record a page is about, starts to type there or leaves, a second small window says who is there and
-who has typed something not saved yet, with a button to chat with one of them, or with all. Closed, it stays a chip at the
-bottom for that record until the page is loaded again. Only tabs that are in view count, on every server of a cluster.
+When someone else opens the record a page is about, starts to type there or leaves, a second small window, at the bottom right,
+clear of the page's own buttons, says who is there and who has typed something not saved yet, with a button to chat with one of
+them, or with all. Closed, it stays a chip at the bottom for that record until the page is loaded
+again. Only tabs that are in view count, on every server of a cluster.
 
 Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
 

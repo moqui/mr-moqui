@@ -9953,7 +9953,7 @@
               }, 16, ["use-chips", "counter", "label", "model-value", "onUpdate:modelValue", "name", "for", "size", "multiple", "accept", "form", "disable", "bg-color"]))
             }
         } },
-        "m-float": { hash: "95b68d95", make: function (Vue) {
+        "m-float": { hash: "730d6f8f", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, renderList: _renderList, Fragment: _Fragment, createVNode: _createVNode, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -9966,8 +9966,8 @@
                 class: _normalizeClass(["m-float column no-wrap", {'m-float--top': _ctx.top, 'm-float--max': _ctx.float.maximized, 'm-float--hidden': !_ctx.shown}]),
                 style: _normalizeStyle(_ctx.frame),
                 "aria-hidden": _ctx.shown ? undefined : 'true',
-                role: "dialog",
-                "aria-modal": "false",
+                role: _ctx.role,
+                "aria-modal": _ctx.role === 'dialog' ? 'false' : undefined,
                 "aria-label": _ctx.title,
                 id: _ctx.domId,
                 "data-float-kind": _ctx.float.kind,
@@ -10130,7 +10130,7 @@
                     onPointerdown: $event => (_ctx.startResize(edge, $event))
                   }, null, 42, ["data-float-grip", "onPointerdown"]))
                 }), 128))
-              ], 46, ["aria-hidden", "aria-label", "id", "data-float-kind", "data-float-key", "onPointerdownCapture"]))
+              ], 46, ["aria-hidden", "role", "aria-modal", "aria-label", "id", "data-float-kind", "data-float-key", "onPointerdownCapture"]))
             }
         } },
         "m-float-layer": { hash: "dc91d397", make: function (Vue) {

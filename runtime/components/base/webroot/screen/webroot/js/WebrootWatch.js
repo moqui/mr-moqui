@@ -673,13 +673,13 @@
                 dock: () => { if (!watch.drawing) watch.later(); },
                 overModal: () => !!watch.state.overDialog && !!watch.state.notice && !watch.state.postponed,
                 // the keys stay where the user has them
-                focus: () => true });
-            floats.register(PEOPLE, { title: () => moqui.t("Also here"), icon: "sym_o_group", defaultSize: { w: 320, h: 170 }, minSize: { w: 240, h: 140 }, place: "right",
-                // below the notice, so both are seen
-                top: 208,
+                opensItself: true, focus: () => true });
+            floats.register(PEOPLE, { title: () => moqui.t("Also here"), icon: "sym_o_group", defaultSize: { w: 320, h: 170 }, minSize: { w: 240, h: 140 },
+                // it opens by itself, so not over what the user is about to press, nor over the notice
+                place: "bottom-right",
                 dock: () => { if (!watch.drawing) watch.showPeople(false); },
                 overModal: () => watch.state.peopleOpen && watch.state.peopleOver && watch.anyDialog(),
-                focus: () => true });
+                opensItself: true, focus: () => true });
         },
         floating: () => !!(moqui.floats && moqui.floats.canFloat && moqui.floats.canFloat()),
         // The window is opened and closed with the notice; its content follows the state and nothing takes the focus.

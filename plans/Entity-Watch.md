@@ -198,6 +198,12 @@ at once: nothing lost, each cursor after its own word. A whiteboard: the drawing
 - **Not seen by hand:** a sheet with two users, as no two demo users may open one; it has its tests (`moqui-calc` `together`, `WebrootCalc`, `CalcGrid`). Two servers have unit tests only.
 - **Formatted text areas** (`rich`, `rich-light`, `html`) are not merged: the last text set stands. Merging their markup as text would break it; it takes a shared document, as Knowledge has.
 
+P8, the full run (framework and application suites, once). Two faults of this work, both fixed:
+- The window "Also here" opened at the top right, over the buttons a section has there, and counted as a dialog, so "the dialog" of a page with two users was the window. It now opens at the bottom
+  right, and it and the notice are regions, as they open by themselves and leave the focus alone. A screen reader no longer says that a dialog opened.
+- The `ScreenQvt` spec had no stand-in for `sri.coEditForm`.
+- With the watch off the slowest specs take the same time: 29.9 s against 29.7 s for two of Mantle's, and no measurable difference for the page specs.
+
 ## Verification
 
 - **Rust:** limits and per-user eviction; read/commit races, a full ring, rollback, joined, `force-new` and autocommit writes; a partial view select returns the same rows with the flag on and off;

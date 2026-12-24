@@ -707,7 +707,8 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   the store lists and holds no content. At its bottom left a strip has the Arrange button (Tile, Cascade, Column at the
   right, Minimize all, and a kind's Gather) and a chip for each minimized window. The Arrange items are `moqui.keymap` actions
   `floatsTile`, `floatsCascade`, `floatsColumn` and `floatsMinimizeAll` with no keys; `KEYMAP` gives them some.
-- **A window** (`m-float`, `role="dialog"`, `aria-modal="false"`, labelled by its title): a title bar with the kind's icon or
+- **A window** (`m-float`, `role="dialog"`, `aria-modal="false"`, or `role="region"` for a kind with `opensItself`, which the user did not
+  open; labelled by its title): a title bar with the kind's icon or
   status dot, the title, a count badge, then Minimize, Maximize, Dock and Close. The bar drags it (pointer capture, by
   `moqui.pointer`); at an edge it snaps to that half, near a corner to that quarter, with an outline before the drop; dragged
   to its kind's home it docks at the drop, with a dashed outline of the home labelled Dock before it (Assist and a tray tab:
