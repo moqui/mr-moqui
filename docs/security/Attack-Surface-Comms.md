@@ -865,12 +865,14 @@ webhook has no signature: its proof is a secret in the URL's query.
   (`check#BridgeToken`: the SHA-256 against `ChatBridge.inboundTokenHash`, in constant time; a bridge with no hash takes
   none) and refuses the whole batch, storing nothing, for an unknown or disabled bridge, a wrong token, a malformed
   transaction id, more than 200 items or 1 MB, or an item that names a local user. An item posts only as an external
-  actor (no login, no `UserAccount`) into a room an administrator mapped to that bridge (`noMapping` otherwise), as a
+  actor (no login, no `UserAccount`) into a room mapped to that bridge (`noMapping` otherwise), as a
   member a moderator has not taken out, edits and deletes only its own messages, and carries plain text (escaped to
   HTML). An item's `attachments` are refused (`attachmentsUnsupported`); its `media` (up to 10 an item) is fetched,
   outside the message's transaction and within a time and a size for a message and a batch, and
   stored by `store#BridgeMedia`, with a type from a fixed list (else `application/octet-stream`) and a name with no
-  path part. `transportVerified` is honored only under the context mark of that bridge. A puppet link to a local user is provenance, never authority. Its messages fetch no link
+  path part. `transportVerified` is honored only under the context mark of that bridge. A puppet link to a local user is provenance, never authority. A person's own bridge
+  (iMessage, JMP, SIM, GroupMe) makes and maps its rooms itself, for its owner, and an item of what the owner wrote on
+  the other side (`ownerEcho`) posts as the owner; an administrator maps the rooms of every other bridge. Its messages fetch no link
   previews, reach a room's agents only under the room's `agentsReadExternal`, and never start the framework's agents.
   A room linked to another network's room or group counts as one with people from outside from the link on, before one of
   them writes (`moqui_core::service::chat::outside_rooms`, one rule for `find#AgentHiddenRooms`, the chat agents, remote
@@ -904,7 +906,9 @@ webhook has no signature: its proof is a secret in the URL's query.
   by the replay cache while it holds it, and after that by the ids. A text is deduped for good by its
   `ChatEventExternal` row; a STOP or START keyword is applied before that, by the provider's message time:
   `SmsOptOut.keywordDate` holds the time of the last one applied, and an older STOP or START is stale (a HELP, or a STOP
-  noted from a provider's refusal, sets no `keywordDate`). Its once-only mark is a `ChatBridgeInbound` row with status
+  noted from a provider's refusal, sets no `keywordDate`). The host works at most 4 webhooks of a bridge at once and lets
+  64 wait (`channels.rs`); an iMessage webhook, once its secret and a repeat of its event are checked, is answered before
+  the message it names is read, which the bridge's own thread does, one after the other (`bluebubbles/named.rs`). Its once-only mark is a `ChatBridgeInbound` row with status
   done; the batch clean-up deletes other done rows after 30 days and keeps the `signal:` marks. On an edge node (or an all-in-one
   node for a paired node's bridge) the Twilio and Sinch adapters' signatures cannot be checked, so
   `chat_bridge_edge.rs` queues any POST that has the signature header, whatever its value, within 120 a minute a

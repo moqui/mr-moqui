@@ -31,9 +31,9 @@
 //!      the deletes, and the catch-up alone brings messages;
 //!   3. the catch-up: `message/query` from the bridge's mark (`ChatBridge.syncCursor`, the Mac's message time up to which
 //!      every message was taken; a new bridge's starts `backfillDays` ago, so its first rounds are the backfill), oldest
-//!      first, pages of [`PAGE`], at most [`PAGES`] a round. The mark moves past a message only when it and every one
-//!      before it was taken or left on purpose, so a held message of ours or a failure stops it; a repeat is dropped by
-//!      its ids;
+//!      first, pages of [`PAGE`] (of [`SMALL_PAGE`] once one is too long), at most [`PAGES`] a round. The mark moves
+//!      past a message only when it and every one before it was taken or left on purpose, so a held message of ours or a
+//!      failure stops it; a repeat is dropped by its ids;
 //!   4. hourly, the recheck ([`Session::recheck`]): the last day's messages again, one query of at most 1,000, for the
 //!      edits, unsends and receipts a lost webhook carried (`message/query` filters by creation time, so the catch-up does
 //!      not see them).
@@ -55,7 +55,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
-use super::api::{encode, ServerInfo};
+use super::api::{encode, ApiError, ServerInfo};
 use super::events::{Inbound, Taken};
 use super::{Config, Inner, BRIDGE_TYPE, OLD_SERVER, REFUSED};
 
@@ -71,6 +71,8 @@ pub const WEBHOOK_EVENTS: [&str; 4] = [
 ];
 /// A catch-up page: BlueBubbles' most.
 pub const PAGE: usize = 1000;
+/// A page once the Mac's answer was too long.
+const SMALL_PAGE: usize = 50;
 /// The most pages a round.
 pub const PAGES: usize = 10;
 /// How often the last day's messages are read again.
@@ -442,10 +444,22 @@ impl Session {
         let mut stopped = false;
         let mut reached = false;
         let mut taken = 0;
-        let size = self.page();
-        for page in 0..PAGES {
-            let list = match api.query(start, page * size, size) {
+        let mut size = self.page();
+        let mut offset = 0;
+        for _ in 0..PAGES {
+            let list = match api.query(start, offset, size) {
                 Ok(list) => list,
+                // long messages, or many people in their chats: fewer a page, and one too long alone is left
+                Err(ApiError::TooLong) if size > 1 => {
+                    size = if size > SMALL_PAGE { SMALL_PAGE } else { 1 };
+                    continue;
+                }
+                Err(ApiError::TooLong) => {
+                    tracing::error!("iMessage bridge {id}: a message is too long to read and is left");
+                    offset += 1;
+                    size = self.page();
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!(
                         "iMessage bridge {id}: the catch-up stopped: {}",
@@ -494,6 +508,7 @@ impl Session {
                 reached = true;
                 break;
             }
+            offset += list.len();
         }
         if cursor != start {
             set_fields(
