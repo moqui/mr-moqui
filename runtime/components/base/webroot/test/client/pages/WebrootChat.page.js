@@ -395,6 +395,62 @@ const dropScope = async (scope) => {
     chat.outboxUnkept = {};
 };
 
+// The composer (Chat.qvue send) in its order: the draft of a message is held, the composer cleared, the message sent. A tab
+// closed at any moment of it leaves the text in the drafts or in the outbox. Of the composer itself it proves only what it calls.
+test("a sent message's stored draft stays until the outbox has the message, and what is typed after it is kept with it", async () => {
+    const original = { request: moqui.request, seal: moqui.sealUnsent };
+    const drafts = {};
+    const store = (key, html) => { if (html) drafts[key] = html; else delete drafts[key]; };
+    const stored = (clientRef) => localStorage.getItem("moqui.chat.outbox.ann/" + clientRef) !== null;
+    const item = (clientRef) => ({ clientRef, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>one</p>" }, text: "one" });
+    let open = null;
+    moqui.sealUnsent = (text) => new Promise((resolve) => { open = resolve; }).then(() => original.seal(text));
+    chat.state = freshState();
+    chat.state.online = false;
+    chat.me = "ann";
+    moqui.claimUnsent("ann");
+    try {
+        chat.storeDraft("d.R1", "<p>on</p>", store);
+        // Enter before the last letters were stored: the whole text is held
+        const safe = chat.holdDraft("d.R1", "<p>one</p>", store);
+        chat.storeDraft("d.R1", null, store);
+        const sending = chat.send(item("d1"), safe);
+        assert.deepEqual([drafts["d.R1"], stored("d1"), chat.ownDraft("d.R1", drafts["d.R1"])], ["<p>one</p>", false, null], "being sealed");
+        // typed on, and a text moved here from another room
+        chat.storeDraft("d.R1", "<p>two</p>", store);
+        chat.addToDraft("d.R1", "<p>three</p>", { get: (key) => drafts[key], set: store });
+        assert.ok(drafts["d.R1"].startsWith("<p>one</p>") && drafts["d.R1"].endsWith("<p>three</p>"), drafts["d.R1"]);
+        await until(() => open, "the seal asked for");
+        open();
+        await sending;
+        assert.ok(stored("d1"));
+        assert.equal(drafts["d.R1"], "<p>two</p><p><br></p><p>three</p>", "kept: its text goes from the draft, the rest stays");
+        assert.deepEqual(chat.draftsSent, {});
+        // a storage that refuses the message: the draft stays until the server has answered
+        store("d.R1", null);
+        moqui.sealUnsent = () => Promise.reject(new Error("no key"));
+        await chat.send(item("d2"), chat.holdDraft("d.R1", "<p>one</p>", store));
+        assert.deepEqual([drafts["d.R1"], stored("d2")], ["<p>one</p>", false]);
+        moqui.request = () => Promise.resolve({ json: { eventSeq: 9, event: { eventSeq: 9 } } });
+        chat.state.online = true;
+        await chat.sendItem(chat.state.outbox.find((one) => one.clientRef === "d2"));
+        assert.deepEqual([drafts, chat.whenSafe], [{}, {}]);
+        // one the outbox cannot take: the composer has its text back, and lets go of it itself
+        const back = chat.holdDraft("d.R1", "<p>one</p>", store);
+        await assert.rejects(chat.send({ ...item("d3"), params: { body: "x".repeat(70 * 1024) } }, back), (err) => err.outbox === true);
+        assert.equal(drafts["d.R1"], "<p>one</p>");
+        back();
+        back();
+        assert.deepEqual(drafts, {});
+    } finally {
+        moqui.request = original.request;
+        moqui.sealUnsent = original.seal;
+        chat.draftsSent = {};
+        chat.whenSafe = {};
+        await dropScope("");
+    }
+});
+
 test("a send goes through the outbox: answered now, waiting to try again, held, failed, offline, and dropped by its push", async () => {
     const original = moqui.request;
     const answers = [];
