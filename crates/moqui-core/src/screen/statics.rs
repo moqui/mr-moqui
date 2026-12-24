@@ -1870,8 +1870,8 @@ fn inline_children(
 
 mod report;
 pub(crate) use report::{
-    record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static, report_ineligible,
-    report_template, set_expression,
+    not_run, record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static,
+    report_ineligible, report_template, set_expression,
 };
 pub use report::{
     static_report, static_reports_for_files, FileReport, ReportGuard, StaticReport, Violation, WidgetCheck,
