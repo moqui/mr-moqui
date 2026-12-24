@@ -59,7 +59,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   way and is **fully paid** (the user, 2026-12-24). Paid means a card payment captured, though the processor has not settled it yet, or a check or other
   payment received and recorded, though it is not cleared or reconciled yet; one only promised or authorized does not count. Read so: everything
   shipped is billed, and every invoice of the order is covered by such payments, other than the one released. This holds too for a partly shipped order that ends completed when the rest is cancelled or rejected: its left
-  authorization is released once the order is paid so, by the daily job if not at once, and stands with the alert until then.
+  authorization is released once the order is paid so, by the daily job if not at once, and stands with the alert until then. The daily job, which also finds
+  orders cancelled before this rule, asks the gateway first and releases only what is still only authorized; any other answer leaves it to Accounting (the user, 2026-12-24).
 
 **Custom fields**
 

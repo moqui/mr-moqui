@@ -5,6 +5,10 @@ For the agent that takes over. The plan, with its decisions (O, T and F numbers)
 
 ## In short
 
+**Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. In work: release on cancel (its
+review's fixes), returns and locks (the last points), custom fields (checks before its review), and the fourth review of the mail answers, which land last and are in 0.1.0 (the user).
+Agents' briefs start at `briefs/OTC-session2.md`. The heads and states below are those of the handover.
+
 All batches are on local master but four pieces, each on a branch of its own in a checkout under `/mnt/bigdisk/worktrees`. Then come small leftovers
 and one full test run. **The user has asked that the full run and the acceptance tests be left to the next agent; acceptance suites, `accept-all`
 and raised budgets still need the user's permission. Nothing is pushed by an agent: the user pushes.**
@@ -70,4 +74,4 @@ All agents of the session that wrote this have stopped, and every `otc-*` checko
 
 - Authorize.Net in a sandbox before card entry is used with real customers, and real replies from Gmail, Outlook and Apple Mail before mail answers are turned on ([Testing-Needed](Testing-Needed.md)). PayTrace's card fields stay off in production until they have a host name of their own.
 - Decisions made for them that they may change: O17, O18, T11, T12, F11. Settled by them on 2026-12-24: an employee's custom fields belong to the employment, not the person (F11), and what is released on a completed order (O19).
-- The first daily run after the release on cancel lands also releases authorizations that stand on orders cancelled earlier: told to the user, not answered.
+- Answered by them on 2026-12-24: authorizations on orders cancelled earlier are released by the daily job after a look-up at the gateway.
