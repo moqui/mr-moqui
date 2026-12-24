@@ -16,34 +16,36 @@
 //! that holds links is refused (`resource-facade/uploads@refuse-archive-links`), and a picture is written again without
 //! its metadata (`resource-facade/uploads@remove-image-metadata`). Both are off as shipped.
 //!
-//! **Where.** A form's upload (drives, records, chat, mail being written, wiki pages) and a DAV `PUT` once they have
-//! arrived, and a file an SFTP client closes; before the malware scan ([`super::malware`]), which then reads what is
-//! kept. Not mail that comes in, git pushes, files the server fetches or makes, or an XMPP client's uploads.
+//! **Where.** Before the malware scan ([`super::malware`]), which then reads what is kept: a form's upload (drives, records,
+//! chat, mail being written, wiki pages), a DAV `PUT` and PASS's uploads once they have arrived, and a file an SFTP client
+//! closes. What a service is given in another form (base64, a text, the chunks it joined) is held by the service that scans it,
+//! `MalwareServices.scan#File`. What stays out, and why: `docs/security/Attack-Surface-Files.md`.
 //!
-//! **Links.** A symbolic or hard link in a zip (which a docx, xlsx, jar or apk is too), a tar or a tar.gz, by the file's first
-//! bytes and never its name. What unpacks an archive here skips or refuses links in any case; this keeps one
-//! from being stored for somebody else's program to unpack. Archives in archives and other formats are not opened. One that
-//! cannot be read is refused too.
+//! **Links.** A symbolic or hard link in a zip (which a docx, xlsx, jar or apk is too, and also one that follows something
+//! else in the file), a tar or a tar.gz, by the file's content and never its name ([`links`]). What unpacks an archive here
+//! skips or refuses links in any case; this keeps one from being stored for somebody else's program to unpack. Archives in
+//! archives and other formats (7z, rar, a tar compressed another way), and a tar whose first block is no header, are not
+//! opened. One that cannot be read, or in which two readers may see different files, is refused too.
 //!
 //! **Metadata.** Where and when a photo was taken, with what, by whom, its thumbnail and its edits: EXIF, XMP, IPTC and
 //! comments of a jpeg, png or webp. The picture's own data is kept bit for bit, with its color profile and the way up it is
 //! shown. Other kinds (gif, tiff, heic, avif, svg, video, sound, PDF and Office files) are kept as they came.
 
-use std::io::{Read, Seek, SeekFrom};
+mod links;
+
 use std::sync::Arc;
 
 use super::malware::Refusal;
-use super::source::ByteSource;
+use super::source::{ByteSource, MemorySource};
 use crate::context::conf_env;
 
 const LINKS: &str = "resource-facade/uploads@refuse-archive-links";
 const METADATA: &str = "resource-facade/uploads@remove-image-metadata";
-/// The most of a tar.gz that is unpacked to look for links; one with more is refused.
-const MAX_UNPACKED: u64 = 16 * 1024 * 1024 * 1024;
-/// The largest picture that is written again; a larger one is refused.
-const MAX_IMAGE: u64 = 256 * 1024 * 1024;
-/// Where a tar's header has its magic.
-const TAR_MAGIC_AT: usize = 257;
+/// The largest picture that is written again; a larger one is refused. It is held twice for that, in one of the places the
+/// work on pictures has (`resource-facade@image-max-concurrent`).
+const MAX_IMAGE: u64 = 128 * 1024 * 1024;
+/// How many files a host should hold to the rules at a time: an archive takes time and little memory.
+pub const AT_A_TIME: usize = 4;
 
 /// The settings now.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +66,20 @@ impl Rules {
         (rules.refuse_archive_links || rules.remove_image_metadata).then_some(rules)
     }
 
+    /// Hold a text that is to be kept as a file to the rules: it may be an archive, and is no picture.
+    ///
+    /// # Errors
+    ///
+    /// Why the text is refused.
+    pub fn check_text(self, text: &str) -> Result<(), Refusal> {
+        let links_alone = Self {
+            remove_image_metadata: false,
+            ..self
+        };
+        let content: Arc<dyn ByteSource> = Arc::new(MemorySource::new(text.as_bytes().to_vec()));
+        links_alone.check(&content).map(|_| ())
+    }
+
     /// Hold a file to the rules: its bytes when they are to be kept in place of what came, else none. It reads the file,
     /// so not on a thread that must not block.
     ///
@@ -73,7 +89,7 @@ impl Rules {
     pub fn check(self, content: &Arc<dyn ByteSource>) -> Result<Option<Vec<u8>>, Refusal> {
         let unread = |err: moqui_lib::error::Error| Refusal::Unavailable(err.message().to_string());
         let head = content.read_at(0, 512).map_err(unread)?;
-        if self.refuse_archive_links && holds_links(&head, content).unwrap_or(true) {
+        if self.refuse_archive_links && links::holds_links(&head, content).unwrap_or(true) {
             return Err(Refusal::Links);
         }
         if !self.remove_image_metadata {
@@ -85,97 +101,14 @@ impl Rules {
         if content.len() > MAX_IMAGE {
             return Err(Refusal::Metadata);
         }
-        let bytes = content
-            .read_at(0, usize::try_from(content.len()).unwrap_or(usize::MAX))
-            .map_err(unread)?;
-        kind.without_metadata(&bytes).map(Some).ok_or(Refusal::Metadata)
-    }
-}
-
-/// Whether an archive holds a link: false for a file that is none, an error for one that cannot be read.
-fn holds_links(head: &[u8], content: &Arc<dyn ByteSource>) -> Result<bool, String> {
-    let reader = || {
-        std::io::BufReader::new(Seekable {
-            content: Arc::clone(content),
-            at: 0,
+        crate::service::in_image_slot(|| {
+            let bytes = content
+                .read_at(0, usize::try_from(content.len()).unwrap_or(usize::MAX))
+                .map_err(unread)?;
+            let kept = kind.without_metadata(&bytes).ok_or(Refusal::Metadata)?;
+            Ok((kept != bytes).then_some(kept))
         })
-    };
-    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") {
-        let mut archive = zip::ZipArchive::new(reader()).map_err(|err| err.to_string())?;
-        for at in 0..archive.len() {
-            if archive.by_index_raw(at).map_err(|err| err.to_string())?.is_symlink() {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
     }
-    if head.starts_with(&[0x1f, 0x8b]) {
-        let mut start = Vec::new();
-        let opened = flate2::read::MultiGzDecoder::new(reader())
-            .take(512)
-            .read_to_end(&mut start);
-        // a gzip of anything but a tar holds no names, whatever it is
-        if opened.is_err() || !is_tar(&start) {
-            return Ok(false);
-        }
-        let mut unpacked = flate2::read::MultiGzDecoder::new(reader()).take(MAX_UNPACKED);
-        let links = tar_holds_links(&mut unpacked)?;
-        return if unpacked.limit() == 0 {
-            Err("too large".to_string())
-        } else {
-            Ok(links)
-        };
-    }
-    if is_tar(head) {
-        return tar_holds_links(&mut reader());
-    }
-    Ok(false)
-}
-
-/// A file's content as a reader that can go back, as a zip's directory at its end needs.
-struct Seekable {
-    content: Arc<dyn ByteSource>,
-    at: u64,
-}
-
-impl Read for Seekable {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let bytes = self
-            .content
-            .read_at(self.at, buf.len())
-            .map_err(|err| std::io::Error::other(err.message().to_string()))?;
-        let count = bytes.len().min(buf.len());
-        buf[..count].copy_from_slice(&bytes[..count]);
-        self.at += count as u64;
-        Ok(count)
-    }
-}
-
-impl Seek for Seekable {
-    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        let at = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(by) => self.content.len().checked_add_signed(by),
-            SeekFrom::Current(by) => self.at.checked_add_signed(by),
-        };
-        self.at = at.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        Ok(self.at)
-    }
-}
-
-fn is_tar(head: &[u8]) -> bool {
-    head.get(TAR_MAGIC_AT..TAR_MAGIC_AT + 5) == Some(b"ustar")
-}
-
-fn tar_holds_links(from: &mut dyn Read) -> Result<bool, String> {
-    let mut archive = tar::Archive::new(from);
-    for entry in archive.entries().map_err(|err| err.to_string())? {
-        let kind = entry.map_err(|err| err.to_string())?.header().entry_type();
-        if kind.is_symlink() || kind.is_hard_link() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// A kind of picture whose metadata is taken off.

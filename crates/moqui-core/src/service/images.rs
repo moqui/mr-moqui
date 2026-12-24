@@ -911,7 +911,7 @@ fn most_slots() -> usize {
         .unwrap_or(2)
 }
 
-fn image_slot() -> Slot {
+pub(super) fn image_slot() -> Slot {
     let most = most_slots();
     let mut used = moqui_lib::sync::lock(&SLOTS.used);
     while *used >= most {

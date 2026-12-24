@@ -14,11 +14,14 @@
 
 //! The malware scan of a file as it has arrived (`moqui_core::resource::malware`), before a request's worker takes it.
 
-use moqui_core::resource::arrival::Rules;
+use moqui_core::resource::arrival::{Rules, AT_A_TIME};
 use moqui_core::resource::malware::Round;
 
+/// The places of [`arrived`].
+static PLACES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(AT_A_TIME);
+
 /// `what` once `hold` has held its files to the deployer's rules for what arrives, on one of tokio's blocking threads, or as it
-/// is with no rule on.
+/// is with no rule on. [`AT_A_TIME`] requests are at it at a time, and the wait for a place holds no thread.
 ///
 /// # Errors
 ///
@@ -30,8 +33,11 @@ pub(crate) async fn arrived<T: Send + 'static>(
     let Some(rules) = Rules::now() else {
         return Ok(what);
     };
+    // the semaphore is never closed; the place goes with the work, which a client that is gone does not end
+    let place = PLACES.acquire().await.ok();
     tokio::task::spawn_blocking(move || {
         hold(&mut what, rules);
+        drop(place);
         what
     })
     .await
