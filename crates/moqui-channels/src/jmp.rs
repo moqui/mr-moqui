@@ -229,6 +229,42 @@ pub(crate) fn capabilities(bridge: &BridgeInfo) -> Capabilities {
     }
 }
 
+/// Whether number `number` is routed to user `user_id`.
+pub(crate) fn routed_to(facade: &EntityFacade, number: &str, user_id: &str) -> Result<bool, LibError> {
+    Ok(routed_user(facade, number)?.is_some_and(|routed| routed == user_id))
+}
+
+/// The user number `number` is routed to.
+fn routed_user(facade: &EntityFacade, number: &str) -> Result<Option<String>, LibError> {
+    let row = facade
+        .find("moqui.call.PhoneNumber")?
+        .eq("phoneNumber", Value::string(number))
+        .disable_authz()
+        .one()?;
+    let text = |name: &str| row.as_ref().and_then(|row| row.get(name)).map(to_plain_string);
+    Ok(text("routeId").filter(|user| !user.is_empty() && text("routeTypeEnumId").as_deref() == Some("PnrUser")))
+}
+
+/// The person JMP's bot answers on `bridge`: the bridge's owner, else the user its number is routed to; an empty one
+/// when there is none. None outside a context.
+fn holder_of(bridge: &BridgeInfo, number: &str) -> Result<Option<String>, LibError> {
+    let facade = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+    let Some(facade) = facade else { return Ok(None) };
+    let row = facade
+        .find("moqui.chat.ChatBridge")?
+        .eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+        .select_field("ownerUserId")
+        .disable_authz()
+        .one()?;
+    let owner = row
+        .and_then(|row| row.get("ownerUserId").map(to_plain_string))
+        .filter(|owner| !owner.is_empty());
+    match owner {
+        Some(owner) => Ok(Some(owner)),
+        None => Ok(Some(routed_user(&facade, number)?.unwrap_or_default())),
+    }
+}
+
 /// Deliver `request` of `account`'s bridge as messages from JID `from` (the number's here, or the account's elsewhere,
 /// J6), each sent by `send` (stanzas, the delivery's id): the bot room's to the gateway itself, a pair room's after the
 /// SMS core's checks, its files as the links `links` gives (this server's signed URLs, or the account's HTTP upload).
@@ -241,8 +277,23 @@ pub(crate) fn deliver_from(
     send: impl FnOnce(&[String], &str) -> DeliveryOutcome,
 ) -> DeliveryOutcome {
     let id = format!("moqui-{}", request.chat_bridge_delivery_id);
-    // the bot room: commands to JMP's bot, the gateway itself
+    // the bot room: commands to JMP's bot, the gateway itself, which takes them as the number's person's
     if request.external_room_id == BOT_ROOM {
+        match holder_of(bridge, &account.number) {
+            Ok(holder) if holder.is_none() || holder == request.sender_user_id => {}
+            Ok(_) => {
+                return DeliveryOutcome::Failed {
+                    reason_code: "notBridgeOwner".to_string(),
+                    error: "JMP's bot hears only the person whose number it is".to_string(),
+                };
+            }
+            Err(error) => {
+                return DeliveryOutcome::Retry {
+                    error: format!("the number's person was not read: {error}"),
+                    not_connected: false,
+                };
+            }
+        }
         let text = request.text.as_deref().unwrap_or("").trim();
         if text.is_empty() {
             return DeliveryOutcome::Failed {

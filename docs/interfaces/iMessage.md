@@ -61,7 +61,7 @@ its password; Connect.
   it was given for.
 - Connect needs a sign-in in the last five minutes; the page asks you to confirm who you are (`reauthRequired`).
 - The section shows the bridge's status, the Mac's health line, and its last error as a code and its words
-  (`passwordRefused`, `connectFailed`, `oldServer`, `noPassword`, `notHttps`, `disconnected`).
+  (`passwordRefused`, `connectFailed`, `oldServer`, `noPassword`, `notHttps`, `disconnected`, `disabled`).
 - **Disconnect** disables the bridge and forgets its password. Its rooms keep their history and no longer sync.
 - A bridge in a build without the adapter shows "This server's build has no iMessage adapter: the bridge is kept and
   does not sync", with Disconnect only.

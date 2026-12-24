@@ -32,6 +32,7 @@ const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling
 const IVR = 'component://framework/service/org/moqui/call/Ivr.js'
 const PARTICIPANT = 'moqui.call.CallParticipant'
 const SMS = 'component://framework/service/org/moqui/call/Sms.js'
+const JMP = 'component://framework/service/org/moqui/chat/Jmp.js'
 
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
@@ -491,6 +492,19 @@ function pairRoom(ours, theirs) {
 function syncPairRooms(phoneNumber, deleted) {
   if (!phoneNumber) return
   ec.resource.script(SMS).execute('syncNumberRooms', { phoneNumber, deleted: deleted === true })
+}
+
+/**
+ * J3: a number whose row was before may have passed from the person it was routed to: their own JMP bridge ends with it
+ * (Jmp.js numberPassed), and the administrator is told.
+ */
+function jmpNumberPassed(before, deleted) {
+  if (!before || before.routeTypeEnumId !== 'PnrUser' || blank(before.routeId) || blank(before.messagingBridgeId)) return
+  const out = ec.resource.script(JMP).execute('numberPassed', { phoneNumber: before.phoneNumber, fromUserId: before.routeId,
+    chatBridgeId: before.messagingBridgeId, deleted: deleted === true })
+  if (out && out.ended && !deleted) {
+    ec.message.addMessage(ec.l10n.localize('The number\'s texts went through its last person\'s own JMP account, which is disconnected now: its next person connects theirs in Settings, Chat'), 'warning')
+  }
 }
 
 function receive(p) {
@@ -1470,6 +1484,7 @@ function storeNumber(p) {
   if (callsByBridge && !isJmpBridge(blank(bridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: bridgeId }))) {
     return refuse('notJmp', 'Calls by the bridge need the number\'s texts through a JMP bridge')
   }
+  const before = row ? { phoneNumber, routeTypeEnumId: row.routeTypeEnumId, routeId: row.routeId, messagingBridgeId: row.messagingBridgeId } : null
   if (row) {
     row.setFields(fields, true, null, null)
     row.update()
@@ -1478,6 +1493,7 @@ function storeNumber(p) {
     created.setFields(Object.assign({ phoneNumber }, fields), true, null, null)
     created.create()
   }
+  jmpNumberPassed(before)
   // its route or its bridge may have changed: who its texts reach
   if (row) syncPairRooms(phoneNumber)
   fallbackChanged(phoneNumber)
@@ -1507,6 +1523,7 @@ function deleteNumber(p) {
   const homeRefusal = homeStillNeeded(row.phoneNumber, null)
   if (homeRefusal) return homeRefusal
   find(GRANT).condition('phoneNumber', row.phoneNumber).deleteAll()
+  jmpNumberPassed(row, true)
   syncPairRooms(row.phoneNumber, true)
   row.delete()
   fallbackChanged(row.phoneNumber)

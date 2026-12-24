@@ -87,7 +87,8 @@ Anything else is refused:
 - 401 without a user;
 - 403 for a request not signed in by a device key (`deviceKeyRequired`), or another user's or another install's
   (`notThisPhone`);
-- 200 with `reasonCode` `syncOff` or `bridgeDisabled`, which the phone reads;
+- 200 with `reasonCode` `syncOff` (also for a phone whose bridge an administrator disabled) or `bridgeDisabled`, which the
+  phone reads;
 - 400 with `reasonCode` for a post malformed as a whole (`simIn`: `items` not a list, `tooMany`); 404 for a delivery
   or file not the bridge's, or no longer pending.
 

@@ -756,8 +756,11 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   gateway's messages (or carbons and archived copies of them, which count only from the account itself) are
   taken, by the same checks as `receive#JmpStanza`; a server's ping is answered, anything else is dropped.
 - **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
-  (not remote) run only for the JMP bridge's owner or a ChatBridgeAdmin, and send only to that bridge's gateway, from
-  its number's address; the answers are data forms shown as text and fields, never markup. A result's SIP account
+  (not remote) run only for the JMP bridge's owner, while the bridge's number is routed to them, or a ChatBridgeAdmin,
+  and send only to that bridge's gateway, from its number's address; starting a command needs a recent sign-in. What is
+  written in the bot room goes to JMP's bot only from the bridge's holder. When an administrator routes the number to
+  another person or deletes it, the first person's own bridge, its kept password and its bot room end with it
+  (`Jmp.js` `numberPassed`). The answers are data forms shown as text and fields, never markup. A result's SIP account
   changes only that number's JMP trunk (`apply#SipAccount`, internal), with the JMP preset's transport and media and
   never emergency-capable, so a command cannot point another number's calls elsewhere.
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
@@ -947,7 +950,8 @@ webhook has no signature: its proof is a secret in the URL's query.
   `storeRoomBridge` and `endRoomBridge` transitions call `find#Bridges`, `store#RoomBridge` and `end#RoomBridge` with
   authorization disabled; each service checks the permission itself. System › ChatBridges has three transitions,
   `setDisabled` (`store#Bridge`), `retryDelivery` and `replayRefused` (`replay#RefusedWebhooks`, which checks
-  `ChatBridgeAdmin` too); no screen edits a bridge's `configJson`, name or token, and `store#Bridge` replaces
+  `ChatBridgeAdmin` too). A person's own bridge (GroupMe, iMessage, JMP, a phone's SIM) that an administrator disabled is
+  not connected again by its person (`PersonalBridge.js` `disabledByAdmin`), only by an administrator; no screen edits a bridge's `configJson`, name or token, and `store#Bridge` replaces
   `configJson` whole and checks only that it is JSON. The SMS adapter
   (`crates/moqui-channels/src/sms.rs`, Telnyx's settings in `providers/telnyx.rs`) reads from the bridge's
   `configJson`: `apiKey` (sent as `Authorization:

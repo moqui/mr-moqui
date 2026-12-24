@@ -3,7 +3,8 @@
 // sender (store#PhoneNumber, update#VoicePolicy, store#Bridge) and as a rooms' text member (store#PhoneNumber,
 // check#SmsSend); and the user's own: connect#MyJmp makes the bridge
 // of a number routed to them and gives the address to register at JMP, refused for another's number, one on another
-// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. connect#MyJmpElsewhere (plans/JMP-Chat2.md
+// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it, and so does the number going
+// to another person (numberPassed). connect#MyJmpElsewhere (plans/JMP-Chat2.md
 // JC1) makes an sms-jmp-client bridge for a JID on another server, its password kept and never shown; an ownerEcho item is
 // refused but from the adapter. Every refusal has its positive case.
 // The system's sender on an SMS bridge is the one check#SystemSender answers for (a sign-in code by text, offered only then).
@@ -344,6 +345,84 @@ feature("a user's JMP number at a JID on another server: its password kept, neve
         federated.adapterName == "sms-jmp" && JSON.parse(federated.configJson).jid == null && JSON.parse(federated.configJson).password == null
         elsewhereAgain.chatBridgeId == connected.chatBridgeId
         done.errors == "" && forgotten.password == null && forgotten.jid == "person@example.org"
+    }
+})
+
+feature("a number that goes to another person takes no JMP bridge along: the first one's ends, the next connects their own", {
+    when() {
+        const route = (routeId, parameters) => admin(VOICE + "store#PhoneNumber", Object.assign({phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser",
+            routeId, messagingBridgeId: numberRow(NUM_MINE).messagingBridgeId, roomTextsEnabled: "N"}, parameters))
+        const botRoom = (chatBridgeId) => sys(() => ec.service.sync().name(JMPS + "ensure#BotRoom").parameters({chatBridgeId}).call())
+        const mappings = (chatBridgeId) => sys(() => ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", chatBridgeId)
+            .condition("externalRoomId", "bot").condition("thruDate", null).count())
+        const first = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_MINE, jid: "person@example.org", password: "pw-1"}).chatBridgeId
+        botRoom(first)
+        // saved again for the same person: all as it was
+        const same = route(OWNER)
+        const kept = {number: numberRow(NUM_MINE).messagingBridgeId, statusId: bridgeRow(first).statusId, mappings: mappings(first)}
+        const passed = route(OTHER_USER)
+        const ended = {number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(first), mappings: mappings(first)}
+        const next = xmpp(() => as(OTHER_USER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
+        const nextBridge = bridgeRow(next)
+        // back to the first person, for the features after this
+        route(OWNER)
+        sys(() => {
+            ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", next).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", next).deleteAll()
+        })
+        return {first, same, kept, passed, ended, next, nextBridge}
+    },
+    then({first, same, kept, passed, ended, next, nextBridge}) {
+        same.errors == "" && kept.number == first && kept.statusId != "CbsDisabled" && kept.mappings == 1
+        passed.errors == ""
+        !ended.number && ended.bridge.statusId == "CbsDisabled" && ended.mappings == 0
+        JSON.parse(ended.bridge.configJson).password == null
+        next && next != first && nextBridge.ownerUserId == OTHER_USER
+    }
+})
+
+feature("a JMP bridge an administrator set up for no one goes on with the number's next person, in a bot room of their own", {
+    when() {
+        const route = (routeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_JMP, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser", routeId, roomTextsEnabled: "N"})
+        const botRoom = () => sys(() => ec.service.sync().name(JMPS + "ensure#BotRoom").parameters({chatBridgeId: JMP}).call())
+        const createdBy = (chatRoomId) => sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", chatRoomId).one()).createdByUserId
+        route(OWNER)
+        const before = botRoom()
+        const again = botRoom()
+        const passed = route(OTHER_USER)
+        const after = botRoom()
+        const out = {before, again, passed, after, owners: [createdBy(before.chatRoomId), createdBy(after.chatRoomId)],
+            number: numberRow(NUM_JMP).messagingBridgeId, statusId: bridgeRow(JMP).statusId}
+        route(OWNER)
+        return out
+    },
+    then({before, again, passed, after, owners, number, statusId}) {
+        again.chatRoomId == before.chatRoomId
+        passed.errors == ""
+        number == JMP && statusId != "CbsDisabled"
+        owners == [OWNER, OTHER_USER]
+    }
+})
+
+feature("a person connects their own disconnected JMP number again; one an administrator disabled waits for the administrator", {
+    when() {
+        const connect = () => xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE}))
+        const setDisabled = (disabled) => admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: numberRow(NUM_MINE).messagingBridgeId, disabled})
+        connect()
+        as(OWNER, JMPS + "disconnect#MyJmp", {phoneNumber: NUM_MINE})
+        const again = connect()
+        setDisabled("Y")
+        const stopped = connect()
+        const statusStopped = bridgeRow(again.chatBridgeId).statusId
+        setDisabled("N")
+        const enabled = connect()
+        const statusEnabled = bridgeRow(again.chatBridgeId).statusId
+        return {again, stopped, statusStopped, enabled, statusEnabled}
+    },
+    then({again, stopped, statusStopped, enabled, statusEnabled}) {
+        again.errors == "" && again.chatBridgeId
+        stopped.reasonCode == "disabledByAdmin" && statusStopped == "CbsDisabled"
+        enabled.errors == "" && enabled.chatBridgeId == again.chatBridgeId && statusEnabled != "CbsDisabled"
     }
 })
 
