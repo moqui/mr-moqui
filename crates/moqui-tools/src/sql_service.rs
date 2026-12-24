@@ -61,7 +61,8 @@ fn none() -> Out {
 
 /// Whether the caller may run SQL now, or keep SQL to run: the permission ([`may_use_sql`]), in a session that opened the
 /// SQL Runner after a recent sign-in (`open#SqlRunner`, or a run while the sign-in is recent). It stays open while it is
-/// used, so a person at work is not asked at each run; whatever calls the service meets the same check
+/// used, so a person at work is not asked at each run; whatever calls the service meets the same check, but a schedule's run
+/// of a saved workbook, which has nobody to ask (`moqui_core::service::SavedSql`)
 /// (docs/security/Recent-Auth.md).
 pub fn may_run_sql() -> bool {
     may_use_sql() && moqui_core::service::require_opened_tool(moqui_core::service::OpenedTool::SqlRunner)

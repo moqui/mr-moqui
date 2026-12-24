@@ -21,7 +21,10 @@ use std::time::{Duration, Instant};
 
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::{assert_recent_auth, check_job_start, recently_confirmed, require_opened_tool, Answered, OpenedTool};
+use super::{
+    assert_opened_tool, assert_recent_auth, check_job_start, recently_confirmed, require_opened_tool,
+    require_recent_auth, Answered, OpenedTool, SavedSql,
+};
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
 use crate::service::ServicePools;
@@ -236,6 +239,26 @@ fn a_tool_asks_when_it_is_opened_and_not_at_each_run() {
     assert!(!require_opened_tool(sql), "another session");
     let _authz = ctx.disable_authz();
     assert!(require_opened_tool(sql), "work that answers for itself");
+}
+
+/// The SQL of a saved document is read for a schedule in a sign-in that is nobody's, which is asked nothing; code is, and so is
+/// the next run on the thread.
+#[test]
+fn a_saved_document_s_sql_asks_nobody_where_the_server_signs_in() {
+    let ctx = ExecutionContextFactory::test_context_in("", ServicePools::idle(), crate::context::framework_dir());
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    let _web = crate::web::install(BTreeMap::new());
+    signed_in(&ctx, 10);
+    {
+        let _saved = SavedSql::enter();
+        assert!(require_opened_tool(OpenedTool::SqlRunner));
+        assert!(OpenedTool::SqlRunner.needs_no_sign_in());
+        assert!(!require_opened_tool(OpenedTool::Shell), "code");
+        assert!(!require_recent_auth(), "another operation");
+    }
+    assert!(!OpenedTool::SqlRunner.is_open(), "it opens nothing");
+    assert!(assert_opened_tool(OpenedTool::SqlRunner).is_err(), "after it");
 }
 
 /// What a rule gives inside a person's request is not asked about, and only that.
