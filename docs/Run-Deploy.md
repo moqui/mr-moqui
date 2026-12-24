@@ -3568,8 +3568,10 @@ every package; the manager's end needs `instances` too). The instance opens no p
   `ssh-key` item `AppInstance:<id>:sshKey`, used under a lease (`leaseId`) or the environment's machine access and
   written for the one call to a file of mode 0600 that is removed after. The other commands are the link's.
 - **Revoke** (`revoke#InstanceLink`, the page's Revoke) unpins the instance's link key, clears a pairing token or code not
-  yet used, and closes its link; it pairs again only with a new code. A link whose key was revoked or replaced between
-  its connection and its Hello is refused at the Hello, and pairing again closes the old key's link.
+  yet used, and closes its link on whichever cluster member of the manager holds it, once the revoke commits; it pairs
+  again only with a new code. Pairing again closes the old key's link the same way. A member that missed the notice reads
+  the pinned key at the link's Hello, at each heartbeat and other call of the instance, and before each command to it,
+  and closes a link of any other key.
 - **What the bundle keeps.** Only bootstrap secrets, and never a crypt pass other than the one the instance keeps
   already; each refused one is logged as an error and named, and the first start goes on without it. On an instance
   with no seal (its root key in memory only) the bundle cannot be kept, said as an error.
