@@ -506,6 +506,11 @@ impl ResourceFacade {
         self
     }
 
+    /// Whether the factory was booted for its artifacts only.
+    pub(crate) fn artifacts_only(&self) -> bool {
+        self.artifacts_only
+    }
+
     /// Add or replace `component://` roots: a component loaded on a running server (plans/archive/Component-Deploy.md).
     pub(crate) fn register_components(&self, roots: impl IntoIterator<Item = (String, PathBuf)>) {
         moqui_lib::sync::write(&self.components).extend(roots);
