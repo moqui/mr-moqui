@@ -124,6 +124,12 @@ spec({
                         .setAll({userId, username: username(userId), userFullName: "Loc " + userId.slice(10), disabled: "N"})
                         .create()
             }
+            // B has a time zone this server does not know, stored past the rule that refuses it: they are told all the same
+            const wasOff = ec.artifactExecution.disableEntityEca()
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", B).one()
+            account.set("timeZone", "Nowhere/Land")
+            account.update()
+            if (!wasOff) ec.artifactExecution.enableEntityEca()
         })
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Location shares spec"})
         make("moqui.security.UserGroup", {userGroupId: OTHER_GROUP, description: "Location shares spec, without A"})

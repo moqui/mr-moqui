@@ -166,15 +166,16 @@ along with this software (see the LICENSE.md file). If not, see
         else if (entityValue.isFieldGiven('canonicalUsername'))
             UserSecurityChecks.assertCanonicalForm(entityValue.username, entityValue.canonicalUsername)</script></actions>
     </eeca>
-    <!-- a time zone this server does not know is refused, whoever stores it: what is written to the account's user in their
-        zone would fail. A load, an import and another server's sync bring the names they have; readers leave such a one out
-        (AccountFields.js readAs) -->
+    <!-- a time zone is stored as its name alone, and one this server does not know is refused, whoever stores it: what is
+        written to the account's user in their zone would fail. A load, an import and another server's sync bring the names
+        they have; readers leave such a one out (AccountFields.js readAs, zoneOf) -->
     <eeca id="UserAccountTimeZone" entity="moqui.security.UserAccount" on-create="true" on-update="true" run-before="true"
             get-original-value="true">
         <actions><script><![CDATA[
             if (entityValue.isFieldGiven('timeZone')) {
-                const refusal = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
-                    .zoneRefusal(entityValue.timeZone, originalValue?.timeZone)
+                const {zoneName, zoneRefusal} = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
+                entityValue.timeZone = zoneName(entityValue.timeZone)
+                const refusal = zoneRefusal(entityValue.timeZone, originalValue?.timeZone)
                 if (refusal && !ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').isLoading()) throw new Error(refusal)
             }
         ]]></script></actions>

@@ -172,10 +172,12 @@ along with this software (see the LICENSE.md file). If not, see
                 over. An empty value clears the field, so it is a change when a value is stored: clearing disabled or
                 ipAllowed re-enables an account or lifts its address rule. -->
             <set field="accountFields" from="ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')"/>
+            <!-- an address is stored with nothing around it, so that it is one account's -->
+            <if condition="emailAddress"><set field="emailAddress" from="String(emailAddress).trim()"/></if>
             <set field="changedFields" from="accountFields.changed(userAccount, context)"/>
             <!-- one address and no list of them: what is mailed to the account goes to its user alone -->
             <if condition="emailAddress &amp;&amp; changedFields.includes('emailAddress') &amp;&amp;
-                    !ec.resource.script('component://framework/service/org/moqui/impl/AccountMail.js').isAddress(String(emailAddress).trim())">
+                    !ec.resource.script('component://framework/service/org/moqui/impl/AccountMail.js').isAddress(emailAddress)">
                 <return error="true" message="Give one email address"/></if>
             <!-- The email address and the provider link (externalUserId and externalAuthFlowId: who signs in through SSO)
                 recover or take over the account: a session changes them, on its own account or as an administrator on
@@ -1318,14 +1320,13 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="create" noun="UserAuthcFactorEmail">
-        <description>Creates a UserAuthcFactor entry for email</description>
+        <description>Creates a UserAuthcFactor entry for email. The address is a second factor, and shown to be the user's, once a
+            code sent to it was given back (needsValidation N); a caller never says so.</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
             <parameter name="fromDate" type="Timestamp" default="ec.user.nowTimestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
-            <parameter name="factorTypeEnumId" default-value="UafEmail"/>
             <parameter name="factorOption" required="true"><text-email/></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1343,6 +1344,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="userAuthcFactorCount" from="userFactorList.filter(factor =&gt; factor.factorOption == factorOption).length"/>
             <if condition="userAuthcFactorCount == 0"><then>
                 <!-- If there are no UserAuthcFactor entries for this user with the same email, create the UserAuthcFactor. -->
+                <set field="factorTypeEnumId" value="UafEmail"/><set field="needsValidation" value="Y"/>
                 <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
                 <!-- don't send code email on create, do it manually if needed from UI:
                 <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId}" out-map="context"/> -->
@@ -1354,14 +1356,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="create" noun="UserAuthcFactorSms">
         <description>Creates a UserAuthcFactor entry for SMS; refused while user-facade/login@phone-codes is false. The number is
-            a second factor once a code sent to it was given back (needsValidation N).</description>
+            a second factor once a code sent to it was given back (needsValidation N); a caller never says so.</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
             <parameter name="fromDate" type="Timestamp" default="ec.user.nowTimestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
-            <parameter name="factorTypeEnumId" default-value="UafSms"/>
             <parameter name="factorOption" required="true"><matches regexp="^\+?\d[-\. \d]*\d\d$" message="Please enter a valid phone number"/></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1378,6 +1378,7 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-find>
             <set field="userAuthcFactorCount" from="userFactorList.filter(factor =&gt; factor.factorOption == factorOption).length"/>
             <if condition="userAuthcFactorCount == 0"><then>
+                <set field="factorTypeEnumId" value="UafSms"/><set field="needsValidation" value="Y"/>
                 <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
             </then><else>
                 <return error="true" message="Entry already exists for ${factorOption}"/>
@@ -1391,7 +1392,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId" required="true"/>
             <parameter name="thruDate" type="Timestamp"><description>No end when empty. An end given here ends the
                 factor for good: with no other, the password alone signs in after it.</description></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1401,6 +1401,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <set field="factorTypeEnumId" value="UafTotp"/>
+            <set field="needsValidation" value="Y"/>
             <set field="fromDate" from="ec.user.nowTimestamp"/>
             <set field="factorOption" from="ec.user.totpSecret()"/>
             <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
@@ -1432,7 +1433,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"
                                   in-map="{userId: userId, thruDate: thruDate}" out-map="userFactor"/>
                     <set field="factorOption" from="userFactor.factorOption"/>
-                    <set field="needsValidation" from="userFactor.needsValidation"/>
+                    <set field="needsValidation" value="Y"/>
                 </then><else>
                     <!-- If this service is called and a factorId is specified, get the userFactor from the database -->
                     <entity-find-one entity-name="moqui.security.UserAuthcFactor" value-field="userFactor">
