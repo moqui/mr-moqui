@@ -1546,7 +1546,8 @@ The HTTPS listener speaks TLS 1.3 and TLS 1.2, and in TLS 1.3 prefers the hybrid
 X25519MLKEM768 (rustls's `prefer-post-quantum`), as the framework's own TLS clients and other listeners do: a
 recorded session then needs both X25519 and ML-KEM-768 broken to be read later. TLS 1.2 has no hybrid key exchange;
 `moqui_conf__webapp_list__webapp__WEBROOT__tls12=false` refuses it, on TURN's and XMPP's TLS too, once no client
-needs it.
+needs it. It does not change the SMTP listener's STARTTLS, which other mail servers use, nor the edge and manager links,
+whose two ends are this program and settle on TLS 1.3.
 
 ### HTTP/2
 

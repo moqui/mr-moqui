@@ -451,6 +451,12 @@ impl Guard {
             .unwrap_or(false)
     }
 
+    /// Whether `peer` is a trusted proxy, whose connections are those of its clients.
+    #[cfg_attr(not(feature = "edge"), allow(dead_code))]
+    pub(crate) fn trusts(&self, peer: IpAddr) -> bool {
+        self.conf().addressing.is_trusted(peer.to_canonical())
+    }
+
     /// A connection from `peer`, before the TLS handshake: `None` closes it, for a denied or banned client or one
     /// over `max-per-client`. A trusted proxy and an exempt client are not counted.
     pub(crate) fn admit(self: &Arc<Self>, peer: IpAddr) -> Option<ConnectionSlot> {
@@ -680,12 +686,6 @@ impl Guard {
         }
     }
 
-    /// Record how long a request waited in the request pool queue before a worker took it.
-    pub(crate) fn record_queue_wait(&self, wait: Duration) {
-        self.shedder.observe_secondary(wait.as_secs_f64() * 1000.0);
-    }
-
-    /// Whether the edge load shedder is on (`shadow` or `enforce`).
     /// The load shedding decision for a request the OTLP receiver takes that shows no ingest key known to be good: it
     /// counts against its client, and is shed with it, as any other request. The receiver counts one with a good key
     /// against the key.
@@ -697,6 +697,12 @@ impl Guard {
         self.shedder.check(&self.key(client), declared_bytes)
     }
 
+    /// Record how long a request waited in the request pool queue before a worker took it.
+    pub(crate) fn record_queue_wait(&self, wait: Duration) {
+        self.shedder.observe_secondary(wait.as_secs_f64() * 1000.0);
+    }
+
+    /// Whether the edge load shedder is on (`shadow` or `enforce`).
     pub(crate) fn shedding_on(&self) -> bool {
         self.shedder.mode() != crate::shed::ShedMode::Off
     }
