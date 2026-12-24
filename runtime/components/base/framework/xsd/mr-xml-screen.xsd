@@ -1597,6 +1597,10 @@ along with this software (see the LICENSE.md file). If not, see
             the screen shows now, for an agent: up to 20 short values by name, such as the number of unsaved rows. Assist's
             context has them in one line. A component of its own (.qvue) gives them live: an m-screen-context with only a
             :state adds to the screen's.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="viewers" type="boolean" default="true"><xs:annotation><xs:documentation>Set to false when who
+            has the record open is not to be shown to others who have it open (an HR case, a confidential issue), as Entity
+            Watch does otherwise. Changes of the record are still told. For some records only, a script of the
+            screen calls ec.entity.watchRecord(entityName, id, {focus: true, viewers: false}).</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="AttlistRecordPanel">
         <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>The id of the panel's dynamic container,

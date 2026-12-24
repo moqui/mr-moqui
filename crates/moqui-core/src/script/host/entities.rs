@@ -75,6 +75,10 @@ pub(super) static PATHS: &[Path] = &[
         "ec.entity.customFieldAuditCondition",
         &super::custom_fields::AUDIT_CONDITION,
     ),
+    Path::function("ec.entity.watchRecord", &super::watch::WATCH_RECORD),
+    Path::function("ec.entity.noteChanged", &super::watch::NOTE_CHANGED),
+    Path::function("ec.entity.getWatchers", &super::watch::GET_WATCHERS),
+    Path::function("ec.entity.clearWatches", &super::watch::CLEAR_WATCHES),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 

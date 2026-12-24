@@ -2323,6 +2323,30 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="datasource"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-entity"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-data"/>
+                <xs:element name="entity-watch" minOccurs="0"><xs:complexType>
+                    <xs:annotation><xs:documentation>Entity Watch (docs/logic/Entity-Watch.md): the records each open
+                        browser tab shows are kept in memory, so the tab is told when one is changed elsewhere, and who
+                        else has it open. What is watched of an entity is its watch attribute. No Java
+                        counterpart.</xs:documentation></xs:annotation>
+                    <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
+                        False turns it off for everyone and drops what is held. Each user can turn it off for
+                        themselves (the preference ENTITY_WATCH).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="expire-minutes" type="non-neg-int-expandable" default="15"><xs:annotation><xs:documentation>
+                        How long a record is watched from the read that began it, whatever the tab does. A tab in use
+                        reads its screen again shortly before, which begins it anew.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-records" type="xs:string"><xs:annotation><xs:documentation>The most
+                        records watched, those of every tab counted; past it the user who holds the most loses the
+                        ones read longest ago. Empty is 1% of the memory this process may use at 48 bytes each, and
+                        from 50,000 to 2,000,000.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-user-percent" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
+                        The most of max-records one user may hold, in percent.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-tab-records" type="non-neg-int-expandable" default="2000"/>
+                    <xs:attribute name="max-user-tabs" type="non-neg-int-expandable" default="50"/>
+                    <xs:attribute name="max-find-rows" type="non-neg-int-expandable" default="250"><xs:annotation><xs:documentation>
+                        The rows of one find that are watched; those after them are not.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="co-edit" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
+                        False turns off editing one form together, and joining a document another person edits.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
                 <xs:element name="embedding-profile" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
                     <xs:annotation><xs:documentation>How the vectors of the entities' type="vector" fields are made and
                         stored (docs/data/Vector-Search.md). A field names a profile with embed-profile; with no profile

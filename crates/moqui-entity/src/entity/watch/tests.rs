@@ -1,0 +1,723 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use moqui_db::sql::Condition;
+use moqui_lib::node::MNode;
+use moqui_lib::object::Value;
+
+use super::read::{self, Seen};
+use super::{Credential, Live, Part, ScopeNews, Settings, TabKey, TabNews, Watches};
+use crate::entity::{EntityFacade, FieldMap};
+use crate::testing;
+use crate::transaction::TransactionAttribute;
+
+const THING: &str = "moqui.test.WatchThing";
+const LINE: &str = "moqui.test.WatchLine";
+
+fn values(pairs: &[(&str, Value)]) -> FieldMap {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).into(), value.clone()))
+        .collect()
+}
+
+fn text(value: &str) -> Value {
+    Value::string(value)
+}
+
+/// A facade over a few entities of the test's own beside the framework's.
+fn open() -> EntityFacade {
+    let dir = std::env::temp_dir().join(format!(
+        "moqui-watch-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("WatchEntities.xml"),
+        r#"<entities>
+        <entity entity-name="WatchThing" package="moqui.test">
+            <field name="thingId" type="id" is-pk="true"/><field name="ownerId" type="id"/>
+            <field name="label" type="text-medium"/>
+        </entity>
+        <entity entity-name="WatchLine" package="moqui.test">
+            <field name="thingId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
+            <field name="note" type="text-medium"/>
+            <relationship type="one" related="moqui.test.WatchThing"/>
+        </entity>
+        <entity entity-name="WatchTag" package="moqui.test">
+            <field name="tagId" type="id" is-pk="true"/><field name="thingId" type="id"/>
+            <relationship type="one" related="moqui.test.WatchThing" filter-through="all"/>
+        </entity>
+        <entity entity-name="WatchKind" package="moqui.test" use="configuration">
+            <field name="kindId" type="id" is-pk="true"/>
+        </entity>
+        <entity entity-name="WatchCase" package="moqui.test" watch="changes">
+            <field name="caseId" type="id" is-pk="true"/>
+        </entity>
+        <entity entity-name="WatchTimed" package="moqui.test">
+            <field name="fromDate" type="date-time" is-pk="true"/><field name="amount" type="number-decimal" is-pk="true"/>
+            <field name="count" type="number-integer" is-pk="true"/><field name="label" type="text-medium"/>
+        </entity>
+        <view-entity entity-name="WatchThingLine" package="moqui.test">
+            <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
+            <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="THG">
+                <key-map field-name="thingId"/></member-entity>
+            <alias name="thingId" entity-alias="THG"/><alias name="label" entity-alias="THG"/>
+            <alias name="lineId" entity-alias="LIN"/><alias name="note" entity-alias="LIN"/>
+        </view-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let facade = testing::open_groups_with_components("logging", std::slice::from_ref(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+    facade
+}
+
+fn create(facade: &EntityFacade, entity: &str, pairs: &[(&str, Value)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (name, one) in pairs {
+        value.set(*name, one.clone());
+    }
+    value.create(facade).unwrap();
+}
+
+fn relabel(facade: &EntityFacade, id: &str, label: &str) {
+    let mut value = facade
+        .find(THING)
+        .unwrap()
+        .eq("thingId", text(id))
+        .one()
+        .unwrap()
+        .unwrap();
+    value.set("label", text(label));
+    value.update(facade).unwrap();
+}
+
+fn tab(user: &str, tab: &str) -> TabKey {
+    TabKey {
+        user: Arc::from(user),
+        tab: Arc::from(tab),
+    }
+}
+
+fn session(id: &str) -> Credential {
+    Credential::Session(Arc::from(id))
+}
+
+fn part(key: &TabKey, scope: &str, load: u64) -> Part {
+    Part {
+        key: key.clone(),
+        credential: session("s1"),
+        scope: Arc::from(scope),
+        load,
+    }
+}
+
+fn live(scopes: &[(&str, u64)], up_to: u64) -> Live {
+    Live {
+        visible: true,
+        editing: false,
+        scopes: scopes.iter().map(|(scope, load)| (Arc::from(*scope), *load)).collect(),
+        up_to,
+    }
+}
+
+/// What a render that runs `body` reads.
+fn seen(facade: &EntityFacade, body: impl FnOnce()) -> Seen {
+    let reader = read::start(facade).unwrap();
+    body();
+    reader.finish()
+}
+
+/// A tab with a socket that shows the things `ids` in the part `main`.
+fn show_things(facade: &EntityFacade, key: &TabKey, socket: u64, ids: &[&str]) {
+    let read = seen(facade, || {
+        for id in ids {
+            facade.find(THING).unwrap().eq("thingId", text(id)).one().unwrap();
+        }
+    });
+    assert_eq!(read.len(), ids.len());
+    assert!(facade.watches().register(part(key, "main", 1), read));
+    let missing = facade
+        .watches()
+        .show(key.clone(), session("s1"), socket, live(&[("main", 1)], 1));
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+/// The one scope of the news of one tab.
+fn only(news: Vec<TabNews>) -> ScopeNews {
+    assert_eq!(news.len(), 1, "{news:?}");
+    let mut scopes = news.into_iter().next().unwrap().scopes;
+    assert_eq!(scopes.len(), 1, "{scopes:?}");
+    scopes.remove(0)
+}
+
+#[test]
+fn a_change_reaches_the_tab_that_shows_the_record_after_the_commit() {
+    let facade = open();
+    let watches = facade.watches();
+    for id in ["T1", "T2"] {
+        create(&facade, THING, &[("thingId", text(id)), ("label", text("one"))]);
+    }
+    let (one, other) = (tab("U1", "a"), tab("U2", "b"));
+    show_things(&facade, &one, 1, &["T1"]);
+    show_things(&facade, &other, 2, &["T2"]);
+
+    let tx = facade.transactions_for(THING).unwrap();
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        relabel(&facade, "T1", "two");
+        assert!(watches.take_news().is_empty(), "nothing is said before the commit");
+        Ok(())
+    })
+    .unwrap();
+    let news = watches.take_news();
+    assert_eq!((&*news[0].user, &*news[0].tab, news[0].socket), ("U1", "a", 1));
+    let scope = only(news);
+    assert!(scope.changed && !scope.own && scope.focus.is_empty(), "{scope:?}");
+    assert!(watches.take_news().is_empty(), "each is told once");
+
+    let rolled: Result<(), _> = tx.run(TransactionAttribute::ForceNew, None, || {
+        relabel(&facade, "T1", "three");
+        Err(moqui_lib::error::Error::new("no"))
+    });
+    rolled.unwrap_err();
+    assert!(watches.take_news().is_empty(), "a rolled back write is no change");
+
+    // a write with no transaction around it, and one record read by nobody
+    relabel(&facade, "T2", "two");
+    create(&facade, THING, &[("thingId", text("T3"))]);
+    assert_eq!(&*watches.take_news()[0].user, "U2");
+}
+
+#[test]
+fn a_change_between_the_read_and_its_registration_is_told() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let key = tab("U1", "a");
+    let read = seen(&facade, || {
+        facade.find(THING).unwrap().eq("thingId", text("T1")).one().unwrap();
+        // another connection commits while the screen still renders
+        let paused = read::pause();
+        relabel(&facade, "T1", "changed");
+        drop(paused);
+    });
+    assert!(watches.register(part(&key, "main", 1), read));
+    watches.show(key, session("s1"), 1, live(&[("main", 1)], 1));
+    assert!(only(watches.take_news()).changed);
+}
+
+#[test]
+fn a_write_made_before_anyone_watched_is_told_when_it_commits() {
+    let facade = open();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    create(&facade, "moqui.test.WatchTag", &[("tagId", text("G1"))]);
+    let tx = facade.transactions_for(THING).unwrap();
+    assert!(!facade.watches().noting());
+    let key = tab("U1", "a");
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        relabel(&facade, "T1", "early");
+        // the tab opens on another thread meanwhile
+        std::thread::scope(|scope| {
+            scope.spawn(|| show_things(&facade, &key, 1, &["T1"]));
+        });
+        Ok(())
+    })
+    .unwrap();
+    assert!(only(facade.watches().take_news()).changed);
+}
+
+#[test]
+fn a_new_or_deleted_row_changes_the_record_it_belongs_to() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let key = tab("U1", "a");
+    show_things(&facade, &key, 1, &["T1"]);
+
+    // the one whose key begins the row's own
+    create(&facade, LINE, &[("thingId", text("T1")), ("lineId", text("1"))]);
+    assert!(only(watches.take_news()).changed);
+    // the one a filter-through relationship names
+    create(
+        &facade,
+        "moqui.test.WatchTag",
+        &[("tagId", text("G1")), ("thingId", text("T1"))],
+    );
+    assert!(only(watches.take_news()).changed);
+    // an update of the row is no change of its owner
+    let mut line = facade
+        .find(LINE)
+        .unwrap()
+        .eq("thingId", text("T1"))
+        .one()
+        .unwrap()
+        .unwrap();
+    line.set("note", text("n"));
+    line.update(&facade).unwrap();
+    assert!(watches.take_news().is_empty());
+    facade
+        .find(LINE)
+        .unwrap()
+        .eq("thingId", text("T1"))
+        .delete_all()
+        .unwrap();
+    assert!(only(watches.take_news()).changed);
+}
+
+#[test]
+fn configuration_is_not_watched_and_an_entity_says_otherwise() {
+    let facade = open();
+    let watch = |name: &str| super::super::cache::watch_plan(&facade, name).unwrap();
+    assert!(watch("moqui.test.WatchKind").is_none());
+    assert!(watch("moqui.basic.Enumeration").is_none());
+    assert!(!watch("moqui.test.WatchCase").unwrap().full);
+    assert!(watch(THING).unwrap().full);
+    create(&facade, "moqui.test.WatchCase", &[("caseId", text("C1"))]);
+    let read = seen(&facade, || {
+        assert!(read::record(
+            &facade,
+            "moqui.test.WatchCase",
+            &values(&[("caseId", text("C1"))]),
+            Some(true)
+        ));
+    });
+    assert!(
+        !read.focus()[0].viewers,
+        "its viewers are not shown whatever the screen says"
+    );
+}
+
+/// The rows, and their fields, are the same with and without a collector, and both members are noted when both are read.
+#[test]
+fn a_view_find_gives_the_same_rows_when_it_is_noted() {
+    let facade = open();
+    create(&facade, THING, &[("thingId", text("T1")), ("label", text("bare"))]);
+    create(&facade, THING, &[("thingId", text("T2")), ("label", text("full"))]);
+    for line in ["1", "2"] {
+        create(
+            &facade,
+            LINE,
+            &[("thingId", text("T2")), ("lineId", text(line)), ("note", text("n"))],
+        );
+    }
+    let list = |fields: &[&str], distinct: bool| {
+        let mut find = facade.find("moqui.test.WatchThingLine").unwrap().distinct(distinct);
+        for field in fields {
+            find = find.select_field(field);
+        }
+        find.order_by("label", false).list().unwrap()
+    };
+    let check = |fields: &[&str], distinct: bool, noted: usize| {
+        let plain = list(fields, distinct);
+        let mut watched = None;
+        let read = seen(&facade, || watched = Some(list(fields, distinct)));
+        let watched = watched.unwrap();
+        let fields_of = |list: &crate::entity::EntityList| -> Vec<FieldMap> {
+            list.iter().map(|value| value.fields().clone()).collect()
+        };
+        assert_eq!(fields_of(&plain), fields_of(&watched), "{fields:?}");
+        assert_eq!(read.len(), noted, "{fields:?}");
+    };
+    // only the thing is read: the line, an inner join, is not joined for its key, so T1 with no line stays
+    check(&["label"], false, 2);
+    check(&["note"], false, 3);
+    // another column would give more rows
+    check(&["label"], true, 0);
+    check(&["thingId", "label"], true, 2);
+}
+
+#[test]
+fn a_selected_cached_and_streamed_find_is_noted() {
+    let facade = open();
+    for id in ["T1", "T2", "T3"] {
+        create(&facade, THING, &[("thingId", text(id)), ("label", text("x"))]);
+    }
+    let labels = seen(&facade, || {
+        let rows = facade.find(THING).unwrap().select_field("label").list().unwrap();
+        assert!(rows.iter().all(|row| row.fields().len() == 1));
+    });
+    assert_eq!(labels.len(), 3);
+    let cached = || {
+        facade
+            .find(THING)
+            .unwrap()
+            .condition(Condition::equals("label", text("x")))
+            .use_cache(true)
+    };
+    cached().list().unwrap();
+    let hit = seen(&facade, || assert!(cached().list_from_cache().unwrap().is_some()));
+    assert_eq!(hit.len(), 3);
+    let streamed = seen(&facade, || {
+        let mut rows = facade.find(THING).unwrap().iterator().unwrap();
+        while rows.next_value().unwrap().is_some() {}
+    });
+    assert_eq!(streamed.len(), 3);
+    let left_out = seen(&facade, || {
+        let _paused = read::pause();
+        facade.find(THING).unwrap().list().unwrap();
+    });
+    assert!(left_out.is_empty());
+}
+
+/// A key as a script gives it, as a write converts it and as the database gives it back are one.
+#[test]
+fn a_key_is_one_however_it_is_written() {
+    let facade = open();
+    let entity = "moqui.test.WatchTimed";
+    let key = |from: Value, amount: Value, count: Value| {
+        super::record_key(
+            &facade,
+            entity,
+            &values(&[("fromDate", from), ("amount", amount), ("count", count)]),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let stamp = |text: &str| Value::Timestamp(text.parse().unwrap());
+    let decimal = |text: &str| Value::Decimal(text.parse().unwrap());
+    let stored = key(stamp("2026-12-24T10:00:00.123457Z"), decimal("1.5"), Value::I64(7));
+    assert_eq!(
+        stored,
+        key(stamp("2026-12-24T10:00:00.1234567Z"), decimal("1.500"), Value::I32(7)),
+        "Postgres keeps six digits"
+    );
+    assert_eq!(
+        stored,
+        key(stamp("2026-12-24T10:00:00.123457Z"), text("1.50"), text("7"))
+    );
+    assert_ne!(
+        stored,
+        key(stamp("2026-12-24T10:00:00.123457Z"), decimal("1.5"), Value::I64(8))
+    );
+    assert!(super::record_key(&facade, entity, &values(&[("count", Value::I64(7))]))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn a_tab_shows_what_it_says_and_nothing_it_left() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let key = tab("U1", "a");
+    let read = || {
+        seen(&facade, || {
+            facade.find(THING).unwrap().eq("thingId", text("T1")).one().unwrap();
+        })
+    };
+    assert!(watches.register(part(&key, "page", 3), read()));
+    assert!(watches.register(part(&key, "list", 4), read()));
+    assert_eq!(watches.stats().sets, 2);
+    // on to another screen, whose own answer is not registered yet
+    let missing = watches.show(key.clone(), session("s1"), 1, live(&[("next", 6)], 6));
+    assert_eq!(missing, [Arc::from("next")]);
+    assert_eq!((watches.stats().sets, watches.stats().watches), (0, 0));
+    // the slow answer of the screen it left
+    assert!(!watches.register(part(&key, "list", 5), read()));
+    assert!(watches.register(part(&key, "next", 6), read()));
+    assert!(
+        watches.register(part(&key, "next", 8), read()),
+        "a later load takes its place"
+    );
+    assert!(!watches.register(part(&key, "next", 7), read()));
+    assert_eq!(watches.stats().sets, 1);
+    assert_eq!(watches.stats().counters.late, 2);
+    watches.clear_tab(&key);
+    assert_eq!((watches.stats().tabs, watches.stats().records), (0, 0));
+    assert!(!watches.noting());
+}
+
+#[test]
+fn a_tab_ends_with_its_session_its_key_or_its_socket() {
+    let facade = open();
+    let watches = facade.watches();
+    let show = |name: &str, credential: Credential, socket: u64| {
+        watches.show(tab("U1", name), credential, socket, live(&[], 0));
+    };
+    show("a", session("s1"), 1);
+    show("b", session("s2"), 2);
+    show("c", Credential::LoginKey(Arc::from("k1")), 3);
+    show("d", session("s4"), 4);
+    assert_eq!(watches.clear_session("s1"), 1);
+    assert_eq!(watches.clear_session("k1"), 0);
+    assert_eq!(watches.clear_login_key("k1"), 1);
+    watches.move_session("s2", "s9");
+    assert_eq!(watches.clear_session("s2"), 0);
+    // a socket lost for a moment leaves the tab a minute; one closed because its session ended does not
+    watches.socket_closed(2, false);
+    let now = super::now();
+    watches.sweep_at(now + 30_000);
+    assert_eq!(watches.stats().tabs, 2);
+    watches.socket_closed(4, true);
+    assert_eq!(watches.stats().tabs, 1);
+    watches.sweep_at(now + 70_000);
+    assert_eq!(watches.stats().tabs, 0);
+}
+
+/// Records of a made up entity, so a limit is reached without rows.
+fn made_up(watches: &Watches, from: u64, count: u64) -> Seen {
+    let records = (from..from + count).map(|key| (made_up_key(key), 0));
+    watches.seen_now(records.collect(), Vec::new())
+}
+
+/// A number spread over the 64 bits, as a hash is.
+fn made_up_key(number: u64) -> u64 {
+    let mixed = number.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed ^ (mixed >> 31)
+}
+
+fn limited(watches: &Watches, attributes: &str) {
+    let conf = format!("<moqui-conf><entity-facade><entity-watch {attributes}/></entity-facade></moqui-conf>");
+    watches.configure(&MNode::parse_text("test", &conf).unwrap());
+}
+
+#[test]
+fn a_limit_takes_from_the_one_who_holds_the_most() {
+    let watches = Watches::default();
+    limited(
+        &watches,
+        r#"max-records="1000" max-user-percent="60" max-tab-records="400""#,
+    );
+    let put = |user: &str, name: &str, scope: &str, from: u64, count: u64| {
+        let key = tab(user, name);
+        assert!(watches.register(part(&key, scope, 1), made_up(&watches, from, count)));
+        watches.show(key, session(user), from + 1, live(&[], 0));
+    };
+    let held = |user: &str| -> usize {
+        let tabs = super::lock(&watches.tabs);
+        let sets = tabs
+            .sets
+            .iter()
+            .filter(|(_, set)| tabs.tabs.get(set.tab).is_some_and(|tab| &*tab.key.user == user));
+        sets.map(|(_, set)| set.keys.len()).sum()
+    };
+    // a tab over its own limit keeps what fits
+    put("big", "a", "main", 0, 500);
+    assert_eq!((held("big"), watches.stats().counters.left_out), (400, 100));
+    // a user over their share loses their own oldest
+    put("big", "b", "main", 1_000, 300);
+    assert_eq!(held("big"), 300);
+    put("big", "c", "main", 2_000, 300);
+    put("small", "a", "main", 3_000, 200);
+    assert_eq!((held("big"), held("small")), (600, 200));
+    // at the total, the one with the most does, whoever comes
+    put("other", "a", "main", 4_000, 350);
+    assert_eq!((held("big"), held("small"), held("other")), (300, 200, 350));
+    assert_eq!(watches.stats().watches, 850);
+    let told: BTreeSet<String> = watches
+        .take_news()
+        .into_iter()
+        .filter(|news| news.scopes.iter().any(|scope| scope.lapsed))
+        .map(|news| format!("{}/{}", news.user, news.tab))
+        .collect();
+    assert_eq!(told, BTreeSet::from(["big/a".to_string(), "big/b".to_string()]));
+}
+
+#[test]
+fn a_watch_ends_at_its_time_and_a_switched_off_registry_is_empty() {
+    let watches = Watches::default();
+    limited(&watches, r#"expire-minutes="2""#);
+    let key = tab("U1", "a");
+    assert!(watches.register(part(&key, "main", 1), made_up(&watches, 0, 10)));
+    watches.show(key.clone(), session("s1"), 1, live(&[("main", 1)], 1));
+    let now = super::now();
+    watches.sweep_at(now + 60_000);
+    assert_eq!(watches.stats().watches, 10);
+    watches.sweep_at(now + 121_000);
+    assert_eq!((watches.stats().watches, watches.stats().tabs), (0, 1));
+    assert_eq!(watches.missing(&key, &[Arc::from("main")]).len(), 1);
+    limited(&watches, r#"enabled="false""#);
+    assert_eq!(watches.stats().tabs, 0);
+    assert!(!watches.register(part(&key, "main", 2), made_up(&watches, 0, 10)));
+    assert!(!watches.noting());
+}
+
+#[test]
+fn one_user_cannot_open_tabs_without_end() {
+    let watches = Watches::default();
+    limited(&watches, r#"max-user-tabs="20""#);
+    for at in 0..40 {
+        watches.register(part(&tab("U1", &format!("t{at}")), "main", 1), made_up(&watches, at, 1));
+    }
+    assert_eq!(watches.stats().tabs, 8, "tabs no socket came for");
+    for at in 0..40 {
+        watches.show(tab("U2", &format!("t{at}")), session("s"), at, live(&[], 0));
+    }
+    assert_eq!(watches.stats().tabs, 28);
+}
+
+#[test]
+fn a_render_older_than_the_changes_kept_is_told_to_check() {
+    let watches = Watches::default();
+    let key = tab("U1", "a");
+    let old = made_up(&watches, 0, 1);
+    let change = Arc::default();
+    for at in 0..20_000 {
+        watches.publish(&[(super::Record::Key(at), Arc::clone(&change))]);
+    }
+    let new = made_up(&watches, 0, 1);
+    watches.register(part(&key, "old", 1), old);
+    watches.register(part(&key, "new", 2), new);
+    watches.show(key, session("s1"), 1, live(&[("old", 1), ("new", 2)], 2));
+    assert_eq!(&*only(watches.take_news()).scope, "old");
+}
+
+#[test]
+fn a_tab_is_not_told_of_its_own_change_as_anothers() {
+    let watches = Watches::default();
+    let key = tab("U1", "a");
+    let mut seen = made_up(&watches, 5, 1);
+    let record = seen.records[0].0;
+    seen.focus.push(super::Focus {
+        entity: Arc::from(THING),
+        id: Arc::from("T1"),
+        key: record,
+        viewers: true,
+    });
+    watches.register(part(&key, "main", 1), seen);
+    watches.show(key, session("s1"), 1, live(&[("main", 1)], 1));
+    let change = |user: &str, tab: &str, document: Option<&str>| {
+        let change = Arc::new(super::Change {
+            origin: super::Origin {
+                user: Some(Arc::from(user)),
+                tab: Some(Arc::from(tab)),
+                document: document.map(Arc::from),
+            },
+            fields: vec![Arc::from("label")],
+        });
+        watches.publish(&[(super::Record::Key(record), change)]);
+        only(watches.take_news())
+    };
+    let own = change("U1", "a", None);
+    assert!(own.own && !own.changed && own.focus.is_empty());
+    // the same tab id of another user is another tab
+    let other = change("U2", "a", None);
+    assert!(other.changed && !other.own);
+    assert_eq!(
+        (&*other.focus[0].id, &*other.focus[0].change.fields[0]),
+        ("T1", "label")
+    );
+    let document = change("U2", "b", Some("WIKI:1"));
+    assert!(!document.changed);
+    assert_eq!(document.documents, [Arc::from("WIKI:1")]);
+    assert_eq!(watches.watchers_of(record).len(), 1);
+}
+
+#[test]
+fn the_settings_come_from_the_conf_with_their_defaults() {
+    let conf = MNode::parse_file(testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    assert_eq!(
+        Settings::from_conf(&conf),
+        Settings::default(),
+        "the written defaults are the code's"
+    );
+    let settings = Settings::default();
+    assert_eq!(settings.record_limit(Some(64 << 30)), 2_000_000);
+    assert_eq!(settings.record_limit(Some(256 << 20)), 55_924);
+    assert_eq!(settings.record_limit(None), 50_000);
+}
+
+/// The process's memory in use, in bytes.
+#[cfg(target_os = "linux")]
+fn resident() -> usize {
+    let pages = std::fs::read_to_string("/proc/self/statm").unwrap();
+    pages.split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4096
+}
+
+/// What a million watches cost, and the time of each step with them there. Every tab has the 100 records of its own and
+/// 20 that a hundred tabs share. `cargo test --release -p moqui-entity --lib watch_scale -- --ignored --nocapture`
+#[test]
+#[ignore = "measures memory and time, in a release build"]
+#[cfg(target_os = "linux")]
+fn watch_scale() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    const TABS: u64 = 10_000;
+    const OWN: u64 = 100;
+    const SHARED: u64 = 20;
+    let watches = Watches::default();
+    limited(&watches, r#"max-records="2000000""#);
+    let read = |at: u64| {
+        let mut seen = made_up(&watches, at * OWN, OWN);
+        let shared = 1 << 40 | (at / 100 * SHARED);
+        seen.records
+            .extend((shared..shared + SHARED).map(|key| (made_up_key(key), 1)));
+        seen
+    };
+    let key = |at: u64| tab(&format!("user{}", at / 2), &format!("tab-0123456789abcdef-{at}"));
+    let before = resident();
+    let start = Instant::now();
+    for at in 0..TABS {
+        for (scope, from) in [("s1", 0), ("s2", 60)] {
+            let mut seen = read(at);
+            seen.records = seen.records[from..from + 60].to_vec();
+            assert!(watches.register(part(&key(at), scope, 1), seen));
+        }
+        watches.show(key(at), session("s1"), at, live(&[("s1", 1), ("s2", 1)], 1));
+    }
+    let registered = start.elapsed();
+    let stats = watches.stats();
+    println!("{stats:?}");
+    println!(
+        "{} watches of {} records in {} tabs: {:.1} MB resident, {:.1} MB by its own count, {:.0} bytes a watch",
+        stats.watches,
+        stats.records,
+        stats.tabs,
+        (resident() - before) as f64 / 1e6,
+        stats.bytes as f64 / 1e6,
+        (resident() - before) as f64 / stats.watches as f64
+    );
+    println!(
+        "register and show: {:.1} us a tab",
+        registered.as_secs_f64() * 1e6 / TABS as f64
+    );
+    let time = |what: &str, calls: u64, body: &dyn Fn(u64)| {
+        let start = Instant::now();
+        for at in 0..calls {
+            body(at);
+        }
+        println!("{what}: {:.0} ns", start.elapsed().as_secs_f64() * 1e9 / calls as f64);
+    };
+    let change = Arc::new(super::Change::default());
+    time("whether to note a write", 100_000_000, &|_| {
+        black_box(black_box(&watches).noting());
+    });
+    time("a change nobody watches", 1_000_000, &|at| {
+        watches.publish(&[(super::Record::Key(made_up_key(at | 1 << 50)), Arc::clone(&change))]);
+    });
+    time("a change one tab watches", 1_000_000, &|at| {
+        watches.publish(&[(super::Record::Key(made_up_key(at)), Arc::clone(&change))]);
+    });
+    time("the news of every tab", 1, &|_| {
+        assert_eq!(watches.take_news().len(), 10_000)
+    });
+    watches.publish(&[(super::Record::AnyOf(1), change)]);
+    time("an entity changed, 200,000 watches of it", 1, &|_| {
+        assert_eq!(watches.take_news().len(), 10_000);
+    });
+    time("a sweep", 1, &|_| watches.sweep());
+    time("a tab closed", TABS, &|at| watches.clear_tab(&key(at)));
+    assert_eq!(watches.stats().records, 0);
+    watches.sweep();
+    println!(
+        "{:.1} MB resident once all are gone",
+        (resident() - before) as f64 / 1e6
+    );
+}

@@ -29,7 +29,7 @@ use moqui_lib::node::MNode;
 pub use condition::{ConditionGroup, ConditionItem, DateFilter, ECondition, EntityConditionDef};
 pub use view::{
     prefixed_name, AliasAll, AliasExpr, CaseAlias, ComplexAlias, ComplexField, ComplexPart, FieldAlias, MemberEntity,
-    PqAlias, SubSelect, AGGREGATE_FUNCTIONS,
+    MemberKey, PqAlias, SubSelect, AGGREGATE_FUNCTIONS,
 };
 
 use crate::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
@@ -84,6 +84,37 @@ impl GenericUse {
                     optional_attr(node, "entity-name").unwrap_or_default()
                 );
                 Self::Closed
+            }
+        })
+    }
+}
+
+/// What the open screens that show an entity's records are told of them (`watch` on the entity, plans/Entity-Watch.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchUse {
+    /// Nothing: its records are not watched.
+    Off,
+    /// That they changed, and never who else has one open.
+    Changes,
+    /// That they changed, and who else has one open.
+    Full,
+}
+
+impl WatchUse {
+    /// What `node` says, `None` when it does not. A value that is none of the three is logged and taken as `changes`, which
+    /// shows nobody.
+    fn said(node: &MNode) -> Option<Self> {
+        let text = optional_attr(node, "watch")?;
+        Some(match text.as_str() {
+            "true" => Self::Full,
+            "changes" => Self::Changes,
+            "false" => Self::Off,
+            _ => {
+                tracing::error!(
+                    "Entity {} has watch {text}, which is not true, changes or false: taken as changes",
+                    optional_attr(node, "entity-name").unwrap_or_default()
+                );
+                Self::Changes
             }
         })
     }
@@ -364,6 +395,8 @@ pub struct EntityDefinition {
     pub authorize_skip: String,
     /// `generic-access`, `None` when the definition does not say.
     pub generic_access: Option<GenericUse>,
+    /// `watch`, `None` when the definition does not say: [`EntityDefinition::watch_use`].
+    pub watch: Option<WatchUse>,
     pub create_only: bool,
     pub enable_audit_log: Option<String>,
     pub sequence_bank_size: u64,
@@ -418,6 +451,20 @@ impl std::fmt::Debug for EntityDefinition {
 }
 
 impl EntityDefinition {
+    /// Whether the entity's records are watched: as `watch` says, else all but those of an entity that is cached or whose
+    /// `use` is configuration or logging.
+    #[must_use]
+    pub fn watch_use(&self) -> WatchUse {
+        self.watch.unwrap_or_else(|| {
+            let quiet = self.cache == "true" || matches!(self.entity_use.as_str(), "configuration" | "logging");
+            if quiet {
+                WatchUse::Off
+            } else {
+                WatchUse::Full
+            }
+        })
+    }
+
     /// An empty view-entity to fill in code, then pass to [`EntityModel::complete_view`].
     pub fn new_view(entity_name: impl Into<String>, package_name: impl Into<String>) -> Self {
         let entity_name = entity_name.into();
@@ -1357,6 +1404,7 @@ fn parse_entity(
         cache: optional_attr(node, "cache").unwrap_or_else(|| "false".to_string()),
         authorize_skip: optional_attr(node, "authorize-skip").unwrap_or_else(|| "false".to_string()),
         generic_access: GenericUse::said(node),
+        watch: WatchUse::said(node),
         create_only,
         enable_audit_log,
         sequence_bank_size: parse_u64(node, "sequence-bank-size", 50)?,

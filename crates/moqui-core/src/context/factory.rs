@@ -1337,6 +1337,7 @@ impl ExecutionContextFactory {
 
     /// Install the entity facade. `dbresource://` reads and writes through it.
     pub fn set_entity(&self, facade: EntityFacade) {
+        crate::watch::attached(self, &facade);
         *write(&self.entity) = Some(facade);
     }
 

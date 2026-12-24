@@ -992,12 +992,27 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     // service call read
     let _frames = push_request_values(job, &info)?;
 
+    // the records this request reads, for the tab it is of (watch.rs); a render within it is not what the tab shows
+    let (reading, _paused) = if job.enforce_request_checks {
+        (crate::watch::reading(job.request, factory.entity()), None)
+    } else {
+        (None, Some(crate::watch::read::pause()))
+    };
+    let watch = |reading: Option<crate::watch::Reading>| {
+        if let Some(reading) = reading {
+            reading.done();
+        }
+    };
+
     if info.target_transition_name.is_some() {
         if job.screens_only {
             web::send_json_error(404, "A screen was asked for, and this path is a transition");
             return Ok(());
         }
-        return run_transition(factory, job, info);
+        let reading = reading.filter(|_| info.transition(Some(job.method)).is_some_and(|found| found.read_only));
+        run_transition(factory, job, info)?;
+        watch(reading);
+        return Ok(());
     }
 
     let picked = pick_render_mode(&facade, job, &info)?;
@@ -1063,6 +1078,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     let begin = state.url_info.begin_transaction;
     let timeout = state.url_info.transaction_timeout;
     in_transaction(begin, timeout, || render_screens(&state, &facade))?;
+    watch(reading);
     // a response sent as it was written got these headers when its head went (arm_stream)
     if !web::stream::committed() {
         if matches!(state.render_mode.as_str(), "qvue" | "qjs" | "qvt")

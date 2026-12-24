@@ -1388,6 +1388,11 @@ fn standing() -> Standing {
     })
 }
 
+/// The id of the web session bound on this thread.
+pub(crate) fn bound_session_id() -> Option<String> {
+    with_session(|session| session.bound_id.clone())
+}
+
 /// Whether the answer to this web request, which came with the session `presented`, carries the bound session's cookie: it
 /// has an id the browser was not sent. Never for a request that came with an id that was replaced ([`Renewed`]): the
 /// browser has another cookie by then, and would lose its sign-in to this one. The exception is a request that signs in

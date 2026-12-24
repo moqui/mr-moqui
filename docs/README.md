@@ -28,6 +28,7 @@ Services, scripts, ECA rules and jobs.
 
 | Guide | What it covers |
 |---|---|
+| [Entity-Watch.md](logic/Entity-Watch.md) | Entity Watch: the records open browser tabs show, what is told when one changes, and its settings |
 | [Services.md](logic/Services.md) | Service calls from scripts: errors, transactions, and calls that may fail without failing the caller |
 
 ## ui: User Interface

@@ -123,6 +123,8 @@ pub struct EntityHooks {
     pub visit_id: fn() -> Option<String>,
     /// The agent the entered context works for.
     pub agent_id: fn() -> Option<String>,
+    /// Who a write is by, for the screens that show the record: the user, the browser tab and the co-edited document.
+    pub origin: fn() -> crate::entity::watch::Origin,
     /// The user is in the group.
     pub in_group: fn(&str) -> Result<bool, Error>,
     /// The user holds the permission.
@@ -232,6 +234,7 @@ impl EntityHooks {
         user_id: || None,
         visit_id: || None,
         agent_id: || None,
+        origin: crate::entity::watch::Origin::default,
         in_group: |_| Ok(false),
         has_permission: |_| Ok(false),
         narrow_credential: || false,

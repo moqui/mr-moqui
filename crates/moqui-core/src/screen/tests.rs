@@ -1689,6 +1689,7 @@ mod tarpit;
 mod tui;
 mod vault_pages;
 mod walk;
+mod watch;
 mod widgets;
 
 /// The fixture screen tree under `testdata`, as a root screen location.

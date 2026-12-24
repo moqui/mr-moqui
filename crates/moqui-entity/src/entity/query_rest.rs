@@ -1699,7 +1699,7 @@ fn blank_view(entity_name: &str) -> EntityDefinition {
 /// Run a built view. With `authorize`, reading it needs `view` authorization on each member entity, and the entity
 /// filters of each authorizing record apply, as a find of each member would.
 fn run_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Result<Vec<BTreeMap<String, Value>>, Error> {
-    let prepared = prepare_view(facade, built, authorize)?;
+    let mut prepared = prepare_view(facade, built, authorize)?;
     let rows = query_tx(&prepared.tx, &prepared.sql, &prepared.params)?;
     after_statement(facade, &prepared.tx, false);
     let mut out = Vec::with_capacity(rows.len());
@@ -1716,13 +1716,18 @@ struct PreparedView {
     params: Vec<Value>,
     columns: Vec<(std::sync::Arc<str>, String)>,
     tx: crate::transaction::TransactionManager,
+    /// What is noted of the rows for the tab that shows them ([`super::watch`]).
+    watch: Option<super::watch::rows::RowWatch>,
     _artifacts: Vec<EntityArtifact>,
 }
 
 impl PreparedView {
     /// A database row as the view's fields, read as a find reads them.
-    fn row(&self, facade: &EntityFacade, row: crate::driver::DbRow) -> Result<BTreeMap<String, Value>, Error> {
+    fn row(&mut self, facade: &EntityFacade, row: crate::driver::DbRow) -> Result<BTreeMap<String, Value>, Error> {
         let mapped = map_row(&self.columns, row);
+        if let Some(watch) = &mut self.watch {
+            watch.note(&mapped);
+        }
         let row = field_rw::after_read(facade, &self.view, mapped)?;
         Ok(row.into_iter().map(|(name, value)| (name.to_string(), value)).collect())
     }
@@ -1775,7 +1780,9 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
         )
     })?;
     let columns = view_columns(&view);
+    let watch = super::watch::rows::RowWatch::of_view(facade, &view);
     Ok(PreparedView {
+        watch,
         view,
         sql: statement.sql,
         params: statement.params,
@@ -1798,15 +1805,15 @@ pub(crate) fn each_code_view_row(
     body: &mut dyn FnMut(BTreeMap<String, Value>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let built = code_view_built(facade, code, condition, order, page)?;
-    let prepared = prepare_view(facade, &built, false)?;
-    let tx = &prepared.tx;
+    let mut prepared = prepare_view(facade, &built, false)?;
+    let tx = prepared.tx.clone();
     let scope = if tx.in_transaction() {
         None
     } else {
         Some(tx.scope(None)?)
     };
     tx.with_own_connection(|conn| conn.open_stream(&prepared.sql, &prepared.params))?;
-    after_statement(facade, tx, false);
+    after_statement(facade, &tx, false);
     let read = (|| loop {
         match tx.with_own_connection(|conn| conn.next_row())? {
             Some(row) => body(prepared.row(facade, row)?)?,

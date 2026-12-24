@@ -1,0 +1,630 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Entity Watch (plans/Entity-Watch.md): which records each open browser tab shows, so a tab is told when one of them is
+//! changed elsewhere, and who else has a record open is known.
+//!
+//! A request that renders a part of a tab's screen reads with a collector on its thread ([`read::start`]), which notes
+//! each record a find gives it; when the render is done they are registered as the watch set of that part
+//! ([`Watches::register`]). Each write notes the record's key in its transaction ([`note`]), and the commit looks the
+//! keys up ([`Watches::publish`]) and leaves news for the tabs that show them, which the host sends over their sockets
+//! ([`Watches::take_news`]). News say that something changed, never what to: the tab reads its screen again, as its own
+//! user.
+//!
+//! With no tab open and no collector running, a write costs one atomic load ([`Watches::noting`]).
+
+mod index;
+mod key;
+mod news;
+pub(crate) mod note;
+pub(crate) mod plan;
+pub mod read;
+mod ring;
+pub(crate) mod rows;
+mod settings;
+mod tabs;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
+use std::time::Instant;
+
+use moqui_lib::node::MNode;
+use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
+
+pub use key::HashKey;
+pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
+pub use note::note_changed;
+pub use plan::record_key;
+pub use ring::Mark;
+pub use settings::{Settings, BYTES_PER_WATCH};
+pub use tabs::{Counters, Credential, Live, TabKey};
+
+use index::Index;
+use ring::{Record, Ring};
+use tabs::{Limits, NewSet, Tabs};
+
+/// How long a change is kept for a render that began before it: longer than any transaction or request runs.
+const RING_AGE: u64 = 15 * 60_000;
+/// How far a replica may be behind the database a change was committed to.
+const REPLICA_LAG: u64 = 30_000;
+
+/// Milliseconds on a clock that only goes forward.
+fn now() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    // from one minute, so a time a minute ago is never before the start
+    u64::try_from(START.elapsed().as_millis()).unwrap_or(u64::MAX - 60_000) + 60_000
+}
+
+struct InForce {
+    settings: Settings,
+    memory_limit: Option<u64>,
+    limits: Limits,
+}
+
+impl InForce {
+    fn new(settings: Settings, memory_limit: Option<u64>) -> Self {
+        let records = settings.record_limit(memory_limit);
+        let limits = Limits {
+            records,
+            user_records: (records / 100).saturating_mul(settings.max_user_percent).max(1),
+            tab_records: settings.max_tab_records,
+            user_tabs: settings.max_user_tabs,
+            expire: settings.expire_minutes.saturating_mul(60_000),
+        };
+        Self {
+            settings,
+            memory_limit,
+            limits,
+        }
+    }
+}
+
+/// The numbers of the entities, given as each is first used.
+#[derive(Default)]
+struct Entities {
+    names: Vec<Arc<str>>,
+    numbers: HashMap<Arc<str>, u32>,
+}
+
+/// What the registry holds, for its gauges and the status page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub tabs: usize,
+    pub sets: usize,
+    pub watches: usize,
+    /// The records watched, each counted once.
+    pub records: usize,
+    pub limit: usize,
+    /// About how much memory it all takes.
+    pub bytes: usize,
+    pub counters: Counters,
+}
+
+/// The part of a tab's screen a set of watches is for.
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub key: TabKey,
+    pub credential: Credential,
+    pub scope: Arc<str>,
+    pub load: u64,
+}
+
+/// Who watches a record a screen is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watcher {
+    pub key: TabKey,
+    pub scope: Arc<str>,
+    pub visible: bool,
+    pub editing: bool,
+    /// The screen lets its viewers be shown.
+    pub shown: bool,
+}
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// The registry of one entity facade ([`super::EntityFacade::watches`]).
+pub struct Watches {
+    in_force: RwLock<Arc<InForce>>,
+    /// Tabs, collectors at work and cluster members with tabs: with none, writes note nothing.
+    interest: AtomicUsize,
+    hash_key: OnceLock<HashKey>,
+    entities: RwLock<Entities>,
+    index: Index,
+    // the order of the locks: tabs, then a shard of the index, or the ring; never the other way
+    tabs: Mutex<Tabs>,
+    ring: Mutex<Ring>,
+    /// Entities of which some records changed and which ones is not known, resolved when the news are taken.
+    wide: Mutex<HashMap<u32, Arc<Change>>>,
+    waker: RwLock<Option<Waker>>,
+}
+
+impl Default for Watches {
+    fn default() -> Self {
+        Self {
+            in_force: RwLock::new(Arc::new(InForce::new(Settings::default(), None))),
+            interest: AtomicUsize::new(0),
+            hash_key: OnceLock::new(),
+            entities: RwLock::default(),
+            index: Index::default(),
+            tabs: Mutex::default(),
+            ring: Mutex::default(),
+            wide: Mutex::default(),
+            waker: RwLock::new(None),
+        }
+    }
+}
+
+impl Watches {
+    /// Take the settings of the merged conf; one that turns the watches off drops them all.
+    pub fn configure(&self, conf: &MNode) {
+        let settings = Settings::from_conf(conf);
+        let memory_limit = read_lock(&self.in_force).memory_limit;
+        let enabled = settings.enabled;
+        *write_lock(&self.in_force) = Arc::new(InForce::new(settings, memory_limit));
+        if !enabled {
+            self.clear_all();
+        }
+    }
+
+    /// The memory this process may use, which an unset `max-records` is a share of.
+    pub fn set_memory_limit(&self, bytes: Option<u64>) {
+        let mut held = write_lock(&self.in_force);
+        *held = Arc::new(InForce::new(held.settings.clone(), bytes));
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> Settings {
+        read_lock(&self.in_force).settings.clone()
+    }
+
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        read_lock(&self.in_force).settings.enabled
+    }
+
+    /// Set the key the records are hashed with, before the first is: one for the cluster. Later it changes nothing.
+    pub fn set_hash_key(&self, key: HashKey) {
+        let _ = self.hash_key.set(key);
+    }
+
+    fn hash_key(&self) -> HashKey {
+        *self.hash_key.get_or_init(HashKey::random)
+    }
+
+    /// What is called when there are news after there were none.
+    pub fn set_waker(&self, waker: Option<Waker>) {
+        *write_lock(&self.waker) = waker;
+    }
+
+    fn wake(&self) {
+        let waker = read_lock(&self.waker).clone();
+        if let Some(waker) = waker {
+            waker();
+        }
+    }
+
+    /// Whether a write is to be noted.
+    #[inline]
+    #[must_use]
+    pub fn noting(&self) -> bool {
+        self.interest.load(Ordering::Relaxed) != 0
+    }
+
+    /// Note writes from now on for as long as the guard lives: a collector is at work, or a cluster member has tabs.
+    pub fn take_interest(self: &Arc<Self>) -> Interest {
+        self.interest.fetch_add(1, Ordering::SeqCst);
+        Interest(Arc::clone(self))
+    }
+
+    /// Work on the tabs, counting those opened and gone in the interest.
+    fn with_tabs<R>(&self, body: impl FnOnce(&mut Tabs) -> R) -> R {
+        let mut tabs = lock(&self.tabs);
+        let before = tabs.tabs.len();
+        let out = body(&mut tabs);
+        let after = tabs.tabs.len();
+        if after > before {
+            self.interest.fetch_add(after - before, Ordering::SeqCst);
+        } else {
+            self.interest.fetch_sub(before - after, Ordering::SeqCst);
+        }
+        out
+    }
+
+    /// The number of `entity` (its full name) in this process.
+    pub fn number(&self, entity: &str) -> u32 {
+        if let Some(number) = read_lock(&self.entities).numbers.get(entity) {
+            return *number;
+        }
+        let mut entities = write_lock(&self.entities);
+        if let Some(number) = entities.numbers.get(entity) {
+            return *number;
+        }
+        let number = u32::try_from(entities.names.len()).unwrap_or(u32::MAX);
+        let name: Arc<str> = Arc::from(entity);
+        entities.names.push(Arc::clone(&name));
+        entities.numbers.insert(name, number);
+        number
+    }
+
+    /// The full name of the entity with the number `entity`.
+    #[must_use]
+    pub fn name(&self, entity: u32) -> Arc<str> {
+        read_lock(&self.entities)
+            .names
+            .get(entity as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn mark(&self) -> Mark {
+        lock(&self.ring).mark(now())
+    }
+
+    /// Records to register that no render read: each one's key ([`record_key`]) and its entity's number, true as of now.
+    #[must_use]
+    pub fn seen_now(&self, records: Vec<(u64, u32)>, focus: Vec<Focus>) -> read::Seen {
+        read::Seen {
+            records,
+            focus,
+            mark: self.mark(),
+            replica: false,
+        }
+    }
+
+    /// Register what a render read as the watches of `part`, in the place of what it had. False when the tab left that
+    /// part meanwhile, or watching is off. What was committed since the render began is news at once.
+    pub fn register(&self, part: Part, seen: read::Seen) -> bool {
+        let in_force = Arc::clone(&read_lock(&self.in_force));
+        if !in_force.settings.enabled {
+            return false;
+        }
+        let mut entities: Vec<u32> = seen.records.iter().map(|(_, entity)| *entity).collect();
+        entities.sort_unstable();
+        entities.dedup();
+        let set = self.with_tabs(|tabs| {
+            tabs.register(
+                NewSet {
+                    key: part.key,
+                    credential: part.credential,
+                    scope: part.scope,
+                    load: part.load,
+                    records: seen.records,
+                    focus: seen.focus,
+                },
+                now(),
+                &in_force.limits,
+                &self.index,
+            )
+        });
+        let Some(set) = set else {
+            return false;
+        };
+        // in the index first, then the changes: a commit puts its changes there first and looks in the index after
+        let missed = {
+            let ring = lock(&self.ring);
+            let changes = ring
+                .since(seen.mark, seen.replica.then_some(REPLICA_LAG))
+                .map(|entries| {
+                    entries
+                        .map(|entry| (entry.record, Arc::clone(&entry.change)))
+                        .collect::<Vec<(Record, Arc<Change>)>>()
+                });
+            changes.ok()
+        };
+        let told = self.with_tabs(|tabs| match missed {
+            Some(changes) => changes.iter().fold(false, |told, (record, change)| match record {
+                Record::Key(key) => tell(tabs, set, Some(*key), change) || told,
+                Record::AnyOf(entity) => {
+                    (entities.binary_search(entity).is_ok() && tell(tabs, set, None, change)) || told
+                }
+            }),
+            None => tell(tabs, set, None, &Arc::default()),
+        });
+        if told {
+            self.wake();
+        }
+        true
+    }
+
+    /// Say that these records changed, each with its change, after the commit.
+    fn publish(&self, changes: &[(Record, Arc<Change>)]) {
+        if changes.is_empty() {
+            return;
+        }
+        {
+            let now = now();
+            let mut ring = lock(&self.ring);
+            for (record, change) in changes {
+                ring.push(now, *record, change);
+            }
+        }
+        let mut hits: Vec<(u32, u64, &Arc<Change>)> = Vec::new();
+        let mut wide = false;
+        let mut sets = Vec::new();
+        for (record, change) in changes {
+            match record {
+                Record::Key(key) => {
+                    sets.clear();
+                    self.index.sets(*key, &mut sets);
+                    hits.extend(sets.iter().map(|set| (*set, *key, change)));
+                }
+                Record::AnyOf(entity) => {
+                    lock(&self.wide).insert(*entity, Arc::clone(change));
+                    wide = true;
+                }
+            }
+        }
+        let told = !hits.is_empty()
+            && self.with_tabs(|tabs| {
+                hits.iter().fold(false, |told, (set, key, change)| {
+                    tell(tabs, *set, Some(*key), change) || told
+                })
+            });
+        if told || wide {
+            self.wake();
+        }
+    }
+
+    /// What the tabs with a socket are to be told, once.
+    #[must_use]
+    pub fn take_news(&self) -> Vec<TabNews> {
+        let wide = std::mem::take(&mut *lock(&self.wide));
+        let mut sets = Vec::new();
+        let mut hits: Vec<(u32, Arc<Change>)> = Vec::new();
+        for (entity, change) in wide {
+            sets.clear();
+            self.index.sets_of_entity(entity, &mut sets);
+            hits.extend(sets.iter().map(|set| (*set, Arc::clone(&change))));
+        }
+        self.with_tabs(|tabs| {
+            for (set, change) in &hits {
+                tell(tabs, *set, None, change);
+            }
+            let ready: Vec<u32> = tabs
+                .tabs
+                .iter()
+                .filter(|(_, tab)| tab.socket.is_some() && !tab.news.is_empty())
+                .map(|(place, _)| place)
+                .collect();
+            ready
+                .into_iter()
+                .filter_map(|place| {
+                    let tab = tabs.tabs.get_mut(place)?;
+                    let mut scopes: Vec<ScopeNews> = std::mem::take(&mut tab.news).into_values().collect();
+                    scopes.sort_by(|one, other| one.scope.cmp(&other.scope));
+                    Some(TabNews {
+                        user: Arc::clone(&tab.key.user),
+                        tab: Arc::clone(&tab.key.tab),
+                        socket: tab.socket?,
+                        scopes,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Take what the tab `key` says it shows, over its socket `socket`: its watches for anything else go. Answers the
+    /// parts it shows that no watches are held for, which it is to read again.
+    pub fn show(&self, key: TabKey, credential: Credential, socket: u64, live: Live) -> Vec<Arc<str>> {
+        let in_force = Arc::clone(&read_lock(&self.in_force));
+        if !in_force.settings.enabled {
+            return Vec::new();
+        }
+        self.with_tabs(|tabs| {
+            let now = now();
+            let place = tabs.tab(key, credential, now, &in_force.limits, &self.index);
+            if let Some(tab) = tabs.tabs.get_mut(place) {
+                tab.socket = Some(socket);
+            }
+            tabs.show(place, live, now, &self.index)
+        })
+    }
+
+    /// The parts of `scopes` the tab `key` has no watches for.
+    #[must_use]
+    pub fn missing(&self, key: &TabKey, scopes: &[Arc<str>]) -> Vec<Arc<str>> {
+        let tabs = lock(&self.tabs);
+        let held: Vec<&Arc<str>> = tabs
+            .find(key)
+            .and_then(|place| tabs.tabs.get(place))
+            .map(|tab| {
+                tab.sets
+                    .iter()
+                    .filter_map(|set| tabs.sets.get(*set))
+                    .map(|set| &set.scope)
+                    .collect()
+            })
+            .unwrap_or_default();
+        scopes.iter().filter(|scope| !held.contains(scope)).cloned().collect()
+    }
+
+    /// The socket is closed. One closed because its session or key ended takes the tab with it; any other leaves the tab
+    /// for a minute, so a page that loads again or lost its connection keeps its watches.
+    pub fn socket_closed(&self, socket: u64, signed_out: bool) {
+        self.with_tabs(|tabs| {
+            if signed_out {
+                tabs.remove_tabs(&self.index, |tab| tab.socket == Some(socket));
+                return;
+            }
+            let now = now();
+            let places: Vec<u32> = tabs
+                .tabs
+                .iter()
+                .filter(|(_, tab)| tab.socket == Some(socket))
+                .map(|(place, _)| place)
+                .collect();
+            for place in places {
+                if let Some(tab) = tabs.tabs.get_mut(place) {
+                    tab.socket = None;
+                    tab.seen = now;
+                }
+            }
+        });
+    }
+
+    pub fn clear_tab(&self, key: &TabKey) {
+        self.with_tabs(|tabs| {
+            if let Some(place) = tabs.find(key) {
+                tabs.remove_tab(place, &self.index);
+            }
+        });
+    }
+
+    pub fn clear_scope(&self, key: &TabKey, scope: &str) {
+        self.with_tabs(|tabs| {
+            let sets: Vec<u32> = tabs
+                .find(key)
+                .and_then(|place| tabs.tabs.get(place))
+                .map(|tab| tab.sets.clone())
+                .unwrap_or_default();
+            for set in sets {
+                if tabs.sets.get(set).is_some_and(|held| &*held.scope == scope) {
+                    tabs.remove_set(set, &self.index);
+                }
+            }
+        });
+    }
+
+    /// Drop the tabs of a session that ended. Answers how many there were.
+    pub fn clear_session(&self, session: &str) -> usize {
+        self.clear_where(|credential, _| matches!(credential, Credential::Session(id) if &**id == session))
+    }
+
+    /// Drop the tabs of a login key, by its hash, that is no longer good.
+    pub fn clear_login_key(&self, hash: &str) -> usize {
+        self.clear_where(|credential, _| matches!(credential, Credential::LoginKey(held) if &**held == hash))
+    }
+
+    pub fn clear_user(&self, user: &str) -> usize {
+        self.clear_where(|_, key| &*key.user == user)
+    }
+
+    pub fn clear_all(&self) -> usize {
+        self.clear_where(|_, _| true)
+    }
+
+    fn clear_where(&self, gone: impl Fn(&Credential, &TabKey) -> bool) -> usize {
+        // no tab here: nothing to do, and none of the ends of sessions waits for the lock
+        if !self.noting() {
+            return 0;
+        }
+        self.with_tabs(|tabs| tabs.remove_tabs(&self.index, |tab| gone(&tab.credential, &tab.key)))
+    }
+
+    /// The session goes on under another id, for the same user.
+    pub fn move_session(&self, from: &str, to: &str) {
+        self.with_tabs(|tabs| {
+            let to: Arc<str> = Arc::from(to);
+            let places: Vec<u32> = tabs
+                .tabs
+                .iter()
+                .filter(|(_, tab)| matches!(&tab.credential, Credential::Session(id) if &**id == from))
+                .map(|(place, _)| place)
+                .collect();
+            for place in places {
+                if let Some(tab) = tabs.tabs.get_mut(place) {
+                    tab.credential = Credential::Session(Arc::clone(&to));
+                }
+            }
+        });
+    }
+
+    /// The tabs with a screen about the record of `key` ([`plan::record_key`]).
+    #[must_use]
+    pub fn watchers_of(&self, key: u64) -> Vec<Watcher> {
+        let tabs = lock(&self.tabs);
+        let Some(sets) = tabs.focus.get(&key) else {
+            return Vec::new();
+        };
+        sets.iter()
+            .filter_map(|set| {
+                let set = tabs.sets.get(*set)?;
+                let tab = tabs.tabs.get(set.tab)?;
+                let live = tab.live.as_ref();
+                Some(Watcher {
+                    key: tab.key.clone(),
+                    scope: Arc::clone(&set.scope),
+                    visible: tab.socket.is_some() && live.is_some_and(|live| live.visible),
+                    editing: live.is_some_and(|live| live.editing),
+                    shown: set.focus.iter().any(|focus| focus.key == key && focus.viewers),
+                })
+            })
+            .collect()
+    }
+
+    /// Drop what is past its time. For a timer of the host, every few seconds.
+    pub fn sweep(&self) {
+        self.sweep_at(now());
+    }
+
+    fn sweep_at(&self, now: u64) {
+        self.with_tabs(|tabs| tabs.sweep(now, &self.index));
+        lock(&self.ring).trim(now, RING_AGE);
+        self.index.shrink();
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> Stats {
+        let limit = read_lock(&self.in_force).limits.records;
+        let (records, index) = (self.index.records(), self.index.bytes());
+        let ring = lock(&self.ring).bytes();
+        let tabs = lock(&self.tabs);
+        Stats {
+            tabs: tabs.tabs.len(),
+            sets: tabs.sets.len(),
+            watches: tabs.watches(),
+            records,
+            limit,
+            bytes: index + ring + tabs.bytes(),
+            counters: tabs.counters,
+        }
+    }
+}
+
+/// Leave the change of the record `key` (none: of some record of an entity it holds) for the tab of `set`. False when the
+/// set does not hold the record: its place was given to another set meanwhile.
+fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bool {
+    let Some(held) = tabs.sets.get(set) else {
+        return false;
+    };
+    if key.is_some_and(|key| held.keys.binary_search(&key).is_err()) {
+        return false;
+    }
+    let focus = key.and_then(|key| held.focus.iter().find(|focus| focus.key == key));
+    let Some(tab) = tabs.tabs.get_mut(held.tab) else {
+        return false;
+    };
+    let news = tab
+        .news
+        .entry(Arc::clone(&held.scope))
+        .or_insert_with(|| ScopeNews::of(&held.scope, held.load));
+    news.load = held.load;
+    news.add(&tab.key.user, &tab.key.tab, change, focus);
+    true
+}
+
+/// See [`Watches::take_interest`].
+#[must_use = "writes are noted only while the guard lives"]
+pub struct Interest(Arc<Watches>);
+
+impl Drop for Interest {
+    fn drop(&mut self) {
+        self.0.interest.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

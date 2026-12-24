@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
-    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never" generic-access="read">
+    <entity entity-name="ChatRoomMember" package="moqui.chat" watch="false" use="transactional" cache="never" generic-access="read">
         <description>An actor in a room, now (leftDate empty) or before: a local user (userId, the actor's own, kept here for
             the reads by user) or an external actor of a bridge (userId empty; C1). A member reads up to lastReadEventSeq; the events
             after it are unread. notificationLevelEnumId says what counts and notifies: every message (CnlAll), mentions
@@ -715,7 +715,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="UserStatus" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="UserStatus" package="moqui.security" watch="false" use="transactional" cache="never">
         <description>A user's presence and status (design-drawers-commons §1.8), set from the account menu: online, away, do
             not disturb or invisible, a status text with an emoji, and a time it clears at. The client's heartbeat keeps
             lastSeenDate (offline after a few minutes without one) and lastActiveDate (away after the CHAT_AUTO_AWAY_MINUTES

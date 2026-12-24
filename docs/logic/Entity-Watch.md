@@ -1,0 +1,57 @@
+# Entity Watch
+
+Entity Watch keeps a registry of the records each open browser tab shows. When a record is changed elsewhere (another
+user, another tab, a job), the tabs that show it can be told, and people with the same record open can see each other.
+The design and what is still to come are in [plans/Entity-Watch.md](../../plans/Entity-Watch.md).
+
+## How it works
+
+1. A request that loads a part of a tab's page names the tab and the part in the `X-Moqui-Tab` header. While it renders,
+   each record its finds give is noted, and when the answer is whole they are registered as what that part shows.
+2. Each write notes the key of its record in its transaction. After the commit the registry looks the keys up and leaves
+   news for the tabs that show them. A rolled back write is never told.
+3. News say that something changed and never what to. The tab reads its screen again as its own user, so what a user may
+   not see is not shown by it.
+
+The registry holds a 64-bit hash of the entity's name and the key values, not the values: about 48 bytes for each record
+of each tab. With no tab open a write costs one atomic load.
+
+## What is watched
+
+Every entity but those that are cached (`cache="true"`), configuration (`use="configuration"`) or logs
+(`use="logging"`). The `watch` attribute of an entity says otherwise:
+
+| `watch` | |
+|---|---|
+| `true` | Changes are told, and those who have a record of it open may see each other |
+| `changes` | Changes are told, and nobody is shown |
+| `false` | Not watched: what is written often and is no part of a page, such as read marks and presence |
+
+A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
+the one whose key begins its own (an order for an order item). A new row that a list's find would now match is not told.
+
+A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
+
+## What a screen is about
+
+The record of a screen's `<context record-entity="..." record-id="..."/>` is what the screen is about: those who have it
+open may see each other. `viewers="false"` on it leaves them out (an HR case, a confidential issue). A script says the
+same with `ec.entity.watchRecord(entityName, pk, {focus: true, viewers: false})`, after the screen's own check that the
+user may see the record. The functions are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
+
+## Settings
+
+The `entity-watch` element of `entity-facade` in the conf. All take effect on a conf reload.
+
+| Attribute | Default | |
+|---|---|---|
+| `enabled` | `true` | Off drops the registry and watches nothing |
+| `expire-minutes` | `15` | How long a watch lasts at most |
+| `max-records` | | The most watches of this server. Empty: 1% of the memory it may use, from 50,000 to 2,000,000 |
+| `max-user-percent` | `10` | The part of them one user may hold |
+| `max-tab-records` | `2000` | The most of one tab |
+| `max-user-tabs` | `50` | The most tabs of one user |
+| `max-find-rows` | `250` | The rows of one find that are watched |
+| `co-edit` | `true` | Whether forms may be edited together |
+
+At the limit the user with the most watches loses their oldest.

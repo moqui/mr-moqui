@@ -708,6 +708,18 @@ interface MoquiEntityFacade {
     getValueListFromPlainMap(graph: MoquiMap, entityName: string): EntityList;
     /** The `database-list` name of the database the entity's group is on (`postgres` for the embedded cluster). */
     getDatabaseConfName(entityName: string): string;
+    /**
+     * MR Moqui: the part of the page being made now shows this record, for Entity Watch: its tab is told when it changes.
+     * With `focus` it is what the screen is about, so those who have it open see each other, unless `viewers` is false.
+     * `pk` is a map, or the one value of a one-key entity. False when nothing is watched here.
+     */
+    watchRecord(entityName: string, pk: MoquiMap | string | number, options?: { focus?: boolean; viewers?: boolean } | null): boolean;
+    /** MR Moqui: tell the tabs that show this record that it changed, after a write with SQL of your own. */
+    noteChanged(entityName: string, pk: MoquiMap | string | number, fieldNames?: string[] | null): void;
+    /** MR Moqui: the open tabs whose screen is about this record. Their users are not checked: decide who may see them. */
+    getWatchers(entityName: string, pk: MoquiMap | string | number): { userId: string; tabId: string; visible: boolean; editing: boolean }[];
+    /** MR Moqui: drop the watches of a session, of a user, or of one tab or part of a tab of a user. The tabs dropped. */
+    clearWatches(options: { sessionId?: string; userId?: string; tabId?: string; scope?: string }): number;
     /** The next id of a sequence name, as text. No stagger is 0, no bank size 50. */
     sequencedIdPrimary(seqName: string, staggerMax?: number | null, bankSize?: number | null): string;
     /** Pin the next primary ids of an entity or sequence name to `nextSeqNum` through `nextSeqNum + bankSize`, factory wide. For tests. */
@@ -2119,6 +2131,8 @@ interface MoquiScreenRenderer {
     isAgentRender(): boolean;
     /** The screen rendering now stands at a preview's proposed text (a dev-aide change set, a screen-xml canvas): the macros write a placeholder for its render-mode text, qvt and templates. */
     isOverlaid(): boolean;
+    /** The screen is about this record, for Entity Watch: those who have it open see each other, unless `viewers` is false. */
+    watchRecord(entityName: string, id: string, viewers: boolean): void;
     doBoundaryComments(): boolean;
     encodeHtml(text: unknown): string;
     getActiveScreenDef(): MoquiScreenDefInfo;

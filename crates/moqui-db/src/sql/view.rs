@@ -109,6 +109,26 @@ pub fn select_view_with(
     Ok(out.finish())
 }
 
+/// The aliases of the members a find of `view` reads: those of what it selects, its conditions and its order, and the
+/// joins between them. A column of any other member would join that one too, which may give other rows.
+///
+/// # Errors
+///
+/// Returns an error as [`select_view_with`] does for a find it cannot write.
+pub fn view_members_read(
+    view: &EntityDefinition,
+    model: &EntityModel,
+    dialect: &Dialect,
+    values: &dyn ConditionValues,
+    condition: Option<&Condition>,
+    order_by: &[OrderBy],
+    options: &SelectOptions,
+) -> Result<HashSet<String>, Error> {
+    let renderer = Renderer::new(view, model, dialect, values)?;
+    let query = renderer.query(condition, options, order_by)?;
+    renderer.used_members(&query)
+}
+
 /// View-entity count. With a `GROUP BY` or a distinct select, the count is over a sub-select,
 /// as Java `makeCountFunction` does.
 pub fn count_view(

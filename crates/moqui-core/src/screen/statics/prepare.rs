@@ -123,6 +123,14 @@ fn walk_widgets(
                     script::set_context_name(&key, moqui_lib::json::from_json(&options))?;
                 }
             }
+            "context" => {
+                let text = |name: &str| {
+                    let written = child.attribute(name).unwrap_or_default();
+                    script::expand(&written).unwrap_or_default()
+                };
+                let viewers = !child.attribute_is("viewers", "false");
+                crate::watch::focus(&text("record-entity"), &text("record-id"), viewers);
+            }
             // A form reads its own scope, and the rest of these hold no widgets with actions.
             "form-single" | "form-list" | "tree" | "actions" | "condition" | "row-actions" | "entity-find" => {}
             _ => walk_widgets(state, owner, &child, depth, allowed)?,

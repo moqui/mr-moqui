@@ -33,6 +33,7 @@ moqui_entity::hooks::submit! {
         in_group: crate::user::is_in_group,
         has_permission: crate::user::has_permission,
         narrow_credential: crate::user::withhold::acts_by_narrow_credential,
+        origin: crate::watch::origin,
         locale: crate::l10n::locale,
         time_zone: crate::l10n::time_zone,
         entity_eca_disabled: || ExecutionContext::with_current(|ec| ec.entity_eca_disabled()) == Some(true),
@@ -91,9 +92,15 @@ moqui_entity::hooks::submit! {
             ExecutionContext::with_current(|ec| ec.set_hit_detail(Some(sub_type), None));
         },
         stack_names: || ExecutionContext::with_current(ExecutionContext::artifact_stack_names).unwrap_or_default(),
-        entity_filters: crate::user::apply_entity_filters,
+        entity_filters: |name, condition| {
+            let _paused = crate::watch::read::pause();
+            crate::user::apply_entity_filters(name, condition)
+        },
         entity_filters_apply: crate::user::entity_filters_apply,
-        view_filters: crate::user::apply_view_filters,
+        view_filters: |view, condition| {
+            let _paused = crate::watch::read::pause();
+            crate::user::apply_view_filters(view, condition)
+        },
         write_filter: crate::user::write_filter,
         outside_write: crate::user::outside_write,
         note_write: crate::user::note_entity_write,

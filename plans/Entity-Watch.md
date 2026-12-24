@@ -1,0 +1,170 @@
+# Entity Watch: change notices and co-editing for any record
+
+Approved 2026-12-24 and under way, for 0.1.0. The phases and where each stands are in [Phases](#phases); numbers measured are in
+[Measured](#measured).
+
+## Context
+
+Today two people with the same order open learn nothing of each other until a save is refused, or silently overwrites. Entity Watch keeps
+a registry of the records each open screen shows, tells the tabs that show a record when it changes, says who else has it open, and lets
+them edit one form together. The version checks some services already do stay as a second layer.
+
+### Decided (2026-12-24)
+
+- **Entities:** watch all but `cache="true"`, `use="configuration"` and `use="logging"` (about 1,130). A new entity attribute `watch` overrides.
+- **Change notice:** movable, does not block typing, always asks (Apply or Later). List rows get only a Refresh chip.
+- **Co-edit save:** one shared draft. Anyone's Save saves all of it, as that person.
+- **Knowledge:** readers stay readers and see who is there. When someone edits, those who may edit join and the others see live text.
+
+### Limits, and why
+
+- **A notice appears only when what the page shows has changed.** Screens read far more than they show, so the tab first checks quietly.
+- **The 15 minutes stay absolute per entry**, but a tab in use reads again shortly before and so registers anew. An idle tab lapses and checks on return.
+- **A username that is an email address is not shown** across organizations ("someone in another organization" instead). Chat location already has this rule.
+- **The shared draft holds only the record's own fields.** The task form also has a private note and the person's own hours; sharing those would show the note and log one person's time as another's.
+- **Not every form co-edits from the start.** It works by itself where a form's fields match its record, and is declared on the main edit forms. Most forms take script-built values.
+- **New rows:** a line added to an open order is noticed (its owner counts as changed). A new row that would match some list's filter is not.
+- **Later, not now:** the plain html client, the terminal, drive text files.
+
+## Design
+
+### 1. Registry (`crates/moqui-entity/src/entity/watch/`, one per `EntityFacade`)
+
+| Part | Structure |
+|---|---|
+| Record key | 64-bit SipHash of the entity's full name and its key values, with one hash key for the whole cluster. The values are not stored: a collision costs a needless check, never a missed change |
+| Normal form of key values | The field's Java type, the timestamp digits the database keeps (`stored_timestamp` in `cache.rs`), decimals without trailing zeros; one function for reads, writes and the API |
+| Index | 16 shards, hash to `{set: u32, entity: u32}`, overflow list for more watchers. The entity `u32` is local to the process, for counts and labels |
+| Watch set | One per load of a screen part: tab, scope, load, expiry, `Box<[u64]>`, focus records, forms |
+| Tab | Keyed by (user, tab id): credential (session id or login key hash, as `notws.rs` `Credential`), socket, visible, last live frame, sets |
+
+- About 40 to 50 MB for 1M watches in 10k tabs by calculation (string keys: about 670 MB). P1 measures it.
+- **Conf** `entity-facade/entity-watch`, all live: `enabled="true"`, `expire-minutes="15"`, `max-records=""` (empty: 1% of the memory limit, 50,000 to 2,000,000),
+  `max-user-percent="10"`, `max-tab-records="2000"`, `max-user-tabs="50"`, `max-find-rows="250"`, `co-edit="true"`. At the total limit the user with the most watches loses their oldest.
+- **API:** Rust `watch_records`, `watchers_of`, `listen`, `clear_tab|scope|session|login_key|user|all`; in scripts `ec.entity.watchRecord(name, pk, {focus})`, `noteChanged(name, pk, fields)`
+  for code that writes with its own SQL, `getWatchers`, `clearWatches`.
+- **Entity attribute** `watch`: `true`, `changes` (never who is viewing), `false`. Visits, sessions, notifications and read marks become `false`.
+
+### 2. Reading: the watch flag
+
+- A flag with a drop guard for the request's own render, `/actions` transitions, and GET or `read-only` transitions, only with a tab header, a signed-in user and a browser
+  origin. The set is registered when the render or streamed answer is complete.
+- Off for exports, emails, nested and agent renders, presenter and picture sessions, sims, filter and authorization reads, internal probes.
+- Hooks in `find.rs`: `rows_to_values`, `read_raw`, `before_query` (before rows are cut to the selected fields) and **`cached_list`**, since many watched entities are read
+  through the cache; and `PreparedView::row` in `query_rest.rs`.
+- **Key columns** are added to a partial select after its order is worked out and dropped again. For a view, only for members the find already joins (`used_members`,
+  `moqui-db/src/sql/view.rs:820`): one more joined member would change the rows. Distinct and aggregate finds are not watched.
+- **Focus records** are what a screen is about: the record of a rendered `<context record-entity>` or form, or an explicit `watchRecord(…, {focus: true})` after the
+  screen's own checks. Never from a request parameter: a refused screen has read the row too. A new `viewers` attribute on `<context>` turns viewers off per record (HR cases, confidential issues).
+
+### 3. Writing: from commit to tab
+
+1. With no tab open, one relaxed atomic load per write.
+2. Else, after `on_write_shared`, `on_delete_keys` and `on_create_rows` (so the cache is cleared first), the write keeps only hash, entity and changed field names, never the values.
+   Origin (user, tab, co-edited document) is taken at the first write. Over 5,000 records a frame falls back to "entity changed, check". Nothing is kept in a sim.
+3. A created or deleted row also counts as a change of its owner: the records its `filter-through` relationships name, else the one whose key leads its own; only when the row's own entity has `watch="true"`.
+4. After commit (at once for an autocommit write): into a ring of recent changes, then the index. A rollback drops the list.
+5. A host task merges per tab every half second and sends. The saving tab is told "own", takes the new state quietly and shows nothing. The user's other tabs say "you, in another tab".
+
+**No change falls between a read and its registration:** a set goes into the index first and is then compared with the ring from its start number; a start older than the ring
+counts as changed; a frame opened before any tab was open reports its entities at its end; a find on a replica compares from 30 seconds earlier.
+
+### 4. Tab, scope and socket (`crates/moqui-host/src/notws/watch.rs`)
+
+- A random tab id per page load. `X-Moqui-Tab: <tab>;<member>;<scope>;<load>` through one helper used by `moqui.request`, `m-form`'s own fetch and the other direct posts,
+  to the page's own origin only (no CORS change). Scope and load only on loads of screens, containers, dialogs, static lists and a `.qvue`'s own GETs; option lookups and polling carry the tab alone.
+- A scope is one screen level, container, dialog or static list. A `.qvue` GET is a sub-scope of its own (longest matching screen path plus transition), so one answer replaces only its own set.
+- The socket sends `{watch: "live", tab, visible, scopes, upTo}` after each navigation, mount, unmount and reopen. The server drops the other sets, refuses a late one, and
+  **answers with the scopes it does not hold**, which the tab then checks. An evicted set is reported the same way. This covers restarts and reconnects.
+- The client also retries its socket on return to the tab and on input (today it gives up after six tries).
+- **Cleared** at logout, forced end, absolute and idle expiry (`expire_idle`, separately), key revocation, and `SESSION_END`; re-keyed only when it says `follows` (Login as must clear). A socket closed for its credential clears at once, any other after 60 seconds.
+- **Cluster:** topic `entity-watch`, one joined message per member each half second, with its own queue bound; past it one "check everything" instead of the dirty mark that
+  clears all caches. Sets go to the member named in the header. `recover_missed` tells the tabs to check.
+- **No record values are pushed.** A frame has scopes, and only for focus records who changed it and the names of fields the tab's own forms show. Never a name to an external user.
+
+### 5. In the browser (new `WebrootWatch.js`; hooks in `MoquiLib.js`, `WebrootVue.qvt.js`)
+
+- **Check:** the tab repeats the scope's GET and compares. It is marked as a check: it runs in the firm read fence Assist's requests use (`screen/mod.rs:500`), reads one-time session values without
+  taking them, reads the primary database, and does not count at the tarpit but has a limit per user of its own. A render that took a one-time value (recovery codes) is never checked or applied.
+- **Compare** leaves out hidden field values (stamps, random operation keys) and elements marked volatile. The "5 min ago" texts move to a client widget, with a lint for new ones.
+- **Load:** one check at a time per tab, spread by the number of tabs told, slowing to 5, 15 and 60 seconds per scope while changes go on, only while visible and in use.
+- **Notice:** a `WebrootFloats.js` window updated in place (never `open` or `focus` again), a bottom banner where `canFloat()` is false, a strip inside a dialog. `role="status"`.
+- **Apply** uses the checked answer and merges in `m-form.created()`:
+  - Only what the user typed counts as changed; what widgets set on mount or from a parent drop-down does not. A form takes its saved values as its base after a good save.
+  - Untouched and hidden fields take the new value. Both changed: a dialog with mine, theirs or edit.
+  - Rows are matched by record key, never by position; a typed row that is gone is shown, not merged. List page, sort, focus and caret are kept.
+  - While a dialog opened from the scope is up, the page's Apply waits for it. Typed text that cannot be carried (an open in-place editor, a chatter note) is named, and Apply waits.
+- `.qvue` screens may define `entityChanged()`; Knowledge, Notes and Chatter get one with P4.
+- **Preference** `ENTITY_WATCH`: on by default, a switch in the Appearance dialog, settable per group. Off: no tab id, so no notices and not shown to others.
+
+### 6. Who else is here
+
+- Tabs whose sockets are live and visible and share a focus record see each other: up to 10 names and a count, "editing" when something was typed.
+- **Names per recipient:** full name and username within the same organization (sharing a top-level internal one, the rule in `PartyReach.js`) and for administrators, else the
+  username as above. A new provider hook `same-organization` runs as the recipient with authorization on; a failure means "not the same"; with no provider at all, everyone is the same.
+- External users see no one and are shown to no one. Someone set to Invisible in chat is left out; between two people of whom one blocked the other there is no chat button.
+- **Chat** with one person or all: `WatchServices.open#CoEditChat` takes only a form or document the caller is in now, reads the people from the server's room, runs with authorization on,
+  and uses the direct chat, a members-only record room where the record type has one, else a private room. Needs a "show this room" event in the chat panel.
+
+### 7. Editing a form together
+
+**Direct messages or Yjs?** Message size is about equal (150 to 200 bytes). For short fields a CRDT is worse: two people setting one select are settled by client id, not by who was last,
+and merged digits make a wrong number. So short fields use **direct messages ordered by the server**, with the other person's focus shown (never a lock), and
+**text areas use a `Y.Text`** (`yrs`), made when a second person focuses one (P7).
+
+- **Form key:** screen location, form name, and record. Given only when a visible editable field has the record's field name and value, or `co-edit` on the form names the
+  record (and `co-edit="false"` on a field leaves it out). "Add" forms get none. P6 declares it on the main BOSS and Marble edit forms (task, order, customer, product, invoice, request, project).
+- **The server keeps, per tab and key, the fields rendered enabled and editable.** It takes a value only for those and sends it only to tabs that also have the field editable. A disabled form
+  only watches. Hidden, display, file, password, `encrypt` and `ai-opt-out` fields never enter a draft.
+- **Room** (`crates/moqui-collab/src/form.rs`, in memory) with the controls of `notws/collab.rs`, not of CalcGrid, as it carries values: access asked again each minute, checks at send time, limits for joins, updates, value size, fields and rooms.
+- **Values travel in one form** (instants as epoch ms, plain numbers), as two people may differ in time zone and locale.
+- **Save** names the fields and versions it posted; only those leave the draft, later typing stays over the new version. The save lock ends by timeout or when the saver's socket closes.
+- **Cluster:** drafts go on a second topic, never over the NOTIFY transport, which may store them; there co-editing works within one member.
+
+### 8. Documents
+
+- **Knowledge:** the page declares its focus record, so readers see each other without joining the document. "Someone edits" means an update in the last two minutes.
+  Save and Done keep a person out until a new edit; an auto-joined person who typed nothing leaves when edits stop; no switch while a reader has typed something (a Join button instead); idle joiners do not hold back the saved version.
+- **CalcGrid, boards, Notes** co-edit by default already. All get the naming rule, viewer or editor, and chat, in one shared `m-coeditors` component.
+- A document's own saves carry its key as origin, so its editors are not told.
+- Fixed on the way: `m-coedit` ignores a change of edit rights; an editor joining on another cluster member does not see those already there.
+
+## Phases
+
+One commit each on master, with the specs of what it touched. Each is usable alone; the whole suites run once at the end.
+
+| Phase | What | Status |
+|---|---|---|
+| P0 | This document | Done 2026-12-24 |
+| P1 Registry | `entity/watch/`, the conf element (default, `mr-moqui-conf.xsd`, `conf_schema.rs`, merge in `conf.rs`), the entity attribute, an opt-in `watch_scale` test (`moqui-entity`) | Done 2026-12-24 |
+| P2 Read and write hooks | `find.rs`, `query_rest.rs`, `cache.rs`, `value.rs`, `hooks.rs`, `render.rs`; the entity and service speed tests before and after | Open |
+| P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Open |
+| P4 Notices | `WebrootWatch.js`, scopes, check, notice, merge, conflict dialog, preference, the volatile texts and lint | Open |
+| P5 People | viewers, names and the hook in mr-mantle, `viewers` on `<context>`, chat | Open |
+| P6 Forms together | form keys (`ScreenQvt.js`, `ScreenQvtStatic.js`, `statics.rs`), the room, the client, the declared forms | Open |
+| P7 Documents and text areas | Knowledge, `m-coeditors`, `Y.Text` in text areas | Open |
+| P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen, scale numbers, what is left to `Remaining-Work.md` | Open |
+
+## Measured
+
+P1, `watch_scale`, release build, the Linux desktop, 2026-12-24: 1.2M watches of 1.0M records in 10,000 tabs.
+
+| | |
+|---|---|
+| Memory | 57.5 MB resident, 48 bytes a watch (its own count says 53.2 MB) |
+| Registering a tab's two parts of 60 records and its live message | 11.4 us |
+| A change nobody watches | 95 ns |
+| A change one tab watches | 247 ns |
+| Collecting the news of all 10,000 tabs | 3.1 ms |
+| Closing a tab | 6.9 us |
+
+## Verification
+
+- **Rust:** limits and per-user eviction; read/commit races, a full ring, rollback, joined, `force-new` and autocommit writes; a partial view select returns the same rows with the flag on and off;
+  key normal form on both sides; cached finds; two cluster members; the form room.
+- **Specs:** a change reaches the other tab and is quiet in the saver's; Login as clears; a field not editable for the sender is refused; names by organization and external user; chat refuses someone not in the room.
+- **Client pages** (offline): scopes, check, three-way merge, rows by key, dialog open, reconnect, two forms converging on a fake server as the co-edit page does.
+- **By hand:** a server on 8091 and two signed-in browsers: order, task form, Knowledge, CalcGrid, logout, sleep and return.
+- **One acceptance walk** with two browsers, run alone.
+- **Scale:** 1M watches in 10k tabs: memory and lookup time; write speed with watch off, on with no tabs, and on with tabs. Targets: nothing measurable with no tabs, under 2% with them.
+- `cargo lint`, `cargo lint-min`, `./moq test-framework`, `./moq test-apps`.

@@ -95,8 +95,9 @@ pub use definition::{
 };
 pub use frame::PAGE_PATH_HEADER;
 pub use gate::{
-    agent_render, clear_transition_observer, held_write_hash, install_transition_observer, interactive_request,
-    HeldWrite, InteractiveRequest, RenderOptions, RenderOrigin, TransitionGate, TransitionObserver, TransitionOutcome,
+    agent_render, clear_transition_observer, current_origin, held_write_hash, install_transition_observer,
+    interactive_request, HeldWrite, InteractiveRequest, RenderOptions, RenderOrigin, TransitionGate,
+    TransitionObserver, TransitionOutcome,
 };
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

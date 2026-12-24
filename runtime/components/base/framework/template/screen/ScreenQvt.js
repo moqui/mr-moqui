@@ -2446,8 +2446,10 @@
         // state: what the state expression gave, null without one
         const screenContext = (n, state) => {
             const value = (text) => (text && text !== "null" ? text : null);
+            const entity = value(xn(at(n, "record-entity"))), id = value(xn(at(n, "record-id")));
+            if (entity && id) sri.watchRecord(entity, id, at(n, "viewers") !== "false");
             w("<m-screen-context" + A({
-                "record-entity": value(xn(at(n, "record-entity"))), "record-id": value(xn(at(n, "record-id"))),
+                "record-entity": entity, "record-id": id,
                 title: value(at(n, "title") ? x(at(n, "title")) : ""), "selection-form": value(xn(at(n, "selection-form"))),
                 ":state": state ? js_(state) : null
             }) + "></m-screen-context>\n");
