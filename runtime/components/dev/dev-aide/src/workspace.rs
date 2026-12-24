@@ -1682,13 +1682,13 @@ fn set_upstream_edits(
 }
 
 /// `set#Setting`: an instance-wide setting of Settings (siteComponents, networkGit), for the full tier; network git in
-/// shared mode is for admins.
+/// shared mode is for admins. It asks a person for a recent sign-in, as each setting of the instance does.
 fn set_setting(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    let _context = Context::of(ec, Tier::Full)?;
+    let context = Context::of(ec, Tier::Full)?;
     let _authz = ec.disable_authz();
     let name = text(parameters, "settingName");
     if !matches!(name.as_str(), "siteComponents" | "networkGit") {
@@ -1698,6 +1698,9 @@ fn set_setting(
         return Err(LibError::new(
             "Network git on a shared dev server is enabled by an admin",
         ));
+    }
+    if context.asks {
+        moqui_core::service::assert_person_confirmed()?;
     }
     let value = text(parameters, "settingValue");
     let facade = ec.factory().entity().ok_or_else(|| LibError::new("no entity facade"))?;

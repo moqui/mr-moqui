@@ -47,6 +47,11 @@ spec({
 
 feature("set#Setting stores the site components as an instance preference that get#Roots reads", {
     when() {
+        // a setting of the instance asks for a recent sign-in, after what is refused anyway
+        signedInAgo(6)
+        const asked = call("set#Setting", {settingName: "siteComponents", settingValue: "spec-stale"})
+        const refused = row()?.preferenceValue
+        signedInAgo(1)
         const set = call("set#Setting", {settingName: "siteComponents", settingValue: " spec-site, spec-other "})
         const stored = row()?.getMap()
         const roots = call("get#Roots")
@@ -59,9 +64,10 @@ feature("set#Setting stores the site components as an instance preference that g
                 .call()
         )
         ec.message.clearErrors()
-        return {set, stored: stored, after: row()?.preferenceValue, roots, unknown, generic, user: ec.user.userId}
+        return {asked, refused, set, stored: stored, after: row()?.preferenceValue, roots, unknown, generic, user: ec.user.userId}
     },
-    then({set, stored, after, roots, unknown, generic, user}) {
+    then({asked, refused, set, stored, after, roots, unknown, generic, user}) {
+        asked.errors.includes("Confirm it is you") && refused != "spec-stale"
         set.errors == ""
         stored.preferenceValue == "spec-site, spec-other"
         stored.changedByUserId == user

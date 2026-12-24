@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     instance's registered settings, from org.moqui.admin.ConfigurationServices.get#EffectiveSettings
     (ADMIN_SETTINGS_VIEW). InstancePresentation lists the instance preferences (what the instance is called, the
     new-device sign-in window, the group recipient ceiling of scheduled reports), each changed
-    through store#InstancePreference (ADMIN_SETTINGS_MANAGE): a registered key only, typed and within its allowed values
+    through store#InstancePreference (ADMIN_SETTINGS_MANAGE, with a recent sign-in): a registered key only, typed and within its allowed values
     or limits, at the revision read, with a reason; an empty value goes back to the configuration or the default.
     ConfigurationSources explains every setting: its key, effective value, where it comes from (an instance preference,
     the deployment's configuration, the default), whether it is changed here, and for a deployment value whether a change
@@ -25,8 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
     conf's instance@default-locale and instance@default-time-zone, changed in Configuration. The file and line of each value
     is Configuration (Conf/), System's own, linked for a user who opens System by their own grant, each conf value to the
     conf tree searched for its attribute. The screen has no part for the instance
-    administrator: both transitions are the delegated services', and an app that shows it under its own root at a
-    location of its own takes both in (README, "Mounting the administration screens"). -->
+    administrator: its transitions are the delegated services' and the terminal's confirmSignIn, and an app that shows it
+    under its own root at a location of its own takes the three in (README, "Mounting the administration screens"). -->
 <!-- hemp: tools:outline/InstanceSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instance" default-menu-index="1" menu-image="sym_o_tune" menu-image-type="icon">
@@ -51,6 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <transition name="storePreference" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#InstancePreference" out-map="stored"
@@ -94,6 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container style="row items-center q-col-gutter-sm q-mb-sm">
             <container style="col">
                 <label text="Instance settings" type="h5"/>
@@ -121,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" style="m-muted" condition="limitText" text="Allowed: ${limitText}"/>
                                 <!-- hemp: tools:outline/InstanceSettings#esr9g -->
                                 <form-single name="ChangePreference" transition="storePreference"
-                                        map="{settingKey:settingKey, value:storedValue, expectedRevision:revision}">
+                                        map="{settingKey:settingKey, value:storedValue, expectedRevision:revision}" recent-auth="true">
                                     <field name="settingKey"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                     <field name="value">

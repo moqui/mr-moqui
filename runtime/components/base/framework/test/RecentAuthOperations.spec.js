@@ -325,6 +325,39 @@ feature("a grant that ends takes its row filters with it and asks nothing", {
     }
 })
 
+// ==== settings
+feature("a setting of the instance asks, whatever stores or removes it, and a person's own preference does not", {
+    when() {
+        const stored = () => sys(() => ec.entity.find("moqui.server.InstancePreference").condition({settingKey: SETTING}).useCache(false).one())
+        const store = value => service(ADMIN + "ConfigurationServices.store#InstancePreference",
+            {settingKey: SETTING, value, expectedRevision: String(stored()?.lastUpdatedStamp ?? ""), reason: "Spec"})
+        const row = (verb, fields) => service(verb + "#moqui.server.InstancePreference", {settingKey: SETTING, ...fields})
+        const found = both({
+            store: () => store("One"),
+            changed: () => row("store", {preferenceValue: "Two"}),
+            removed: () => row("delete", {}),
+            again: () => row("create", {preferenceValue: "Three"}),
+            emptied: () => store("")
+        })
+        signIn(6)
+        // who may not store it, and what is no setting, are told that and not asked
+        const unregistered = service(ADMIN + "ConfigurationServices.store#InstancePreference", {settingKey: "spec.ra.none", value: "x"})
+        const own = tried(() => ec.user.setPreference(SETTING, "mine"))
+        const byServer = sys(() => ec.entity.makeValue("moqui.server.InstancePreference")
+            .setFields({settingKey: SETTING, preferenceValue: "Four"}, true, null, null).create())
+        return Object.assign(found, {unregistered, own, kept: ec.user.getPreference(SETTING), byServer: !!byServer, value: stored()?.preferenceValue})
+    },
+    then({stale, recent, unregistered, own, kept, byServer, value}) {
+        // nothing was stored without a recent sign-in, so there was nothing to remove
+        assert(named({...stale, removed: {asked: true}, emptied: {asked: true}}, true) === "", named(stale, true))
+        assert(Object.values(recent).every(found => found.told === ""), JSON.stringify(recent))
+        assert(recent.store.out?.applied === true && recent.emptied.out?.applied === true, JSON.stringify(recent))
+        assert(unregistered.told === "" && unregistered.out?.reasonCode === "NOT_REGISTERED", JSON.stringify(unregistered))
+        assert(own.told === "" && kept === "mine", own.told)
+        assert(byServer && value === "Four", value)
+    }
+})
+
 // ==== the terminal's answer
 // A browser asks before it sends a form or follows a link with recent-auth. A terminal has the form of
 // tools/template/ConfirmSignIn.xml for it, whose section posts to a transition the screen itself takes in: one inside

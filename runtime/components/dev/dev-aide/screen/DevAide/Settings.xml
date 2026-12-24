@@ -74,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><message type="success">Keys saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <transition name="setSiteComponents"><service-call name="org.moqui.devaide.WorkspaceServices.set#Setting"
             in-map="{settingName: 'siteComponents', settingValue: siteComponents}"/>
         <actions><message type="success">Site components saved</message></actions>
@@ -137,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-box id="DevAideServersBox"><box-header title="Group servers"/><box-body>
             <label type="p" text="A group server hosts the team's repositories, work items and LLM gateway. Connect signs you in there in the browser, as the desktop app does, and this instance keeps the key it gets, sent only to that server. Then confirm what to set from it: the addons repository, the task source, the gateway and git's credential."/>
             <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
@@ -282,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box id="DevAideSiteBox"><box-header title="Site components"/><box-body>
             <label type="p" text="The components this site owns, comma separated, the first the default target of an extension. A component in a root not developed here (Roots, below) is upstream: read only, and extended from the site component instead of edited."/>
             <!-- hemp: dev-aide:outline/DevSettings#e8zm5 -->
-            <form-single name="SiteComponentsForm" transition="setSiteComponents">
+            <form-single name="SiteComponentsForm" transition="setSiteComponents" recent-auth="true">
                 <field name="siteComponents"><default-field title="Site components"><text-line size="50"/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
@@ -340,7 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box id="DevAideSharedBox"><box-header title="Shared dev server"/><box-body>
                 <label type="p" text="On a shared dev server fetch, pull and push are off until an admin enables them; the server's git then uses its own credentials."/>
                 <!-- hemp: dev-aide:outline/DevSettings#ec19d -->
-                <form-single name="NetworkGitForm" transition="setNetworkGit">
+                <form-single name="NetworkGitForm" transition="setNetworkGit" recent-auth="true">
                     <field name="networkGit"><default-field title="Network git commands">
                         <radio><option key="N" text="Off"/><option key="Y" text="On"/></radio></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
