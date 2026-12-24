@@ -16,7 +16,7 @@
 //! archives, each a content blob streamed in with a size limit, and a `GitRunArtifact` row with its size, checksum
 //! and expiry. A report's failed tests become `GitRunTestFailure` rows. A cache is per repository and key, kept apart
 //! for protected refs: a run for a protected ref reads only caches such a run wrote, an untrusted run reads only
-//! caches no protected run wrote and writes none. What a repository and an owner keep is capped (`git-ci`
+//! caches marked to hold no secrets and writes none. What a repository and an owner keep is capped (`git-ci`
 //! `max-repository-upload-bytes`, `max-owner-upload-bytes`, and for an untrusted run `max-untrusted-run-upload-bytes`),
 //! and every upload a job makes counts toward `max-artifacts`. The daily retention removes what expired;
 //! `gc#ContentBlobs` then deletes the blobs.
@@ -103,8 +103,9 @@ fn days(name: &str, default: u64) -> i64 {
 /// The cache a run reads for `key`, by its two marks: `protectedRef`, a protected run wrote it, and `mayHoldSecrets`, the
 /// job that wrote it may have had secrets. A run for a protected ref reads only what such a run wrote: its steps work on
 /// what they restore, with the ref's secrets, and another branch's job is whoever may push there. An untrusted run reads
-/// only what is marked to hold none. A cache stored before there were two marks has no `mayHoldSecrets`: neither reads it,
-/// and one is made anew beside it. Any other trusted run reads all, those no protected run wrote first.
+/// only what is marked to hold none, and stores none itself. Any other trusted run reads all, those no protected run wrote
+/// first. A cache stored before there were two marks has no `mayHoldSecrets` and no run reads it: the next trusted run
+/// stores one beside it, and it goes when it expires.
 pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result<Option<EntityValue>, Error> {
     let _rows = crate::rows_guard();
     let protected = is_yes(run, "protectedRef");
@@ -118,11 +119,31 @@ pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result
         .list()?;
     let mut rows: Vec<&EntityValue> = rows
         .iter()
-        .filter(|row| !protected || (is_yes(row, "protectedRef") && is_yes(row, "mayHoldSecrets")))
-        .filter(|row| trusted || field(row, "mayHoldSecrets").as_deref() == Some("N"))
+        .filter(|row| match field(row, "mayHoldSecrets").as_deref() {
+            Some("Y") => trusted && (!protected || is_yes(row, "protectedRef")),
+            Some("N") => !protected,
+            _ => false,
+        })
         .collect();
     rows.sort_by_key(|row| is_yes(row, "protectedRef") != protected);
     Ok(rows.first().map(|row| (*row).clone()))
+}
+
+/// Note on the running job `job` that it was given secrets, or restored a cache that may hold some: the caches it stores
+/// after are marked so (`store`), whatever became of the secret meanwhile.
+pub(crate) fn note_secrets(entity: &EntityFacade, job: &EntityValue) -> Result<(), Error> {
+    let id = field(job, "gitJobRunId").unwrap_or_default();
+    if !is_yes(job, "mayHoldSecrets") {
+        super::set_fields(
+            entity,
+            JOB_RUN,
+            "gitJobRunId",
+            &id,
+            None,
+            vec![("mayHoldSecrets", yes_no(true))],
+        )?;
+    }
+    Ok(())
 }
 
 fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, info: &BlobInfo) -> Result<(), Error> {
@@ -193,9 +214,13 @@ pub fn store(
     let _rows = crate::rows_guard();
     let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     // a cache's two marks (find_cache): who wrote it, and whether secrets may be in it, as a protected run's or that of
-    // a job given secrets on a branch no rule protects (an environment's allowedRefs) may have left them
+    // a job given secrets on a branch no rule protects (an environment's allowedRefs) may have left them. A job's are
+    // those noted while it ran (note_secrets) and those it would be given now
     let protected = is_yes(run, "protectedRef");
     let may_hold_secrets = protected
+        || (upload.kind == Kind::Cache
+            && super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id)?
+                .is_some_and(|row| is_yes(&row, "mayHoldSecrets")))
         || (upload.kind == Kind::Cache && {
             let spec: serde_json::Value =
                 serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);

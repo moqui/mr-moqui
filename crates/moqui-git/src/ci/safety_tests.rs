@@ -731,10 +731,10 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     assert_eq!(found(&protected), Some(own));
 }
 
-/// A cache stored before there were two marks: the branch's own trusted runs read it, an untrusted and a protected run
-/// do not, and the next cache under the key is stored beside it.
+/// A cache stored before there were two marks is read by no run, and the next one under the key is stored beside it. A
+/// job noted to have had secrets, its own or those of a cache it restored, stores its caches marked so.
 #[test]
-fn a_cache_without_the_second_mark_is_for_the_branchs_own_runs() {
+fn a_cache_is_read_by_its_marks_and_marked_by_what_its_job_had() {
     let fixture = operator_fixture("ci-cache-unmarked", "");
     queued_run(&fixture, None);
     let entity = fixture.entity.clone();
@@ -775,11 +775,21 @@ fn a_cache_without_the_second_mark_is_for_the_branchs_own_runs() {
         .unwrap();
     row.set("mayHoldSecrets", Value::Null);
     row.update(&entity).unwrap();
-    assert_eq!(found(&run), Some(earlier));
+    assert_eq!(found(&run), None);
     assert_eq!(found(&untrusted), None);
     assert_eq!(found(&protected), None);
     let own = store(&protected);
     assert_eq!(found(&protected), Some(own));
     let branch = store(&run);
-    assert_eq!(found(&untrusted), Some(branch));
+    assert_eq!(found(&untrusted), Some(branch.clone()));
+    assert_eq!(found(&run), Some(branch));
+    artifact::note_secrets(&entity, &job).unwrap();
+    let marked = store(&run);
+    let row = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &marked)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (text(&row, "protectedRef"), text(&row, "mayHoldSecrets")),
+        ("N".into(), "Y".into())
+    );
 }

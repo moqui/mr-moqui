@@ -124,10 +124,10 @@ not.
   already restored; past a limit it stops and the log says it was not restored), and saved after the last when the job
   succeeded and nothing is stored under the key. Caches are per repository, each with two marks. `protectedRef`: a run for a protected ref wrote
   it; such a run reads only these, since its steps work on what they restore. `mayHoldSecrets`: a run for a protected
-  ref wrote it, or a job that was given secrets on a branch no rule protects (an environment whose `allowedRefs` names
-  it); an untrusted run never reads these. A cache stored before there were two marks is read by neither, so the first
-  such run after the upgrade makes its own. Any other trusted run reads all, and each kind has its own cache under a
-  key. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
+  ref wrote it, or a job on a branch no rule protects that was given secrets (an environment whose `allowedRefs` names
+  it) or restored such a cache; an untrusted run never reads these. Any other trusted run reads all, and each kind has its
+  own cache under a key. No run reads a cache stored before there were two marks: the first trusted run after the upgrade
+  makes a new one. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
   is an error of the file.
 - **`artifact`**: files uploaded when the steps have run, also of a failed job, as one tar.gz download with a size, a
   checksum and an expiry (`retention-days`).
@@ -708,7 +708,7 @@ In `moqui.resource` (`framework/entity/GitCiEntities.xml`). States are plain cod
 | Entity | |
 | --- | --- |
 | `GitPipelineRun` | A run: `repositoryId`, `runNum` (per repository), `pipelineName`, `definitionSource` (file, builtin), `event`, `refName`, `commitId`, `mergeRequestId`, `sourceRepositoryId`, `triggeredByUserId`, `ownerId`, `trusted`, `protectedRef`, `outsideRef` (a run made again that gets no secrets, below), `hidden`, `approvalState` (none, waiting, approved), `decidedByUserId`, `decidedDate`, `statusId` (`GitPipelineRun` statuses: waiting, queued, running, success, failure, error, cancelled), `statusMessage`, `environmentId`, `retryOfRunId`, dates |
-| `GitJobRun` | A job of a run: `jobName`, `matrixKey`, `attempt`, `superseded`, `needs`, `poolName`, `runnerPoolId`, `runnerId`, `image`, `statusId` (waiting, queued, running, success, failure, error, cancelled, skipped), `statusMessage`, `exitCode`, `timeoutMinutes`, `jobSpecJson`, `instanceHostId`, `instanceRef`, `tokenHash`, `tokenExpireDate`, `logBlobId`, `logBytes`, `nextChunkSeq`, `minutesUsed`, `testCount`, `testFailedCount`, `commitStatusId`, dates |
+| `GitJobRun` | A job of a run: `jobName`, `matrixKey`, `attempt`, `superseded`, `needs`, `poolName`, `runnerPoolId`, `runnerId`, `image`, `statusId` (waiting, queued, running, success, failure, error, cancelled, skipped), `statusMessage`, `exitCode`, `timeoutMinutes`, `jobSpecJson`, `mayHoldSecrets`, `instanceHostId`, `instanceRef`, `tokenHash`, `tokenExpireDate`, `logBlobId`, `logBytes`, `nextChunkSeq`, `minutesUsed`, `testCount`, `testFailedCount`, `commitStatusId`, dates |
 | `GitJobStep` | A step: `stepSeq`, `stepName`, `command`, `statusCode` (pending, running, success, failure, skipped), `exitCode`, `firstChunkSeq`, dates |
 | `GitRunLogChunk` | Log lines of a running job: `chunkSeq`, `stepSeq`, `byteOffset`, `chunkText`. Removed when the job ends and the log becomes one content blob. |
 | `GitRunArtifact` | An upload: `artifactKind` (artifact, report, cache), `name`, `path`, `blobId`, `sizeBytes`, `contentHash`, `cacheKey`, `protectedRef` and `mayHoldSecrets` (a cache's), `keep`, `expireDate`, `lastUsedDate` |
