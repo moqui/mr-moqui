@@ -6,14 +6,14 @@ the clients, and the items other plans left to the proofs. The lost-factor desig
 
 ## What is left
 
-The matrices give each open row its reason and size. Of the framework's, by what would close them:
+The matrices give each open row its reason and size. Of the framework's 31, by what would close them (the owner put off
+pushed authorization requests, 10.4.13, and certificates of a few days, 12.1.4, too):
 
 | What it needs | Requirements |
 | --- | --- |
 | A larger feature: sender-constrained tokens, pushed authorization requests, private-key clients for the MCP sign-in | 10.3.5, 10.4.13, 10.4.14, 10.4.16 |
 | A larger feature: certificate revocation, Encrypted Client Hello, an isolated module for keys, parsers in a process of their own, secrets cleared from memory after use, device and risk checks for administrators | 8.4.2, 11.7.2, 12.1.4, 12.1.5, 13.3.3, 15.2.5 |
-| Mail to people about their sign-ins, a decision of the owner | 6.3.5, 6.3.7, 6.4.5 |
-| A decision of the owner: each cluster member with keys of its own | 11.1.1 |
+| Put off by the owner (2026-12-24): each cluster member with keys of its own | 11.1.1 |
 | A change of what a deployment or the other end of a link does | 6.3.6, 11.2.2, 11.2.3, 12.3.5, 13.2.1, 13.3.4 |
 | More of what is there: retention of mail, voicemail and drive files; masking by class of data; locks' order checked as the server runs | 14.2.4, 14.2.7, 15.4.3, 16.2.5 |
 | Kept as they are, with the reason in the row: chat keys stay in a browser after a sign-out; a sign-in page may answer the window that opened it; the bundled programs are in no advisory check, and an add-on adds crates of its own | 3.4.8, 14.3.1, 15.1.2, 15.2.1, 15.2.4 |
