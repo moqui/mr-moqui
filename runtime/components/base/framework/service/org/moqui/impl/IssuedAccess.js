@@ -58,9 +58,9 @@ function end(p) {
 
 // An account that is closed: disabled for good (a lock after failed logins has a disabledDateTime and ends by itself) or past
 // its end date.
+const disabledForGood = field => field("disabled") === "Y" && !field("disabledDateTime")
 const closed = field =>
-    (field("disabled") === "Y" && !field("disabledDateTime")) ||
-    (field("terminateDate") != null && timeOf(field("terminateDate")) <= timeOf(now()))
+    disabledForGood(field) || (field("terminateDate") != null && timeOf(field("terminateDate")) <= timeOf(now()))
 const service = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call()
 // After an update of a UserAccount, whichever service or screen made it.
 function accountChanged(value, before) {
@@ -69,7 +69,8 @@ function accountChanged(value, before) {
     const earlier = name => before.get(name)
     const userId = before.get("userId")
     const address = text => String(text || "").trim().toLowerCase()
-    const closes = closed(after) && !closed(earlier)
+    // a passing end date is no update, so an account past its own is closed when it is disabled too
+    const closes = closed(after) && !(disabledForGood(after) ? disabledForGood(earlier) : closed(earlier))
     const moves = !!earlier("emailAddress") && address(after("emailAddress")) !== address(earlier("emailAddress"))
     // a user who changes their own address keeps the invitations others sent them
     if (closes || moves)
