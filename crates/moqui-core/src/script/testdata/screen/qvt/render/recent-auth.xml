@@ -1,6 +1,7 @@
 <screen require-authentication="false">
     <!-- a link to a transition that needs a recent sign-in: a download the browser follows, and one that posts; and a screen's;
-        a form that needs one by an expression, and one that does not; and the rows of a list -->
+        a form that needs one by an expression, and one that does not; the row of a list that needs one, by an expression of the
+        row; and the exports of a list -->
     <transition name="fetch" read-only="true"><parameter name="name"/><default-response type="none"/></transition>
     <transition name="save"><actions><set field="a" from="1"/></actions><default-response type="none"/></transition>
     <widgets>
@@ -13,7 +14,9 @@
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field></form-single>
         <form-single name="AsksNot" transition="save" recent-auth="${1 + 1 == 3}">
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field></form-single>
-        <form-list name="Rows" list="[{a:1},{a:2}]" transition="save" paginate="false" recent-auth="${1 + 1 == 2}">
+        <form-list name="Rows" list="[{a:1},{a:2}]" transition="save" paginate="false" recent-auth="${a == 2}">
             <field name="a"><default-field><text-line/></default-field></field></form-list>
+        <form-list name="Files" list="[{a:1}]" skip-form="true" paginate="false" show-csv-button="true" show-pdf-button="true" recent-auth="true">
+            <field name="a"><default-field><display/></default-field></field></form-list>
     </widgets>
 </screen>

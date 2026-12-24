@@ -165,8 +165,10 @@ and sends the form once more; a cancel shows the refusal. A page's own request d
 A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and html modes (`ensure()`), so a large file is
 sent once and stays chosen when the user cancels. An account that confirms at its provider leaves the page for it, so it
 chooses the file again. A `link` with it to a transition (a download) asks before the browser follows it, or before its form is
-sent, and a `form-list` before a row is. It may be an expression, as on System › Operations › Job, whose forms ask only for a
-job that imports or exports a snapshot or backs up the database (`UserSecurityChecks.jobAsksRecentAuth`). The attribute is a convenience: the server asks itself.
+sent, and a `form-list` before a row is, or before its CSV or XLSX link is followed. It may be an expression, as on System ›
+Operations › Job, whose forms ask only for a job that imports or exports a snapshot or backs up the database
+(`UserSecurityChecks.jobAsksRecentAuth`); in the rows of a list it is each row's own, so a membership with no end, which its
+row can only end, does not ask. The attribute is a convenience: the server asks itself.
 
 An SSO-only account (no password) confirms one of two ways:
 
