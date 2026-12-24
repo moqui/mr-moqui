@@ -284,6 +284,10 @@ fn definitions(facade: &EntityFacade) -> Result<Arc<ByEntity>, Error> {
         return Ok(kept);
     }
     let by_entity = Arc::new(load(facade)?);
+    // what a sim changed is its own
+    if super::cache::sim_entered() {
+        return Ok(by_entity);
+    }
     facade.with_slot(Kept::default, |kept| {
         kept.generation = Some(generation);
         kept.by_entity = Arc::clone(&by_entity);
