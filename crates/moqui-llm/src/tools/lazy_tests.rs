@@ -354,6 +354,7 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
             ("rule", Classification::Read),
             ("save_skill", Classification::Read),
             ("test_lazy", Classification::Read),
+            ("watch", Classification::Read),
         ],
         "a reserved name and a service that is not defined are left out"
     );

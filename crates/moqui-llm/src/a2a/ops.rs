@@ -866,7 +866,7 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
     let paused = task.run.state.is_paused();
     let kind = match task.run.pause_kind.filter(|_| paused) {
         // it goes on by itself, and a message ends the wait
-        None | Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) => "AgikMessage",
+        None | Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch) => "AgikMessage",
         // a remote's link (Auth, 13.12) is answered Done or Cancel as a question is
         Some(PauseKind::Question | PauseKind::Budget | PauseKind::Auth) => "AgikAnswer",
         Some(PauseKind::RemoteTask) => "AgikRemote",

@@ -479,13 +479,17 @@
             const base = part.pending ? part.pending.text : text;
             const madeAt = watch.madeAt(result);
             const alike = (one, two) => watch.alike(one, part.pending ? part.pending.textAt : textAt, two, madeAt);
-            const was = part.kind === "screen" ? watch.read(base) : null;
-            const now = part.kind === "screen" ? watch.read(result.text) : null;
-            const what = part.kind !== "screen" ? (alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page")
-                : alike(was.all, now.all) ? "" : alike(was.page, now.page) ? "list" : "page";
+            // the rows of a view read on their own are a list, and a page's text as a screen is
+            const html = part.kind === "screen" || /^\s*</.test(result.text || "");
+            const was = html ? watch.read(base) : null;
+            const now = html ? watch.read(result.text) : null;
+            const what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
+                : alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page";
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
                 else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
+                // a dialog of a card is made of the rows as it opens, and would send the stamp they had
+                if (part.vm.watchRows && JSON.stringify(was.hidden) !== JSON.stringify(now.hidden)) part.vm.watchTake();
                 return;
             }
             // the user's own save in this tab: what it answered with is what they saw
@@ -608,6 +612,11 @@
             doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
             const all = watch.timeless(doc.body.innerHTML);
             doc.querySelectorAll(".q-table__container").forEach((el) => el.remove());
+            // the rows of a list are in its views too: their values, and a template for the cells of each
+            doc.querySelectorAll("m-list-views").forEach((el) => {
+                [":rows", ":board", ":calendar", ":tree"].forEach((name) => el.removeAttribute(name));
+                Array.from(el.children).filter((kid) => kid.localName === "m-template").forEach((kid) => kid.remove());
+            });
             return { all, page: watch.timeless(doc.body.innerHTML), hidden };
         },
         // Nothing the user sees changed, but a stamp or a key a form will send did.
@@ -725,7 +734,9 @@
         },
         formsIn(part) {
             const owner = watch.ownerOf(part);
-            return watch.forms().filter((form) => watch.within(form, owner));
+            // the rows of a view are the cells its answer wrote: the list, its pane and its other views stay as they are
+            const inRows = (vm) => { for (let at = vm; at; at = at.$parent) if (at.$options && at.$options.name === "mListViewSlot") return true; return false; };
+            return watch.forms().filter((form) => watch.within(form, owner) && (!part.vm.watchRows || inRows(form)));
         },
         // The fields of a form the user changed: not those a control filled in itself as it was drawn, nor those saved since.
         typedNames(form) {
@@ -813,6 +824,8 @@
                 const inside = parts.some((part) => {
                     if (part.follow && part.follow.changed) return false;
                     const vm = watch.ownerOf(part);
+                    // the rows of a view are made anew, not the list, its pane and its other views
+                    if (part.vm.watchRows) return !!(vm.$el && vm.$el.contains && vm.$el.contains(el)) && !!el.closest(part.vm.watchRows);
                     return (vm.$el && vm.$el.contains && vm.$el.contains(el)) || (el.closest(".q-popup-edit") && !watch.dialogOf(vm));
                 });
                 if (inside) out.push(text);

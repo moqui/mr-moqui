@@ -5029,7 +5029,7 @@
                     : _createCommentVNode("", true)
             }
         } },
-        "m-assist-tasks": { hash: "505e1845", make: function (Vue) {
+        "m-assist-tasks": { hash: "a4fc13c3", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -5069,7 +5069,7 @@
                       default: _withCtx(() => [
                         (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(group.items, (item) => {
                           return (_openBlock(), _createBlock(_component_q_item, {
-                            key: (item.approvalId || item.questionId || item.handoffId || item.taskId || item.runId) + group.key,
+                            key: (item.approvalId || item.questionId || item.handoffId || item.taskId || item.watchId || item.runId) + group.key,
                             "data-assist-task": item.kind
                           }, {
                             default: _withCtx(() => [
@@ -5108,7 +5108,7 @@
                                       label: _ctx.labels.open,
                                       onClick: $event => (_ctx.openOne(item))
                                     }, null, 8, ["label", "onClick"]),
-                                    (group.key === 'running')
+                                    (group.key === 'running' || group.key === 'watching')
                                       ? (_openBlock(), _createBlock(_component_q_btn, {
                                           key: 0,
                                           flat: "",
@@ -5116,8 +5116,9 @@
                                           "no-caps": "",
                                           size: "sm",
                                           label: _ctx.labels.stop,
+                                          "data-assist-action": item.kind === 'watch' ? 'stop-watch' : null,
                                           onClick: $event => (_ctx.cancel(item))
-                                        }, null, 8, ["label", "onClick"]))
+                                        }, null, 8, ["label", "data-assist-action", "onClick"]))
                                       : _createCommentVNode("", true)
                                   ])
                                 ]),
@@ -5135,7 +5136,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "6303e76f", make: function (Vue) {
+        "m-assist-thread": { hash: "f4abc95e", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -5606,7 +5607,7 @@
                                           }, _toDisplayString(row.errorText || row.errorCode || _ctx.labels.errorTitle), 1))
                                         : _createCommentVNode("", true),
                                       _createTextVNode(_toDisplayString(_ctx.doneText(row)), 1),
-                                      (row.failed)
+                                      (row.failed && !row.woken)
                                         ? (_openBlock(), _createBlock(_component_q_btn, {
                                             key: 1,
                                             flat: "",

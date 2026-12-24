@@ -735,6 +735,11 @@ pub(super) fn close_waiting_call(
             "The run ended while it waited for its tasks, so their workers were stopped.",
             "stopped",
         )
+    } else if kind == tools::PauseKind::Watch {
+        (
+            "The run ended while it waited for a change. What it watches is watched on.",
+            "stopped",
+        )
     } else {
         (
             "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal \
@@ -1611,6 +1616,7 @@ impl Turn {
         let holder = self.sink.holder().clone();
         let window = target.model.context_window;
         super::conversation_note::tell(&self.factory, &self.facade, &self.run, &holder, window);
+        crate::agent_watch::tell::tell(&self.factory, &self.facade, &self.run, &holder);
         self.call_model(target, started)
     }
 

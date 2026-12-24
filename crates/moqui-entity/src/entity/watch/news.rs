@@ -25,6 +25,10 @@ pub struct Origin {
     pub tab: Option<Arc<str>>,
     /// The co-edited document whose own save it was: those who edit it have it already.
     pub document: Option<Arc<str>>,
+    /// The agent run that made it.
+    pub run: Option<Arc<str>>,
+    /// The id of the login key its user signed in with: an agent outside is known by its own.
+    pub login_key: Option<Arc<str>>,
 }
 
 /// One write, or the writes of one frame to one record.

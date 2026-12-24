@@ -4708,12 +4708,14 @@
     });
 
     // The default-transition of a field: asked as the field is drawn (defaultLoadInit) and as a field it depends on changes. The
-    // component's takeDefault(text) says what the answer does; of two answers the one asked for last counts.
+    // component's takeDefault(text, others) says what the answer does; of two answers the one asked for last counts. With
+    // others it was someone who fills the form in too that set the other field: the one who set it gets the default for all,
+    // and the rest learn which text that is.
     const defaultValueMixin = {
         props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
         data() { return { loading: false, defaultAsks: 0 }; },
         methods: {
-            populateFromUrl() {
+            populateFromUrl(others) {
                 if (!this.defaultUrl || !this.defaultUrl.length) return;
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
                 if (!hasAllParms && !this.dependsOptional) return;
@@ -4722,15 +4724,14 @@
                 moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
                     if (ask !== this.defaultAsks) return;
                     this.loading = false;
-                    this.takeDefault(result.text || "");
+                    this.takeDefault(result.text || "", others === true);
                 }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
             }
         },
         mounted() {
             if (!this.defaultUrl || !this.defaultUrl.length) return;
-            // the one who set the other field, of those who fill the form in together, gets the default for all
             if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => {
-                this.$watch(() => this.fields[this.dependsOn[doParm]], () => { if (!othersValue(this.fields, this.dependsOn[doParm])) this.populateFromUrl(); });
+                this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl(othersValue(this.fields, this.dependsOn[doParm])));
             });
             if (this.defaultLoadInit) this.populateFromUrl();
         }
@@ -4758,7 +4759,7 @@
             }
         },
         methods: {
-            takeDefault(text) { if (text) this.onInput(text); }
+            takeDefault(text, others) { if (text && !others) this.onInput(text); }
         }
     });
 
@@ -5056,7 +5057,8 @@
                 .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
         },
         methods: {
-            takeDefault(text) {
+            takeDefault(text, others) {
+                if (others) { this.givenText = text; return; }
                 if (this.local && this.local !== this.givenText) return;
                 this.givenText = text;
                 if ((this.local || "") !== text) this.onInput(text);
@@ -8463,7 +8465,9 @@
             // one the user picked since the page was asked for is in the page's parameters now (viewUrlParam)
             const asked = params[this.rowsForm + "_view"] || params.view;
             const chosen = this.chosen && views.includes(asked) ? asked : this.chosen;
-            const picked = (this.rowsUrl ? [chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
+            // in a container the address stays as it was: what the user picked in it since is kept with it (keepView)
+            const there = this.mScreen && this.mScreen.containerId ? (this.mScreen.picked || {})[this.rowsForm + " " + this.mScreen.url] : null;
+            const picked = (this.rowsUrl ? [there, chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
                 .find((name) => name && views.includes(name)) || views[0];
             this.current = this.hasRows(picked) ? picked : this.shown;
             this.picked = picked;
@@ -8554,6 +8558,8 @@
             },
             keepView(name) {
                 try { root.sessionStorage.setItem("moqui." + this.prefKey, name); } catch (err) { /* no storage */ }
+                const screen = this.mScreen;
+                if (screen && screen.containerId) screen.picked = Object.assign({}, screen.picked, { [this.rowsForm + " " + screen.url]: name });
                 const config = qvt.config || moqui.config;
                 if (config) config.preferences = Object.assign({}, config.preferences, { [this.prefKey]: name });
                 if (this.$root && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.prefKey, name);
@@ -8599,10 +8605,12 @@
                 const again = () => {
                     const read = this.reads[kind];
                     if (read) this.reads = Object.assign({}, this.reads, { [kind]: markRaw(Object.assign({}, read, { changes: -1 })) });
+                    // on their way already: the answer is watched as it comes
+                    if (this.ask && this.kindOf(this.ask.name) === kind) return;
                     if (this.kindOf(this.current) !== kind) moqui.watch.clear(parts[kind]);
                     else { this.old = true; this.freshen(); }
                 };
-                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchUnseen: () => this.kindOf(this.current) !== kind });
+                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchRows: kind === "tree" ? ".m-list-tree" : ".m-board, .m-calendar", watchUnseen: () => this.kindOf(this.current) !== kind });
                 return moqui.watch.part(part, "list", this) || undefined;
             },
             dropRowParts() { Object.values(this.rowParts_ || {}).forEach((part) => moqui.watch.clear(part)); },

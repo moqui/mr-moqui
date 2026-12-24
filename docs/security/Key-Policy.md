@@ -94,7 +94,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | Recovery shares | Shamir shares of a 256-bit key | Open the seal; authorize `rekey` and `rotate-root` | Not replaced by either command; made once at `init`, or at a `rekey` off the `dev` seal | - |
 | `entity-facade@crypt-pass`, `@crypt-pass-old` | A pass | Field encryption on a server with no seal; with one, the `field` purpose does it | By hand, with `--force`; the one replaced becomes `crypt-pass-old`, which only opens | Nothing, once the rewrap has run |
 | `entity-facade/datasource@password`, the embedded database's superuser with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
-| `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring; on a cluster, by a label of its own, the key of Entity Watch's record names | By hand | Sessions, on that server |
+| `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring; with or without one, by a label of its own, the key of Entity Watch's names | By hand | Sessions, on that server; on a cluster with a seal, Entity Watch between the members until each has restarted (with none, a member with the new key is refused while one with the old runs) |
 | `ssh-server@host-key`, `@host-key-next` | Ed25519 | The SSH server's identity, for git, SFTP and the terminal | In two steps: `moqui operator ssh-host-key next`, then `switch` | Clients that did not take the coming key warn |
 | `terminal@token-key` | HMAC-SHA256 | The token of a program inside a terminal session | By hand | Tokens of sessions that run |
 | `mail-delivery/dkim@key`, `@key-next` | RSA-3072 for one made here, SHA-256; one set by hand as it is | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
@@ -189,7 +189,7 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | PBKDF2-HMAC-SHA256, and -SHA1 | SCRAM sign-in to a database and of XMPP clients; with SHA-1 only as a client of an XMPP server that offers nothing better | Storing an account's password |
 | SHA-256 | Digests of random tokens, pins, content | Passwords |
 | SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
-| SipHash-1-3, 64 bits | The name of a record in Entity Watch, in memory and between the members of a cluster | Anything a client is sent or that proves something |
+| SipHash-1-3, 64 bits | The name of a record in Entity Watch, in memory and between the members of a cluster; the key of a form edited together and the mark that stands for a user at a record, which the page is sent | Anything that proves something: the server takes a form's key only from a tab whose own page showed that form |
 | SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
 
@@ -197,7 +197,7 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 kept knowingly: the 80-bit tag of AES-128-CM with HMAC-SHA1-80, the one SRTP suite that phones and trunks offer (a forged
 packet passes once in 2^80 tries, and is one packet of sound), MD5 in SIP digest as the table says, and keys that others
 make, which are taken as they come: a sign-in provider's RSA-2048 (112 bits), an operator's certificate, a DKIM key set by
-hand.
+hand. The 64-bit names of Entity Watch (SipHash-1-3 under a 128-bit key) protect nothing by themselves.
 
 **Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
 encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:

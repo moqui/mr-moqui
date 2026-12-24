@@ -1502,6 +1502,7 @@ static BROWSER: RenderOptions = RenderOptions {
     origin: RenderOrigin::Browser,
     gate: TransitionGate::Open,
     write_fence: false,
+    noted: false,
 };
 
 fn text_of(value: Option<&Value>) -> String {

@@ -39,6 +39,12 @@ spec({
             box.innerHTML = html
             document.getElementById("m-canvas").appendChild(box)
             window.read = (options) => moqui.assist.page.outline(Object.assign({ maxChars: 60000 }, options))
+            // looks again until the test holds, for five seconds
+            window.until = (test, left = 250) => new Promise((resolve) => setTimeout(resolve, 20)).then(() => {
+                if (test()) return null
+                if (!left) throw new Error("never: " + test)
+                return until(test, left - 1)
+            })
             window.refOf = (words) => (read().text.split("\n").find((line) => line.includes(words)) || "").replace(/^.*\[(e\d+)\].*$/, "$1")
             return true
         }, ADDED)
@@ -226,10 +232,8 @@ feature("a request is answered while the run waits on it and for the page it was
 feature("a menu, a select's choices or a dialog is read only when the place it was made in is", {
     expect() {
         const opened = page.evaluate(() => {
-            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
             const view = Array.from(document.querySelectorAll("#m-canvas button")).find((one) => /View: list/.test(one.textContent))
             const select = document.querySelector("#m-canvas .q-select")
-            const until = (test, left = 100) => wait(40).then(() => { if (test()) return null; if (!left) throw new Error("never: " + test); return until(test, left - 1) })
             const menus = () => Array.from(document.querySelectorAll(".q-menu")).filter((one) => getComputedStyle(one).opacity === "1").length
             const list = (one) => read().text.split("\n").filter((line) => one.test(line)).length
             const out = {}
@@ -254,12 +258,17 @@ feature("a menu, a select's choices or a dialog is read only when the place it w
                 out.stray = read().text
                 stray.remove()
                 view.click()
-                // and the focus is back on the button, which would close the next one
-                return until(() => !document.querySelector(".q-menu")).then(() => wait(250))
+                // the focus goes back to where it was as the menu closes
+                return until(() => !document.querySelector(".q-menu"))
             }).then(() => {
-                // a click on the one that has the focus already may only close it
+                // a click on the one that has the focus already may only close it: pressed again when none is there after 400 ms
                 document.activeElement.blur()
-                const press = (left) => { select.querySelector(".q-field__control").click(); return wait(400).then(() => (document.querySelector(".q-menu") || !left ? null : press(left - 1))) }
+                const press = (left) => {
+                    const end = Date.now() + 400
+                    select.querySelector(".q-field__control").click()
+                    return until(() => menus() || Date.now() > end)
+                        .then(() => (document.querySelector(".q-menu") || !left ? null : press(left - 1)))
+                }
                 return press(3)
             }).then(() => until(() => menus() && document.querySelectorAll(".q-menu .q-item").length > 5)).then(() => {
                 out.choices = document.querySelectorAll(".q-menu .q-item").length
@@ -408,15 +417,21 @@ feature("what is kept from AI is in neither the outline nor the page's state, in
     expect() {
         const kept = page.evaluate(() => {
             const assist = moqui.assist, vm = assist.vm
-            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            // the one dialog or menu open is seen with the words in it: what the outline leaves out was there to read
+            const seen = (popup, words) => until(() => {
+                const all = document.querySelectorAll(popup)
+                return all.length === 1 && getComputedStyle(all[0]).opacity === "1" && all[0].innerText.includes(words)
+            })
+            const gone = (el) => until(() => !document.querySelector(el))
+            const drawn = (id, value) => until(() => { const el = document.getElementById(id); return el && el.value === value })
             const form = (name, field) => '<m-form name="' + name + '" id="' + name + '" action="x" :fields-initial="{' + field + ": ''}" + '" v-slot:default="f"><input name="' + field + '" id="' + name + "_" + field +
                 '" aria-label="' + field + '" v-model="f.fields.' + field + '"></m-form>'
             const screen = Vue.markRaw({ name: "ApScreen", data: () => ({ own: false, plain: false, marked: false, v: null, w: null }), mounted() { window.ap = this }, template: '<div>' +
-                '<div data-ai-opt-out="section"><q-dialog v-model="own"><q-card>SEEN-NOT' + form("Withdraw", "reason") + '</q-card></q-dialog></div>' +
-                '<q-dialog v-model="marked" data-ai-opt-out="section"><q-card>SEEN-NOT</q-card></q-dialog>' +
-                '<q-dialog v-model="plain"><q-card><p>Plain dialog</p>' + form("Plain", "subject") +
-                    '<div data-ai-opt-out="field" data-ai-field="grade"><q-select ref="off" v-model="v" :options="[\'SEEN-NOT 1\', \'SEEN-NOT 2\']" label="Grade"></q-select></div>' +
-                    '<q-select ref="on" v-model="w" :options="[\'Fine 1\', \'Fine 2\']" label="Okay"></q-select></q-card></q-dialog>' +
+                '<div data-ai-opt-out="section"><q-dialog v-model="own" transition-duration="0"><q-card>SEEN-NOT' + form("Withdraw", "reason") + '</q-card></q-dialog></div>' +
+                '<q-dialog v-model="marked" transition-duration="0" data-ai-opt-out="section"><q-card>SEEN-NOT</q-card></q-dialog>' +
+                '<q-dialog v-model="plain" transition-duration="0"><q-card><p>Plain dialog</p>' + form("Plain", "subject") +
+                    '<div data-ai-opt-out="field" data-ai-field="grade"><q-select ref="off" transition-duration="0" v-model="v" :options="[\'SEEN-NOT 1\', \'SEEN-NOT 2\']" label="Grade"></q-select></div>' +
+                    '<q-select ref="on" transition-duration="0" v-model="w" :options="[\'Fine 1\', \'Fine 2\']" label="Okay"></q-select></q-card></q-dialog>' +
                 '<m-dynamic-dialog id="ApDynamic" url="/apps/gallery/Detail" button-text="Look at it" title="Look"></m-dynamic-dialog>' +
                 '<div data-ai-name="pay">Pay</div>' + form("ChangePassword", "code") + form("Country", "code") + '</div>' })
             const level = vm.activeSubscreens[vm.currentPathList.length - 1], before = level.activeComponent, parameters = vm.currentParameters
@@ -426,44 +441,45 @@ feature("what is kept from AI is in neither the outline nor the page's state, in
             level.activeComponent = screen
             level.useKey++
             vm.currentParameters = { pay: "SEEN-NOT", pay_op: "SEEN-NOT", country: "CA" }
-            return wait(150).then(() => {
+            const button = () => Array.from(document.querySelectorAll("#m-canvas button")).some((one) => /Look at it/.test(one.textContent))
+            return drawn("Country_code", "").then(() => until(button)).then(() => {
                 const type = (name, field, value) => { moqui.screenForms.find((one) => (one.$attrs.id || "") === name).fields[field] = value }
                 out.button = /button "Look at it"/.test(text())
                 type("ChangePassword", "code", "SEEN-NOT")
                 type("Country", "code", "CA-7")
-                return wait(50).then(() => {
+                return drawn("ChangePassword_code", "SEEN-NOT").then(() => drawn("Country_code", "CA-7")).then(() => {
                     out.codes = [/left out: field "code", a secret/.test(text()), /textbox "code" value="CA-7"/.test(text())]
                     out.parameters = assist.currentPageState().parameters
                     out.state = state()
                     out.fill = ["ChangePassword", "Country"].map((name) => assist.follow.locate({ scope: "page", form: name, field: "code" }, assist.gatherForms(), assist.secretFields()).reason || "ok")
                     ap.own = true
-                    return wait(450)
+                    return drawn("Withdraw_reason", "").then(() => seen(".q-dialog__inner", "SEEN-NOT"))
                 }).then(() => {
                     type("Withdraw", "reason", "SEEN-NOT")
-                    return wait(50)
+                    return drawn("Withdraw_reason", "SEEN-NOT")
                 }).then(() => {
                     out.own = [document.querySelector(".q-dialog").innerText.includes("SEEN-NOT"), text().includes("SEEN-NOT"), state().includes("SEEN-NOT")]
                     out.ownFill = assist.follow.locate({ scope: "dialog", form: "Withdraw", field: "reason" }, assist.gatherForms(), assist.secretFields()).reason
                     ap.own = false
                     ap.marked = true
-                    return wait(450)
+                    return gone("#Withdraw_reason").then(() => seen(".q-dialog__inner", "SEEN-NOT"))
                 }).then(() => {
                     out.marked = text().includes("SEEN-NOT")
                     ap.marked = false
                     ap.plain = true
-                    return wait(450)
+                    return seen(".q-dialog__inner", "Plain dialog")
                 }).then(() => {
                     type("Plain", "subject", "for all")
-                    return wait(50)
+                    return drawn("Plain_subject", "for all")
                 }).then(() => {
                     out.plain = [/Plain dialog/.test(text()), state().includes("for all")]
                     ap.$refs.off.showPopup()
-                    return wait(350)
+                    return seen(".q-menu", "SEEN-NOT 2")
                 }).then(() => {
                     out.off = [document.querySelectorAll(".q-menu .q-item").length, text().includes("SEEN-NOT")]
                     ap.$refs.off.hidePopup()
-                    return wait(350)
-                }).then(() => { ap.$refs.on.showPopup(); return wait(350) }).then(() => {
+                    return gone(".q-menu")
+                }).then(() => { ap.$refs.on.showPopup(); return seen(".q-menu", "Fine 2") }).then(() => {
                     out.on = /option "Fine 2"/.test(text())
                     // an edit in the screen is not begun over what the user typed, and one that began is given back to the run
                     const call = assist.call, made = []

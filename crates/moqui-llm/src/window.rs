@@ -132,7 +132,12 @@ impl Entry {
         self.metadata.contains_key(crate::run::tasks::NOTE)
     }
 
-    /// A message of the user's; a note of the server's starts no turn.
+    /// What the run was told of a change it watches for ([`crate::agent_watch`]).
+    fn of_watch(&self) -> bool {
+        self.metadata.contains_key(crate::agent_watch::tell::NOTE)
+    }
+
+    /// A message of the user's, or the change that started a turn with none; a note of the server's starts no turn.
     fn starts_turn(&self) -> bool {
         self.role() == Role::User && !self.message.note
     }
@@ -704,6 +709,7 @@ fn transcript_of(history: &History, indexes: &[usize], calls: &HashMap<String, T
         let line = match entry.role() {
             // what a worker left is the conversation's, as a tool's result is
             Role::User if entry.of_task() => format!("worker: {}", cut_chars(&entry.message.text, 600)),
+            Role::User if entry.of_watch() => format!("watch: {}", cut_chars(&entry.message.text, 600)),
             Role::User if entry.message.note => String::new(),
             Role::User => format!("user: {}", cut_chars(&entry.message.text, 600)),
             Role::Assistant => {
@@ -752,7 +758,9 @@ fn fallback_summary(history: &History, indexes: &[usize], calls: &HashMap<String
     for index in indexes {
         let entry = &history.entries[*index];
         match entry.role() {
-            Role::User if entry.of_task() => done.push(cut_chars(&entry.message.text.replace('\n', " "), DIGEST_CAP)),
+            Role::User if entry.of_task() || entry.of_watch() => {
+                done.push(cut_chars(&entry.message.text.replace('\n', " "), DIGEST_CAP))
+            }
             Role::User if entry.message.note => {}
             Role::User => {
                 let first = entry

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Test data of the acceptance spec InstanceDeploy, loaded by its fixture (test/acceptance/InstanceDeployFixtures.spec.js),
+    which sets the passwords and the second factors. Not seed or demo data: no production load reaches it. The sealed permissions
+    and the memberships that carry them are here since only a load of a data file, or a holder, may write them. -->
+<entity-facade-xml type="test">
+    <moqui.security.UserAccount userId="DEPLOY_TEST_MAKER" username="deploy.maker" userFullName="deploy.maker"/>
+    <moqui.security.UserAccount userId="DEPLOY_TEST_APPROVER" username="deploy.approver" userFullName="deploy.approver"/>
+
+    <moqui.security.UserGroup userGroupId="DEPLOY_TEST_ADMIN" description="InstanceDeploy: instance and vault admins"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="DEPLOY_TEST_UGP_1" userGroupId="DEPLOY_TEST_ADMIN"
+            userPermissionId="INSTANCE_ADMIN" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="DEPLOY_TEST_UGP_2" userGroupId="DEPLOY_TEST_ADMIN"
+            userPermissionId="VAULT_ADMIN" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="DEPLOY_TEST_UGM_1" userGroupId="DEPLOY_TEST_ADMIN"
+            userId="DEPLOY_TEST_MAKER" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="DEPLOY_TEST_UGM_2" userGroupId="DEPLOY_TEST_ADMIN"
+            userId="DEPLOY_TEST_APPROVER" fromDate="2026-11-01 09:00:00"/>
+    <!-- the maker reads the rows over entity REST, which ADMIN reaches; the rows themselves are in no artifact group (System's
+        screens read them), so DEPLOY_TEST_ROWS lets the group view them -->
+    <moqui.security.UserGroupMember userGroupMemberId="DEPLOY_TEST_UGM_3" userGroupId="ADMIN"
+            userId="DEPLOY_TEST_MAKER" fromDate="2026-11-01 09:00:00"/>
+
+    <moqui.security.ArtifactGroup artifactGroupId="DEPLOY_TEST_ROWS" description="InstanceDeploy: the rows it reads"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="DEPLOY_TEST_ROWS" artifactName="moqui.server.instance.AppInstance"
+            artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="DEPLOY_TEST_ROWS" artifactName="moqui.server.instance.InstanceAction"
+            artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="DEPLOY_TEST_ROWS" artifactName="moqui.resource.GitPipelineRun"
+            artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="DEPLOY_TEST_ROWS_VIEW" userGroupId="DEPLOY_TEST_ADMIN"
+            artifactGroupId="DEPLOY_TEST_ROWS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+</entity-facade-xml>

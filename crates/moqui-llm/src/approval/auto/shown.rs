@@ -707,6 +707,17 @@ pub(crate) fn messages(
         let shown = on_rejecting(feedback_of(row), text_of(row, "targetName"));
         found.push((at(row, "decisionDate"), shown));
     }
+    // a turn that a change began: what the user asked before is no answer to it
+    if run.woken {
+        let row = facade
+            .find(RUN)?
+            .eq("agentRunId", Value::string(&run.run_id))
+            .disable_authz()
+            .one()?;
+        let note =
+            "this turn was started by a change to something the agent watches, and the user wrote nothing for it";
+        found.push((row.map_or(0, |row| at(&row, "submittedDate")), json!({ "note": note })));
+    }
     found.sort_by_key(|(at, _)| *at);
     let unread = usize::try_from(there)
         .unwrap_or(0)

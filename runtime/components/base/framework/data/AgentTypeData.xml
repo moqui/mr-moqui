@@ -261,6 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgpsWorker" enumTypeId="AgentPauseKind" enumCode="worker" sequenceNum="7" description="Worker"/>
     <moqui.basic.Enumeration enumId="AgpsWait" enumTypeId="AgentPauseKind" enumCode="wait" sequenceNum="8" description="Command"/>
     <moqui.basic.Enumeration enumId="AgpsPage" enumTypeId="AgentPauseKind" enumCode="page" sequenceNum="9" description="User's Page"/>
+    <moqui.basic.Enumeration enumId="AgpsWatch" enumTypeId="AgentPauseKind" enumCode="watch" sequenceNum="10" description="Change"/>
 
     <moqui.basic.EnumerationType enumTypeId="AgentApprovalMode" description="Agent Tool Approval Mode"/>
     <moqui.basic.Enumeration enumId="AgamAsk" enumTypeId="AgentApprovalMode" enumCode="ask" sequenceNum="1" description="Ask the User"/>
@@ -306,6 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="AgentUse" description="Use the agents (Assist drawer, chat agents)"/>
     <moqui.security.UserPermission userPermissionId="AgentAdmin" description="Configure models, agents, skills and quotas"/>
     <moqui.security.UserPermission userPermissionId="AgentAudit" description="Read other users' agent conversations (logged)"/>
+    <moqui.security.UserPermission userPermissionId="AgentWatchAll" description="Agents may watch any record for changes, without a screen that shows it"/>
     <moqui.security.UserPermission userPermissionId="LlmGatewayUse" description="Call models through the OpenAI-compatible gateway"/>
     <moqui.security.UserPermission userPermissionId="A2aServerUse" description="Call agents over the A2A server"/>
     <moqui.security.UserPermission userPermissionId="McpServerUse" description="Call tools over the MCP server"/>
@@ -314,6 +316,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1282" userGroupId="ADMIN" userPermissionId="ImageGenerate" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="VideoGenerate" description="Make videos with the model bound to the video feature"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1283" userGroupId="ADMIN" userPermissionId="VideoGenerate" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1284" userGroupId="ADMIN" userPermissionId="AgentWatchAll" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0031" userGroupId="ADMIN" userPermissionId="AgentUse" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0027" userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0030" userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0"/>

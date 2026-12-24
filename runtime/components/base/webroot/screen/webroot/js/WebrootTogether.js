@@ -219,7 +219,7 @@
             }
             clearTimeout(share.goneTimer);
             share.form = raw({ vm: form });
-            Object.assign(share, { put: {}, flying: {}, later: {}, held: null, joined: false });
+            Object.assign(share, { put: {}, flying: {}, later: {}, held: null, joined: false, left: null });
             share.dirty.clear();
             const el = form.$el;
             if (el && el.addEventListener) {
@@ -327,6 +327,8 @@
             if (share.joined) { together.flush(share); together.send(share, "leave"); }
             // what the others typed stays in the form, as the user's own from now on
             if (share.form) Object.keys(share.put).forEach((name) => { if (share.form.vm.watchAuto_) delete share.form.vm.watchAuto_[name]; });
+            // what the texts were then, for a user who comes back to them
+            if (share.joined) share.left = share.known;
             Object.assign(share, { joined: false, peers: [], saving: "", known: {}, versions: {}, flying: {}, later: {}, held: null, put: {} });
             share.dirty.clear();
             together.mark(share);
@@ -384,7 +386,10 @@
                     share.known[name] = began;
                     if (!own(values, name)) { if (mine !== began) together.typed(share, name); return; }
                     // a change on its way when the connection was lost is in the text there, or not
-                    const base = own(flew, name) ? (message.had >= flew[name].no ? flew[name].value : flew[name].base) : own(before, name) ? before[name] : began;
+                    // and a text a control put in (a default) is not the user's: each who has the form open got it
+                    const given = own(form.watchAuto_ || {}, name) ? kinds.long.out(form.watchAuto_[name]) : began;
+                    const start = own(share.left || {}, name) ? share.left[name] : given;
+                    const base = own(flew, name) ? (message.had >= flew[name].no ? flew[name].value : flew[name].base) : own(before, name) ? before[name] : start;
                     together.now(share, name, base, values[name][0], values[name][1]);
                     return;
                 }

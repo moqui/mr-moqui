@@ -36,9 +36,11 @@ function editorSave() {
     return ec.user.userId && ec.artifactExecution.authzDisabled() && Array.from(ec.artifactExecution.getStack())
         .some(frame => frame.typeEnumId === "AT_SERVICE" && frame.name === "org.moqui.resource.WikiServices.update#WikiPage")
 }
+// The types by which a file's name is read as a page's, for a service that itself runs with authorization off: its caller made
+// the check (a call's board, CallBoards.js; the socket's save). Who is no DATABASE_ADMIN gets no script types either way.
 function pageTypes() {
     const call = ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageTypes")
-    const types = (editorSave() ? call.disableAuthz() : call).call() || {}
+    const types = (ec.artifactExecution.authzDisabled() ? call.disableAuthz() : call).call() || {}
     return Array.from(types.plainTypeList || [])
         .concat(Array.from(types.scriptTypeList || []))
         .concat(["markdown"])

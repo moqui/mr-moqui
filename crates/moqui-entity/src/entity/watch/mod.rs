@@ -36,6 +36,7 @@ mod ring;
 pub(crate) mod rows;
 mod settings;
 mod share;
+mod standing;
 mod tabs;
 
 use std::collections::HashMap;
@@ -55,11 +56,13 @@ pub use plan::{record_key, shown_record, ShownRecord};
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
 pub use share::{Shared, SharedChange};
+pub use standing::StandingNews;
 pub use tabs::{Counters, Credential, Live, TabKey};
 
 use index::Index;
 use ring::{Record, Ring};
 use share::Outgoing;
+use standing::Standing;
 use tabs::{Limits, NewSet, Tabs};
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
@@ -145,7 +148,7 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 /// The registry of one entity facade ([`super::EntityFacade::watches`]).
 pub struct Watches {
     in_force: RwLock<Arc<InForce>>,
-    /// Tabs, collectors at work and cluster members with tabs: with none, writes note nothing.
+    /// Tabs, collectors at work, standing watches and cluster members with tabs: with none, writes note nothing.
     interest: AtomicUsize,
     /// None: nothing is watched.
     hash_key: OnceLock<Option<HashKey>>,
@@ -160,6 +163,7 @@ pub struct Watches {
     /// The changes committed here, for the members of the cluster that have tabs ([`Watches::share`]).
     outgoing: Mutex<Option<Outgoing>>,
     sharing: AtomicBool,
+    standing: Standing,
 }
 
 impl Default for Watches {
@@ -176,6 +180,7 @@ impl Default for Watches {
             waker: RwLock::new(None),
             outgoing: Mutex::new(None),
             sharing: AtomicBool::new(false),
+            standing: Standing::default(),
         }
     }
 }
@@ -375,6 +380,7 @@ impl Watches {
             self.put_out(changes);
         }
         self.apply(changes);
+        self.tell_standing(changes);
     }
 
     /// Tell the tabs of this server of `changes`, committed here or on another member of its cluster.

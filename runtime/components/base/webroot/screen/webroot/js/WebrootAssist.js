@@ -77,11 +77,11 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end", judgeLoading: "Loading the model that judges",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingWatch: "Waiting for a change", wokenByWatch: "Started by a change it watches for", waitingCommand: "Waiting for the command to end", judgeLoading: "Loading the model that judges",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
             editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
-            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
+            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", watching: "Watching for changes", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
             commands: "Commands", help: "/new starts a conversation, /tier fast|balanced|thorough picks the tier, /skill <name> asks for a skill, /help shows this.",
@@ -480,7 +480,7 @@
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
         // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
-        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker", "AgpsWatch", "watch"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, judgeLoading: false, runs: {}, activeRunId: null, seq: {}, floor: {},
@@ -985,6 +985,7 @@
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return assist.workers && assist.workers.asksUser(state) ? labels.workerAsks : labels.waitingWorker;
                 if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
+                if (run.pauseKind === "AgpsWatch" || run.pauseKind === "watch") return labels.waitingWatch;
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
@@ -1012,6 +1013,7 @@
         threadRows(state) {
             const rows = [];
             const lastOfRun = {};
+            const woken = {};
             state.items.forEach((item, index) => { if (item.runId) lastOfRun[item.runId] = index; });
             const doneRow = (runId) => {
                 const run = state.runs[runId];
@@ -1020,10 +1022,15 @@
                 rows.push({ key: "done:" + runId, kind: "done", runId, state: run.state, steps: Number(run.stepCount) || 0, tokens,
                     seconds: Number(run.activeSeconds) || 0, cost: run.cost === null || run.cost === undefined ? null : run.cost,
                     errorCode: run.errorCode || (run.done && run.done.errorCode) || null, errorText: run.errorText || null,
-                    failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
+                    woken: !!run.woken, failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
             };
             state.items.forEach((item, index) => {
                 const key = item.messageId || "local:" + item.clientMessageId;
+                // a turn with no message of the user's says what began it
+                if (item.runId && !woken[item.runId] && state.runs[item.runId] && state.runs[item.runId].woken) {
+                    woken[item.runId] = true;
+                    rows.push({ key: "woken:" + item.runId, kind: "note", text: assist.labels.wokenByWatch });
+                }
                 if (item.role === "user") {
                     if (item.local === "queued") return;
                     rows.push({ key, kind: "user", text: item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
@@ -4248,7 +4255,7 @@
                     '<m-assist-workers v-else-if="row.kind === \'workers\'" :tasks="row.tasks"></m-assist-workers>' +
                     '<div v-else-if="row.kind === \'done\'" class="m-assist-done text-caption m-muted q-mb-sm" data-assist-item="done" :data-state="row.state">' +
                         '<span v-if="row.failed" class="text-negative">{{row.errorText || row.errorCode || labels.errorTitle}} </span>{{doneText(row)}}' +
-                        '<q-btn v-if="row.failed" flat dense no-caps size="sm" :label="labels.retry" data-assist-action="retry" @click="retry"></q-btn>' +
+                        '<q-btn v-if="row.failed && !row.woken" flat dense no-caps size="sm" :label="labels.retry" data-assist-action="retry" @click="retry"></q-btn>' +
                         '<q-btn v-if="row.completed && saveSkillOn" flat dense no-caps size="sm" icon="sym_o_school" :label="labels.saveSkill" data-assist-action="save-skill" @click="saveSkill(row)"></q-btn>' +
                     '</div>' +
                     '<div v-else-if="row.kind === \'queued\'" class="m-assist-user m-assist-queued q-mb-sm" data-assist-item="queued" :data-input-id="row.inputId">' +
@@ -4999,7 +5006,7 @@
             groups() {
                 const t = this.tasks;
                 return [{ key: "waiting", label: this.labels.waiting, items: t.waiting || [] }, { key: "running", label: this.labels.running, items: t.running || [] },
-                    { key: "failed", label: this.labels.failed, items: t.failed || [] }, { key: "done", label: this.labels.recentlyDone, items: t.done || [] }].filter((group) => group.items.length);
+                    { key: "watching", label: this.labels.watching, items: t.watching || [] }, { key: "failed", label: this.labels.failed, items: t.failed || [] }, { key: "done", label: this.labels.recentlyDone, items: t.done || [] }].filter((group) => group.items.length);
             }
         },
         methods: {
@@ -5007,7 +5014,11 @@
                 if (item.kind === "workerAnswer" && assist.workers) assist.workers.openAt(item.conversationId, item.taskId);
                 else if (item.conversationId) assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; });
             },
-            cancel(item) { assist.call("cancel", { runId: item.runId }, "POST").then(() => assist.refreshTasks(), (err) => { st().error = err.errors; }); }
+            // stops a run, or ends what an agent watches
+            cancel(item) {
+                const [call, params] = item.kind === "watch" ? ["stopWatch", { watchId: item.watchId }] : ["cancel", { runId: item.runId }];
+                assist.call(call, params, "POST").then(() => assist.refreshTasks(), (err) => { st().error = err.errors; });
+            }
         },
         template:
             '<div class="m-assist-tasks scroll" id="m-assist-tasks-pane">' +
@@ -5015,12 +5026,12 @@
                 '<template v-for="group in groups" :key="group.key">' +
                     '<q-item-label header class="q-pb-xs">{{group.label}}</q-item-label>' +
                     '<q-list dense separator>' +
-                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.runId) + group.key" :data-assist-task="item.kind">' +
+                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.watchId || item.runId) + group.key" :data-assist-task="item.kind">' +
                             '<q-item-section><q-item-label lines="2">{{item.summary || item.conversationTitle || item.runId}}</q-item-label>' +
                                 '<q-item-label caption lines="1">{{item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
                             '<q-item-section side class="row no-wrap"><div class="row no-wrap">' +
                                 '<q-btn flat dense no-caps size="sm" color="primary" :label="labels.open" @click="openOne(item)"></q-btn>' +
-                                '<q-btn v-if="group.key === \'running\'" flat dense no-caps size="sm" :label="labels.stop" @click="cancel(item)"></q-btn></div></q-item-section>' +
+                                '<q-btn v-if="group.key === \'running\' || group.key === \'watching\'" flat dense no-caps size="sm" :label="labels.stop" :data-assist-action="item.kind === \'watch\' ? \'stop-watch\' : null" @click="cancel(item)"></q-btn></div></q-item-section>' +
                         '</q-item>' +
                     '</q-list>' +
                 '</template>' +

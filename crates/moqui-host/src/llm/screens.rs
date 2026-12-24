@@ -97,11 +97,13 @@ impl AgentLink {
             origin: origin.clone(),
             gate: TransitionGate::Open,
             write_fence: true,
+            ..RenderOptions::default()
         });
         self.link.set_render_options(RenderOptions {
             origin,
             gate,
             write_fence: true,
+            ..RenderOptions::default()
         });
     }
 

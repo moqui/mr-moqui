@@ -43,7 +43,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.sso.AuthFlow authFlowId="GATE_FLOW" authFlowTypeEnumId="AftOauth" description="Gate sign-in" disabled="Y"/>
     <moqui.basic.email.EmailServer emailServerId="GATE_RELAY" smtpHost="smtp.gate.example.test" smtpPort="465" smtpSsl="Y"/>
     <moqui.entity.sync.EntitySync entitySyncId="GATE_SYNC" description="Gate sync" statusId="EsNotStarted" forPull="N"/>
-    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
+    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" statusId="TbsPartial"
         filename="gate-translations.csv" fileHash="0000" rowCount="1" stagedDate="2026-01-02 03:04:05"
         requestJson="{&quot;headers&quot;:[&quot;original&quot;,&quot;locale&quot;,&quot;localized&quot;]}"/>
     <moqui.server.TransferItem transferBatchId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" lastError="Gate row reason"
@@ -1063,9 +1063,16 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
             failure(health_path, status, &health)
         );
     }
+    // the row of the report mail alone: a check of an email template's own From address does link the templates
+    let report_mail = health
+        .split("<tr")
+        .find(|row| row.contains("Report emails have no mail server to send through"))
+        .unwrap_or_default();
     assert!(
-        !health.contains("Error rendering") && !health.contains("moqui.basic.email.EmailTemplate"),
-        "{}",
+        !health.contains("Error rendering")
+            && report_mail.contains("/Protocols/MailRelays")
+            && !report_mail.contains("moqui.basic.email.EmailTemplate"),
+        "{report_mail}: {}",
         failure(health_path, status, &health)
     );
     assert_page(

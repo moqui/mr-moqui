@@ -1191,12 +1191,17 @@ and the run has no `page` tool).
 `runId` (required). Stops a run of the user's (Stop in the drawer): a run waiting or not yet working ends Canceled at
 once; one working stops at its next check, and the text streamed so far is kept. `{"runId", "state", "statusId"}`.
 
+### `POST stopWatch`
+
+`watchId` (required): ends one of the things that an agent of the user [watches for changes](#watching-for-changes), as
+`GET tasks` lists them in `watching`; another's is 404. `{"watchId", "stopped"}`, `stopped` false when it had ended.
+
 ### `POST archive`
 
 `conversationId` (required), `archived` (true by default; false restores). The user's own conversation is archived
 (`AgcArchived`) or restored (`AgcActive`); History marks an archived one and offers Restore. Archiving is refused with
 409 while a run of the conversation is active; a `turn` in an archived conversation restores it first. What its agent may
-change without asking ([Screen tools](#screen-tools)) ends. What hears a
+change without asking ([Screen tools](#screen-tools)) ends, and so does what it watches for changes. What hears a
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
@@ -1399,7 +1404,9 @@ The tasks pane, across every surface: `{"waiting": [...], "running": [...], "fai
 expiresAt}`; a run item is `{"kind": "run", runId, agentId, conversationId, conversationTitle, surface, state,
 pauseKind, submittedDate, endedDate, errorCode, errorText}`. A run in a [long wait](#long-waits) is
 a running one, here and in the conversations' `running` filter. `failed` covers the last 7 days, `done` the last day;
-`inbox` (threads started by triggered agents) comes with phase 13.9. `counts.waiting` is the badge.
+`inbox` (threads started by triggered agents) comes with phase 13.9. `counts.waiting` is the badge. `watching` is what the
+user's agents [watch for changes](#watching-for-changes), the newest first: `{"kind": "watch", watchId, conversationId,
+conversationTitle, summary, wakes, expiresAt}`.
 
 ### `GET prompts`
 
@@ -1763,6 +1770,51 @@ reads that it still runs, as it does when it asked to leave it running (`leaveRu
   wait; another does only 2 minutes past the longest wait, when no node had it.
 - **Another tool** that waits on something outside its run pauses with `waits::pause(ctx, key)` and gives `waited` and a
   `resume` that reads `waits::Ended`.
+
+### Watching for changes
+
+An agent that works with others on one document, or follows a record, need not read it again and again: with the `watch` tool
+(`crates/moqui-llm/src/tools/watch.rs`, found with `find_tools`) it is told when that changes. The code is
+`crates/moqui-llm/src/agent_watch/`, on the registry of [Entity Watch](../logic/Entity-Watch.md).
+
+| `action` | |
+|---|---|
+| `start` | Watches a wiki `page` or board (its id, or `space/path`), a CalcGrid `sheet`, a screen `path`, or one record (`entity` with `id`). `hours` says how long, 24 without it. `wake` lets a change start a turn. The same target again answers the watch there is |
+| `wait` | Pauses the run until something watched changed, at most `minutes` (60). A message of the user's ends it too, and so does the end of all that is watched |
+| `list`, `stop` | The conversation's watches; end one (`watch`) or all |
+
+- **What the agent is told**: what changed, by whom, when and how often; of a page or board the headings of the sections that differ;
+  of a record watched by itself the names of its fields. Never a value or the text, which it reads with its other tools. The note
+  is untrusted content (`<untrusted from="watch">`), as headings and names are written by others.
+- **What it may watch**:
+  - **A record on a screen**: `path`, or `path` with `entity` and `id`. The screen is rendered as the user, so its authorization, its
+    organization and its filters decide what is there. The one record is to be one the screen is about or names by its id: one it only
+    reads is answered as one that is not there. A change is told only when what the screen shows is another, and with no field names.
+  - **A record by itself**: `entity` with `id`, for a user with the permission `AgentWatchAll` (administrators have it), who may so
+    watch all data. Not the entities that the generic data tools keep back; a field that is encrypted, `ai-opt-out` or named as a secret is
+    not named.
+  - **A page** that the user may view and agents may read, and **a sheet** that they may read and that is opened for agents (none with
+    a field kept from AI, none over SQL).
+  This is asked again before each telling, as the user is then. What they may not see any more ends its watch, and the agent is told so.
+  An agent whose `watch` tool its policy or its user turned off watches nothing more.
+- **Whose changes**: all but those of the same conversation's runs. So several agents of one user hear of each other, and an agent hears of
+  what its user changes by hand. A page that people or agents edit together is told as they type, and not again when its version is
+  saved. Edits that follow each other within `quiet-seconds` are one telling.
+- **When**: a run at work reads the note before its next step. One in `wait` goes on; it held no worker and no lease meanwhile
+  (`PauseKind::Watch`). With none at work the note waits for the next turn, or with `wake` starts one.
+- **A turn that a change started** is for what the user asked before, and nobody may be there: its thread says "Started by a change it
+  watches for", it has no message to send again with Retry, an approval it waits for also goes to the user's agent inbox, Auto-approve's judge is
+  told that the user wrote nothing for it, and it writes no Vue canvas. None starts in a private or archived conversation, for a worker or a job, while another run is
+  active, after a turn that the user stopped, after three in a row that failed, once half of the user's daily quota is used, or for the
+  last of the runs the user may have at once (`limits@user-open-runs`). That a watch ended starts none.
+  `wakes-per-hour` and `wakes-unattended` limit them: past the second the changes wait for the user, and their agent inbox says so once.
+- **Where a person sees them**: Tasks in the drawer lists what the user's agents watch, each with Stop; System › LLM › Triggers › Watches lists
+  everyone's for an administrator, with End: the kind of each, its user, its times and its counts, and not what is watched.
+- **In a chat room** what a run writes after it waited is posted only when nobody from outside the organization has joined meanwhile.
+- **Settings**: `llm-facade/agent-watch` ([Run-Deploy](../Run-Deploy.md)). A watch is a row of `moqui.agent.AgentWatch`, which has the ids of who made a change and
+  hashes of what the target was, and no text of it. Every server holds them all, and finds what no server told of by comparing the
+  hashes every five minutes.
+- **An agent that should always have the tool** needs a rule in its tool policy that names `watch`.
 
 ## Follow
 

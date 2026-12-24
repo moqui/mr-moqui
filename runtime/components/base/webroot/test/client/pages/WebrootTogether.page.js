@@ -338,3 +338,29 @@ test("a form made again is still in the room, and one the user leaves keeps what
     assert.equal(form().fields.name, "Later");
     assert.ok(watch.typedNames(form()).includes("name"), "it is the user's own now");
 });
+
+test("a default text both got is there once, with what the other wrote after it", async () => {
+    const text = "Steps:\n1. open the box\n";
+    room.texts["900-0"] = text;
+    room.draft.note = [text, "900-0"];
+    // as a form drawn just now
+    together.of(form()).left = null;
+    form().fieldsOriginal.note = "";
+    form().watchAuto_ = Object.assign({}, form().watchAuto_, { note: "Steps:\n" });
+    form().fields.note = "Steps:\n";
+    await settle();
+    const before = sets().length;
+    await press("together");
+    await until("theirs", () => form().fields.note === text);
+    await sleep(260);
+    assert.ok(!sets().slice(before).some((one) => one.field === "note"), "nothing of it is sent as typed here");
+
+    // the user stops, the other writes on, and the user comes back
+    await press("together-stop");
+    room.texts["901-0"] = text + "2. close it\n";
+    room.draft.note = [room.texts["901-0"], "901-0"];
+    await press("together");
+    await until("theirs again", () => form().fields.note === room.texts["901-0"]);
+    await sleep(260);
+    assert.ok(!sets().slice(before).some((one) => one.field === "note"), "and nothing the second time");
+});

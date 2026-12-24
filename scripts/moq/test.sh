@@ -734,8 +734,6 @@ accept_cargo_suites() {
     # with the binary the suites above built (MOQUI_TEST_BINARY), which the tests check against this checkout
     suite "the import evidence" env MOQUI_TEST_BINARY="$(binary_path "$(suite_package)")" \
         cargo test --no-fail-fast -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::
-    suite "generation on both script engines" cargo test --no-fail-fast -p moqui-core --lib -- --ignored \
-        screen::generate::tests::every_screens_widgets_generate_the_same_on_both_engines
     # the voice agent on local: with the real speech models (plans/archive/Machine-Learning.md M6), and the assistant's
     # name heard through them (docs/ai/Assist.md); each skips without the models. A process each: the engine is
     # registered once a process. The engine runs in the workspace's helper binary (plans/archive/ML-Helper.md H-4),

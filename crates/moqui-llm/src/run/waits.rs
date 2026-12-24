@@ -31,6 +31,9 @@
 //! and the watcher sees to one that was missed. It may wait in no call at all: a manager that answered while its tasks
 //! are open.
 //!
+//! An agent that waits for a change of what it watches ([`PauseKind::Watch`], [`crate::agent_watch`]) waits on rows too: at
+//! once when a change is recorded ([`watch_moved`]), until the time its key says.
+//!
 //! `pauseRef` is the tool's own key of the wait, `@`, and when it began (epoch milliseconds).
 
 use std::collections::HashMap;
@@ -47,6 +50,7 @@ use serde_json::{json, Value as Json};
 
 use super::context::TurnContext;
 use super::{engine, facade_of, narrow, now_millis, quietly, step, tasks, EventSink, RunRow, RunState, RUN};
+use crate::agent_watch::Waited as Came;
 use crate::text_of;
 use crate::tools::live::LiveLine;
 use crate::tools::{self, AgentTool, Pause, PauseKind, Waited};
@@ -184,6 +188,51 @@ fn waits_for_tasks(run: &RunRow) -> bool {
     run.state.is_paused() && run.pause_kind == Some(PauseKind::Worker)
 }
 
+/// The pause of a run until something its conversation watches changed, or `until` (epoch milliseconds) came. The sweep, which
+/// fails a run whose pause expired, is left out of it: the wait ends by itself.
+pub(crate) fn for_watch(until: i64) -> Pause {
+    Pause {
+        kind: PauseKind::Watch,
+        reference: format!("{until}@{}", now_millis()),
+        expires: None,
+        event: None,
+    }
+}
+
+/// When a wait for a change is over at the latest.
+fn watch_until(reference: &str) -> i64 {
+    parts(reference).0.parse().unwrap_or(0)
+}
+
+/// Something that `conversation_id` watches changed: its run goes on when it waits for that. A failure is logged, and the
+/// watcher looks again.
+pub(crate) fn watch_moved(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, conversation_id: &str) {
+    let went = quietly(|| -> Result<(), Error> {
+        let conversation = facade
+            .find(super::CONVERSATION)?
+            .eq("conversationId", Value::string(conversation_id))
+            .disable_authz()
+            .one()?;
+        let Some(run_id) = conversation.and_then(|row| text_of(&row, "activeRunId")) else {
+            return Ok(());
+        };
+        let run = super::load_run(facade, &run_id)?;
+        let Some(run) = run.filter(|run| run.state.is_paused() && run.pause_kind == Some(PauseKind::Watch)) else {
+            return Ok(());
+        };
+        let reference = run.pause_ref.clone().unwrap_or_default();
+        if end(facade, &run_id, &reference, Why::Over, &Json::Null)? != End::Not {
+            super::resume_paused(factory, facade, &run_id)?;
+        }
+        Ok(())
+    });
+    match went {
+        Ok(()) => {}
+        Err(error) if super::is_lease_lost(&error) => tracing::debug!("{conversation_id} went on already: {error}"),
+        Err(error) => tracing::error!("{conversation_id} was not woken by a change, so the watcher will: {error}"),
+    }
+}
+
 /// The user's page answered what `reference` asked for `run_id`: the run goes on with `found`. False when it waits for it
 /// no more: it was answered, the user wrote, the time was over, or the run ended.
 pub(crate) fn answered(
@@ -314,6 +363,16 @@ pub(super) fn paused(facade: &EntityFacade, run: &RunRow) -> Result<(), Error> {
     }
     if let Some(reference) = run.pause_ref.as_ref().filter(|_| waits_for_tasks(run)) {
         if tasks::wait_over(facade, &run.run_id, parts(reference).0)? {
+            end(facade, &run.run_id, reference, Why::Over, &Json::Null)?;
+        }
+    }
+    // a change recorded as it paused
+    if let Some(reference) = run
+        .pause_ref
+        .as_ref()
+        .filter(|_| run.pause_kind == Some(PauseKind::Watch))
+    {
+        if crate::agent_watch::waited(facade, &run.conversation_id)? == Came::News {
             end(facade, &run.run_id, reference, Why::Over, &Json::Null)?;
         }
     }
@@ -519,6 +578,19 @@ fn look(
             go_on(Why::Over, &Json::Null)
         } else {
             Ok(Some(TASKS_LOOK))
+        };
+    }
+    if run.pause_kind == Some(PauseKind::Watch) {
+        match quietly(|| crate::agent_watch::waited(&facade, &run.conversation_id))? {
+            Came::News => return go_on(Why::Over, &Json::Null),
+            // its user or an administrator ended what it watches
+            Came::Over => return go_on(Why::Lost, &Json::Null),
+            Came::Nothing => {}
+        }
+        let left = u64::try_from(watch_until(&reference) - now_millis()).unwrap_or(0);
+        return match left {
+            0 => go_on(Why::Time, &Json::Null),
+            left => Ok(Some(Duration::from_millis(left).min(TASKS_LOOK))),
         };
     }
     if waiting.call.is_none() {

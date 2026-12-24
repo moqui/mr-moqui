@@ -175,7 +175,8 @@ pub(crate) fn append(
 /// The entry of a stored note, as [`window::load`] makes it.
 pub(crate) fn entry(text: String, metadata: Map<String, Json>, message_id: &str, seq: i64) -> Entry {
     let mut message = Message::user(text);
-    message.note = true;
+    // a change that started a turn is in the place of the user's message
+    message.note = !metadata.contains_key(crate::agent_watch::tell::WAKE);
     let mut entry = Entry::new(message, message_id, seq);
     entry.metadata = metadata;
     entry

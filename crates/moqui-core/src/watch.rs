@@ -132,7 +132,59 @@ pub(crate) fn origin() -> Origin {
         user,
         tab,
         document: SAVED.with(|saved| saved.borrow().clone()),
+        run: agent_run(),
+        login_key: user::login_key_id().map(Arc::from),
     }
+}
+
+/// Run `work` and answer the records it read too: those of a render with [`crate::screen::RenderOptions::noted`], for a
+/// watch that stands with no tab. None when watching is off.
+pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<read::Seen>) {
+    let _primary = read::primary_only();
+    let reader = read::start(facade);
+    let out = work();
+    (out, reader.map(read::Reader::finish))
+}
+
+/// The entity of the pages that are edited together, and its key field.
+const PAGE: (&str, &str) = ("moqui.resource.wiki.WikiPage", "wikiPageId");
+
+/// `editor` (a user id, or [`screen::agent_tools::ASSIST_EDITOR`] and the user an agent works for) edited the document
+/// `key` (`WikiPage:100023`), which is open on this server: told to the watches that stand on its page, long before a
+/// version is saved. The run is the one on this thread, if any.
+pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
+    let watches = facade.watches();
+    let Some(page_id) = key.strip_prefix("WikiPage:").filter(|_| watches.any_standing()) else {
+        return;
+    };
+    let values = FieldMap::from([(Arc::from(PAGE.1), Value::string(page_id))]);
+    match record_key(facade, PAGE.0, &values) {
+        Ok(Some(record)) => {
+            let user = editor
+                .strip_prefix(screen::agent_tools::ASSIST_EDITOR)
+                .unwrap_or(editor);
+            let change = Change {
+                origin: Origin {
+                    user: Some(Arc::from(user)),
+                    run: agent_run(),
+                    login_key: user::login_key_id().map(Arc::from),
+                    ..Origin::default()
+                },
+                fields: Vec::new(),
+            };
+            watches.changed_live(record, &Arc::new(change));
+        }
+        Ok(None) => {}
+        Err(err) => tracing::warn!("The watches of {key} were not told of an edit: {err}"),
+    }
+}
+
+/// The agent run this thread works for.
+fn agent_run() -> Option<Arc<str>> {
+    ExecutionContext::with_current(ExecutionContext::agent_origin)
+        .flatten()
+        .and_then(|agent| agent.run_id)
+        .map(Arc::from)
 }
 
 thread_local! {

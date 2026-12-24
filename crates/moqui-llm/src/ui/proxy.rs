@@ -229,6 +229,7 @@ fn render(
             },
             gate: TransitionGate::Hold,
             write_fence: true,
+            ..RenderOptions::default()
         });
     if let Some(mode) = mode {
         render = render.render_mode(mode);

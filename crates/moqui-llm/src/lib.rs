@@ -27,6 +27,7 @@
 
 pub mod a2a;
 mod agent_admin;
+pub mod agent_watch;
 pub mod ai_task;
 pub mod allowed_agents;
 pub mod approval;
@@ -620,6 +621,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     approval::handoff::install(factory);
     a2a::push::start(factory);
     call_assist::listen(factory);
+    agent_watch::keeper::start(factory);
     mcp::oauth::check_conf(factory);
     if let Some(facade) = factory.entity() {
         skills::sync::ensure_synced(factory, &facade);

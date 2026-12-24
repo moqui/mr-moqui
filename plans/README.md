@@ -28,7 +28,8 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Order-Task-Screens.md](Order-Task-Screens.md): the Order and Task screens of BOSS (gaps against Marble and Redmine, layouts for wide
   windows) and custom fields on the main entities, approved 2026-12-23.
 - [Entity-Watch.md](Entity-Watch.md): a registry of the records each open screen shows, change notices pushed to the tabs that show
-  them, who else has a record open, and editing one form together, approved 2026-12-24.
+  them, who else has a record open, and editing one form together, approved 2026-12-24 and built; then agents and the terminal
+  (P9 to P13), of which the `watch` tool is built.
 
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the

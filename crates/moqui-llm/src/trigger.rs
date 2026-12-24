@@ -1147,7 +1147,8 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         }
     };
     let run = run::RunRow::of(&row);
-    if run.surface != Surface::Job {
+    // nobody may be there to see the card of a turn that a change began
+    if run.surface != Surface::Job && !run.woken {
         return;
     }
     let trigger_id = text_of(&row, "triggerId");
@@ -1168,7 +1169,7 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
                         "approvalId": payload.get("approvalId"), "triggerId": trigger_id, "summary": summary}),
                 );
             }
-            "run.done" => {
+            "run.done" if !run.woken => {
                 let state = payload
                     .get("state")
                     .and_then(Json::as_str)

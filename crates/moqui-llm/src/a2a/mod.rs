@@ -669,14 +669,17 @@ pub(crate) fn stream_answer(
 }
 
 /// Whether a stream of `task` ends when it pauses: a subscriber of a task that waits for its owner's approval or hand-off,
-/// or for its workers, follows it through that; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
+/// for its workers or for a change, follows it through that; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
 /// the caller's Done or Cancel) included.
 pub(crate) fn closes_on_pause(task: &ops::TaskRow) -> bool {
     !(task.run.state.is_paused()
         && matches!(
             task.run.pause_kind,
             Some(
-                crate::tools::PauseKind::Approval | crate::tools::PauseKind::Handoff | crate::tools::PauseKind::Worker
+                crate::tools::PauseKind::Approval
+                    | crate::tools::PauseKind::Handoff
+                    | crate::tools::PauseKind::Worker
+                    | crate::tools::PauseKind::Watch
             )
         ))
 }
