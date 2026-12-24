@@ -787,10 +787,7 @@ function revokeAccountAccess(p) {
     }
     const {counts, failed} = endAccess(userId, kinds, single ? text(p.credentialId) || null : null, !single)
     const leftList = single ? [] : leftOfAccount(userId)
-    // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential
-    onItsOwn("Access of " + userId + ": the audit row was not written", () =>
-        accessEvidence(userId, "access", accessSummary(counts, failed), reason || null)
-    )
+    // logged first, so what was ended leaves a trace when the audit row cannot be written
     ec.logger.warn(
         "Account access of " +
             account.username +
@@ -799,8 +796,13 @@ function revokeAccountAccess(p) {
             " (" +
             JSON.stringify(counts) +
             ")" +
+            (failed.length ? ", not revoked: " + failed.join(", ") : "") +
             (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + row.id)) : "") +
             (reason ? ": " + reason : "")
+    )
+    // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential
+    onItsOwn("Access of " + userId + ": the audit row was not written", () =>
+        accessEvidence(userId, "access", accessSummary(counts, failed), reason || null)
     )
     return {revokedCounts: counts, failedKinds: failed, leftList}
 }
@@ -810,6 +812,22 @@ function revokeAccountAccess(p) {
 const onItsOwn = (message, body) =>
     ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(null, message, body)
 
+// One kind of access ended by body, on its own (onItsOwn), with the messages held before set aside: an error that a called
+// service leaves fails this kind, and neither the kinds after it nor the audit row.
+function endKind(message, body) {
+    ec.message.pushErrors()
+    try {
+        return onItsOwn(message, () => {
+            const ended = body()
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+            return ended
+        })
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+
 // What was ended, for the audit row: the kinds with how many of each, and those that failed.
 const accessSummary = (counts, failed) =>
     (
@@ -818,8 +836,9 @@ const accessSummary = (counts, failed) =>
             .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
     ).slice(0, 255) || "Nothing to revoke"
 
-// Each kind of an account's access ended on its own, in a transaction of its own (onItsOwn), so what was ended stays ended
-// and counts holds what was committed; one that fails, or a row of it, is logged and the kind named in failed:
+// Each kind of an account's access ended on its own (endKind): for a caller with no transaction in place each in one of its
+// own, so what was ended stays ended and counts holds what was committed; one that fails, or a row of it, is logged and the
+// kind named in failed:
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
 // no row names yet signs out at its next request (the session refresh), and accessEndedDate, which ends the SSH
 // connections signed in by its password (user/standing.rs); the others by endCredential, all of the kind or
@@ -848,7 +867,7 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
             return endCredential(userId, kind, credentialId, rowFailed)
         }
         try {
-            counts[kind] = onItsOwn("Access of " + userId + ": " + kind + " not revoked", end)
+            counts[kind] = endKind("Access of " + userId + ": " + kind + " not revoked", end)
         } catch (error) {
             ec.logger.error("Access of " + userId + ": " + kind + " not revoked: " + error.message)
             if (!failed.includes(kind)) failed.push(kind)
@@ -885,10 +904,11 @@ function revokeOwnAccess(p) {
     const recent = ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent
     if (!recent) return {revokedCounts: {}, failedKinds: [], reasonCode: "reauthRequired"}
     const {counts, failed} = endAccess(userId, ownAccessKinds, null, true)
+    const summary = accessSummary(counts, failed)
+    ec.logger.warn("Account access of " + ec.user.username + " ended by its own sign out everywhere (" + summary + ")")
     onItsOwn("Access of " + userId + ": the audit row was not written", () =>
-        accessEvidence(userId, "access", accessSummary(counts, failed), "Signed out everywhere by the account itself")
+        accessEvidence(userId, "access", summary, "Signed out everywhere by the account itself")
     )
-    ec.logger.warn("Account access of " + ec.user.username + " ended by its own sign out everywhere (" + JSON.stringify(counts) + ")")
     return {revokedCounts: counts, failedKinds: failed}
 }
 
@@ -1074,7 +1094,7 @@ function revokeAllAccess(p) {
     for (const kind of kinds) {
         const paused = []
         try {
-            counts[kind] = onItsOwn("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused))
+            counts[kind] = endKind("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused))
             pausedJobNames.push(...paused)
         } catch (error) {
             ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)
@@ -1082,11 +1102,11 @@ function revokeAllAccess(p) {
         }
     }
     const summary = accessSummary(counts, failed)
+    UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
+    ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
     onItsOwn("revoke#AllAccess: the audit row was not written", () =>
         accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
     )
-    UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
-    ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
     return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
 }
 
