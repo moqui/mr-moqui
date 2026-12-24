@@ -53,6 +53,7 @@ fn claimed(ctx: &ExecutionContext, facade: &EntityFacade, job: &str, run_id: &st
         error_history_only: false,
         retries: false,
         rules: None,
+        confirmed: false,
         claim: None,
         factory: Arc::clone(ctx.factory()),
     }
@@ -671,4 +672,33 @@ fn a_job_run_records_its_script_heap_peak() {
         serde_json::json!({"job": "HeapPeakJob", "runId": "R-HEAP", "outcome": "success", "ms": 1250, "heapPeak": 4096})
     );
     assert_eq!(parsed[1]["heapPeak"], serde_json::Value::Null);
+}
+
+/// A run's messages past the limit end at a whole line, with one that says how many are cut and where they are whole.
+#[test]
+fn a_long_text_of_a_run_is_cut_at_a_line_and_says_so() {
+    let short = "one\ntwo";
+    assert_eq!(super::clip(short, true), short);
+    let exact = "x".repeat(super::TEXT_LIMIT);
+    assert_eq!(super::clip(&exact, true), exact);
+
+    let lines: Vec<String> = (0..200).map(|at| format!("Left out: entity number {at} é")).collect();
+    let cut = super::clip(&lines.join("\n"), true);
+    assert!(cut.chars().count() <= super::TEXT_LIMIT);
+    let kept: Vec<&str> = cut.lines().collect();
+    let (last, kept) = kept.split_last().unwrap();
+    assert!(kept.len() > 100);
+    assert!(kept.iter().zip(&lines).all(|(kept, line)| kept == line));
+    let more = lines.len() - kept.len();
+    assert_eq!(
+        *last,
+        format!("(cut here: {more} more lines. The results of this run are not cut)")
+    );
+    assert!(super::clip(&lines.join("\n"), false).ends_with(&format!("(cut here: {more} more lines)")));
+
+    // one line longer than that ends at a whole word
+    let words = "word ".repeat(1_000);
+    let cut = super::clip(&words, false);
+    assert!(cut.ends_with("word\n(cut here: 1 more line)"), "{cut}");
+    assert!(cut.chars().count() <= super::TEXT_LIMIT);
 }

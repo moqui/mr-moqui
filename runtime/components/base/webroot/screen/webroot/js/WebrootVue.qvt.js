@@ -162,6 +162,20 @@
         const message = control.getAttribute("data-confirm");
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
+    // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
+    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    let linkAsking = false;
+    qvt.onRecentAuthClick = (event) => {
+        const link = event.target.closest && event.target.closest("a[data-recent-auth]");
+        if (!link || event.defaultPrevented || !moqui.reauth || link.getAttribute("aria-disabled") === "true" || !link.href) return;
+        event.preventDefault();
+        if (linkAsking) return;
+        linkAsking = true;
+        const href = link.href;
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+            if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+        });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -3215,7 +3229,7 @@
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
+            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3284,8 +3298,19 @@
                 this.fieldErrorValues = values;
             },
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
-            submitGo(reauthed) {
+            submitGo(reauthed, asked) {
                 if (this.disable) return;
+                // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
+                // sent; the server checks too, and its refusal asks as any form's does
+                if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
+                    if (this.asking) return;
+                    this.asking = true;
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+                    });
+                    return;
+                }
                 this.fieldErrors = {};
                 this.answerTold = false;
                 const formEl = this.$refs.qForm.$el;
@@ -13612,6 +13637,7 @@
         }
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
+        doc.addEventListener("click", qvt.onRecentAuthClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

@@ -25,7 +25,9 @@
 //!
 //! - `require#RecentAuth`: the same rule as a refusal, for the services that make or end a credential or a sign-in
 //!   factor of the caller's own account, and for an administrator's action on another account (its password, codes,
-//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]).
+//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]), and for the import
+//!   of a data snapshot, which is also asked of whoever starts its job ([`check_job_start`]) or writes the job
+//!   ([`assert_job_change`]).
 //!
 //! The ChatKeys services refuse a cross-signing reset, a new or deleted key backup and a device revoke without it
 //! (`reauthRequired`); the browser's piece is `js/WebrootReAuth.js` over the `/ReAuth` transitions, and a form refused for
@@ -36,7 +38,7 @@ use std::collections::BTreeMap;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use super::util::param_text;
+use super::util::{field_text, param_text};
 use crate::context::ExecutionContext;
 use crate::entity::{EntityFacade, EntityValue};
 use crate::user::CodeLogin;
@@ -66,20 +68,176 @@ pub(in crate::service) fn register(
 /// SEC-ADM-07): the session's user signed in, or confirmed who they are, in the last five minutes
 /// ([`crate::user::recent_auth`]: a password, a second factor's code, an SSO sign-in, `reauthenticate#User`; never a key, an
 /// app password or an internal login), so a stolen session or key cannot make itself lasting credentials or take the
-/// account's factors. A caller that disabled authorization (a job, a setup service) answers for the action and passes.
+/// account's factors. A caller that disabled authorization (the schedule, a setup service) answers for the action and passes,
+/// as does a job run whose starter was asked ([`check_job_start`]).
 /// False when refused: the error asking the user to confirm who they are is added and the response carries
 /// [`REAUTH_HEADER`].
 pub(crate) fn require_recent_auth() -> bool {
-    // a command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing by disabling authorization: its
-    // script could
-    let over_mesh = super::mesh_admin::mesh_origin().is_some();
-    let authz_disabled = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
-    if (authz_disabled && !over_mesh) || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000) {
+    let confirmed = recently_confirmed(authz_off());
+    if !confirmed {
+        add_error(localized(REAUTH_TEXT));
+    }
+    confirmed
+}
+
+/// Whether the caller disabled authorization. A command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing
+/// by doing so: its script could.
+fn authz_off() -> bool {
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
+        && super::mesh_admin::mesh_origin().is_none()
+}
+
+/// The rule of [`require_recent_auth`], its header set when refused, with the error left to the caller. `answered`: the
+/// caller answers for the action, and nobody is asked.
+fn recently_confirmed(answered: bool) -> bool {
+    // an upload is asked about as of when it was sent: one that takes longer than that to arrive would never pass
+    let max_age = DEFAULT_MAX_AGE_SECONDS * 1000 + crate::web::upload_millis();
+    let at_start = START_CONFIRMED.with(std::cell::Cell::get);
+    if answered || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
-    add_error(localized(REAUTH_TEXT));
     crate::web::set_header(REAUTH_HEADER, Some("required"));
     false
+}
+
+thread_local! {
+    /// The job run on this thread was started by a person who was asked and had a recent sign-in ([`check_job_start`]).
+    static START_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A job run's answer from its start, for the service it runs: a worker has no session to have signed in. Also the restore
+/// of a snapshot, which asked before it began, for the jobs among its records ([`assert_job_change`]). Puts back the one
+/// before when dropped (an inline run is on its starter's thread).
+pub(crate) struct StartConfirmed(bool);
+
+impl StartConfirmed {
+    pub(crate) fn enter(confirmed: bool) -> Self {
+        Self(START_CONFIRMED.with(|slot| slot.replace(confirmed)))
+    }
+}
+
+impl Drop for StartConfirmed {
+    fn drop(&mut self) {
+        START_CONFIRMED.with(|slot| slot.set(self.0));
+    }
+}
+
+/// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
+/// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
+/// entity, by itself and between dropping the foreign keys and making them. Another job whose service calls one of these
+/// is refused there when a person started it.
+const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
+    ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
+    (
+        "moqui.tools.DatabaseLoadServices.run#LoadWrap",
+        Some(("loadKind", "snapshot")),
+    ),
+];
+
+/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
+fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {
+    let service = super::call::whole_name(service);
+    ASKED_AT_JOB_START.iter().any(|(name, only)| {
+        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
+    })
+}
+
+/// Whether the job `job_name` runs a service of [`ASKED_AT_JOB_START`], as it is stored or as a write leaves it: with
+/// `service` (empty when the write does not set it), and with `parameter` set to its new value (empty when it is removed).
+/// Not a queued call's own row, which runs only as the framework signed it (`queued_authz`), under its caller's name.
+///
+/// # Errors
+///
+/// Returns an error when the job cannot be read.
+pub(crate) fn job_asks(
+    facade: &EntityFacade,
+    job_name: &str,
+    service: &str,
+    parameter: Option<(&str, &str)>,
+) -> Result<bool, LibError> {
+    if job_name.starts_with(super::jobs::QUEUE_PREFIX) {
+        return Ok(false);
+    }
+    let job = Value::string(job_name);
+    let stored = facade
+        .find(super::jobs::SERVICE_JOB)?
+        .eq("jobName", job.clone())
+        .use_cache(false)
+        .disable_authz()
+        .one()?
+        .map(|row| field_text(&row, "serviceName"))
+        .unwrap_or_default();
+    let services: Vec<&str> = [service, &stored]
+        .into_iter()
+        .filter(|service| {
+            let service = super::call::whole_name(service);
+            ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
+        })
+        .collect();
+    if services.is_empty() {
+        return Ok(false);
+    }
+    let rows = facade
+        .find(super::jobs::JOB_PARAMETER)?
+        .eq("jobName", job)
+        .use_cache(false)
+        .disable_authz()
+        .list()?;
+    let text = |row: &EntityValue, name: &str| field_text(row, name);
+    let before: BTreeMap<String, Value> = rows
+        .values()
+        .iter()
+        .map(|row| (text(row, "parameterName"), Value::string(text(row, "parameterValue"))))
+        .collect();
+    let mut after = before.clone();
+    if let Some((name, value)) = parameter {
+        after.insert(name.to_string(), Value::string(value));
+    }
+    Ok(services
+        .iter()
+        .any(|service| asked_at_start(service, &before) || asked_at_start(service, &after)))
+}
+
+/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `SnapshotImportJob*`, whatever screen,
+/// tool or service writes it): a person who makes, changes or removes one that imports a snapshot is asked for the recent
+/// sign-in its start asks for ([`check_job_start`]), as the schedule then runs it with nobody to ask. Authorization off
+/// does not answer for a signed-in person, as at the start; with nobody signed in (a seed or install load, the server's own
+/// writes) nobody is asked. The arguments are [`job_asks`]'s.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response, or an error when the job cannot be read.
+pub(crate) fn assert_job_change(
+    facade: &EntityFacade,
+    job_name: &str,
+    service: &str,
+    parameter: Option<(&str, &str)>,
+) -> Result<(), LibError> {
+    if crate::user::current_user_id()?.is_none()
+        || !job_asks(facade, job_name, service, parameter)?
+        || recently_confirmed(false)
+    {
+        return Ok(());
+    }
+    Err(crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into())
+}
+
+/// Ask the person who starts a job of `service` (however its row writes the name) with `parameters` for the recent sign-in
+/// the service asks its callers for ([`ASKED_AT_JOB_START`]), whatever the job's name and the page, script or service that
+/// starts it. True when it was asked for and is there, which the run then carries ([`StartConfirmed`]). The schedule starts
+/// its runs another way and is not asked, nor is a caller with authorization disabled and nobody signed in. A signed-in
+/// person's script that disables it is asked all the same, as when it calls the service: the run would carry an answer
+/// nobody gave.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub(super) fn check_job_start(service: &str, parameters: &BTreeMap<String, Value>) -> Result<bool, LibError> {
+    let asked = asked_at_start(service, parameters);
+    if asked && !recently_confirmed(authz_off() && crate::user::current_user_id()?.is_none()) {
+        return Err(LibError::new(localized(REAUTH_TEXT)));
+    }
+    Ok(asked)
 }
 
 /// `require#RecentAuth`: [`require_recent_auth`] for an XML service. Out: `recent`, and `reasonCode` `reauthRequired`
@@ -303,3 +461,7 @@ fn send_reauth_code(
     };
     Ok([("sent".to_string(), Value::Bool(sent))].into_iter().collect())
 }
+
+#[cfg(test)]
+#[path = "recent_auth_tests.rs"]
+mod tests;

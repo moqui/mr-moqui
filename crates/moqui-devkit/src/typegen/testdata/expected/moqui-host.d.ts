@@ -603,6 +603,15 @@ interface ServiceResultFuture<S extends string> {
 interface DataLoadFailure {
     location: string;
     reason: string;
+    /** With `restoreSnapshot`, how many records of one entity in the location the reason is about. */
+    records?: number;
+}
+
+/** An entity a snapshot's load leaves out by rule: how many of its records, and why. */
+interface DataLoadSkipped {
+    entityName: string;
+    records: number;
+    reason: string;
 }
 
 /** `ec.entity.makeDataLoader()`: each setter returns the loader; `load`, `check`, `checkInfo` and `list` run it. */
@@ -620,6 +629,7 @@ interface EntityDataLoader {
     csvDelimiter(delimiter: string): EntityDataLoader;
     csvCommentStart(commentStart: string): EntityDataLoader;
     csvQuoteChar(quoteChar: string): EntityDataLoader;
+    /** The timeout of each of the load's transactions. */
     transactionTimeout(seconds: number): EntityDataLoader;
     useTryInsert(flag: boolean): EntityDataLoader;
     onlyCreate(flag: boolean): EntityDataLoader;
@@ -631,8 +641,13 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
-    /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
-    load(messages?: string[], failures?: DataLoadFailure[]): number;
+    /** The import of a data snapshot: it goes on past what it cannot load, leaves out the entities a snapshot does not bring, and commits as it goes. */
+    restoreSnapshot(flag: boolean): EntityDataLoader;
+    /**
+     * The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws.
+     * With `restoreSnapshot` there is also a failure for each entity with records that did not load, and `skipped` has the entities left out by rule.
+     */
+    load(messages?: string[], failures?: DataLoadFailure[], skipped?: DataLoadSkipped[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */
     check(): string[];
     check(messages: string[]): number;

@@ -753,6 +753,7 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), urlNoparam: at(n, "url-noparam") === "true",
                     load: at(n, "dynamic-load-id"), target: at(n, "target-window"), btnType: at(n, "btn-type"), linkType: at(n, "link-type"),
+                    recentAuth: xn(at(n, "recent-auth")) === "true",
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message"),
                     // a btn-type with ${ can differ by row, so it is expanded each time
                     btn: at(n, "btn-type").indexOf("${") >= 0 ? undefined : btnAttr(n)
@@ -828,7 +829,7 @@
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
                     "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
-                    accesskey: accessKey(n)
+                    "data-recent-auth": l.recentAuth && parts.url.isTransition() ? true : null, accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
@@ -849,7 +850,8 @@
             const background = at(n, "background-submit") === "true" || !!(reload || hide || message);
             let out = "<form" + A({
                 method: "post", action: parts.url.url, name: formId || null, id: formId || null, target: at(n, "target-window") || null,
-                "data-bg": background ? true : null, "data-reload": reload, "data-msg": message, "data-hide": hide
+                "data-bg": background ? true : null, "data-reload": reload, "data-msg": message, "data-hide": hide,
+                "data-recent-auth": linkOf(n).recentAuth ? true : null
             }) + ">" +
                 "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
             Object.keys(params).forEach((key) => { out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });
@@ -1104,7 +1106,7 @@
                     "data-bg": at(n, "background-submit") === "true" ? true : null, "data-reload": xn(at(n, "background-reload-id")) || null,
                     "data-msg": at(n, "background-message") || null, "data-hide": xn(at(n, "background-hide-id")) || null,
                     "data-exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? "true" : null,
-                    "data-focus": at(n, "focus-field") || null
+                    "data-focus": at(n, "focus-field") || null, "data-recent-auth": xn(at(n, "recent-auth")) === "true" ? true : null
                 }) + ">" + hiddenInput("moquiFormName", at(n, "name")) + hiddenInput("moquiSessionToken", token());
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);
@@ -1498,7 +1500,7 @@
             if (!(multi || skipForm) && info.count > 0) {
                 // the inputs every row's form has, written once (the token and the list's hidden parameters do not change)
                 const rowInputs = hiddenInput("moquiSessionToken", token()) + hiddenInputs();
-                const rowAction = a1("method", "post") + a1("action", listUrl.url) + ">" + rowInputs;
+                const rowAction = a1("method", "post") + a1("action", listUrl.url) + (xn(at(n, "recent-auth")) === "true" ? " data-recent-auth" : "") + ">" + rowInputs;
                 for (let i = 0; i < info.count; i++) {
                     sri.startFormListRow(info, i);
                     try {

@@ -137,6 +137,37 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     own.set("fooId", Value::string("R9"));
     own.set("secretText", Value::string("its own"));
     own.create(&foreign).unwrap();
+    // with its keyring rows, which have the ids of this server's: refused before they are written, saying whose they are,
+    // so the keys here open what they did, at once
+    std::fs::write(&path, &backup).unwrap();
+    let refused = load_entity_data(&foreign, path.to_str().unwrap(), &LoadOptions::default()).unwrap_err();
+    let reason = error_chain(&refused);
+    assert!(
+        reason.contains("another instance's") && !reason.contains("keyring-reset"),
+        "{reason}"
+    );
+    assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));
+    // as a snapshot the records with no such value go in, and the others are named
+    let restore = LoadOptions {
+        restore: true,
+        ..LoadOptions::default()
+    };
+    let loaded = load_entity_data(&foreign, path.to_str().unwrap(), &restore).unwrap();
+    assert_eq!(loaded.records, 2, "{loaded:?}");
+    let reasons: Vec<&str> = loaded.failures.iter().map(|failure| failure.reason.as_str()).collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert!(
+        reasons[0].contains("moqui.security.SecretKeyring not loaded: [secretKeyringId=field.1]")
+            && reasons[0].contains("another instance's"),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons[1].contains("2 records of moqui.test.TestSecret") && reasons[1].contains("secretText"),
+        "{reasons:?}"
+    );
+    assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));
+    assert_eq!(read_secret(&foreign, "R1"), None);
+
     let only_value = backup
         .lines()
         .filter(|line| !line.contains("SecretKeyring"))

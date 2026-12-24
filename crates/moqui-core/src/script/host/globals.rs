@@ -109,6 +109,8 @@ const GLOBALS_JS: &str = concat!(
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
         assertCanonicalForm: hidden.assertCanonicalForm,
+        assertJobChange: hidden.assertJobChange,
+        jobAsksRecentAuth: hidden.jobAsksRecentAuth,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -632,6 +634,20 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_canonical_form
         ),
+        method!(
+            "UserSecurityChecks",
+            "assertJobChange",
+            [OptValue, OptValue, OptValue, OptValue],
+            None,
+            assert_job_change
+        ),
+        method!(
+            "UserSecurityChecks",
+            "jobAsksRecentAuth",
+            [OptValue],
+            None,
+            job_asks_recent_auth
+        ),
     ]],
 };
 
@@ -716,6 +732,29 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
     crate::service::assert_sealed_group_membership(&super::entity_facade()?, &id_text(call, 0), ends_sooner)
         .map_err(lib)?;
     Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `SnapshotImportJob*` rules'
+/// check (`Security.eecas.xml`) of a write of a service job, or with a parameter's name of that parameter: a person is asked
+/// for a recent sign-in when the job imports a data snapshot, before the write or with it.
+fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (name, value) = (id_text(call, 2), id_text(call, 3));
+    let parameter = (!name.is_empty()).then_some((name.as_str(), value.as_str()));
+    crate::service::assert_job_change(
+        &super::entity_facade()?,
+        &id_text(call, 0),
+        &id_text(call, 1),
+        parameter,
+    )
+    .map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.jobAsksRecentAuth(jobName)`: whether a person who starts or changes the job is asked for a recent
+/// sign-in, for a page that asks before it sends.
+fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asks = crate::service::job_asks(&super::entity_facade()?, &id_text(call, 0), "", None).map_err(lib)?;
+    Ok(Ret::from(asks))
 }
 
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.

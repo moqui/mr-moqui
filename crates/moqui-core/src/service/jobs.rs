@@ -64,8 +64,8 @@ use crate::user::session::Narrowing;
 /// Marks a `ServiceJob` that is a queued fire-and-forget call, not a scheduled job.
 pub(crate) const QUEUE_PREFIX: &str = "ASYNC_QUEUE_";
 
-const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
-const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
+pub(super) const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
+pub(super) const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 const JOB_RUN: &str = "moqui.service.job.ServiceJobRun";
 const JOB_LOCK: &str = "moqui.service.job.ServiceJobRunLock";
 const DEFAULT_EXPIRE_MINUTES: i64 = 1440;
@@ -147,6 +147,9 @@ pub(crate) struct JobRun {
     retries: bool,
     /// A queued run of tx rules: the rules of `service_name` run, with `parameters` and these results.
     rules: Option<QueuedRules>,
+    /// The person who started this run was asked for a recent sign-in and had one
+    /// ([`super::recent_auth::check_job_start`]), so its service does not ask again.
+    confirmed: bool,
     /// The lock this run claimed, which the worker checks it still holds before it runs. None for an explicit run.
     claim: Option<LocalClaim>,
     factory: Arc<ExecutionContextFactory>,
@@ -703,6 +706,7 @@ fn dispatch(
             error_history_only: history_on_error,
             retries: !queued && !field_text(job, "cronExpression").is_empty(),
             rules,
+            confirmed: false,
             claim: Some(claim),
             factory: Arc::clone(factory),
         };
@@ -1108,11 +1112,13 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         return Err(Error::new("A queued call can run only as its original caller"));
     }
     let service_name = field_text(&job, "serviceName");
+    let mut confirmed = false;
     let caller =
         if user_id.is_some() || !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
             let AsyncCall::Run(call) = super::call::prepare_async(&service_name, &parameters)? else {
                 return Err(Error::new(format!("The job {job_name} failed input validation")));
             };
+            confirmed = super::recent_auth::check_job_start(&call.name, &call.parameters)?;
             parameters = call.parameters;
             call.caller
         } else {
@@ -1156,6 +1162,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         error_history_only: history_on_error,
         retries: !field_text(&job, "cronExpression").is_empty(),
         rules: None,
+        confirmed,
         claim,
         factory: Arc::clone(&factory),
     };
@@ -1492,6 +1499,7 @@ pub(crate) fn run_job(job: JobRun) {
     // earlier of the two.
     let _deadline = crate::script::DeadlineGuard::new(job.script_limit);
     let _job_run = JobRunScope::enter(&job.job_run_id, &job.job_name);
+    let _confirmed = super::recent_auth::StartConfirmed::enter(job.confirmed);
     // the run's own heap peak, whatever the worker thread ran before
     let heap_peak = crate::script::HeapPeak::begin();
     let started = std::time::Instant::now();
@@ -1521,12 +1529,13 @@ pub(crate) fn run_job(job: JobRun) {
             BTreeMap::new()
         }
     };
+    let has_results = !results.is_empty();
     let (has_error, messages, errors, first_error) = {
         let messages = context.message();
         (
             !messages.errors().is_empty(),
-            clip(&messages.messages().join("\n")),
-            clip(&messages.errors().join("\n")),
+            clip(&messages.messages().join("\n"), has_results),
+            clip(&messages.errors().join("\n"), has_results),
             messages.errors().first().cloned(),
         )
     };
@@ -2381,8 +2390,34 @@ fn timestamp_value(millis: i64) -> Value {
     basic_convert(&Value::I64(millis), "Timestamp").value
 }
 
-fn clip(text: &str) -> String {
-    text.chars().take(TEXT_LIMIT).collect()
+/// `text`, the messages or errors of a run, as its record keeps it: at most [`TEXT_LIMIT`] characters. A longer one ends
+/// at a whole line (at a whole word, when its first line is longer than that) and a last line that says what is cut, and
+/// that the results of the run are not, when it has any.
+fn clip(text: &str, has_results: bool) -> String {
+    /// The room of the last line.
+    const CUT_LINE: usize = 100;
+    if text.chars().nth(TEXT_LIMIT).is_none() {
+        return text.to_string();
+    }
+    let most = text
+        .char_indices()
+        .nth(TEXT_LIMIT - CUT_LINE)
+        .map_or(text.len(), |(at, _)| at);
+    let (kept, _) = text.split_at(most);
+    let end = kept
+        .rfind('\n')
+        .filter(|end| *end > 0)
+        .or_else(|| kept.rfind(char::is_whitespace))
+        .unwrap_or(most);
+    let (kept, cut) = text.split_at(end);
+    let lines = cut.trim().lines().count();
+    let plural = if lines == 1 { "" } else { "s" };
+    let results = if has_results {
+        ". The results of this run are not cut"
+    } else {
+        ""
+    };
+    format!("{kept}\n(cut here: {lines} more line{plural}{results})")
 }
 
 impl Shared {

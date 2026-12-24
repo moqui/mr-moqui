@@ -27,6 +27,7 @@ mod json;
 mod loader;
 mod locations;
 mod pull;
+mod restore;
 mod rows;
 mod xml;
 mod zip;
@@ -122,6 +123,10 @@ pub struct LoadOptions {
     /// it does not find) fails at that record, which the error names: for a request-sized text (Tools' Data Load),
     /// not a large file (TOOL-UI-005).
     pub wait_each_write: bool,
+    /// The import of a data snapshot (`restore.rs`): it goes on past a record, or a file of the zip, that cannot be
+    /// loaded, naming it in the result; writes in transactions of its own as it reads; and skips the entities a snapshot
+    /// does not bring ([`crate::entity::sensitive::snapshot_left_out`]).
+    pub restore: bool,
 }
 
 /// How many entity records were written. Data-file service calls are not included.
@@ -129,15 +134,30 @@ pub struct LoadOptions {
 pub struct LoadResult {
     pub records: u64,
     /// Files of a directory location that failed, were logged and skipped, each with its reason, so a caller can name
-    /// them to whoever asked for the load (TOOL-UI-006).
+    /// them to whoever asked for the load (TOOL-UI-006). Of a [`LoadOptions::restore`], also the records of each entity
+    /// that could not be loaded.
     pub failures: Vec<LoadFailure>,
+    /// The entities a [`LoadOptions::restore`] did not load by rule.
+    pub skipped: Vec<LoadSkipped>,
 }
 
-/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it.
+/// An entity whose records a [`LoadOptions::restore`] did not load, by a rule and not by a failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadSkipped {
+    pub entity_name: String,
+    pub records: u64,
+    pub reason: String,
+}
+
+/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it. Of a
+/// [`LoadOptions::restore`], also the records of one entity in it that did not load, how many, the first of them named
+/// in the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadFailure {
     pub location: String,
     pub reason: String,
+    /// How many records the reason is about; 0 for a file or location.
+    pub records: u64,
 }
 
 /// The error and its sources, as Java logs `t` and `t.getCause()`.
