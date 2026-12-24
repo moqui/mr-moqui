@@ -7,14 +7,17 @@ spec({ server: false, timeout: 60 })
 // And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
 // The button of a heading stays in the heading, Space opens it too, and beside a field's label it has the label in its name. A
 // refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
-// It stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
-feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused", {
+// A text area with a default by the drop-down's choice takes it while it is empty or has the one before, never over what was typed.
+// The priority stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
+feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused; a text area keeps what was typed over its default", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
-            <m-form action="/staff" :fields-initial="{projectId:''}" v-slot="form">
+            <m-form action="/staff" :fields-initial="{projectId:'',about:''}" v-slot="form">
                 <m-drop-down id="staff-project" name="projectId" label="Project" required required-manual-select v-model="form.fields.projectId"
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
+                <m-text-area id="staff-about" name="about" label="About" v-model="form.fields.about" :fields="form.fields"
+                    default-url="/about" default-load-init :depends-on="{project:'projectId'}"></m-text-area>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
             <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty"><span class="m-field-text-label">Priority</span>
@@ -28,6 +31,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 const answer=(json)=>new Response(JSON.stringify(json),{status:200,headers:{'Content-Type':'application/json'}});
                 const sent=init?Object.fromEntries(new URLSearchParams(init.body)):{};
                 if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
+                if(String(url)==='/about')return new Response({SUPP:'Which page?',IRON:'What for?'}[sent.project]||'',{status:200,headers:{'Content-Type':'text/plain'}});
                 if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
                 if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)',screenUrl:'/again'});}
                 if(String(url)==='/loadTitle')return answer({value:window.savedTitle||'Old title'});
@@ -43,7 +47,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,userId:'JD'};},
                 methods:{getCsrfToken(){},addNotify(){},setPreference(key,value){(window.kept=window.kept||[]).push(key+'='+value);},setUrl(url){window.shownUrl=url;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-drop-down','m-editable','m-show-all'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-drop-down','m-text-area','m-editable','m-show-all'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector('#staff-submit'))
@@ -56,6 +60,15 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.locator('#staff-submit').click()
         page.waitFor(() => requests.length === 1)
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')
+        const about = () => page.evaluate(() => document.querySelector('#staff-about').value)
+        const choose = (label) => { page.locator('#staff-project').click(); page.locator('.q-menu').getByText(label, {exact: true}).click() }
+        page.waitFor(() => document.querySelector('#staff-about').value === 'Which page?')
+        choose('IronStone')
+        page.waitFor(() => document.querySelector('#staff-about').value === 'What for?')
+        page.locator('#staff-about').fill('What for? For the demo')
+        choose('Support')
+        page.settle()
+        assert.equal(about(), 'What for? For the demo', 'typed text stays')
 
         // [the button, the row of the priority, the other row] as they are shown
         const shown = () => page.evaluate(() => { const button = document.querySelector('.m-show-all')

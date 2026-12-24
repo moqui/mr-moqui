@@ -9471,10 +9471,11 @@
               return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.curComponent), { ref: "screen" }, null, 512))
             }
         } },
-        "m-dynamic-dialog": { hash: "7f4473b0", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent, createBlock: _createBlock } = Vue
+        "m-dynamic-dialog": { hash: "a5612a78", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_m_dialog = _resolveComponent("m-dialog")
 
@@ -9488,6 +9489,7 @@
                   class: _normalizeClass(_ctx.moqui.tonalClass(_ctx.color, _ctx.buttonClass)),
                   onClick: $event => (_ctx.isShown = true),
                   "data-dialog-id": _ctx.id || undefined,
+                  "aria-label": !_ctx.buttonText ? (_ctx.tooltip || _ctx.title) : undefined,
                   "data-shortcut": _ctx.shortcut || undefined,
                   "aria-keyshortcuts": _ctx.shortcut ? _ctx.moqui.keymap.shortcutAria(_ctx.shortcut) : undefined
                 }, {
@@ -9498,10 +9500,18 @@
                           class: "m-kbd m-shortcut",
                           "aria-hidden": "true"
                         }, _toDisplayString(_ctx.shortcut), 1))
+                      : _createCommentVNode("", true),
+                    (_ctx.tooltip)
+                      ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 1 }, {
+                          default: _withCtx(() => [
+                            _createTextVNode(_toDisplayString(_ctx.tooltip), 1)
+                          ]),
+                          _: 1
+                        }))
                       : _createCommentVNode("", true)
                   ]),
                   _: 1
-                }, 8, ["icon", "label", "class", "onClick", "data-dialog-id", "data-shortcut", "aria-keyshortcuts"]),
+                }, 8, ["icon", "label", "class", "onClick", "data-dialog-id", "aria-label", "data-shortcut", "aria-keyshortcuts"]),
                 _createVNode(_component_m_dialog, {
                   ref: "dialog",
                   modelValue: _ctx.isShown,

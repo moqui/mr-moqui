@@ -37,6 +37,8 @@ const DYN_JSON: &str = r#"{
           "w": { "kind": "display", "text": "", "value": "", "valueUrl": "/dyn/countryName", "dependsOn": { "geoId": "countryGeoId" } } },
         { "t": "field", "id": "F.currency", "name": "currency", "title": "Currency",
           "w": { "kind": "textLine", "value": "", "defaultUrl": "/dyn/currency", "dependsOn": { "geoId": "countryGeoId" } } },
+        { "t": "field", "id": "F.about", "name": "about", "title": "About",
+          "w": { "kind": "textArea", "value": "", "defaultUrl": "/dyn/about", "dependsOn": { "geoId": "countryGeoId" } } },
         { "t": "field", "id": "F.note", "name": "note", "title": "Note",
           "w": { "kind": "editable", "text": "Old note", "url": "/dyn/note", "parameters": { "noteId": "N1" },
                  "parameterName": "value", "widgetType": "text" } }
@@ -249,6 +251,26 @@ fn a_changed_field_asks_for_the_values_that_depend_on_it() {
         })
         .next_back();
     assert_eq!(asked, Some(map(&[("geoId", "USA")])));
+}
+
+#[test]
+fn a_text_area_takes_its_default_until_it_is_typed_in() {
+    let (mut session, link) = started("/dyn", &[DYN_JSON, PART_JSON, VIEW_JSON]);
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!("First\nSecond"));
+    focus(&mut session, &link, "F.country");
+    typed(&mut session, &link, "U");
+    assert_eq!(session.buffer("F.about"), "First\nSecond");
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!(""));
+    typed(&mut session, &link, "S");
+    assert_eq!(
+        session.buffer("F.about"),
+        "",
+        "one with no text takes the one before out"
+    );
+    session.set_buffer("F.about", "Typed".to_string());
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!("Other"));
+    typed(&mut session, &link, "A");
+    assert_eq!(session.buffer("F.about"), "Typed");
 }
 
 #[test]

@@ -128,6 +128,33 @@ pub fn count_view(
     Ok(out.finish())
 }
 
+/// Whether an alias of a view is an aggregate of the query itself, which takes a having condition and no where condition.
+/// One that a sub-select member computes is a column to the query, as any other.
+pub fn aggregates_in_query(view: &EntityDefinition, model: &EntityModel, alias: &FieldAlias) -> bool {
+    alias.aggregates() && computed_inside(view, model, alias).is_none()
+}
+
+/// The plain sub-select member that computes this alias inside, when there is one.
+fn computed_inside<'a>(
+    view: &'a EntityDefinition,
+    model: &EntityModel,
+    alias: &FieldAlias,
+) -> Option<&'a MemberEntity> {
+    if alias.function.is_none() && alias.expr == AliasExpr::Column {
+        return None;
+    }
+    let used = alias.entity_aliases_used();
+    let [used] = used.as_slice() else {
+        return None;
+    };
+    let member = view.member(used)?;
+    if !member.sub_select.is_on() {
+        return None;
+    }
+    let entity = model.entity(&member.entity_name).ok()?;
+    (!entity.is_view).then_some(member)
+}
+
 /// One find against the view, with the view's own `entity-condition` merged in.
 struct Query<'a> {
     selected: Vec<Cow<'a, FieldAlias>>,
@@ -324,24 +351,11 @@ impl<'a> Renderer<'a> {
         self.view
             .aliases
             .iter()
-            .any(|alias| alias.aggregates() && self.computed_inside(alias).is_none())
+            .any(|alias| aggregates_in_query(self.view, self.model, alias))
     }
 
-    /// The plain sub-select member that computes this alias inside, when there is one.
     fn computed_inside(&self, alias: &FieldAlias) -> Option<&'a MemberEntity> {
-        if alias.function.is_none() && alias.expr == AliasExpr::Column {
-            return None;
-        }
-        let used = alias.entity_aliases_used();
-        let [used] = used.as_slice() else {
-            return None;
-        };
-        let member = self.view.member(used)?;
-        if !member.sub_select.is_on() {
-            return None;
-        }
-        let entity = self.model.entity(&member.entity_name).ok()?;
-        (!entity.is_view).then_some(member)
+        computed_inside(self.view, self.model, alias)
     }
 
     fn reads_aggregate(&self, field: &FieldRef) -> bool {
@@ -350,7 +364,7 @@ impl<'a> Renderer<'a> {
         }
         self.view
             .alias(&field.name)
-            .is_some_and(|alias| alias.aggregates() && self.computed_inside(alias).is_none())
+            .is_some_and(|alias| aggregates_in_query(self.view, self.model, alias))
     }
 
     /// A member field as the outer query reads it.
