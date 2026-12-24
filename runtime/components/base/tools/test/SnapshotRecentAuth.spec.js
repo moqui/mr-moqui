@@ -1,5 +1,5 @@
-// Uploading and importing a snapshot ask for a sign-in of the last five minutes (docs/security/Recent-Auth.md), however a
-// person starts it; nothing is stored and no job run is made without one. A run of the schedule is not asked:
+// Uploading, importing and downloading a snapshot ask for a sign-in of the last five minutes (docs/security/Recent-Auth.md),
+// however a person starts it; nothing is stored or sent and no job run is made without one. A run of the schedule is not asked:
 // crates/moqui-core service/recent_auth_tests.rs. The browser's step before a form is sent: webroot's moqui-html client spec.
 // Run: ./moq test tools --spec SnapshotRecentAuth
 const NAME = "SpecSnapshotRecentAuth.zip"
@@ -14,7 +14,12 @@ const sys = (work) => {
 }
 const find = (entity, key) => ec.entity.find(entity).condition(key).useCache(false)
 const file = (name = NAME) => ec.resource.getLocationReference("runtime://db/snapshot/" + name)
-const LISTED = "SpecSnapshotRecentAuthListed.zip"
+const LISTED = "SpecSnapshotRecentAuthListed.zip", LISTED_TEXT = "a snapshot of the spec"
+// a user of the whole Tools app without ADMIN_BACKUP_DOWNLOAD
+const OTHER = "SPEC_SRA", OTHER_ROWS = [["moqui.security.UserAccount", { userId: OTHER, username: "spec.sra", userFullName: "Spec snapshot" }],
+    ["moqui.security.UserGroup", { userGroupId: OTHER, description: "Spec snapshot" }],
+    ["moqui.security.UserGroupMember", { userGroupId: OTHER, userId: OTHER, fromDate: 0 }],
+    ["moqui.security.ArtifactAuthz", { artifactAuthzId: OTHER, userGroupId: OTHER, artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" }]]
 // one that loads a record
 const LOADS = "SpecSnapshotRecentAuth.xml"
 const loaded = () => sys(() => find(TYPE, { statusTypeId: "SPEC_SRA" }).count())
@@ -37,6 +42,14 @@ const asUser = (work) => {
 }
 const upload = () => post("Data/Snapshots/uploadSnapshot", { snapshotFile: uploadedFile(NAME, zipText, "application/zip") })
 const zipText = "not a zip"
+// a download, as a link's GET and the terminal's form send it: the file, or the answer's messages and where it goes
+const download = (method = "get", parameters = {}) => {
+    const path = method === "get" ? "downloadSnapshot" : "confirmDownload"
+    const out = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Snapshots/" + path, { filename: LISTED, ...parameters }, method)
+    const told = out.errorMessages.join(" ") + String(ec.message.messagesString || "")
+    ec.message.clearAll()
+    return { told, reauth: out.header("X-Moqui-Reauth"), sent: String(out.output || "").includes(LISTED_TEXT), saved: out.header("Content-Disposition"), to: String(out.header("Location") || "") }
+}
 // the runs this spec started, each ended before its rows and files go
 let started = []
 const removeRuns = () => sys(() => {
@@ -51,19 +64,26 @@ const removeRows = () => sys(() => {
     for (const entity of ["moqui.service.job.ServiceJobRun", "moqui.service.job.ServiceJobParameter", "moqui.service.job.ServiceJobRunLock", "moqui.service.job.ServiceJob"])
         find(entity, { jobName: JOB }).deleteAll()
     find(TYPE, { statusTypeId: "SPEC_SRA" }).deleteAll()
+    for (const [entity, fields] of OTHER_ROWS.slice().reverse()) {
+        const key = Object.keys(fields)[0]
+        find(entity, { [key]: fields[key] }).deleteAll()
+    }
     for (const name of [NAME, LISTED, LOADS]) if (file(name).getExists()) file(name).delete()
 })
 
 spec({
     setupSpec() {
+        // only a full administrator makes and ends a grant
+        login("john.doe")
         removeRows()
         sys(() => {
             // a job of another name for the same service
             ec.entity.makeValue("moqui.service.job.ServiceJob").setAll({ jobName: JOB, serviceName: IMPORT, paused: "N" }).create()
             ec.entity.makeValue("moqui.service.job.ServiceJobParameter").setAll({ jobName: JOB, parameterName: "zipFilename", parameterValue: NAME }).create()
+            for (const [entity, fields] of OTHER_ROWS) ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
         })
     },
-    cleanupSpec() { removeRuns(); removeRows() },
+    cleanupSpec() { login("john.doe"); removeRuns(); removeRows() },
 })
 
 feature("without a recent sign-in no way a person has uploads or imports a snapshot", {
@@ -73,7 +93,7 @@ feature("without a recent sign-in no way a person has uploads or imports a snaps
         ec.user.internalLoginUser("john.doe")
         const before = runs(), databaseBefore = databaseJobs()
         // the terminal, which has no dialog: its form asks
-        file(LISTED).putText("not a zip")
+        file(LISTED).putText(LISTED_TEXT)
         const terminal = String(ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode("tui").render("Data/Snapshots", {}, null).output)
         ec.message.clearAll()
         const ways = {
@@ -136,5 +156,50 @@ feature("with one, or with the password in the terminal's form, the upload is st
         inForm.jobRunId != null
         data.out != null && !data.told.includes(REFUSAL)
         made == 4
+    },
+})
+
+feature("a snapshot is downloaded with ADMIN_BACKUP_DOWNLOAD and a recent sign-in, and is not sent without either", {
+    when() {
+        file(LISTED).putText(LISTED_TEXT)
+        const page = (mode) => {
+            const out = String(ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode(mode).render("Data/Snapshots", { lastStandalone: "-2" }, null).output)
+            ec.message.clearAll()
+            // the part of the page the listed snapshot's row has
+            return out.substring(out.indexOf(LISTED))
+        }
+        const signInByNoPassword = (username) => { ec.user.logoutUser(); ec.user.internalLoginUser(username) }
+        signInByNoPassword("john.doe")
+        const stale = download()
+        const wrongPassword = download("post", { password: "not-it" })
+        const inForm = download("post", { password: "moqui" })
+        const asked = page("qvt")
+        login("john.doe")
+        const recent = download()
+        const path = download("get", { filename: "../" + LISTED })
+        const absent = download("get", { filename: "SpecSnapshotRecentAuthNone.zip" })
+        // the permission is asked first: no password helps who has none
+        signInByNoPassword("spec.sra")
+        const without = download(), withoutInForm = download("post", { password: "moqui" })
+        const shown = page("html")
+        login("john.doe")
+        return { stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, shown }
+    },
+    then({ stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, shown }) {
+        stale.told.includes(REFUSAL) && stale.reauth == "required"
+        !stale.sent && stale.saved == null
+        // back at the page, which says why
+        stale.to.endsWith("/Data/Snapshots")
+        !wrongPassword.sent && wrongPassword.told.includes("not valid") && wrongPassword.to.endsWith("/Data/Snapshots")
+        // the terminal's form answers with the file
+        inForm.sent && inForm.told == "" && inForm.saved.includes(LISTED)
+        recent.sent && recent.told == "" && recent.saved.includes(LISTED)
+        !path.sent && !absent.sent
+        without.told.includes("needs ADMIN_BACKUP_DOWNLOAD") && without.reauth == null
+        !without.sent && without.saved == null
+        !withoutInForm.sent && withoutInForm.told.includes("needs ADMIN_BACKUP_DOWNLOAD")
+        // a browser asks before it follows the link, and who may not download sees why
+        asked.includes("data-recent-auth") && asked.includes("downloadSnapshot?filename=" + LISTED)
+        !shown.includes("downloadSnapshot?") && shown.includes("Downloading a snapshot needs ADMIN_BACKUP_DOWNLOAD")
     },
 })

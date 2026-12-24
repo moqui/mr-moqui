@@ -29,7 +29,7 @@
         <label text="Product ${productName} at ${price}" text-map="product" type="p"/>
         <link url="viewProduct" text="View ${productName}" text-map="product" link-type="anchor"/>
         <button-menu text="Menu of ${productName}" text-map="product" icon="fa fa-bars">
-            <link url="viewProduct" text="View it" link-type="anchor"/>
+            <link url="viewProduct" text="View it" link-type="anchor" recent-auth="true"/>
             <label text="shown when qty is over 3" condition="qty &gt; 3"/>
             <label text="hidden when qty is over 3" condition="qty &lt;= 3"/>
         </button-menu>

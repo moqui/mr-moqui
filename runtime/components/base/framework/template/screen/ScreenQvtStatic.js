@@ -1094,7 +1094,10 @@
                 const attrs = Object.assign({ ":href": href, ":disable": disable, ":aria-label": accessibleLabel, target: at(n, "target-window") || null, "load-id": at(n, "dynamic-load-id") || null, class: textLink ? cls("m-link-text", style) : null }, confirmAttr);
                 if (!toScreen) {
                     // a transition (a download) is the browser's to follow, as in ScreenQvt
-                    if (found && found.isTransition) attrs["data-browser-navigation"] = true;
+                    if (found && found.isTransition) {
+                        attrs["data-browser-navigation"] = true;
+                        if (at(n, "recent-auth") === "true") attrs["data-recent-auth"] = true;
+                    }
                     attrs[":href"] = "(" + disable + ")?undefined:(" + href + ")";
                     attrs[":aria-disabled"] = disable;
                     attrs[":tabindex"] = "(" + disable + ")?-1:undefined";
@@ -1113,7 +1116,8 @@
                     "<input" + A({ type: "image", ":disabled": disable, ":src": exp(at(img, "url"), img, "url", false), ":alt": exp(at(img, "alt") || "image", img, "alt", true) }) + ">" :
                     "<q-btn" + A(Object.assign({ dense: true, "no-caps": true, type: "submit", ":disable": disable, ":aria-label": accessibleLabel, flat: hiddenLink ? true : null, unelevated: hiddenLink ? null : true },
                         hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr, keyAttrs(keyOf(n)))) + ">" + tooltip + body + keyHint(keyOf(n)) + "</q-btn>";
-                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null };
+                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null,
+                    "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null };
                 if (dynamic) {
                     delete attrs.action;
                     attrs[":action"] = dynamicPath(n, "url");

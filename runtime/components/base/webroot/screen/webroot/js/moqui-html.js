@@ -412,6 +412,15 @@
         });
     };
 
+    // A link whose transition needs one (a download): the browser follows it once the user confirmed, and stays on the page.
+    let linkAsking = false;
+    const followRecentAuth = (link) => {
+        if (linkAsking) return;
+        linkAsking = true;
+        withReAuth().then((reauth) => reauth.ensure()).finally(() => { linkAsking = false; }).then(() => root.location.assign(link.href),
+            (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+    };
+
     const initForm = (form) => {
         // first, so nothing else takes the submit it holds
         if (form.hasAttribute("data-recent-auth")) initRecentAuth(form);
@@ -1022,6 +1031,8 @@
             if (!target.closest) return;
             const confirmed = target.closest("[data-confirm]");
             if (confirmed && !root.confirm(confirmed.dataset.confirm)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+            const guarded = target.closest("a[data-recent-auth]");
+            if (guarded) { event.preventDefault(); followRecentAuth(guarded); return; }
             const opener = target.closest("[data-dialog]");
             if (opener) { const dialog = doc.getElementById(opener.dataset.dialog); if (dialog) openDialog(dialog); return; }
             const closer = target.closest("[data-close]");

@@ -162,6 +162,20 @@
         const message = control.getAttribute("data-confirm");
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
+    // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
+    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    let linkAsking = false;
+    qvt.onRecentAuthClick = (event) => {
+        const link = event.target.closest && event.target.closest("a[data-recent-auth]");
+        if (!link || event.defaultPrevented || !moqui.reauth || link.getAttribute("aria-disabled") === "true" || !link.href) return;
+        event.preventDefault();
+        if (linkAsking) return;
+        linkAsking = true;
+        const href = link.href;
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+            if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+        });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -13623,6 +13637,7 @@
         }
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
+        doc.addEventListener("click", qvt.onRecentAuthClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

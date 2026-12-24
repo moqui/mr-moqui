@@ -34,16 +34,36 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
+    <!-- a snapshot holds any record, a holder's with every password hash and encrypted value: whoever takes one is asked what
+        whoever brings one is (uploadSnapshot) -->
     <transition name="downloadSnapshot" begin-transaction="false" read-only="true" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
-            if (!WebUtilities.isSafeSinglePathSegment(filename)) {
-                ec.web.sendJsonError(404, "Snapshot not found")
-            } else {
-                ec.web.sendResourceResponse("runtime://db/snapshot/" + filename)
-            }
+            if (!WebUtilities.isSafeSinglePathSegment(filename)) { ec.web.sendJsonError(404, "Snapshot not found"); return }
+            if (!ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')) { ec.message.addError('Downloading a snapshot needs ADMIN_BACKUP_DOWNLOAD'); return }
+            if (!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent) return
+            ec.web.sendResourceResponse("runtime://db/snapshot/" + filename)
         ]]></script></actions>
         <default-response type="none"/>
+        <error-response url="."/>
+    </transition>
+    <!-- the terminal's form, with the password (and the code) in it: a POST, as a link's address must hold neither. It sends the
+        file itself: a terminal takes one as the answer to a form, not from where the answer sends it -->
+    <transition name="confirmDownload" method="post" begin-transaction="false" authz-action="update">
+        <parameter name="filename"/>
+        <actions>
+            <if condition="!WebUtilities.isSafeSinglePathSegment(filename)">
+                <message error="true">Snapshot not found</message><return/></if>
+            <if condition="!ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')">
+                <message error="true">Downloading a snapshot needs ADMIN_BACKUP_DOWNLOAD</message><return/></if>
+            <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                    out-map="reauthOut" transaction="force-new"/>
+            <check-errors/>
+            <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message></if>
+            <if condition="reauthOut.reauthenticated"><script>ec.web.sendResourceResponse('runtime://db/snapshot/' + filename)</script></if>
+        </actions>
+        <conditional-response type="none"><condition><expression>reauthOut?.reauthenticated</expression></condition></conditional-response>
+        <default-response url="."/>
     </transition>
     <transition name="deleteSnapshot" begin-transaction="false" authz-action="update">
         <parameter name="filename"/>
@@ -141,8 +161,10 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="snapshotStamp" from="ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd-HHmm')"/>
-        <!-- a terminal has no "Confirm it is you" dialog: the import's form asks when the sign-in is not recent -->
+        <!-- a terminal has no "Confirm it is you" dialog: a form of the download and the import's own ask when the sign-in is
+            not recent -->
         <set field="askInForm" from="false"/>
+        <set field="mayDownload" from="ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')"/>
         <if condition="sri.getRenderMode() === 'tui'">
             <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="recentAuth"/>
             <set field="askInForm" from="!recentAuth.recent"/>
@@ -194,7 +216,23 @@ along with this software (see the LICENSE.md file). If not, see
                 <row-col sm="4"><label text="${sfile.name}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(basicConvert(sfile.lastModified, 'Timestamp'), null)}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(sfile.size/(1024*1024), '#,##0.00')} MiB"/></row-col>
-                <row-col sm="1"><link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}"/></row-col>
+                <row-col sm="1">
+                    <link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}" recent-auth="true"
+                            condition="!askInForm || askInBrowser || !mayDownload" disable-condition="!mayDownload"
+                            disable-message="Downloading a snapshot needs ADMIN_BACKUP_DOWNLOAD"/>
+                    <section name="ConfirmDownloadSection" condition="askInForm &amp;&amp; !askInBrowser &amp;&amp; mayDownload"><widgets>
+                        <container-dialog id="DownloadDialog" button-text="Download">
+                            <form-single name="ConfirmDownload" transition="confirmDownload">
+                                <field name="filename" from="sfile.name"><default-field><display/></default-field></field>
+                                <field name="password"><default-field title="Your password" tooltip="Confirm it is you: you signed in more than five minutes ago">
+                                    <password size="30"/></default-field></field>
+                                <field name="code"><default-field title="Authentication code" tooltip="Only for an account with a second factor">
+                                    <text-line size="10"/></default-field></field>
+                                <field name="submitButton"><default-field title="Download"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                    </widgets></section>
+                </row-col>
                 <row-col sm="1"><link url="deleteSnapshot" text="Delete" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
                 <row-col sm="1"><container-dialog id="ImportDialog" button-text="Import">
                     <label condition="askInBrowser" type="p" text="Confirm it is you: your account signs in through its provider, so do this in a browser." style="m-muted"/>

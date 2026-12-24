@@ -753,6 +753,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="confirmation" type="xs:string"><xs:annotation><xs:documentation>
             If there is a message here it will show in a confirmation box when the link is clicked on.
         </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean" default="false"><xs:annotation><xs:documentation>
+            For a link to a transition that needs a sign-in of the last five minutes, such as a download (the transition calls
+            require#RecentAuth, which is the check): a browser asks the user to confirm it is them before it follows or posts the
+            link, as for a form-single with this attribute. A terminal does not ask. See docs/security/Recent-Auth.md.
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter names and values from in addition to the parameter sub-elements.
         </xs:documentation></xs:annotation></xs:attribute>

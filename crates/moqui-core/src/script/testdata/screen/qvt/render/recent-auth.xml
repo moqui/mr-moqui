@@ -1,0 +1,12 @@
+<screen require-authentication="false">
+    <!-- a link to a transition that needs a recent sign-in: a download the browser follows, and one that posts; and a screen's -->
+    <transition name="fetch" read-only="true"><parameter name="name"/><default-response type="none"/></transition>
+    <transition name="save"><actions><set field="a" from="1"/></actions><default-response type="none"/></transition>
+    <widgets>
+        <link url="fetch" text="Download" parameter-map="{name:'a.zip'}" recent-auth="true"/>
+        <link url="save" text="Rotate" recent-auth="true"/>
+        <link url="fetch" text="Plain"/>
+        <link url="save" text="Plain save"/>
+        <link url="." text="Here" recent-auth="true"/>
+    </widgets>
+</screen>

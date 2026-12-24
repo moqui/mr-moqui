@@ -349,11 +349,8 @@ const qvtForm = `<!doctype html><html><head><link rel="stylesheet" href="/libs/q
     Object.keys(moqui.qvt.components).forEach(name => app.component(name, moqui.qvt.components[name]));
     app.mount("#app");</script></body></html>`
 
-/** What a page's form does with its file through a cancel, a wrong password and the right one, the dialogs being `dialog`. */
-const confirmThenSend = (content, dialog) => {
-    const page = browser.newPage()
-    page.setContent(content)
-    page.waitFor(() => document.querySelector("#file"))
+/** The "Confirm it is you" step of a page, whose dialogs are `dialog`: a button pressed, and a password given. */
+const confirmStep = (page, dialog) => {
     const press = (label) => page.evaluate(([selector, text]) => {
         Array.from(document.querySelectorAll(selector + " button")).find((button) => button.textContent.trim() === text).click()
     }, [dialog, label])
@@ -368,10 +365,21 @@ const confirmThenSend = (content, dialog) => {
         page.waitFor((selector) => !Array.from(document.querySelectorAll(selector + " button")).find((button) => button.textContent.trim() === "Confirm").disabled, { arg: dialog })
         press("Confirm")
     }
+    const cancel = () => {
+        asked()
+        press("Cancel")
+        page.waitFor((selector) => !document.querySelector(selector), { arg: dialog })
+    }
+    return { answer, cancel }
+}
+/** What a page's form does with its file through a cancel, a wrong password and the right one. */
+const confirmThenSend = (content, dialog) => {
+    const page = browser.newPage()
+    page.setContent(content)
+    page.waitFor(() => document.querySelector("#file"))
+    const { answer, cancel } = confirmStep(page, dialog)
     page.evaluate(() => { window.choose(); document.querySelector("#submit").click() })
-    asked()
-    press("Cancel")
-    page.waitFor((selector) => !document.querySelector(selector), { arg: dialog })
+    cancel()
     const cancelled = page.evaluate(() => [window.sent.length, document.querySelector("#file").files.length].join())
     page.evaluate(() => document.querySelector("#submit").click())
     answer("wrong")
@@ -400,5 +408,45 @@ feature("in the qvt mode a form that needs a recent sign-in asks before it sends
         cancelled == "0,1"
         refused == 0
         sent == "whole.zip:5"
+    },
+})
+
+// A link to a download that needs a recent sign-in (link @recent-auth): followed once the user confirmed, and at once while
+// that holds.
+const guardedLink = '<a id="link" href="#saved" data-recent-auth>Download</a>'
+const htmlLink = `<!doctype html><html><head><meta name="moquiSessionToken" content="token"><script>${reauthStub}</script><script src="/js/moqui-html.js"></script></head>
+    <body>${guardedLink}</body></html>`
+const qvtLink = qvtForm.replace(/template: '.*'/, () => "template: '" + guardedLink + "'")
+    .replace('app.mount("#app")', 'document.addEventListener("click", moqui.qvt.onRecentAuthClick, true); app.mount("#app")')
+const confirmThenFollow = (content, dialog) => {
+    const page = browser.newPage()
+    page.setContent(content)
+    page.waitFor(() => document.querySelector("#link"))
+    const { answer, cancel } = confirmStep(page, dialog)
+    const click = () => page.evaluate(() => document.querySelector("#link").click())
+    const followed = () => page.evaluate(() => window.location.hash)
+    click()
+    cancel()
+    const cancelled = followed()
+    click()
+    answer("right")
+    page.waitFor(() => window.location.hash === "#saved")
+    page.evaluate(() => { window.location.hash = "" })
+    click()
+    page.waitFor(() => window.location.hash === "#saved")
+    const asked = page.evaluate(() => window.passwords.length)
+    page.close()
+    return { cancelled, asked }
+}
+
+feature("a #mode link that needs a recent sign-in is followed once the user confirmed", {
+    where: [
+        { mode: "html", content: htmlLink, dialog: "dialog[aria-label]" },
+        { mode: "qvt", content: qvtLink, dialog: ".q-dialog" },
+    ],
+    when({ content, dialog }) { return confirmThenFollow(content, dialog) },
+    then({ cancelled, asked }) {
+        cancelled == ""
+        asked == 1
     },
 })

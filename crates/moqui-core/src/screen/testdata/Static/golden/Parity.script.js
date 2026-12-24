@@ -83,13 +83,14 @@ return function render(_ctx, _cache) {
                 _createVNode(_component_q_item_section, null, {
                   default: _withCtx(() => [
                     _createElementVNode("a", {
-                      href: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
-                      disable: _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
+                      href: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
+                      disable: _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
                       class: "m-link-text",
                       "data-browser-navigation": "",
-                      "aria-disabled": _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
-                      tabindex: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?-1:undefined,
-                      onClick: $event => ((_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false) && $event.preventDefault())
+                      "data-recent-auth": "",
+                      "aria-disabled": _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
+                      tabindex: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?-1:undefined,
+                      onClick: $event => ((_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false) && $event.preventDefault())
                     }, [
                       _createElementVNode("span", {
                         textContent: _toDisplayString(_ctx.ec.l10n.localize('View it'))

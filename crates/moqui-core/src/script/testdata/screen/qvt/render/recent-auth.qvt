@@ -1,0 +1,5 @@
+<a href="/fetch?name=a.zip" data-browser-navigation data-recent-auth><q-btn dense unelevated no-caps class="m-btn-tonal text-primary m-link">Download</q-btn></a>
+<m-form action="/save" class="m-link-form" recent-auth><q-btn dense no-caps type="submit" unelevated class="m-btn-tonal text-primary m-link">Rotate</q-btn></m-form>
+<a href="/fetch" data-browser-navigation><q-btn dense unelevated no-caps class="m-btn-tonal text-primary m-link">Plain</q-btn></a>
+<m-form action="/save" class="m-link-form"><q-btn dense no-caps type="submit" unelevated class="m-btn-tonal text-primary m-link">Plain save</q-btn></m-form>
+<m-link href="/"><q-btn dense unelevated no-caps class="m-btn-tonal text-primary m-link">Here</q-btn></m-link>
