@@ -1723,7 +1723,8 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
     let ended = end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)?;
-    if visit_ids.is_some() {
+    // in a try or a preview this session goes on under its id, as the others do
+    if visit_ids.is_some() || facade.sim_active() {
         return Ok(ended);
     }
     // the user ends every session but this one (a new password, "sign out everywhere"): a copy of this one's cookie is

@@ -2632,8 +2632,14 @@ fn sessions_go_on_when_a_sim_ends_them() {
     set_user("root", "root");
     facade.set_sim_active(true);
     let ended = end_user_sessions("ada", None);
+    // nor does the session that asks move to another id, with others of its own user
+    let bound_id = || with_session(|session| session.bound_id.clone());
+    let own_id = bound_id();
+    let own = end_user_sessions("root", None);
     facade.set_sim_active(false);
     assert_eq!(ended.unwrap(), 1);
+    assert_eq!(own.unwrap(), 0);
+    assert!(own_id.is_some() && bound_id() == own_id);
     assert!(load_session_optional(&facade, &id).is_some());
     assert_eq!(end_user_sessions("ada", None).unwrap(), 1);
     assert!(load_session_optional(&facade, &id).is_none());
