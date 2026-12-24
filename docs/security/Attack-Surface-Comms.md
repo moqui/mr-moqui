@@ -28,37 +28,37 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
   `ChatKeyServices.get#EncryptionDefault` with up to 50 user ids: one bit, whether a new room of the caller and them is
   end-to-end encrypted by default (every one has a crypto device in use). It names no device, count or date; a user an
   app's chat-target provider (or an external caller's reach) refuses, unknown or disabled counts as one with no device,
-  after the same device query, so the time of the answer says no more; past 600 people an hour a user it answers false
+  after the same device query, so the time of the answer says no more; past an hour's limit of people for a user it answers false
   with `rateLimited`, counted atomically (a cache slot per person with `putIfAbsent`; per node unless a distributed cache
   factory is configured). A device Chat made by itself counts only once used on a later day or verified. `createDirect`
   and `createRoom` apply the same rule through `ChatScreenServices.create#ChatRoom` (`check#DevicesReady`, internal) when the caller gives no `encrypted`; the
   room made carries its label, so a default the server picked shows.
 - **Chat apps and app passwords.** `Settings/ChatApps` has the transitions `createXmppPassword` and `revokeAppPassword`, which call `org.moqui.impl.UserServices.create#UserAppPassword` and `revoke#UserAppPassword` for the session's user. `create#UserAppPassword` takes a `name` and a `scope` (`xmpp` here) and makes 20 characters from a 31-symbol alphabet. It stores the SHA-256 login key hash and the SCRAM-SHA-256 salt, iteration count, stored keys and server keys (`UserAppPassword.scram*`, fields not encrypted). It needs a sign-in in the last five minutes (`require#RecentAuth`; a refused form asks the user to confirm and sends again) and sets no expiry. The screen keeps the new password in the session attribute `newXmppPassword` until the screen is next rendered. The password is bound to XMPP: each protocol's login takes only a row made for it, or one made before scopes, which each takes (`login_app_password`, SEC-COM-21; [login, lockout and passwords](Attack-Surface-Web.md#login-lockout-and-passwords)). mr-boss `Commons/Settings/Sync.xml` calls the same services.
 - **System › Voice.** `System/Voice` has eleven subscreens: `Status`, `Trunks`, `Numbers`, `CallerIds`, `Fraud`, `Emergency`, `Phones`, `RingGroups`, `Schedules`, `IvrMenus` and `Queues`. The screens are authorized by the System app's group (`SYSTEM_APP`, `ADMIN` always; [Attack-Surface-Admin.md](Attack-Surface-Admin.md)). Every service behind them refuses a caller without the `VoiceAdmin` permission with `notAllowed`; `VoiceSetupData.xml` gives the permission to `ADMIN`. The families are `VoiceServices` (trunks, phone numbers, caller ID grants, emergency locations, the voice policy, user settings, auth blocks, the status), `IvrServices` (menus, options, prompts, call target options), `CallQueueServices` (queues, their agents and audio) and `CallHandlingServices` (ring groups, their members, the shared schedules). A trunk's password is written only: `find#VoiceTrunks` answers `hasPassword`. Three transitions take an audio upload: `IvrMenus/uploadPrompt`, `Queues/uploadAudio` and `RingGroups/uploadGreeting`. Each file is at most 10 MB, is checked as WAV or Ogg Opus by its first 96 bytes, and is stored under `dbresource://moqui/call/prompt/menu/<ivrMenuId>/`, `dbresource://moqui/call/prompt/queue/<callQueueId>/` or `dbresource://moqui/call/voicemail/greeting/<voicemailBoxId>/`. No screen transition serves a prompt or hold music file (no screen names `get#IvrPromptAudio`). `RingGroups/greeting` serves a ring group's greeting to a voice administrator. The shared transitions `searchUsers` and `searchTargets` (`template/VoiceTransitions.xml`) read `UserAccount` with authorization disabled and check no permission of their own.
-- **System › ChatBridges.** `System/ChatBridges` is authorized by the System app's group too. It has three transitions, `setDisabled` (`ChatBridgeServices.store#Bridge`, with `chatBridgeId` and `disabled` only), `retryDelivery` and `replayRefused` (`replay#RefusedWebhooks`). The services check `ChatBridgeAdmin` themselves ([Chat bridges](#chat-bridges)).
+- **System › ChatBridges.** `System/ChatBridges` is authorized by the System app's group too. Its transitions are `setDisabled` (`ChatBridgeServices.store#Bridge`, with `chatBridgeId` and `disabled` only), `retryDelivery`, `replayRefused` (`replay#RefusedWebhooks`), and nine for the mesh radios: what a radio is and may send, its test, clock, position and room, and the key it is known by (keep, give, forget). The services check `ChatBridgeAdmin` themselves ([Chat bridges](#chat-bridges)).
 
 ## Chat
 
 `org.moqui.chat.ChatServices` (`runtime/components/base/framework/service/org/moqui/chat/ChatServices.xml`) holds rooms, members, messages, files, polls, read markers and presence. It is reached from the BasicComms `Chat` screen, from the root chat transitions, the `/ChatKeys` transitions and `/notws` ([Attack-Surface-Routes.md](Attack-Surface-Routes.md)), from XMPP sessions ([XMPP](#xmpp)) and from bridges ([Chat bridges](#chat-bridges)).
 
-- **Who reaches a room.** Entity filters do not apply to `moqui.chat.*`, so each service that takes a `chatRoomId` asks `get#RoomAccess` for the current user. It answers yes for a current member (a direct room's members always), for any user when the room's visibility is `CrvUsers`, and for a record room when the theme's `STRT_RECORD_VISIBLE_SERVICE` answers yes for the user. A room the user cannot reach is "not found". An external user (`EXTERNAL_USER`) reaches no room bound to a record and no public room they are not a member of.
+- **Who reaches a room.** Entity filters do not apply to `moqui.chat.*`, so each service that takes a `chatRoomId` asks `get#RoomAccess` for the current user. It answers yes for a current member (a direct room's members always), for any user when the room's visibility is `CrvUsers`, and for a record room when the theme's `STRT_RECORD_VISIBLE_SERVICE` answers yes for the user. A room the user cannot reach is "not found". A room whose talk should stay with its members is best made members-only from the start. An external user (`EXTERNAL_USER`) reaches no room bound to a record and no public room they are not a member of.
 - **Roles.** Members post, react, pin, and edit or delete their own messages. Moderators and owners delete others' messages and change members. Owners change visibility and archive. The user who makes a room is its owner.
 - **Members.** A member adds an enabled account to a room that is not direct (`add#Member`), and a user starts a direct room with one (`create#Room`), only when the apps' `chat-target` providers do not refuse it; a refused user is answered "User X not found", as one that does not exist, and an external user reaches only the people of their own rooms. A public room's mention of a non-member asks the same hook. A provider runs as its app by the user's own grant of the app, with that grant's entity filters, never by an inheritable grant of its caller: `add#Member` and `send#Message` are XMPP client services that `ALL_USERS` may always run (`XmppSecurityData.xml`), and under that grant mr-boss's `get#CallTarget` read every organization's people and answered no one as refused (DC-UI-043, fixed in `screen/shell.rs` `run_in_app`). The account added is not asked. Calls ask the apps' `call-target` providers ([SIP](#sip)).
 - **Acting as another user.** A parameter that names another user or actor (`get#RoomAccess.userId`, `send#Message.senderUserId` and `senderActorId`, `signal#Typing.userId`, `set#UserStatus.userId`, `get#UnreadCounts.userId`) is taken only when `ec.artifactExecution.authzDisabled()` is true. `create#Room` skips the record visibility check when authorization is disabled. The root transitions (`/setUserStatus`, `/chatTyping`, `/chatUnread`), the Chat screen's bridge transitions and `/notws` call chat services with authorization disabled; each builds its parameters from named fields and passes no `userId`.
 - **Message bodies.** A body is `allow-html="safe"` and at most 65,536 characters; an encrypted room's ciphertext is at most 131,072. `clientRef` matches `^[A-Za-z0-9_.:-]{1,64}$`. The cleaner is ammonia's defaults plus three `span` attributes (`crates/moqui-lib/src/safe_html.rs`). `send#Message`, `edit#Message` and a forward's copy clean the body with `moqui_lib::safe_html::clean_chat` (`StringUtilities.cleanChatHtml`): an `img` keeps its `src` only when it is `/richTextImage/<id>`, any other image loses it, and an image with no `src` is no body. The client matches: in an encrypted room `moqui.chat.clean` (a DOMPurify hook), and for a plain room's stored body and a forward `moqui.chat.ownImages`, drop any other image source, so a message stored before shows none (SEC-COM-02, fixed). The Chat screen shows the cleaned body with `v-html`; the default `Content-Security-Policy` of a screen render has no `img-src`.
-- **Agent members.** `add#Member` and `set#MemberRole` take an `agentRef`, a service name, from a moderator or owner of the room, only when it is one of `chat@agent-entry-services` (default `org.moqui.agent.AgentServices.handle#ChatMessage` and `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn`, a remote member's wake: [Attack-Surface-AI](Attack-Surface-AI.md#mcp)). `deliver#AgentMessage` then calls the named service for each message of the room. The BasicComms `addMembers` and `setRole` transitions pass no `agentRef`. `send#Message` queues `deliver#AgentMessage` with `ec.service.async()`: the worker makes a fresh context, signs in the user that was current when it was queued (`service/pool.rs` `internal_login_queued_user`) and runs the call with authorization disabled for its whole length. So the agent's service runs as the message's sender (no user at all for a bridge's inbound message), with `authzDisabled()` true, and the chat services it calls take `senderUserId` and `userId` from it.
+- **Agent members.** `add#Member` and `set#MemberRole` take an `agentRef`, a service name, from a moderator or owner of the room, only when it is one of `chat@agent-entry-services` (default `org.moqui.agent.AgentServices.handle#ChatMessage` and `org.moqui.agent.RemoteAgentServices.deliver#ChatTurn`, a remote member's wake: [Attack-Surface-AI](Attack-Surface-AI.md#mcp)). `deliver#AgentMessage` then calls the named service for each message of the room. The BasicComms `addMembers` and `setRole` transitions pass no `agentRef`. `send#Message` queues `deliver#AgentMessage` with `ec.service.async()`: the worker makes a fresh context, signs in the user that was current when it was queued (`service/pool.rs` `internal_login_queued_user`) and runs the call with authorization disabled for its whole length. So the agent's service runs as the message's sender (no user at all for a bridge's inbound message), with `authzDisabled()` true, and the chat services it calls take `senderUserId` and `userId` from it. A message that came through a bridge (a radio's line, posted as its user) starts no agent and wakes no remote member (`through_bridge` in `crates/moqui-llm/src/chat.rs`); from a radio only `assist` does, under its own checks.
 - **Record rooms.** `ChatScreenServices.lookup#Records` passes the request's `recordEntityName` and `recordId` untouched to the apps' `record-lookup` providers and reads back what they answer; the framework does not use them as entity names. `find#RecordRoom` uses the provider's `entity` when the record is visible, else the request's own string, as the room's key, and refuses a record a provider says is not visible; with no provider answer it calls `create#Room` with the caller's string. mr-boss's provider hands the name to `ironstone.shared.ChatterServices.get#RecordInfo`, which calls `mantle.party.CommunicationServices.get#RecordLinkInfo`; that takes only a record type registered as a `mantle.record.RecordLinkType` row, a fixed list Mantle and the apps seed, and answers any other entity name as not a record type (mr-mantle `party/CommunicationServices.xml:2387-2392`, [Record visibility](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md#row-isolation)).
-- **Files.** A member who may post uploads a file with the Chat screen's `upload` transition (`ChatScreenServices.upload#ChatFiles`, then `ChatServices.upload#Attachment` for each file in its own transaction). The file is kept at `dbresource://chat/<chatRoomId>/<chatAttachmentId>/<name>` (`chat@attachment-root` names another root). The name is the last path segment with control characters removed, at most 200 characters. The content type is the one the client declared. The service refuses a file over `chat@attachment-max-bytes` (25 MB) and a user's uploads over `chat@attachment-daily-bytes` (1 GB) in 24 hours. A file sent in chunks is at most 25 MB. A file never sent with a message is removed after 24 hours (`clean#PendingAttachments`). Files, XMPP uploads and the media of bridges are scanned for malware when the server has a scanner ([The malware scan](Attack-Surface-Files.md#the-malware-scan)). In an encrypted room the file is kept as `encrypted`, `application/octet-stream`, which no scanner reads. `send#Message` takes only files of that room that the sender uploaded and that no message has yet. The `attachment` transition (GET, `chatAttachmentId`) reads through `get#Attachment`: the room must be readable by the caller at the time of the read, and a file not yet sent is given only to its uploader. The file is sent as an attachment, or inline when `inline=true` and the stored type is png, jpeg, gif or webp. A file whose name has an active type is never inline.
+- **Files.** A member who may post uploads a file with the Chat screen's `upload` transition (`ChatScreenServices.upload#ChatFiles`, then `ChatServices.upload#Attachment` for each file in its own transaction). The file is kept at `dbresource://chat/<chatRoomId>/<chatAttachmentId>/<name>` (`chat@attachment-root` names another root). The name is the last path segment with control characters removed, at most 200 characters. The content type is the one the client declared. The service refuses a file over `chat@attachment-max-bytes` and a user's uploads over `chat@attachment-daily-bytes` in 24 hours. A file sent in chunks is at most 25 MB. A file never sent with a message is removed after 24 hours (`clean#PendingAttachments`). Files, XMPP uploads and the media of bridges are scanned for malware when the server has a scanner ([The malware scan](Attack-Surface-Files.md#the-malware-scan)). In an encrypted room the file is kept as `encrypted`, `application/octet-stream`, which no scanner reads. `send#Message` takes only files of that room that the sender uploaded and that no message has yet. The `attachment` transition (GET, `chatAttachmentId`) reads through `get#Attachment`: the room must be readable by the caller at the time of the read, and a file not yet sent is given only to its uploader. The file is sent as an attachment, or inline when `inline=true` and the stored type is png, jpeg, gif or webp. A file whose name has an active type is never inline.
 - **Link previews.** After a message or its edit commits, `fetch#LinkPreviews` (`authenticate="anonymous-all"`, registered on commit by `queue#LinkPreviews`) makes the server fetch up to 3 links of the body, so any user who can post makes the server send requests. The request, its address guard and its limits are a row in [Attack-Surface-Outbound.md](Attack-Surface-Outbound.md#requests-the-server-makes). No picture is fetched. A preview is cached in `ChatLinkPreview` for 24 hours (1 hour when it failed), by the SHA-256 of the URL. Previews are off when `chat@link-previews` is `false`, when the sender's preference `CHAT_LINK_PREVIEWS` is `N`, in an encrypted room, and for a bridge's external actor. No limit other than the 3 links a message bounds how often a user makes the server fetch.
 - **Presence.** `get#UserStatuses` (`authenticate="false"`, reached from `/userStatuses` with authorization disabled) answers, for up to 500 user ids of the caller's choice, each user's presence, status text, emoji, clear-at time, `inCall` and `lastActiveDate`. It checks no shared room. An external caller (`EXTERNAL_USER`) gets only their own. An id with no `UserStatus` row is answered as offline, the same as an id that is no account. Another user who is offline, or invisible, is answered with no `lastActiveDate` and `inCall` false, and the `userStatus` push to co-members carries `inCall` false for them (SEC-COM-06). The status text and emoji are still answered.
 - **Pushes.** Chat pushes are notifications that are not persisted, on the topics `chatRoom:<chatRoomId>` (to the room's member users), `chatUser:<userId>` and `userStatus` (to the user's room co-members). A `/notws` topic is only a filter: a notification is queued on the sockets of the users its `ROUTE_USER_IDS` name, so following another user's `chatRoom:<id>`, `chatUser:<userId>` or `rtc:<callSessionId>` topic delivers nothing.
-- **Device pushes** (plans/archive/Comms-Messaging.md §7; `service/chat_push.rs`, `ChatPushServices.xml`). A message pushes to the devices of the room's members, and of a user it mentions who may read the room, by the room's level; no service takes a recipient from the caller (`append#Event` writes the job, `run#ChatPush`, `queue#ReadClear` and `filter#RingUsers` are `allow-remote="false"`). Each push is encrypted to its device's keys (RFC 8291) for every provider; the push service sees the device's token or endpoint, the time, a collapse key or Topic (an HMAC, keyed by `push/web@vapid-key`, of the registration, the room and the kind: no room id, and no link between two users' pushes of a room) and, for FCM, the registration id. A device that moves to another user drops what waits for it, and a send checks the device's user. An encrypted room's push has the room's name and the sender's name, never text; a user whose `CHAT_NOTIFY_PREVIEW` is N gets no snippet. An FCM device that gave no keys gets `{kind, pushId}` only for a chat push; a notification to it keeps its kind, topic and tag only, and a call's ring goes to Google as it was, with `callSessionId`, `chatRoomId` and `caller` readable (`fcm.rs`). By default a plain room's push carries a snippet of the body (140 characters), the room name and the sender, which a locked device may show; only `CHAT_NOTIFY_PREVIEW` `N` removes the snippet. The payload is written to `PushOutbox.payloadJson` (not an encrypted field) when the job is worked and kept until 7 days after the push is done. A deleted message is left out only when the payload is written: `fan_out_job` keeps, of a message's recipients, only users whose account may still sign in (`signing_in`: not disabled for good, not past its `terminateDate`). At the send the worker checks the time to live (4 weeks), the read marker, that the device is enabled and still the user's, and a native device's key, and drops a push written 30 seconds or more before when its event is redacted, its user left a room that is not direct, or its account may not sign in (`gone_since_queued`), so a push held by do not disturb or waiting on its push service does not outlive those. Retention does not name `PushOutbox`. One thread a node (`moqui-chat-push`) sends all chat pushes one after another, up to 500 a round, each a blocking POST with a 3 second timeout for the whole request (a Web Push or UnifiedPush one), internal addresses refused and no redirects (one exception, for test and development runs only: `push/web@allow-loopback`, false by default and refused on a production instance with an error in the log, lets a push go to a push service on this host's own loopback, `localhost` posted to 127.0.0.1 with no resolver and no proxy; any other internal address stays refused); a 2xx answer is delivered, and an endpoint that never answers is tried 12 times. A Web Push or UnifiedPush answer taken after 2 seconds counts as a failure of its endpoint though delivered, so one that answers late is disabled after 5 in a row as one that fails is (`PushTransport::slow_after`); storing the endpoint again keeps its failures, and one disabled for them stays disabled (`keep_failures`), so the browser ends its subscription and subscribes again for a new endpoint (`WebrootPush.js` `subscribeAgain`); and each recipient's pushes take at most 6 seconds of a round: the rest of that user's are put off to the next round and the pushes due are read again, up to 4 times a round, so a user with many old pushes does not hold everyone else's (`PushTransport::user_round_budget`, `UserBudget`, `put_off`) (plans/archive/Security-Review-Medium.md SEC-COM-81). `store#WebPushSubscription` (`POST /WebPush/store`, any signed-in user) makes a row for each new endpoint (https with a host and no user part) and keeps at most `push/web@max-subscriptions` (10) of a user's active, disabling the longest unregistered past it (`cap_subscriptions`, SEC-COM-81), so a user's stored endpoints still decide where the server posts for each message of their rooms, at most ten times a message; a user's browser subscriptions are removed at logout, and by `forget#UserWebPush` when the account is disabled for good or terminated (the entity ECA `UserAccountWebPushEnds`; a lockout is left alone) and when `revoke#AccountAccess` or `revoke#OwnAccess` ends the sessions. `register#PushDevice` (`/qapps/registerClientPush`, a signed-in app holding a live device key of the user) holds a device key to one row; with provider `unifiedpush` its `token` is an https endpoint the server posts to in the same way. A VAPID token goes to whatever host an endpoint names, for UnifiedPush too when the key is set. `send#TestPush` (`/qapps/testClientPush`) queues a push for the caller's own device or the endpoint the caller names, one a user every 10 seconds whichever device asks (SEC-COM-81). `ack#Push` (`/qapps/ackClientPush`) counts only the caller's own push or device. `find#PushHealth` (System, Push Health) needs `PushHealthAdmin` (ADMIN) and returns no endpoint or key. A user's do not disturb allowed list (`store#DndAllowed`) is the user's own preference; it lets the people on it ring the user's phones through do not disturb.
+- **Device pushes** (plans/archive/Comms-Messaging.md §7; `service/chat_push.rs`, `ChatPushServices.xml`). A message pushes to the devices of the room's members, and of a user it mentions who may read the room, by the room's level; no service takes a recipient from the caller (`append#Event` writes the job, `run#ChatPush`, `queue#ReadClear` and `filter#RingUsers` are `allow-remote="false"`). Each push is encrypted to its device's keys (RFC 8291) for every provider; the push service sees the device's token or endpoint, the time, a collapse key or Topic (an HMAC, keyed by `push/web@vapid-key`, of the registration, the room and the kind: no room id, and no link between two users' pushes of a room) and, for FCM, the registration id. A device that moves to another user drops what waits for it, and a send checks the device's user. An encrypted room's push has the room's name and the sender's name, never text; a user whose `CHAT_NOTIFY_PREVIEW` is N gets no snippet. An FCM device that gave no keys gets `{kind, pushId}` only for a chat push; a notification to it keeps its kind, topic and tag only, and a call's ring goes to Google as it was, with `callSessionId`, `chatRoomId` and `caller` readable (`fcm.rs`). By default a plain room's push carries a snippet of the body (140 characters), the room name and the sender, which a locked device may show; only `CHAT_NOTIFY_PREVIEW` `N` removes the snippet. The payload is written to `PushOutbox.payloadJson` (not an encrypted field) when the job is worked and kept until 7 days after the push is done. A deleted message is left out only when the payload is written: `fan_out_job` keeps, of a message's recipients, only users whose account may still sign in (`signing_in`: not disabled for good, not past its `terminateDate`). At the send the worker checks the time to live (4 weeks), the read marker, that the device is enabled and still the user's, and a native device's key, and drops a push written 30 seconds or more before when its event is redacted, its user left a room that is not direct, or its account may not sign in (`gone_since_queued`), so a push held by do not disturb or waiting on its push service does not outlive those. Retention does not name `PushOutbox`. One thread a node (`moqui-chat-push`) sends all chat pushes one after another, up to 500 a round, each a blocking POST with a 3 second timeout for the whole request (a Web Push or UnifiedPush one), internal addresses refused and no redirects (one exception, for test and development runs only: `push/web@allow-loopback`, false by default and refused on a production instance with an error in the log, lets a push go to a push service on this host's own loopback, `localhost` posted to 127.0.0.1 with no resolver and no proxy; any other internal address stays refused); a 2xx answer is delivered, and an endpoint that never answers is tried 12 times. A Web Push or UnifiedPush answer taken after 2 seconds counts as a failure of its endpoint though delivered, so one that answers late is disabled after 5 in a row as one that fails is (`PushTransport::slow_after`); storing the endpoint again keeps its failures, and one disabled for them stays disabled (`keep_failures`), so the browser ends its subscription and subscribes again for a new endpoint (`WebrootPush.js` `subscribeAgain`); and each recipient's pushes take at most 6 seconds of a round: the rest of that user's are put off to the next round and the pushes due are read again, up to 4 times a round, so a user with many old pushes does not hold everyone else's (`PushTransport::user_round_budget`, `UserBudget`, `put_off`) (plans/archive/Security-Review-Medium.md SEC-COM-81). `store#WebPushSubscription` (`POST /WebPush/store`, any signed-in user) makes a row for each new endpoint (https with a host and no user part) and keeps at most `push/web@max-subscriptions` (10) of a user's active, disabling the longest unregistered past it (`cap_subscriptions`, SEC-COM-81), so a user's stored endpoints still decide where the server posts for each message of their rooms, at most ten times a message; a user's browser subscriptions are removed at logout, with a session that is ended (a password change ends every session but the one that changed it, `revoke#Sessions` and `end#UserVisit` those named, `revoke#AllAccess` all but the asking one's, and `session-config` `absolute-hours` and `max-per-user` those they end; `forget_sessions` in `web_push.rs`; a session with a new id after a re-authentication goes on with its own, one that only timed out keeps its own, and a browser that signed in again stores it for the session it has now), and by `forget#UserWebPush` when the account is disabled for good or terminated (the entity ECA `UserAccountWebPushEnds`; a lockout is left alone) and when `revoke#AccountAccess` or `revoke#OwnAccess` ends the sessions. `register#PushDevice` (`/qapps/registerClientPush`, a signed-in app holding a live device key of the user) holds a device key to one row; with provider `unifiedpush` its `token` is an https endpoint the server posts to in the same way. A VAPID token goes to whatever host an endpoint names, for UnifiedPush too when the key is set. `send#TestPush` (`/qapps/testClientPush`) queues a push for the caller's own device or the endpoint the caller names, one a user every 10 seconds whichever device asks (SEC-COM-81). `ack#Push` (`/qapps/ackClientPush`) counts only the caller's own push or device. `find#PushHealth` (System, Push Health) needs `PushHealthAdmin` (ADMIN) and returns no endpoint or key. A user's do not disturb allowed list (`store#DndAllowed`) is the user's own preference; it lets the people on it ring the user's phones through do not disturb.
 
 ## Call services
 
 `org.moqui.call.CallServices` (logic in `runtime/components/base/framework/service/org/moqui/call/Calls.js`) are reached from the BasicComms `Calls` screens and from `/notws` and `/callws`.
 
-- **Who sees a call.** A user sees a call they are a participant of and were not removed from, a meeting whose call link they own, and a group call of a room they are a current member of (not a direct or phone call). Any other call is "not found".
+- **Who sees a call.** A user sees a call they are a participant of and were not removed from, a meeting whose call link they own, and a group call of a room they are a current member of (not a direct or phone call). Any other call is "not found". Someone who leaves a room or is taken out of it (`remove#Member`) is out of its group calls and meetings that go on once that commits (`leave#RoomCalls`): their legs close, they hear no more of the call's state, and they join again only as a member of the room again; the owner of the meeting's call link stays.
 - **Binding a leg.** `bind#Connection` needs the leg to be the caller's, in that call, admitted and answered. The ICE servers go to an admitted participant with an answered leg.
 - **Hosts and guests.** Only a call's host or the link's owner removes a participant. Someone with an answered leg in the call, or the link's owner, admits or denies a waiting guest.
 - **Call links.** A call link belongs to its maker (`create#CallLink`; with a room, only one the user may post in). It lasts 1 hour to 90 days, a week by default. `find#CallLinks`, `revoke#CallLink` and `open#CallLink` act on the caller's own links.
@@ -73,8 +73,7 @@ same person may ask again under any name. The page's transitions are `joinGuest`
 `recordingState`, `ackRecording`, `withdrawRecording`, `ackTranscript`, `withdrawTranscript`, `boardFile`,
 `uploadBoardFile` and `leaveGuest`, all
 without the session token. `joinGuest` takes a name of up to 60 characters and gives a 40-character credential that
-lasts 4 hours (hash kept). basic-comms declares a per-client rate limit for it (`call-guest`: `POST /call/*/joinGuest`,
-10 a minute, burst 5), which applies only while per-client web protection is on (`webapp-list/webapp[webroot]@trusted-proxies` set, or
+lasts 4 hours (hash kept). basic-comms declares a per-client rate limit for it (`call-guest`: `POST /call/*/joinGuest`), which applies only while per-client web protection is on (`webapp-list/webapp[webroot]@trusted-proxies` set, or
 `webapp-list/webapp[webroot]/web-protection@enabled` `true`; [Web protection](Attack-Surface-Web.md#web-protection)). On the default conf `joinGuest`
 has no per-client limit.
 
@@ -91,9 +90,9 @@ has no per-client limit.
   people in the call and to the link's owner.
 - A meeting takes at most 50 guests with an open guest leg, waiting or in the call (`callFull`). A guest who leaves,
   whose credential runs out or whose offered leg times out no longer counts (SEC-COM-05). A link takes at most
-  `calls@guest-joins-per-minute` (20) joins a minute whatever the client (`tooManyJoins`).
-- `/callws` holds at most 64 sockets on a node that have not yet sent a credential, 4 of them from one client address,
-  each for up to 5 seconds (SEC-COM-04). Another socket is answered 503. A socket refused for its first frame (none,
+  `calls@guest-joins-per-minute` joins a minute whatever the client (`tooManyJoins`).
+- `/callws` limits the sockets on a node that have not yet sent a credential, in all and from one client address, and
+  closes each soon (SEC-COM-04). Another socket is answered 503. A socket refused for its first frame (none,
   not a credential, or one that does not work) counts as a failed sign-in of its client for web protection.
 - A leg, a guest's or a member's, joins at most 20 times a minute, and sends 600 offers, answers, candidates, tracks and
   layer choices a minute; past that they are answered `rateLimited`. The media node keeps at most 256 candidates and 512
@@ -111,7 +110,7 @@ Stage requests (`ask`, `take`, `approve`, `lower`, `stop`, `inkMode`, `inkSurfac
 
 A signed-in local web leg gets the `member_screen` flag at bind. The socket tracks the presenter from stage revisions (`note_stage`). Before spending the rate allowance or resolving a screen, it checks both flags for `follow/navigate` and `follow/locate`. A location update changes the section, dialog or pointer on the last resolved screen. `catchUp` asks for the latest position. For a call spanning media nodes, a leg node forwards the follow frame to the origin, which relays it to the other leg nodes. Each delivers it only to eligible member pages. The page quietly drops refusals marked `follow:true`, including `followRate`. A follower receives permitted identifiers declared by the screen or a read-only transition, including name values such as `userName`. A member can therefore receive the name even when their own session lacks permission to open the destination.
 
-A collaboration join for a meeting board binds the page to the meeting, leg and actor. Reads, edits and outgoing frames use that room’s in-memory grant. Call and membership changes publish `collab-recheck` after commit, prompting a check on the next tick. The periodic check asks again every ten seconds. Default per-socket allowances are 1,200 updates and 600 awareness messages per minute. A fifth consecutive excess update removes that socket’s clients from the document.
+A collaboration join for a meeting board binds the page to the meeting, leg and actor. Reads, edits and outgoing frames use that room’s in-memory grant. Call and membership changes publish `collab-recheck` after commit, prompting a check on the next tick. The periodic check asks again every ten seconds. A socket has an allowance of updates and of awareness messages. After some excess updates in a row, one removes that socket’s clients from the document.
 
 A board element that runs a page (`iframe`, `embeddable`, a magic frame) or carries generated HTML (`customData.generationData`) is refused by the codec and dropped by the page, and an update may set only the background and grid. Guests get no other editor's user id; a presence's name and followed leg are the server's. A board's SVG previews are attachments served as `image/svg+xml` with an attachment disposition and the sandboxing CSP, shown only through `<img>`.
 
@@ -144,15 +143,15 @@ stored unless `calls/captions@store` is `true`.
 `transcribe#CaptionAudio` takes only a participant of the call as the quota's user, caps a chunk at 4 MiB, and as
 `_edge_` takes only a call whose media is on the edge node. Each caption goes to every leg of the room, a guest's too,
 as `{rtc: 'caption', leg, participant, name, seq, text}`; the text is the provider's answer, trimmed only
-(`crates/moqui-host/src/rtc/captions.rs`). Caption jobs run on the service pool, at most half its workers for all calls
-of the node. The captions thread decodes every browser's Opus and has no `catch_unwind`. A stored caption is a
+(`crates/moqui-host/src/rtc/captions.rs`). Caption jobs run on the service pool and take only a part of its workers for all calls
+of the node. The captions thread decodes every browser's Opus with moqui-audio's decoder, which checks each packet and catches a panic. A stored caption is a
 `CallTranscript` row with `callSessionId` and `callLegId` and no `callRecordingId` (`store#CallTranscript`, which takes
 only a leg of that call). Only a kept transcript's services read them, and only those tagged for it (below): a caption
 kept by `calls/captions@store` alone is read by no service. `expire#Recordings` deletes a live caption (no recording,
 no voicemail, no voice note) older
 than `calls/captions@retention-days` (30; 0 keeps them); other `CallTranscript` rows are deleted by `callRecordingId`
-(a recording's) and by `voicemailId`. The call's participants have no reader of them, and the notice does not say the
-text is kept. A reader of the entity (the database, entity
+(a recording's) and by `voicemailId`. The call's participants have no reader of them; the notice of the captions says that the
+text is kept, and for how many days. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
 
@@ -224,27 +223,27 @@ Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by defa
 Cascading media nodes (`media-server@cascade-enabled`, off by default) add relay links between the media nodes of a call on the
 same UDP sockets: one str0m peer a room on each side, DTLS-SRTP like a browser leg, negotiated only by `rtc-signal`
 messages on the cluster's client-certificate HTTPS transport (kind `relay`), so only a cluster member opens one. The
-origin takes at most 8 links a room and 64 in all, and refuses more (`tooManyRelays`); a message of an older link is
+origin takes a limited number of links, for a room and in all, and refuses more (`tooManyRelays`); a message of an older link is
 dropped, a room that ended takes no new link, and a link not connected within 10 seconds is dropped. A leg node forwards
 to the origin only its own legs' tracks; the origin decides nothing a leg node asks beyond the layers it sends it. Any
 cluster member may open a link for any room id: the cluster's members are trusted alike.
 
-ICE-TCP (`media-server@tcp-port`, off unless set) takes TCP connections on the same address: at most 1,000, and 64 from one
+ICE-TCP (`media-server@tcp-port`, off unless set) takes TCP connections on the same address, a limited number in all and from one
 source address. A connection that sends
-nothing for 30 seconds is closed, and so is one of which no peer took a frame (its first is the ICE check that proves
-the leg's password) within 15 seconds of its open; at most 500 wait for that, 16 from one source. Each carries
+nothing for a time is closed, and so is one of which no peer soon took a frame (its first is the ICE check that proves
+the leg's password); those that wait for that are limited too, in all and from one source. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. The frames
-have a queue of their own (2,048, 16 of one connection; `rtc/tcp.rs`), of which the media thread takes 4 a turn, and 64
-signaling commands, before it runs the media and reads UDP again. A connection is read at 3,000 frames a second at most
-and closed after 100 in a row that no peer took. A port that
+have a queue of their own with a share for each connection (`rtc/tcp.rs`), of which the media thread takes a few a turn, and some
+signaling commands, before it runs the media and reads UDP again. A connection is read at a limited rate
+and closed after many in a row that no peer took. A port that
 did not bind as call media started is opened by the listener registry's retry once it is free, on the running node with
 the same limits ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC11-c).
 
 A bound leg's `mute`, `hand`, `reaction` and `unpublish` call frames are sent to every other leg of the room as a new
 frame of only that frame's own fields (booleans, an emoji of at most 64 bytes, a short `mid` or `source`), with `from`
 and `callLegId` the sender's, made by the media node (`crates/moqui-host/src/rtc/driver.rs` `relayed_frame`). An
-admitted guest's leg sends them too. A call frame is at most 128 KiB; a larger one is refused (`tooLarge`). A leg
-relays at most 20 of these at once and 5 a second after (`RelayBucket`); the rest are answered `rateLimited`. Any other `rtc` value is answered as an error.
+admitted guest's leg sends them too. A call frame is at most 128 KiB; a larger one is refused (`tooLarge`). A leg's
+relays of these are rate limited (`RelayBucket`); the rest are answered `rateLimited`. Any other `rtc` value is answered as an error.
 
 End-to-end encrypted calls (W8, [WebRTC, Encrypted calls](../interfaces/WebRTC.md#encrypted-calls)) open nothing new.
 Each browser SFrame-encrypts its frames (RFC 9605, AES-128-GCM on WebCrypto, in an `RTCRtpScriptTransform` worker) with
@@ -280,7 +279,7 @@ file, anyone else "not found" (an empty JSON answer) for the same id. No route s
 to users, and an app's record links (BOSS) go through the same services. The guest page's `ackRecording` and
 `withdrawRecording` take the guest's credential and act on its own leg only. Every leg gets the notice, and each is
 logged (`CallNoticeConsent`, with every earlier acknowledgement and withdrawal in `CallNoticeConsentHistory`). One
-person consents again after a withdrawal at most 5 times in 10 minutes, on a recording and on a transcript; a withdrawal
+person consents again after a withdrawal a limited number of times, on a recording and on a transcript; a withdrawal
 is always taken.
 The files count toward the owner's personal drive quota only when the owner has a personal drive with `quotaBytes`
 (`CallRecordings.js:162`): then a full drive refuses a start, and a recording that fills it stops, so recording cannot
@@ -342,10 +341,10 @@ lasts until it expires (5 minutes). Its rules:
   user table only when the request's MESSAGE-INTEGRITY holds for that name's password (`admit_message`,
   `Message::validate_integrity`); any other request gets the server's 401, as an unknown name does (plans/archive/Security-Review.md
   SEC-COM-13, fixed). turn-server-proto has no removal, so names that proved their password stay for the life of the
-  process, bounded by the credentials the services issue. The TCP and TLS listeners take 512
-  connections at once and 16 from one source (an IPv6 /64 is one). A connection has 10 seconds to send its first whole
-  message (the TLS handshake included), and is closed after 10 minutes with nothing read or written, when 512 messages
-  wait to be written to it, or when a write takes over 5 seconds. The UDP listener has no per-source limit; it reads
+  process, bounded by the credentials the services issue. The TCP and TLS listeners take a limited
+  number of connections at once, in all and from one source (an IPv6 /64 is one). A connection has a short time to send its first whole
+  message (the TLS handshake included), and is closed after a time with nothing read or written, when too many messages
+  wait to be written to it, or when a write takes too long. The UDP listener has no per-source limit; it reads
   datagrams into a 2,048 byte buffer.
 
 coturn can take its place ([TURN](../interfaces/TURN.md)), with the same secret and a deny-all, allow-media-node
@@ -372,9 +371,10 @@ channel is one per process and cleared by the stop that owns it. An exposed SIP 
 rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 
 - **Who is answered.** An INVITE from a trunk's host (each address of its SRV targets, for a trunk set up by name
-  with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call; any other
-  INVITE or REGISTER is challenged with SIP Digest (SHA-256, then MD5 unless `sip-server@md5-digest` is
-  false; nonces that expire after 5 minutes and carry random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
+  with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call (on a
+  trunk a number's person set up from their own account, only one to that number: "JMP's account commands"); any other
+  INVITE or REGISTER is challenged with SIP Digest (SHA-256, then MD5 unless `sip-server@md5-digest` is false; nonces
+  that expire after 5 minutes and carry random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
   (profile "PBX on a private network") answer it: a provider trunk's are the provider account's password, so a digest
   with them is refused and counted as a failure, and a provider's calls come only from its addresses. A listed address
   range is at most a /8 (IPv4) or a /32 (IPv6); the services refuse a wider one and the engine ignores it. An OPTIONS from a trunk's address is answered 200 and
@@ -421,26 +421,26 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   emergency first), so a phone's credentials give no more than its user has. Plain RTP from a phone is taken from its
   SDP's address or the address it signals from (its NAT's), on any port until the first packet latches.
   `SipDeviceServices.create#SipDevice` gives any signed-in user a credential for their own account (another user's only
-  with `VoiceAdmin`), at most 10 active devices a user, with the registrar on or off. It asks for no recent sign-in. The
+  with `VoiceAdmin`), at most 10 active devices a user, with the registrar on or off. The
   credential holds until `rotate#SipDeviceCredential` or `revoke#SipDevice`, until an administrator's
-  `revoke#AccountAccess`, or while the account is disabled (`get#SipDeviceAuth` answers nothing for a disabled user); a
+  `revoke#AccountAccess`, or while the account is disabled or past its end date (`get#SipDeviceAuth` answers nothing then); a
   password change does not end it. `find#SipDevices` returns each binding's source address, port and user agent to the
   device's owner and to a voice administrator, never a verifier.
 - **Failed digests block the source.** `authFailureLimit` failures in `authFailureWindowSeconds` from one address
-  block it for `authBlockSeconds` (5 in 10 minutes, for an hour, by default): its SIP datagrams and stream messages are
+  block it for `authBlockSeconds`: its SIP datagrams and stream messages are
   dropped before a transaction is made, no SIP answer is sent (a STUN Binding request on the UDP port is still
   answered, and its TCP and TLS connections stay open within the connection caps), and the block is kept in
   `VoiceAuthFailure` across
   restarts (the engine counts failures in memory and writes only the block). The blocks an edge node's engine reports
   are kept as `edge:<address>` rows apart from the local engines', never handed to them, removed once ended and
   capped an hour ([Attack-Surface-Cluster-Edge.md](Attack-Surface-Cluster-Edge.md)). An IPv6 source counts as its /64. The
-  engine tracks at most 50,000 sources; when full, the ones not blocked go first, so rotating addresses does not lift
+  engine tracks a limited number of sources; when full, the ones not blocked go first, so rotating addresses does not lift
   the blocks. No account is locked or counted.
   A nonce's MAC covers the address the challenge was sent to (`NonceBook::nonce`, `verify`; an IPv4-mapped IPv6
   address is the same address): an answer with a nonce not issued to its own source is challenged again and not
   counted, so only a source that received the challenge counts failures against itself. A failed answer from a trunk's
-  target or listed inbound address is refused (403) and never counted (`authenticate`, `trunk_by_address`; SEC-COM-25,
-  fixed); a block an operator set or one reloaded from `VoiceAuthFailure` still applies to it.
+  target or listed inbound address is refused (403) and never counted (`authenticate`, `trunk_address`; SEC-COM-25,
+  fixed; a number's own trunk is not one of these); a block an operator set or one reloaded from `VoiceAuthFailure` still applies to it.
 - **What an incoming call reaches.** Only a number in `PhoneNumber` rings anyone, through the call services'
   ringing; the SDP must be audio with a codec in common, and SRTP when the trunk's profile requires it (488
   otherwise).
@@ -534,29 +534,29 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   call at debug (`crates/moqui-host/src/sip/mod.rs`); the default level is info (`logging@level`), and digits of a
   voicemail or IVR session return before that line, so a voicemail PIN typed on a phone is not logged even at debug.
 - **Floods.** rsipstack has no caps of its own, so the engine's transport inspector holds new requests to
-  `sip-server/limits@request-rate` a second per source (`sip-server/limits@request-burst` at once; 20 and 100 by default, an IPv6
-  source as its /64), drops them while `sip-server/limits@max-transactions` (2,000) run, and closes TCP and TLS connections past
-  `sip-server/limits@max-connections` (500), or past `sip-server/limits@max-connections-per-source` (100) from one source, so one source cannot
+  `sip-server/limits@request-rate` a second per source (`sip-server/limits@request-burst` at once; an IPv6
+  source as its /64), drops them while `sip-server/limits@max-transactions` run, and closes TCP and TLS connections past
+  `sip-server/limits@max-connections`, or past `sip-server/limits@max-connections-per-source` from one source, so one source cannot
   hold the connections the registrar's phones keep open. All unknown sources together (no trunk's address, bound phone's
-  or authenticated connection's) have 200 new requests a second (2,000 at once), 50 INVITEs among them (500), and three
-  quarters of the transactions (`strangers.rs`): this bounds what rsipstack keeps of answered requests for 32 seconds
+  or authenticated connection's) have a rate of new requests, one of INVITEs among them, and a share
+  of the transactions (`strangers.rs`): this bounds what rsipstack keeps of answered requests
   and the cost of clearing it, and leaves the known the rest. What is over is dropped unanswered; requests in a dialog
   and responses pass, so calls
   going on are not cut. A request is in a dialog only when
   `DialogLayer::get_dialog` finds its Call-ID and both tags (`ua.rs` `is_new_request` with `Known`); a CANCEL, or the ACK
   of a non-2xx answer, passes only when it names an INVITE the inspector let through (`AdmittedInvites`: the top Via's
-  sent-by and branch, kept 40 seconds, at most 10,000), and an ACK whose dialog exists passes. Every other request,
+  sent-by and branch, a limited number kept a short time), and an ACK whose dialog exists passes. Every other request,
   a made-up To tag included, is held to the rate and the transaction cap. `incoming` treats an INVITE or REGISTER with no
   matching dialog as a new one (challenged, or taken as a trunk's call from a trunk's address). A blocked source is
-  still dropped first. Answers sent before an incoming call's decision expire after 30 seconds (1,000 at most).
-  A TLS client has 10 seconds to finish its handshake; at most 128 handshakes run at once and 8 from one source (an IPv6
-  /64 is one), and a connection past either is closed. A TCP or TLS connection that sends no byte for 300 seconds is
+  still dropped first. Answers sent before an incoming call's decision expire, and are limited in number.
+  A TLS client has a short time to finish its handshake; the handshakes at once are limited, in all and from one source (an IPv6
+  /64 is one), and a connection past either is closed. A TCP or TLS connection that sends no byte for a time is
   closed (rsipstack's default; a CRLF keepalive counts as a byte). An accepted TCP or TLS connection on which no
   request authenticated (a phone's REGISTER or call, a PBX trunk's digest) and that is not from a trunk's address is
-  closed after `sip-server/limits@unauthenticated-seconds` (30), and a source with no trunk address, phone binding or
-  authenticated connection holds at most `sip-server/limits@max-connections-per-unknown-source` (10) (SEC-COM-26). A SIP message over a stream is at most 65,535 bytes.
+  closed after `sip-server/limits@unauthenticated-seconds`, and a source with no trunk address, phone binding or
+  authenticated connection holds at most `sip-server/limits@max-connections-per-unknown-source` (SEC-COM-26). A SIP message over a stream is at most 65,535 bytes.
 - **Limits.** A leg's jitter buffer holds 10 packets; a leg's consumer queue a second of frames; datagrams over 2 KiB
-  are cut. A leg's RTP socket is read until it is empty each tick, with no count. The engine registers its node (`SipNode`) every 20 seconds.
+  are cut. A leg reads at most 64 datagrams of its RTP socket each tick (`MAX_DATAGRAMS_PER_TICK`). The engine registers its node (`SipNode`) every 20 seconds.
 - **Settings that name addresses and audio.** `sip-server@public-address` is the address put in Contact headers and SDP, and
   is required when a SIP host binds every address. `sip-server@domain` is the digest realm (`sip-server@public-address`, else `moqui`,
   when empty). `voicemail@prompt-location`, `calls@hold-music-location`, `calls/recording@prompt-audio` and
@@ -572,8 +572,8 @@ The XMPP server (`crates/moqui-xmpp`, host `src/xmpp/`, [XMPP](../interfaces/XMP
 `xmpp-server@tls-host`, and `/xmpp-websocket` with `xmpp-server@websocket-enabled`. Federation (server to server, C3b)
 is a further public port while `xmpp-server@s2s-enabled` is true, below. `xmpp-server@host` defaults to `0.0.0.0`, so `xmpp-server@port`
 listens on every IPv4 address once XMPP is switched on. `xmpp-server@tls-host` is empty by default and then takes `xmpp-server@host`; an empty
-host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have 10 seconds. A connection with nothing read
-for 600 seconds is closed, and a write the client does not take for 60 seconds ends it. It starts and stops while the
+host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have a time limit. A connection with nothing read
+for a time is closed, and a write the client does not take ends it. It starts and stops while the
 server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8, `listeners/xmpp.rs`): turned off, or started again for a
 new domain, port or host, its client ports close at once, `/xmpp-websocket`, `/xmpp-upload/` and an edge node's tunnels
 stop reaching it (both routes answer 404 while it is off), and its sessions over every transport are told
@@ -622,33 +622,31 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   accounts loaded before the form was kept whose names give one form have one JID, and none of them signs in over XMPP.
   A new account of a name whose form another has is refused (`UserAccountCanonicalUsername`).
 - **Failures** are counted per source address (moqui-lib `source_guard.rs`, as the SIP engine counts failed digests):
-  5 in 10 minutes block the address for an hour, a /64 for IPv6; the account is never locked. A SCRAM exchange started and
-  not finished counts apart, 50 in 10 minutes (`SourceGuard::unfinished`). The counter is in memory
+  some in a short time block the address for a while, a /64 for IPv6; the account is never locked. A SCRAM exchange started and
+  not finished counts apart (`SourceGuard::unfinished`). The counter is in memory
   in each node's process (`Server.guard`): it is not shared between nodes, not kept across a restart, and not the web sign-in's.
   Over WebSocket the
   address is the HTTP listener's `ClientAddr` (the client a trusted proxy names), the value web protection uses. Over
   an edge tunnel on a local node it is the `x-moqui-edge-client` header of the tunnel's CONNECT on the down connection
   (`edge_link/down.rs`), which the edge node writes from the TCP peer it accepted: whoever holds the edge node's end of
   the link names any client address, and with it which address is blocked, counted and checked against `ipAllowed`. On
-  an all-in-one node it is the accepted socket's. At most 20 connections from one address at once and 10,000 in all
-  (TCP and WebSocket); a connection that has not signed in and bound a resource within a minute is closed at the next
-  30 second tick, so it lasts
-  60 to 90 seconds, and one that signed in and bound nothing runs no credential check until then; a stanza or stream header over 256 KiB,
-  or nested over 32 deep, ends the stream; a session whose pushes back up (512) is closed. The 256 KiB count
+  an all-in-one node it is the accepted socket's. Connections are limited, from one address at once and in all
+  (TCP and WebSocket); a connection that has not signed in and bound a resource soon is closed, and one that signed in and bound nothing runs no credential check until then; a stanza or stream header over 256 KiB,
+  or nested over 32 deep, ends the stream; a session whose pushes back up is closed. The 256 KiB count
   (`framing.rs` `feed`) leaves out only whitespace between stanzas: a call that ends in `NeedMoreData` at depth 1 is
   counted while a start tag is under way (minidom's builder stays at depth 1 until a top-level stanza's `>`), so a start
   tag sent in pieces that each end in the middle of an attribute counts whole and ends the stream at the limit
   (SEC-COM-82). rxml does not refuse an element for its number of attributes (a token is at most 8,192 bytes); the
   count bounds them. Over `/xmpp-websocket` a frame is at most `max_stanza_bytes`.
-  Stream management keeps at
-  most 1,000 unacknowledged stanzas and 4 MiB of them (SEC-COM-93), and 10 detached sessions a user; PEP 200 nodes a user and 256 items a node;
-  uploads 60 slots a user an hour. A detached session is resumed only by a sign-in of the same user. It runs no
+  Stream management limits
+  the unacknowledged stanzas it keeps, by number and size (SEC-COM-93), and the detached sessions of a user; PEP limits the nodes of a user and the items of a node;
+  uploads the slots of a user an hour. A detached session is resumed only by a sign-in of the same user. It runs no
   credential check (`conn.rs` `wait_detached` calls no `tick`), so for up to `xmpp-server@resume-seconds` (300, at most 3600)
   a session of a revoked app password or a disabled account goes on taking pushes into its unacknowledged queue.
   One MAM query returns up to 250 messages, each with up to two more service calls; a MUC join asks up to 100.
   A PEP item is at most 262,144 characters, and `publish#PepItem` keeps one only while the user's PEP items stay within
-  `xmpp-server@pep-max-bytes` (20 MiB) of UTF-8 (`XmppPepItem.payloadBytes`, the replaced item not counted). `block#Jids` takes
-  500 JIDs a call and blocks none past `xmpp-server@block-max-jids` (1,000); `enable#Push` adds a row for each `pushJid` and
+  `xmpp-server@pep-max-bytes` of UTF-8 (`XmppPepItem.payloadBytes`, the replaced item not counted). `block#Jids` takes
+  500 JIDs a call and blocks none past `xmpp-server@block-max-jids`; `enable#Push` adds a row for each `pushJid` and
   `node` and keeps none past `xmpp-server@push-max-registrations` (50, a replacement not counted). Past a cap the IQ is refused
   with `resource-constraint` (type wait); 0 is no cap. There is no per-session stanza rate limit; a session's stanzas are
   worked one at a time.
@@ -663,8 +661,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `presence` to a local user are handed as they are to that user's sessions on the same node (`route_to`). The server
   sets `from` to the sender's full JID. No room or other relation between the two users is checked. `Registry::route`
   drops it before the receiving session's queue when that session's block list (as it read it) holds the sender, holds
-  one user to `xmpp-server@routed-rate` (20) a second and `routed-burst` (200) at once towards another user's
-  sessions, and past those or a full queue (the 512 above) refuses it to the sender with `resource-constraint`; the
+  one user to `xmpp-server@routed-rate` a second and `routed-burst` at once towards another user's
+  sessions, and past those or a full queue refuses it to the sender with `resource-constraint`; the
   receiving session is never closed for it (SEC-COM-19). A PEP notification to another user is routed the same way.
   The session also drops one whose sender is in its block list when it takes it. A message with a body to a local user's JID opens or reuses the direct room with that user
   (`XmppServices.get#DirectRoom`, which calls `ChatServices.create#Room` with `CrtDirect`) and is stored by
@@ -690,10 +688,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   advertised and a request gets an empty list. On, a credential keyed to the user (`xmpp.<userId>`) may relay to public
   unicast addresses only, never loopback, private, link-local, shared or documentation ranges ([TURN](#turn)); it is a
   relay to the internet within the TURN quotas, as a public TURN service's is. An external user (`EXTERNAL_USER`) never
-  gets one, and a user at most `xmpp-server@turn-per-hour` (30) an hour (counted on the distributed cache
-  `moqui.xmpp.turn.issued`); a refusal is the same empty list. The count is read and then written (a cache `get`,
-  then `put`), and a user's sessions run on separate workers, so two that read the same count both pass: a user with n
-  sessions can get up to about n credentials for each count, bounded by the user's connections (20 an address).
+  gets one, and a user at most `xmpp-server@turn-per-hour` an hour (counted on the distributed cache
+  `moqui.xmpp.turn.issued`); a refusal is the same empty list. The count is not exact for a user with
+  several sessions at once; the limit on connections bounds those.
 - **Push** (XEP-0357) registrations are stored, with their app server's secret encrypted; a notification has the message
   count only, and goes to the app server by federation while it is on, else nowhere.
 - **Federation** (C3b, `crates/moqui-xmpp/src/s2s/`, host `src/xmpp/s2s.rs`; off by default, `xmpp-server@s2s-enabled`).
@@ -751,8 +748,19 @@ sign-ins by source are kept across its starts (one guard for every start of it),
 - **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
   (not remote) run only for the JMP bridge's owner or a ChatBridgeAdmin, and send only to that bridge's gateway, from
   its number's address; the answers are data forms shown as text and fields, never markup. A result's SIP account
-  changes only that number's JMP trunk (`apply#SipAccount`, internal), with the JMP preset's transport and media and
-  never emergency-capable, so a command cannot point another number's calls elsewhere.
+  becomes that number's own trunk (`apply#SipAccount`, internal; `VoiceTrunk.ownPhoneNumber`), with the JMP preset's
+  transport and media and never emergency-capable, while the number is still the bridge's and routed to its owner. So a
+  person who is no voice administrator names a trunk's host; what holds it: over this server's federation the answer is
+  from the authenticated gateway, and over a JID on another server, whose word it only is, the host must be one of
+  `chat@jmp-sip-hosts` or a name under it (`auth.bandwidth.com`, JMP's carrier). The engine resolves such a trunk,
+  registers with it, places calls to it and exchanges sound with it at public addresses only
+  (`moqui_lib::net::internal_address`); the later requests of a call go where the other side names, as in any call
+  ("Who is answered", [SIP](#sip)). It carries its number's calls alone:
+  calls in from its address are taken on it only when they are to that number, else on an administrator's trunk at the
+  address; a number with no trunk never goes out by it; no other number can be set to it; and its address is neither
+  known nor free of the block, as an administrator's trunk's is. It never replaces another provider's trunk, nor the host
+  of a trunk an administrator made. It is removed when the number is routed to someone else, set to another trunk or
+  removed. People who may present the number as their caller ID call by it.
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
@@ -787,7 +795,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   type is the one the uploader gave the slot. A type that starts with `image/`, `audio/` or `video/` is served inline,
   except the exact text `image/svg+xml` (a type with a parameter or another case, such as `image/svg+xml;
   charset=utf-8`, is inline). Every answer has `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`. A
-  user's slots are limited to 60 an hour and ten times `xmpp-server/upload@max-bytes` an hour, and uploads count toward no
+  user's slots are limited an hour, by number and by bytes, and uploads count toward no
   drive quota. `attach#Upload` makes a `ChatAttachment` of the room on the same stored file, with the uploader's file
   name and content type. It refuses an upload that is not the caller's own completed one, and the session then logs the
   upload by its file name at WARN, never the URL whose token reads it. `clean_XmppUploads_daily` (`XmppServices.clean#Uploads`) removes slots never
@@ -805,13 +813,11 @@ user's number that nobody answers, and on the access number (`PnrVoicemail`) whe
 
 - **The PIN over the phone.** A caller who presses `*` in a greeting, or calls the access number, can enter a box
   number and a PIN. `check#VoicemailPin` (internal) checks it against the box's argon2 hash and limits failures per
-  box (5 in 15 minutes, then 15 minutes refused from any caller) and per source (the caller's number, 10 in an hour,
-  then an hour). The source is a caller ID the caller can fake, so the box's limit is the one that holds: up to 480
-  guesses a day (5 every 15 minutes), which tries every four-digit PIN in three weeks and every six-digit one in under
-  six years, so a new PIN
-  has at least `voicemail@pin-min-digits` (6 by default) digits. A box that does not exist, has no PIN, or is blocked is refused in
+  box, which is then refused from any caller for a while, and per source (the caller's number). The source is a caller ID the caller can fake, so the box's limit is the one that holds: a longer PIN is what
+  keeps guesses from reaching it, and a new one has at least `voicemail@pin-min-digits` digits. Wrong PINs can so keep an
+  owner from their box by phone for a while; the Calls pages go on working. A box that does not exist, has no PIN, or is blocked is refused in
   the same words after the same hash work and is counted the same way, so the answers say nothing of which boxes
-  exist. Three refusals end the call, and a refusal whose answer says `blocked`
+  exist. A few refusals end the call, and a refusal whose answer says `blocked`
   ends it at once. Failures for a number with a box are counted on the box, failures for digits with no box on those
   digits. The PIN is never logged, and weak ones (one digit repeated, a run) are refused
   when set. Accepted, the caller hears only that box's new messages, and its keys act only on them (`act#PhoneVoicemail`
@@ -834,9 +840,9 @@ user's number that nobody answers, and on the access number (`PnrVoicemail`) whe
 - **Mail out.** The email notice carries only a link unless the owner turns on the audio or the transcript in it; the
   screen warns that mail cannot be recalled. Transcription sends the audio to the speech provider only when
   `voicemail@transcribe` is on.
-- **Limits.** A box holds at most `voicemail@max-messages` (500, the trash not counted) and takes 10 messages an hour
-  from one number (30 from callers with none); past either the caller hears so and nothing is recorded or deleted. A
-  message is at most `voicemail@max-seconds` (120; at most 600), spooled to disk as it is recorded; one under a second
+- **Limits.** A box holds at most `voicemail@max-messages` (the trash not counted) and takes a limited number of messages an hour
+  from one number, and from callers with none; past either the caller hears so and nothing is recorded or deleted. A
+  message is at most `voicemail@max-seconds` seconds, spooled to disk as it is recorded; one under a second
   is dropped. `voicemail@prompt-location` names a folder (any resource location) of prompts the engine plays; it is
   empty by default.
 
@@ -866,7 +872,7 @@ webhook has no signature: its proof is a secret in the URL's query.
   A room linked to another network's room or group counts as one with people from outside from the link on, before one of
   them writes (`moqui_core::service::chat::outside_rooms`, one rule for `find#AgentHiddenRooms`, the chat agents, remote
   members and a call's assistant).
-- **Output.** A room's messages go only to the networks an administrator mapped it to; a link to an external room grants
+- **Output.** A room's messages go only to the networks it is mapped to; a link to an external room grants
   no rights. Delivery rows keep no message text. Two other entities do: a refused queued webhook is kept whole in
   `ChatBridgeWebhookRefused.requestJson` for 30 days (the body, the headers but cookie and authorization, the
   signature header), at most 1,000 a bridge, and a batch keeps its items in `ChatBridgeInbound.batchJson` until it is
@@ -895,8 +901,8 @@ webhook has no signature: its proof is a secret in the URL's query.
   noted from a provider's refusal, sets no `keywordDate`). Its once-only mark is a `ChatBridgeInbound` row with status
   done; the batch clean-up deletes other done rows after 30 days and keeps the `signal:` marks. On an edge node (or an all-in-one
   node for a paired node's bridge) the Twilio and Sinch adapters' signatures cannot be checked, so
-  `chat_bridge_edge.rs` queues any POST that has the signature header, whatever its value, within 120 a minute a
-  client address and 600 a minute a bridge (at most 10,000 live buckets; `EdgeRates::take` takes both tokens or
+  `chat_bridge_edge.rs` queues any POST that has the signature header, whatever its value, within a rate for a
+  client address and one for a bridge (`EdgeRates::take` takes both tokens or
   neither, the bridge's first); there a bridge that exists answers 200, 400 or 429, and a disabled one and an unknown
   one 401, before any rate is spent, and none of these counts for web protection. The webhook path has no secret of
   its own, so an anonymous caller still spends a bridge's allowance. The local node verifies the signature again (`apply#EdgeWebhook`, only for the queue's delegate user with
@@ -952,16 +958,16 @@ webhook has no signature: its proof is a secret in the URL's query.
   (`check#SmsSend`) before the group's room is made, and a group's reply checks each number again before the one group
   MMS goes, each recipient counted toward the day's limits. A group MMS that comes in is the group's room only when our
   number is among its recipients on that bridge; its sender is always kept, our own numbers are never its others, a
-  short code keeps a room of its own, and an outside number starts at most 5 new group rooms a day with one of our
-  numbers (50 for the number; past that, the sender's pair room), so a sender cannot flood the number's users with
+  short code keeps a room of its own, and an outside number starts a limited number of new group rooms a day with one of our
+  numbers (past that, the sender's pair room), so a sender cannot flood the number's users with
   rooms. `find#PhoneNames` (Chat's `phoneNames`, a GET) answers, for up to 50 E.164 numbers, only those of phone rooms
-  the caller is in (their mappings), at most 600 numbers an hour a user (`moqui.sms.names.asked`), the first contact name
+  the caller is in (their mappings), within an hour's limit for a user (`moqui.sms.names.asked`), the first contact name
   the apps' `call-context` providers give the caller (`call#Providers` as the user, the apps they may open); it takes no
   other user's id, so a user learns of a number only what their own apps would show them for a call from it, and
   cannot read an app's contacts by guessing numbers. `open#PairRoom` has an hourly limit of new rooms a user (`newRoomAllowed`, SEC-COM-99): each call with a new number
   makes a room and member rows for all the number's users and pushes "joined" to them, and it makes the number one of a
   phone room the user is in, which is all `find#PhoneNames` asks, so the bound on what a user with a text number reads
-  of an app's contacts is the providers' own answer for that user and the 600 an hour.
+  of an app's contacts is the providers' own answer for that user and the hour's limit.
 - **Internal services.** `send#Message`, `edit#Message`, `react#Message` and `redact#Message` take `senderActorId` only
   with authorization disabled. `get#LocalActors`, `get#ActorNames`, `get#RoomBridges`, `check#BridgeSupport`,
   `get#BridgeCapabilities`, `wake#BridgeDelivery`, `run#BridgeDeliveries` and the
@@ -1018,7 +1024,7 @@ way in, another bridge or a forged post, meets none); a direct message over a tr
 `sender_verified`; a channel never posts as a user, a shared prefix is refused); and, for `service`, `cache clear`, `js`
 and a registered command marked `changing`, the confirmation number from the same address within
 `chat/mesh@confirm-seconds`. The receiving bridge's trusted link is checked for `unlock`, `lock` and `where` too. A
-refusal ends the session; a wrong code, a bad MAC or a wrong number doubles the wait (30 s to an hour, never a lockout),
+refusal ends the session; a wrong code, a bad MAC or a wrong number doubles the wait (never a lockout),
 and every tenth tells the user and `ADMIN`; a replay (a line seen before, an earlier timestamp, a counter not past the
 last) is dropped and audited, never counted, so a recorded line cannot lock its holder out; each unlock is told to the
 user and `ADMIN`; `lock all` from any of the user's radios, or by a holder of `MESH_ADMIN_TRUST`, ends the sessions and turns admin
@@ -1054,11 +1060,12 @@ names and targets, never arguments.
 | Threat | Answer |
 | --- | --- |
 | A replayed message | Single-use unlock codes (a TOTP step is used once too), the sender timestamp and line hash rules, the confirmation echo, the app's counter |
-| A stolen or copied radio (its key can be exported) | The unlock needs the person's second factor; `lock all`; notices of each unlock. For a user an admin marked trusted, only `lock all` and the notices: the mark trades this defence for access, and the dialog that grants it says so |
+| A stolen or copied radio (its key can be exported) | The unlock needs the person's second factor; `lock all`; notices of each unlock. For a user an admin marked trusted, only `lock all` and the notices: the mark trades this defence for access, and the dialog that grants it says so. Its lines and posts go on as the person until it is unlinked: by them, by the account's sign out everywhere or an administrator's revoke of its access, or by a password change that ends the account's keys. The code that links one needs a sign-in in the last five minutes |
+| A revoked or lost phone that made a radio's command key | The command key ends with the device, and admin commands are off for that radio until its user turns them on again |
 | A forged sender | Direct messages are authenticated by the radios; ambiguous prefixes refused; channels never post as a user; a line not accepted by the adapter meets no replay check |
-| Someone on the radio's TCP network | Local addresses only by default; a TCP radio away from this machine verifies its senders only when an administrator trusts its network |
+| Someone on the radio's TCP network | Local addresses only by default; a TCP radio away from this machine verifies its senders, for commands and positions, only when a holder of the sealed `MESH_ADMIN_TRUST` trusts its network, after a recent sign-in. Posts, follows and direct rooms are not held to that: they are taken as the registered users' from such a radio too, never in an encrypted room or one whose messages disappear, and the Mesh radios section says so. Not further defended: a network of its own, or USB |
 | Someone reading the traffic later with a captured key | Not defended (no forward secrecy is documented): answers carry no sealed values, a confirmation names a command's target and never its arguments, and a command's arguments should not carry secrets |
-| Guessing codes from a stolen radio | The doubling wait (at most one try an hour after eight), the administrators told at ten, the session's end on any refusal |
+| Guessing codes from a stolen radio | The doubling wait, the administrators told after some, the session's end on any refusal |
 | Jamming or flooding | Not defended; commands have the first priority in the airtime budget |
 | A flaw in the mesh's own cryptography or its closed apps | The unlock and the app's MAC do not rest on it; registered-address identity does |
 

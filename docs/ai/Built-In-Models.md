@@ -981,7 +981,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
-- **Confined** (Linux): once configured, before its first session, the helper holds every one of its threads with
+- **Confined** (Linux): once configured, before its first session, the helper holds itself with
   Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
   the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
@@ -990,7 +990,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   `db/`), the rest of `/etc`, `/opt` or a home directory, or another process's `/proc`; it makes no TCP connection and
   no new socket (seccomp), so not a local database's either. The whole list is in
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
-  the helper goes on. It never writes a core dump (every Unix). Its standard output is taken aside for the protocol and
+  the helper goes on. It writes no core file (every Unix). Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
 - **Installing and choosing a helper.** The default helper, `moqui-ml-helper`, comes beside `moqui` wherever the
   server has the engine: `./moq build` builds it with the package's profile, with candle's Vulkan where `glslc` is

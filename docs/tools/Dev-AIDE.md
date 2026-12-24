@@ -18,8 +18,9 @@ reference rules, reload, the watcher, the schema digest). The command-line tools
 The Dev AIDE gives its users code execution as the server's OS user, so it loads only on a dev instance
 (`instance@purpose` dev). `runtime/components/components.xml` lists `runtime/components/dev` as a set with
 `purpose="dev"`, and the component's own `component.xml` says `purpose="dev"`; on any other purpose each is left out
-with a WARN naming the mark that left it out. Bind a dev server to 127.0.0.1 (open `https://localhost:8443`;
-`moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1`) unless it is a team dev server (below).
+with a WARN naming the mark that left it out. The dev conf keeps a dev server on 127.0.0.1 (open
+`https://localhost:8443`); leave it there unless it is a team dev server (below), which sets its own address
+(`moqui_conf__webapp_list__webapp__WEBROOT__http_bind`).
 
 Its Rust crate is in the builds with the `devtools` feature: Maximal (the default `./moq build`) and Debug, and Lite
 built with `./moq build --lite -- --features devtools` ([Build-Test, Packages](../Build-Test.md#packages)). In another
@@ -1094,10 +1095,11 @@ Each working tree whose remote is on a connected server then knows its hosted re
 fork, merge request settings, agreement), and the Workspace has:
 
 - **Merge requests** (a tab): mine, asking for my review, and all open, each with its state and checks; **Check out**
-  (into a local branch; it warns that the code runs here); **New merge request** (from a fork's remote when the branch
-  is there); **Review**: the changes in the merge view with the server's threads on their lines, Reply, Resolve, a
-  comment on a line, and a review (approve, comment, request changes). Open threads of the checked-out merge request
-  mark the editor's gutter. Merging stays on the server's page.
+  (into a local branch; it names the commit you confirm, warns that the code runs here, and is refused when the merge
+  request has moved on since); **New merge request** (from a fork's remote when the branch is there); **Review**: the
+  changes in the merge view with the server's threads on their lines, Reply, Resolve, a comment on a line, and a review
+  (approve, comment, request changes) of the commit in its title. Open threads of the checked-out merge request mark the
+  editor's gutter. Merging stays on the server's page.
 - **Push** and **Publish** open a merge request when the branch rule or the publish branch asks; **Propose** pushes to
   review (`refs/for/<branch>`) when you may view and not push; **Fork** makes your fork where the server makes forks.
 - **Checks**: chips on Commits and Branches; a commit's checks (statuses, runs, jobs), a job's log followed while it
@@ -1192,9 +1194,12 @@ keyboard first:
 
 ## The command line
 
-These need a build with `devtools`. Each reads the files into a memory index on a model-only boot (no database), and
-takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
-keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
+These need a build with `devtools`. Each reads the files into a memory index on a boot for the artifacts only: no
+database, and nothing of the project's conf runs or is opened (its seal, secrets, tool factories and `.env` settings), so
+one may check a checkout that somebody else wrote. A spec run (`moqui test`, Dev AIDE's own) is not so: it starts the
+runtime of that tree with all that its conf names, so run one only where you would start the server. Each takes
+`--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server` keeps, or
+`MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
 - **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
   expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;

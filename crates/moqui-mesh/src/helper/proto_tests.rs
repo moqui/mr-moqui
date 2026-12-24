@@ -37,6 +37,7 @@ fn every_command_round_trips() {
             to: "!a1b2c3d4".into(),
             text: "héllo".into(),
             want_ack: true,
+            public_key: Some("a1".repeat(32)),
         }),
         Command::SendChannel(SendChannel {
             channel: ChannelRef::Index(2),
@@ -74,7 +75,7 @@ fn the_wire_form_is_one_flat_object() {
         Command::SendDirect(SendDirect {
             to: "!0000002a".into(),
             text: "hi".into(),
-            want_ack: false,
+            ..SendDirect::default()
         }),
     );
     let value: Value = serde_json::from_str(&request.encode().unwrap()).unwrap();
@@ -333,7 +334,7 @@ fn lines_are_bounded() {
     let long = SendDirect {
         to: "!1".into(),
         text: "x".repeat(MAX_LINE),
-        want_ack: false,
+        ..SendDirect::default()
     };
     assert!(matches!(
         Request::new(1, Command::SendDirect(long)).encode(),

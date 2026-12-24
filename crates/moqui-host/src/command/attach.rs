@@ -192,8 +192,8 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
                     reason = why;
                     break;
                 }
-                // another window took it: this one watches on, and Ctrl+\\ still detaches
-                Some(Out::Viewer(watching)) => viewer = watching,
+                // another window took it, or it is shared to watch now: this one watches on, and Ctrl+\\ still detaches
+                Some(Out::Watch(_)) => viewer = true,
                 None => {
                     reason = "the window fell behind".to_string();
                     break;
@@ -209,7 +209,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
                     };
                     if !before.is_empty() && !viewer {
                         // the program no longer reads: its end comes through `out`
-                        let _ = kept.write(before.to_vec()).await;
+                        let _ = kept.write(&access.username, before.to_vec()).await;
                     }
                     if detach {
                         detached = true;

@@ -839,6 +839,53 @@ fn raw_rows(driver: &Arc<dyn DbDriver>, sql: &str, id: &str) -> Vec<DbRow> {
     conn.query(sql, &[Value::string(id)]).unwrap()
 }
 
+/// Code that writes with statements of its own: a conditional update is made in the sim's copy, a lease is a lease of the
+/// whole server's, and a statement on the database itself only reads.
+#[test]
+fn statements_of_their_own_leave_the_database_as_it_is_in_a_sim() {
+    use moqui_core::cluster::conditional::{update_where, Commit};
+    use moqui_core::cluster::lock::Name;
+    let _lock = crate::common::shared();
+    let started = start_facade("direct", &["moqui.test.TestEntity", "moqui.server.NamedLock"], true);
+    let facade = &started.facade;
+    create_test(facade, "DIR1", "stored");
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    let count = |sql: &str| tx.with_reserve(|conn| conn.query(sql, &[])).unwrap().len();
+    let update = "UPDATE test_entity SET test_medium = 'direct' WHERE test_id = 'DIR1'";
+    {
+        enter_sim(facade).unwrap();
+        let _sim = ExitSim(facade);
+        let when = |value: &str| {
+            Condition::and(vec![
+                Condition::equals("testId", Value::string("DIR1")),
+                Condition::equals("testMedium", Value::string(value)),
+            ])
+        };
+        let fields = [("testMedium", Value::string("sim"))];
+        for commit in [Commit::Caller, Commit::Own] {
+            let changed = |value: &str| update_where(facade, "moqui.test.TestEntity", &fields, &when(value), commit);
+            assert_eq!(changed("no such value").unwrap(), 0);
+        }
+        assert_eq!(
+            update_where(facade, "moqui.test.TestEntity", &fields, &when("stored"), Commit::Own).unwrap(),
+            1
+        );
+        let row = find_one(facade, "moqui.test.TestEntity", "testId", "DIR1").unwrap();
+        assert_eq!(row.get("testMedium"), Some(&Value::string("sim")));
+        assert_eq!(count("SELECT test_id FROM test_entity WHERE test_medium = 'stored'"), 1);
+
+        let lease = Name::new("GitLease", "direct");
+        let holder = lease.claim(facade, "one", Duration::from_secs(60)).unwrap().unwrap();
+        assert!(lease.claim(facade, "two", Duration::from_secs(60)).unwrap().is_none());
+        assert!(lease.release(facade, &holder.token).unwrap());
+
+        assert!(tx.with_reserve(|conn| conn.execute(update, &[])).is_err());
+        assert!(moqui_core::entity::exec::execute_tx(&tx, update, &[]).is_err());
+    }
+    assert_eq!(production_columns(&started.driver, "DIR1").unwrap().0, "stored");
+    assert_eq!(tx.with_reserve(|conn| conn.execute(update, &[])).unwrap(), 1);
+}
+
 /// Drops the innermost sim. Declared after the facade's owner so it runs while that facade is still up.
 struct ExitSim<'a>(&'a EntityFacade);
 

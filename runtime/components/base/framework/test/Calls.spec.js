@@ -571,6 +571,46 @@ feature("a room's group call: members join, a non-member cannot, the host's leav
     }
 })
 
+feature("a member who leaves the room or is taken out of it is out of its call, which goes on, and joins it as a member again", {
+    when() {
+        const chat = "org.moqui.chat.ChatServices."
+        ec.user.internalLoginUser("calls.spec.a")
+        const chatRoomId = sys(() => ec.service.sync().name(chat + "create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec members", memberUserIdList: [B, C]}).call()).chatRoomId
+        const {callSessionId} = as(A, "start#Call", {chatRoomId})
+        const joined = as(B, "join#Call", {callSessionId})
+        // C is still rung when they leave the room by themselves; B is in the call when A takes them out. Both are after the commit
+        const person = userId => as(A, "get#Call", {callSessionId}).call.participants.find(p => p.userId === userId)
+        const out = userId => {
+            const until = Date.now() + 5000
+            while (person(userId).admission !== "revoked" && Date.now() < until) sleep(20)
+            return person(userId)
+        }
+        const left = as(C, chat + "remove#Member", {chatRoomId})
+        const c = out(C)
+        const removed = as(A, chat + "remove#Member", {chatRoomId, userId: B})
+        const b = out(B)
+        const going = as(A, "get#Call", {callSessionId}).call
+        const inCallAfter = {a: inCall(A), b: inCall(B)}
+        as(A, chat + "add#Member", {chatRoomId, userId: B})
+        const again = as(B, "join#Call", {callSessionId})
+        const ended = as(A, "end#Call", {callSessionId})
+        return {joined, left, c, removed, b, going, inCallAfter, again, ended}
+    },
+    then({joined, left, c, removed, b, going, inCallAfter, again, ended}) {
+        joined.call.myLegStatus == "answered"
+        left.errors == "" && removed.errors == ""
+        c.admission == "revoked" && c.ringing == false
+        b.admission == "revoked" && b.inCall == false
+        b.legs.every(leg => leg.status == "left")
+        going.status == "active" && going.myLegStatus == "answered"
+        inCallAfter.a == "Y" && inCallAfter.b == "N"
+        again.call.myLegStatus == "answered"
+        again.call.participants.find(p => p.userId == B).admission == "admitted"
+        ended.call.status == "ended"
+    }
+})
+
 feature("an active room board grants drawing until the host restricts it and becomes call history at hangup", {
     when() {
         const {callSessionId} = as(A,"start#Call",{chatRoomId:room})

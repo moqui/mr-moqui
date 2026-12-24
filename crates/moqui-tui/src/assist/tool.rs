@@ -37,7 +37,10 @@ pub fn card_lines(
     (path, parameters): (&str, &BTreeMap<String, String>),
 ) -> (Vec<String>, Vec<String>) {
     let Some(card) = card else {
-        return (changes.iter().map(change_line).collect(), Vec::new());
+        let (details, open): (Vec<&Change>, Vec<&Change>) = changes.iter().partition(|change| change.folded);
+        let mut lines: Vec<String> = open.into_iter().map(change_line).collect();
+        lines.extend(more_line(&details));
+        return (lines, details.into_iter().map(change_line).collect());
     };
     if card["landing"].is_object() {
         return (super::landing::lines(&card["landing"]), Vec::new());
@@ -60,12 +63,7 @@ pub fn card_lines(
         .iter()
         .partition(|change| change.folded && (elsewhere.is_none() || change.origin.is_empty()));
     lines.extend(open.into_iter().map(change_line));
-    let more: Vec<&str> = details
-        .iter()
-        .filter(|change| change.more)
-        .map(|change| change.label.as_str())
-        .collect();
-    let more = (!more.is_empty()).then(|| format!("Details, more than is said above: {}", more.join(", ")));
+    let more = more_line(&details);
     let mut details: Vec<String> = details.into_iter().map(change_line).collect();
     if page.is_object() {
         let given: Vec<String> = page["parameters"]
@@ -90,6 +88,16 @@ pub fn card_lines(
     }
     lines.extend(more);
     (lines, details)
+}
+
+/// What the fold says of the details that the lines above it do not say.
+fn more_line(details: &[&Change]) -> Option<String> {
+    let more: Vec<&str> = details
+        .iter()
+        .filter(|change| change.more)
+        .map(|change| change.label.as_str())
+        .collect();
+    (!more.is_empty()).then(|| format!("Details, more than is said above: {}", more.join(", ")))
 }
 
 fn document_lines(document: &Value, agent: &str) -> Vec<String> {
@@ -165,6 +173,10 @@ pub fn change_line(change: &Change) -> String {
         "defaultOrScreen" => " (default, unless the screen sets another)",
         "maybeScreen" => " (not given; the screen may set it)",
         "pageOnly" => " (of the page, which the screen may go by)",
+        "address" => " (from the page's address)",
+        "password" => " (a password)",
+        "hidden" => " (posted with it)",
+        "asItWas" => " (as the page had it)",
         _ => "",
     };
     let value = if change.proposed.is_empty() {
@@ -260,6 +272,36 @@ mod tests {
             "Let Assist change Q3 flow this once?"
         );
         assert!(card_lines(None, &[], "Assist", ("", &none)).0.is_empty());
+        // a screen's write: the change, what the address gives, and the rest under Details
+        let status = Change {
+            label: "Status".to_string(),
+            current: "Open".to_string(),
+            proposed: "Closed".to_string(),
+            ..Change::default()
+        };
+        let kind = Change {
+            more: true,
+            ..value("kind", "hidden", true)
+        };
+        let posted = [
+            status,
+            value("org", "address", false),
+            kind,
+            value("note", "asItWas", true),
+        ];
+        let (lines, details) = card_lines(None, &posted, "Assist", ("", &none));
+        assert_eq!(
+            lines,
+            [
+                "Status: Open → Closed",
+                "org (from the page's address): VICTIM",
+                "Details, more than is said above: kind",
+            ]
+        );
+        assert_eq!(
+            details,
+            ["kind (posted with it): VICTIM", "note (as the page had it): VICTIM"]
+        );
         let change = |given: bool| Change {
             label: "id".to_string(),
             proposed: "P1".to_string(),

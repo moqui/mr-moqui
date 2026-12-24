@@ -31,7 +31,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
 use moqui_lib::sync::lock;
 
-use super::exec::{query_conn, with_reserve_tx};
+use super::exec::{query_conn, with_own_reserve_tx};
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 use crate::driver::DbConnection;
@@ -348,7 +348,7 @@ fn refill(
 ) -> Result<SequenceBank, Error> {
     let seq_name = seq_name.to_string();
     let size = bank_width(bank_size);
-    with_reserve_tx(tx, move |conn| {
+    with_own_reserve_tx(tx, move |conn| {
         conn.set_statement_timeout(Some(REFILL_TIMEOUT))?;
         let (first_end, increment, hint_end) = refill_targets(size, hint);
         let end = if prepared.mysql {

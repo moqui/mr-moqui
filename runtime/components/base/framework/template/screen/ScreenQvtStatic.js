@@ -1905,7 +1905,11 @@
             const orderOptions = [];
             columnOf(n, headerFields).filter((f) => f.orderBy).forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
-                orderOptions.push("{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}");
+                const pair = ["{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}"];
+                // a field its hide condition hides is not offered to order by either
+                const hide = at(f.field, "hide");
+                if (hide) orderOptions.push("...(" + X(hide, f.field, "hide") + "?[]:[" + pair.join(",") + "])");
+                else orderOptions.push(...pair);
             });
             push();
             st.owner = name + "_header";

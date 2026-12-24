@@ -631,14 +631,15 @@ along with this software (see the LICENSE.md file). If not, see
             0), WGS84 or a declared EPSG:3857 (another CRS is refused until reprojection is built), at most 4 MiB of
             characters as GeoJSON) and, when it cannot be drawn,
             refused with nothing written (FORMAT_UNKNOWN, TOO_LARGE, NOT_PARSED, NOT_FORMAT, CRS_UNSUPPORTED,
-            TOO_MANY_FEATURES, NO_FEATURES, TOO_LARGE_TO_DRAW; NOT_FOUND for a file the user does not read). A feature whose
+            TOO_MANY_FEATURES, NO_FEATURES, TOO_LARGE_TO_DRAW; NOT_FOUND for a file the user does not read; BUSY while the
+            server reads other large files). A feature whose
             geometry is not sane is left out and counted (rejectedCount, notes), as is what is not read (network links,
             icons, styles, extended data). Records a moqui.maps.MapOverlay row of the user's (the same file again brings its
             row up to date), at most 100 (TOO_MANY_OVERLAYS). Sharing it is sharing the file in Files. A file too large to
             draw whole (TOO_MANY_FEATURES, TOO_LARGE_TO_DRAW) is refused with canGeneralize true; with generalize true it is
             kept and simplified on the server into vector tiles beside it (MapSourceServices build#OverlayTiles in the
             MapOverlayTiles ServiceJob, generalizing true; a file the user may not write beside is TILES_NOT_WRITABLE, one being
-            simplified now TILES_RUNNING).</description>
+            simplified now, or a third of the user's at once, TILES_RUNNING).</description>
         <in-parameters>
             <parameter name="file" type="Object"><description>An uploaded file</description></parameter>
             <parameter name="driveId"/>

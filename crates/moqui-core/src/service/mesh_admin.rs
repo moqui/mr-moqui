@@ -72,6 +72,7 @@ pub(in crate::service) fn register(
     rust_service!(map, disable_address_admin)?;
     rust_service!(map, lock_all_addresses)?;
     rust_service!(map, create_command_key)?;
+    rust_service!(map, end_device_command_key)?;
     rust_service!(map, find_mesh_admins)?;
     rust_service!(map, grant_admin_trust)?;
     rust_service!(map, end_admin_trust)?;
@@ -2216,10 +2217,90 @@ fn create_command_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     update_address(
         facade,
         &address.chat_address_id,
-        vec![("commandKey", Value::string(&key)), ("lastCounter", Value::I64(0))],
+        vec![
+            ("commandKey", Value::string(&key)),
+            (
+                "commandLoginKey",
+                crate::user::session::device_key().map_or(Value::Null, Value::string),
+            ),
+            ("lastCounter", Value::I64(0)),
+        ],
     )?;
     audit(facade, &address, "mesh-session", "command key made over IP", 0);
     Ok(out([("commandKey", Value::string(key))]))
+}
+
+/// End the command keys the device key `hashed` (its stored hash) made, as it is revoked or signs out: the key goes, the
+/// address's open sessions end, and admin is off for it until its user turns it on again, since a line of it would need
+/// no MAC now. The radio stays linked. In a transaction of its own; a failure is logged and the rest go on.
+pub(crate) fn forget_device_key(facade: &EntityFacade, hashed: &str) {
+    if hashed.is_empty() || !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let rows = facade
+        .find(ADDRESS)
+        .and_then(|find| find.eq("commandLoginKey", Value::string(hashed)).disable_authz().list());
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!("mesh admin: the command keys of a revoked device key were not read: {error}");
+            return;
+        }
+    };
+    for row in rows.values() {
+        let address = Address::of(row);
+        end_sessions(facade, &address, "device revoked", now_millis());
+        let ended = super::chat_bridge::force_new(facade, ADDRESS, || {
+            update_address(
+                facade,
+                &address.chat_address_id,
+                vec![
+                    ("commandKey", Value::Null),
+                    ("commandLoginKey", Value::Null),
+                    ("adminEnabled", Value::string("N")),
+                ],
+            )
+        });
+        match ended {
+            Ok(()) => audit(
+                facade,
+                &address,
+                "mesh-session",
+                "command key ended with its device, admin off",
+                0,
+            ),
+            Err(error) => tracing::error!(
+                "mesh admin: the command key of address {} was not ended with its device: {error}",
+                address.chat_address_id
+            ),
+        }
+    }
+}
+
+/// Move the command keys the device key `old_key` made to its renewal `new_key` (both stored hashes), so they end with
+/// it. In a transaction of its own, logged.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) {
+    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let moved = super::chat_bridge::force_new(facade, ADDRESS, || {
+        facade
+            .find(ADDRESS)?
+            .eq("commandLoginKey", Value::string(old_key))
+            .disable_authz()
+            .update_all([("commandLoginKey".to_string(), Value::string(new_key))])
+    });
+    if let Err(error) = moved {
+        tracing::error!("mesh admin: the command keys of a renewed device key were not moved: {error}");
+    }
+}
+
+/// `end#DeviceCommandKey` (internal): [`forget_device_key`] for an administrator's end of a device key (Identity.js).
+fn end_device_command_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    forget_device_key(facade, &param(parameters, "userLoginKeyId").unwrap_or_default());
+    Ok(BTreeMap::new())
 }
 
 /// `find#MeshAdmins` (`MESH_ADMIN_TRUST`): the trusted marks in force (trustList: meshAdminTrustId, userId, userName,

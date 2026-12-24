@@ -1159,7 +1159,7 @@ impl Outside for NodeOutside {
     }
 
     fn agent(&mut self, leg: &str) -> bool {
-        super::agent::is_running(leg)
+        super::agent::is_running(&self.room, leg)
     }
 
     fn said(&mut self) -> Vec<(Arc<str>, String)> {
@@ -1210,14 +1210,14 @@ fn speaker_of(leg: &str) -> Result<Speaker, moqui_core::context::Error> {
     })
 }
 
-/// A service in this thread's context: its result, or its errors as one, kept apart from the context's own errors,
+/// A service in this thread's context, for the call whose owner's scope it is in: its result, or its errors as one, kept apart from the context's own errors,
 /// which stay.
 fn service(
     name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, moqui_core::context::Error> {
     ExecutionContext::with_current(|ec| ec.message().push_errors());
-    let out = moqui_core::service::sync(name, parameters);
+    let out = moqui_core::edge::delegate::sync_for_owner(name, parameters);
     let errors = ExecutionContext::with_current(|ec| {
         let mut messages = ec.message();
         let errors = messages.errors().to_vec();

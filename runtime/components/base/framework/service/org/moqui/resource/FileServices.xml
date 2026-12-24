@@ -2752,7 +2752,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="Preview" transaction="ignore">
         <description>A preview of a file, kept under runtime://tmp/preview by the file's version and size so it is made
             once (a new version gets a new one): an image's thumbnail (PNG, no side over size: previewLocation, width,
-            height); a PDF's page 1 drawn by the PDF engine (the same, with pages, the page count; no image and no error
+            height; kind none for a file that is no image, or past the image services' 64 megapixels or 183 MiB); a PDF's page 1 drawn by the PDF engine (the same, with pages, the page count; no image and no error
             when there is no engine); a spreadsheet's first 100 rows and 26 columns of sheetName, else the first sheet
             (rows, sheetNames, sheetName, truncated); a text file its first 4000 characters (text); a video's poster frame
             (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
@@ -2812,8 +2812,11 @@ along with this software (see the LICENSE.md file). If not, see
                 const cached = `runtime://tmp/preview/${key}.png`
                 const ref = ec.resource.getLocationReference(cached)
                 if (!ref.exists) {
+                    // a file no thumbnail is made of (no image, or past the image services' limits) is not read again at each view
+                    const refused = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf('no-image')}.none`)
+                    if (refused.exists) { kind = 'none'; return }
                     const made = ec.resource.makeThumbnail(location, cached, box)
-                    if (made == null) { kind = 'none'; return }
+                    if (made == null) { refused.putText('none'); kind = 'none'; return }
                     width = made.width; height = made.height
                 }
                 previewLocation = cached

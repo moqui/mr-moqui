@@ -69,9 +69,9 @@ const OFFERS: usize = 12;
 const INVERSE_MAX: usize = 256 * 1024;
 /// The most characters of a preview, and of a value, that the card shows.
 const PREVIEW_CHARS: usize = 4_000;
-const VALUE_CHARS: usize = 2_000;
+pub(super) const VALUE_CHARS: usize = 2_000;
 /// In place of a secret-named value on a card.
-const HIDDEN: &str = "(hidden)";
+pub(super) const HIDDEN: &str = "(hidden)";
 
 /// The page a screen's tools are offered on and work on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,9 +14,11 @@ const sys = (work) => {
 }
 const find = (entity, key) => ec.entity.find(entity).condition(key).useCache(false)
 const file = (name = NAME) => ec.resource.getLocationReference("runtime://db/snapshot/" + name)
-const LISTED = "SpecSnapshotRecentAuthListed.zip", LISTED_TEXT = "a snapshot of the spec"
+// a full snapshot, and one that was made without ADMIN_BACKUP_DOWNLOAD
+const LISTED = "SpecSnapshotRecentAuthListed.zip", PARTIAL = "SpecSnapshotRecentAuthPart-partial.zip", LISTED_TEXT = "a snapshot of the spec"
 // a user of the whole Tools app without ADMIN_BACKUP_DOWNLOAD
-const OTHER = "SPEC_SRA", OTHER_ROWS = [["moqui.security.UserAccount", { userId: OTHER, username: "spec.sra", userFullName: "Spec snapshot" }],
+const OTHER = "SPEC_SRA", OTHER_ROWS = [["moqui.security.UserAccount", { userId: OTHER, username: "spec.sra", userFullName: "Spec snapshot",
+        currentPassword: ec.user.hashPassword("moqui"), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N" }],
     ["moqui.security.UserGroup", { userGroupId: OTHER, description: "Spec snapshot" }],
     ["moqui.security.UserGroupMember", { userGroupId: OTHER, userId: OTHER, fromDate: 0 }],
     ["moqui.security.ArtifactAuthz", { artifactAuthzId: OTHER, userGroupId: OTHER, artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" }]]
@@ -68,7 +70,7 @@ const removeRows = () => sys(() => {
         const key = Object.keys(fields)[0]
         find(entity, { [key]: fields[key] }).deleteAll()
     }
-    for (const name of [NAME, LISTED, LOADS]) if (file(name).getExists()) file(name).delete()
+    for (const name of [NAME, LISTED, PARTIAL, LOADS]) if (file(name).getExists()) file(name).delete()
 })
 
 spec({
@@ -166,14 +168,14 @@ feature("with one, or with the password in the terminal's form, the upload is st
     },
 })
 
-feature("a snapshot is downloaded with ADMIN_BACKUP_DOWNLOAD and a recent sign-in, and is not sent without either", {
+feature("a snapshot is downloaded with a recent sign-in, a full one with ADMIN_BACKUP_DOWNLOAD too, and is not sent without", {
     when() {
-        file(LISTED).putText(LISTED_TEXT)
+        for (const name of [LISTED, PARTIAL]) file(name).putText(LISTED_TEXT)
         const page = (mode) => {
             const out = String(ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode(mode).render("Data/Snapshots", { lastStandalone: "-2" }, null).output)
             ec.message.clearAll()
-            // the part of the page the listed snapshot's row has
-            return out.substring(out.indexOf(LISTED))
+            // the part of the page the listed snapshots' rows have
+            return out.substring(Math.min(out.indexOf(LISTED), out.indexOf(PARTIAL)))
         }
         const signInByNoPassword = (username) => { ec.user.logoutUser(); ec.user.internalLoginUser(username) }
         signInByNoPassword("john.doe")
@@ -188,11 +190,15 @@ feature("a snapshot is downloaded with ADMIN_BACKUP_DOWNLOAD and a recent sign-i
         // the permission is asked first: no password helps who has none
         signInByNoPassword("spec.sra")
         const without = download(), withoutInForm = download("post", { password: "moqui" })
+        const partialStale = download("get", { filename: PARTIAL })
         const shown = page("html")
+        // the terminal's form, with the password: the user's sign-in is recent then
+        const partialInForm = download("post", { filename: PARTIAL, password: "moqui" })
+        const partial = download("get", { filename: PARTIAL }), full = download()
         login("john.doe")
-        return { stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, shown }
+        return { stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, partialStale, partialInForm, partial, full, shown }
     },
-    then({ stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, shown }) {
+    then({ stale, wrongPassword, inForm, asked, recent, path, absent, without, withoutInForm, partialStale, partialInForm, partial, full, shown }) {
         stale.told.includes(REFUSAL) && stale.reauth == "required"
         !stale.sent && stale.saved == null
         // back at the page, which says why
@@ -205,8 +211,13 @@ feature("a snapshot is downloaded with ADMIN_BACKUP_DOWNLOAD and a recent sign-i
         without.told.includes("needs ADMIN_BACKUP_DOWNLOAD") && without.reauth == null
         !without.sent && without.saved == null
         !withoutInForm.sent && withoutInForm.told.includes("needs ADMIN_BACKUP_DOWNLOAD")
-        // a browser asks before it follows the link, and who may not download sees why
+        // a partial one takes a recent sign-in and no permission
+        !partialStale.sent && partialStale.reauth == "required" && partialStale.told.includes(REFUSAL)
+        partialInForm.sent && partial.sent && partial.told == ""
+        !full.sent && full.told.includes("needs ADMIN_BACKUP_DOWNLOAD")
+        // a browser asks before it follows the link, and who may not download has none
         asked.includes("data-recent-auth") && asked.includes("downloadSnapshot?filename=" + LISTED)
-        !shown.includes("downloadSnapshot?") && shown.includes("Downloading a snapshot needs ADMIN_BACKUP_DOWNLOAD")
+        shown.includes(LISTED) && !shown.includes("downloadSnapshot?filename=" + LISTED)
+        shown.includes("downloadSnapshot?filename=" + PARTIAL)
     },
 })

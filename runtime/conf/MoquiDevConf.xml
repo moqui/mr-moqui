@@ -10,8 +10,13 @@
         session cookie: localhost and 127.0.0.1 on any port and either scheme, and no other site (SEC-WEB-10). Name
         another origin here when a dev server runs elsewhere; `*` would let any site read the responses, and never
         comes with credentials. HTTPS only, as the default conf has it: the plain HTTP and the dedicated gRPC listeners
-        are off (gRPC is answered over HTTP/2 on the HTTPS port; ./moq run -p 8080 turns HTTP on). -->
-    <webapp-list><webapp name="webroot" https-enabled="true" https-port="8443" allow-origins="localhost,127.0.0.1"/></webapp-list>
+        are off (gRPC is answered over HTTP/2 on the HTTPS port; ./moq run -p 8080 turns HTTP on).
+        On this machine only (http-bind), as SSH below: the demo data's users have known passwords, and Dev AIDE runs
+        code as the server. For a phone, another machine or a container's published port, set
+        moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0 (every address, or one address of this machine) in
+        runtime/.env, on a network you trust (docs/Run-Deploy.md, Develop on your machine). -->
+    <webapp-list><webapp name="webroot" https-enabled="true" https-port="8443" http-bind="127.0.0.1"
+            allow-origins="localhost,127.0.0.1"/></webapp-list>
     <tools empty-db-load="all"/>
     <!-- the first administrator's form on an empty database (off by default, MoquiDefaultConf.xml) -->
     <user-facade><login initial-admin-enabled="true"/></user-facade>

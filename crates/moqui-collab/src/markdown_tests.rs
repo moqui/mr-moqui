@@ -17,7 +17,12 @@ use super::*;
 fn round(markdown: &str) -> String {
     let doc = Doc::new();
     seed(&doc, markdown);
-    render(&doc)
+    text_of(&doc)
+}
+
+/// The markdown of `doc`, which is within its bounds.
+fn text_of(doc: &Doc) -> String {
+    render(doc).unwrap()
 }
 
 /// The structure y-prosemirror reads: element names, attributes and the marks of each text run.
@@ -115,9 +120,78 @@ fn text_that_looks_like_markdown_is_escaped() {
             XmlTextPrelim::new("# not a heading, 2*3*4, [x](y) and 1. not a list"),
         );
     }
-    let text = render(&doc);
+    let text = text_of(&doc);
     assert_eq!(text, "\\# not a heading, 2\\*3\\*4, \\[x](y) and 1. not a list\n");
     assert_eq!(round(&text), text);
+}
+
+#[test]
+fn a_bracket_is_escaped_where_a_link_would_follow() {
+    for (text, written) in [
+        ("[one](a) [two] (b) [three](c)", "\\[one](a) [two] (b) \\[three](c)"),
+        ("[a [b](c)", "\\[a \\[b](c)"),
+        ("a list [1] and an open [ bracket", "a list [1] and an open [ bracket"),
+        ("ü[é](x) 12. ", "ü\\[é](x) 12. "),
+        ("12. twelve\n3) three", "12\\. twelve\n3\\) three"),
+    ] {
+        assert_eq!(escape_text(text), written);
+    }
+}
+
+/// A document of one table, each row with as many cells as `rows` says, the first the header.
+fn table(rows: &[usize]) -> Doc {
+    let doc = Doc::new();
+    let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+    {
+        let mut txn = doc.transact_mut();
+        let table = fragment.push_back(&mut txn, XmlElementPrelim::empty("table"));
+        for (at, cells) in rows.iter().enumerate() {
+            let row = table.push_back(&mut txn, XmlElementPrelim::empty("tableRow"));
+            for cell in 0..*cells {
+                let kind = if at == 0 { "tableHeader" } else { "tableCell" };
+                let cell_node = row.push_back(&mut txn, XmlElementPrelim::empty(kind));
+                let paragraph = cell_node.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+                paragraph.push_back(&mut txn, XmlTextPrelim::new(format!("{at}{cell}")));
+            }
+        }
+    }
+    doc
+}
+
+#[test]
+fn a_table_with_short_rows_keeps_every_cell() {
+    // a few short rows are filled out
+    let text = text_of(&table(&[3, 1, 2]));
+    assert_eq!(
+        text,
+        "| 00 | 01 | 02 |\n| --- | --- | --- |\n| 10 |  |  |\n| 20 | 21 |  |\n"
+    );
+    assert_eq!(round(&text), text);
+    // a row longer than the header: the header and its rule take its columns, so the cells are read
+    assert_eq!(text_of(&table(&[1, 2])), "| 00 |  |\n| --- | --- |\n| 10 | 11 |\n");
+    // one wide row among many short ones: each row is as long as its own cells
+    let mut rows = vec![1; 50];
+    rows[0] = 40;
+    let text = text_of(&table(&rows));
+    assert!(text.ends_with("| 480 |\n| 490 |\n"), "{text}");
+    assert_eq!(text.lines().count(), 51);
+}
+
+#[test]
+fn a_link_over_differently_marked_text_is_one_link() {
+    let source = "[one **two** three](https://example.com/a) and [four](https://example.com/b)\n";
+    assert_eq!(round(source), source);
+}
+
+#[test]
+fn a_text_past_its_bound_is_refused_as_a_whole() {
+    let doc = Doc::new();
+    seed(&doc, "> - one\n>   two\n> - three\n");
+    let text = text_of(&doc);
+    assert_eq!(text, "> - one two\n> - three\n");
+    // the quote's mark before each line but the first, which the quote itself writes
+    assert_eq!(render_within(&doc, 64).unwrap(), text);
+    assert!(render_within(&doc, 1).is_err());
 }
 
 /// A document of `levels` elements named `tag`, each in the one before, the last holding the text `deep`.
@@ -149,21 +223,21 @@ fn on_small_stack<R: Send + 'static>(body: impl FnOnce() -> R + Send + 'static) 
 fn quotes_nested_past_the_cap_are_written_as_text() {
     // one past the cap: the innermost quote is its text, inside the quotes the cap allows
     let doc = nested("blockquote", MAX_DEPTH + 1);
-    assert_eq!(render(&doc), format!("{}deep\n", "> ".repeat(MAX_DEPTH)));
+    assert_eq!(text_of(&doc), format!("{}deep\n", "> ".repeat(MAX_DEPTH)));
     // at the cap every quote is written
     let doc = nested("blockquote", MAX_DEPTH);
-    assert_eq!(render(&doc), format!("{}deep\n", "> ".repeat(MAX_DEPTH)));
+    assert_eq!(text_of(&doc), format!("{}deep\n", "> ".repeat(MAX_DEPTH)));
     // inline elements in a paragraph past the cap: their text, escaped
     let doc = nested("paragraph", MAX_DEPTH + 2);
-    assert_eq!(render(&doc), "deep\n");
+    assert_eq!(text_of(&doc), "deep\n");
 }
 
 #[test]
 fn a_document_nested_far_past_the_cap_renders_in_a_small_stack() {
     // an editor's update may nest elements to any depth; the render does not recurse past the cap
     let text = on_small_stack(|| {
-        let quotes = render(&nested("blockquote", 50_000));
-        let unknown = render(&nested("panel", 50_000));
+        let quotes = text_of(&nested("blockquote", 50_000));
+        let unknown = text_of(&nested("panel", 50_000));
         (quotes, unknown)
     });
     assert_eq!(text.0, format!("{}deep\n", "> ".repeat(MAX_DEPTH)));
@@ -198,5 +272,5 @@ fn an_empty_page_is_one_empty_paragraph() {
     let doc = Doc::new();
     seed(&doc, "");
     assert_eq!(outline(&doc), "<paragraph></paragraph>");
-    assert_eq!(render(&doc), "");
+    assert_eq!(text_of(&doc), "");
 }

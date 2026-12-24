@@ -109,6 +109,40 @@ fn load_component_is_refused_under_the_gate() {
     assert_eq!(errors(), crate::deploy::GATE_REFUSAL);
 }
 
+/// An administrator loads again the data a component installs with; data of another type is loaded by a holder of
+/// `COMPONENT_DEPLOY`. The types are looked at before the component is, so none needs to be loaded here.
+#[test]
+fn a_component_loads_its_install_data_for_an_administrator_and_other_types_for_a_deployer() {
+    let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf/>");
+    let entity = moqui_core::testing::open();
+    context.factory().set_entity(entity.clone());
+    let _entered = context.enter();
+    sign_in_admin(&context, &entity);
+    let answer = |types: &str| {
+        ExecutionContext::with_current(|ec| ec.message().clear_errors());
+        let parameters = BTreeMap::from([
+            ("componentName".to_string(), Value::string("site")),
+            ("dataTypes".to_string(), Value::string(types)),
+        ]);
+        super::load_component_data(&parameters, &entity).unwrap();
+        errors()
+    };
+    let not_loaded = answer("");
+    assert!(not_loaded.contains("site"), "{not_loaded}");
+    assert_eq!(answer("seed,install"), not_loaded);
+    assert!(answer("seed,demo").contains("COMPONENT_DEPLOY"), "{}", errors());
+    {
+        let _authz = context.disable_authz();
+        let mut grant = entity.make_value("moqui.security.UserGroupPermission").unwrap();
+        grant.set("userGroupPermissionId", Value::string("DEPLOYER"));
+        grant.set("userGroupId", Value::string("ADMIN"));
+        grant.set("userPermissionId", Value::string("COMPONENT_DEPLOY"));
+        grant.set("fromDate", moqui_core::user::stamp_value(1_000));
+        grant.create(&entity).unwrap();
+    }
+    assert_eq!(answer("seed,demo"), not_loaded);
+}
+
 /// `deploy#AttestedComponent` is called with no user signed in (REST `POST /rest/s1/moqui/components/deploy`, whose
 /// resource needs no authentication; this test calls the service's function as that resource does, with no user, the
 /// devkit's tests having no HTTP server): a forged attestation is the one generic refusal, and a good one is taken

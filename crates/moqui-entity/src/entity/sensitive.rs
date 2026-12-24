@@ -48,6 +48,7 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "publicKey",
     "requirePasswordChange",
     "hasLoggedOut",
+    "accessEndedDate",
     "disabledDateTime",
     "successiveFailedLogins",
     "terminateDate",
@@ -263,6 +264,13 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "meshadminsession",
     "meshadminline",
     "meshadminconfirm",
+    // the terminal's records: a share lets its user watch or type in another's session, an OS account is whom a user's
+    // host sessions run as, a recording names the file its owner plays and an administrator deletes, and a session's
+    // row is the record of who ran what. TerminalServices writes them, with the kind's permission checked
+    "terminalsession",
+    "terminalsessionshare",
+    "terminalosaccount",
+    "terminalrecording",
     // a person's invite to a chat room: an accepted one is what lets them into an invite-only room
     // (ChatInviteOnly.eecas.xml), so only ChatInviteServices writes it
     "chatroominvite",
@@ -930,6 +938,11 @@ mod tests {
             "moqui.server.DeployedComponent",
             "moqui.server.DeployedComponentAttestation",
             "moqui.server.DeployedComponentHistory",
+            // who may watch, type in or play a terminal session, and as which OS account one runs
+            "moqui.terminal.TerminalSession",
+            "moqui.terminal.TerminalSessionShare",
+            "moqui.terminal.TerminalOsAccount",
+            "moqui.terminal.TerminalRecording",
         ] {
             assert!(!is_restricted_generic_entity(name), "{name}");
             assert!(

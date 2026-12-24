@@ -53,7 +53,7 @@ org.moqui.chat.ChatCommandServices: handle#NodeLine queue#NodeLine run#Help run#
 org.moqui.chat.ChatExpiryServices: wake#ChatExpiry
 org.moqui.chat.ChatKeyServices: derive#ChatStoreKey
 org.moqui.chat.ChatScheduleServices: queue#ReminderPush run#AsSender
-org.moqui.chat.MeshAdminServices: accept#Line create#CommandKey disable#AddressAdmin enable#AddressAdmin end#AdminTrust grant#AdminTrust lock#AllAddresses lock#Session unlock#Session
+org.moqui.chat.MeshAdminServices: accept#Line create#CommandKey disable#AddressAdmin enable#AddressAdmin end#AdminTrust end#DeviceCommandKey grant#AdminTrust lock#AllAddresses lock#Session unlock#Session
 org.moqui.chat.MeshClockServices: store#RadioClock
 org.moqui.chat.XmppServices: receive#QueuedStanza
 org.moqui.code.CommandServices: dispatch#Command dispatch#InternalCommand

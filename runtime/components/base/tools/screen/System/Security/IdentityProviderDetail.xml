@@ -469,7 +469,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                     </box-toolbar>
                     <box-body>
-                        <label type="p" text="Default group for a sign-in with no mapped role: ${defaultGroupText}." condition="!canGrant"/>
+                        <label type="p" text="Default group for a first sign-in with no mapped role: ${defaultGroupText}." condition="!canGrant"/>
                         <section name="DefaultGroupSection" condition="canGrant">
                             <widgets>
                                 <!-- hemp: tools:outline/SignInRules#emsyl -->
@@ -478,7 +478,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                     <field name="accountLinkEnumId"><default-field><hidden/></default-field></field>
                                     <field name="defaultUserGroupId">
-                                        <default-field title="Default group" tooltip="Given to a sign-in that has no group at all; empty for none. Now: ${defaultGroupText}">
+                                        <default-field title="Default group" tooltip="Given once, when a sign-in makes or first links the account and no mapped role gives a group; empty for none. Now: ${defaultGroupText}">
                                             <drop-down allow-empty="true"><list-options list="found.groupOptions || []" key="${value}" text="${label}"/></drop-down>
                                         </default-field>
                                     </field>

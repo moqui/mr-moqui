@@ -1452,14 +1452,15 @@ fn dispatch_types(args: &[String]) -> Result<(), moqui_lib::error::Error> {
 fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
     let owned = path.map(std::path::PathBuf::from);
     let paths: Vec<std::path::PathBuf> = owned.into_iter().collect();
-    // A factory with no threads and no database, entered so a `type="rust"` location a linked component binds resolves
-    // as it does in a server. With no runtime to boot (a lone file), only the built-in locations resolve.
+    // A factory with no threads and no database, for the artifacts only as the other commands that read files boot
+    // (devtools_cmd::model_only_in), entered so a `type="rust"` location a linked component binds resolves as it does in
+    // a server. With no runtime to boot (a lone file), only the built-in locations resolve.
     let (runtime, framework) = runtime_framework_dirs();
     let booted = moqui_core::context::ExecutionContextFactory::boot_with_options(
         &runtime,
         &framework,
         moqui_core::context::BootOptions {
-            executor: moqui_core::context::Executor::Inline,
+            artifacts_only: true,
             ..moqui_core::context::BootOptions::default()
         },
     );
@@ -2016,8 +2017,9 @@ fn serve_thread(
     if matches!(bind, ListenBind::Property) {
         moqui_devkit::index::start(&factory);
     }
-    // The dev-aide gives its users code execution as this process's user (plans/archive/design-dev-aide.md 15): say so when a
-    // web listener that is turned on (HTTP, HTTPS, or both, on the address they share) is reachable from other machines.
+    // A dev instance's demo accounts have known passwords, and the dev-aide gives its users code execution as this
+    // process's user (plans/archive/design-dev-aide.md 15): say so when a web listener that is turned on (HTTP, HTTPS, or
+    // both, on the address they share) is reachable from other machines.
     let https_on = matches!(bind, ListenBind::Property)
         && moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::webroot_setting(
             "https-listen-enabled",
@@ -2031,25 +2033,8 @@ fn serve_thread(
             (false, false) => None,
         }
     });
-    if let Some(exposed) = exposed.filter(|_| {
-        moqui_core::devtools::is_dev_instance()
-            && factory
-                .components()
-                .iter()
-                .any(|component| component.name == "dev-aide")
-    }) {
-        if factory.conf_setting("dev-aide", "shared") == "true" {
-            tracing::info!(
-                "Dev AIDE in shared mode (a team dev server) on {}: network git commands are off until an admin enables them",
-                address.map_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), |address| address.ip)
-            );
-        } else {
-            tracing::warn!(
-                "Dev AIDE is loaded and {exposed} not bound to the loopback address: anyone who can sign in with a \
-                 Dev AIDE permission can run code as this server's user. Set the webroot webapp's http-bind to \
-                 127.0.0.1, or dev-aide shared=\"true\" for a team dev server"
-            );
-        }
+    if let Some(exposed) = exposed.filter(|_| moqui_core::devtools::is_dev_instance()) {
+        warn_reachable_dev_instance(&factory, &exposed);
     }
     // While no account exists, the setup secret that creates the first administrator from another machine (SEC-WEB-08)
     if !matches!(bind, ListenBind::None) {
@@ -2136,6 +2121,37 @@ fn serve_thread(
     }
 
     listened
+}
+
+/// The warning of a dev instance other machines reach: its web listener (`exposed`, "the HTTPS listener on 0.0.0.0 is")
+/// is not on the loopback address, where the dev conf has it. The demo data's accounts and, where Dev AIDE is loaded,
+/// what its users can do are named; a team dev server (`dev-aide@shared`) is reached by design and is told what is off.
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+fn warn_reachable_dev_instance(factory: &moqui_core::context::ExecutionContextFactory, exposed: &str) {
+    let dev_aide = factory
+        .components()
+        .iter()
+        .any(|component| component.name == "dev-aide");
+    let shared = dev_aide && factory.conf_setting("dev-aide", "shared") == "true";
+    tracing::warn!(
+        "This is a dev instance and {exposed} not bound to the loopback address, so other machines can reach it. The \
+         demo data's accounts have known passwords{}. {}",
+        if dev_aide {
+            ", and anyone who can sign in with a Dev AIDE permission can run code as this server's user"
+        } else {
+            ""
+        },
+        if shared {
+            "Disable those accounts or change their passwords"
+        } else {
+            "Set the webroot webapp's http-bind to 127.0.0.1, or disable those accounts or change their passwords first"
+        }
+    );
+    if shared {
+        tracing::info!(
+            "Dev AIDE in shared mode (a team dev server): network git commands are off until an admin enables them"
+        );
+    }
 }
 
 /// The web bind address and optional HTTP port, shared by listener startup and the preflight checks.

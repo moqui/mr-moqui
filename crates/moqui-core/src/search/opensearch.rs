@@ -40,7 +40,7 @@ use super::conf::ClusterConf;
 use super::mapping::{DocumentMapping, FieldKind, ObjectMapping, Resolved};
 use super::postgres::body_json_map;
 use super::postgres::compile::parse_date_bound;
-use super::query::{FieldOp, FieldQuery, Query, TextFields, TextMatch};
+use super::query::{left_out, FieldOp, FieldQuery, Query, TextFields, TextMatch};
 use super::{lock, Capability, Rank, SearchBackend, SearchHit, SearchPage, SearchRequest, SortField};
 use crate::entity::document::Document;
 
@@ -247,11 +247,12 @@ fn compile(mapping: &DocumentMapping, query: &Query, prefix: &str) -> Json {
         } => {
             let names: Vec<String> = match fields {
                 // Every text field in scope: intervals need one field each.
-                TextFields::All => mapping
+                TextFields::All | TextFields::AllBut(_) => mapping
                     .textual_fields()
                     .into_iter()
                     .filter(|(name, field)| field.kind == FieldKind::Text && name.starts_with(prefix))
                     .map(|(name, _)| name)
+                    .filter(|name| !matches!(fields, TextFields::AllBut(names) if left_out(names, name)))
                     .collect(),
                 TextFields::Only(names) => names
                     .iter()
@@ -276,7 +277,7 @@ fn compile(mapping: &DocumentMapping, query: &Query, prefix: &str) -> Json {
         Query::FuzzyIn { terms, fields } => {
             let fields = match fields {
                 TextFields::Only(names) => TextFields::Only(names.iter().map(|name| full(prefix, name)).collect()),
-                TextFields::All => TextFields::All,
+                other => other.clone(),
             };
             let fields = super::query::fuzzy_field_names(mapping, &fields)
                 .into_iter()
@@ -321,7 +322,20 @@ fn compile(mapping: &DocumentMapping, query: &Query, prefix: &str) -> Json {
                     .iter()
                     .map(|name| Json::String(field_name(mapping, &full(prefix, name), false)))
                     .collect(),
+                // the fields "*" stands for in this scope, by name, without those left out
+                TextFields::AllBut(names) => mapping
+                    .every_field()
+                    .into_iter()
+                    .filter(|(name, field)| {
+                        field.kind != FieldKind::Binary && name.starts_with(prefix) && !left_out(names, name)
+                    })
+                    .map(|(name, _)| Json::String(field_name(mapping, &name, false)))
+                    .collect(),
             };
+            // a query_string with no fields searches every field
+            if names.is_empty() {
+                return json!({"match_none": {}});
+            }
             json!({"query_string": {"query": text, "fields": names, "default_operator": "AND",
                 "lenient": true, "analyze_wildcard": true}})
         }

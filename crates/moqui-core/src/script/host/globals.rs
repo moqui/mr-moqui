@@ -809,10 +809,11 @@ fn new_device_code(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `UserSecurityChecks.redeemDeviceCode(code)`: redeem a registration code for the browser of the request under way
 /// (`user::device::redeem`): `{redeemed, reasonCode, deviceId, routeGroupId}`. The device cookie goes on the response
-/// and is never given to the script. Outside a request nothing is redeemed.
+/// and is never given to the script. Outside a request nothing is redeemed, nor in a sim, whose response is its caller's.
 fn redeem_device_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mut out = moqui_lib::object::ValueMap::default();
-    let Some(request) = crate::web::current_request() else {
+    let request = crate::web::current_request().filter(|_| !crate::entity::cache::sim_entered());
+    let Some(request) = request else {
         out.insert("redeemed".to_string(), Value::Bool(false));
         out.insert("reasonCode".to_string(), Value::string("NO_REQUEST"));
         return Ok(Ret::from(Value::Map(out)));
@@ -886,7 +887,10 @@ fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "{event} is not a security event a script records"
         )));
     }
-    crate::security_events::note(&event, &id_text(call, 1));
+    // what a try or a preview did only in the sim's copy is no event
+    if !crate::entity::cache::sim_entered() {
+        crate::security_events::note(&event, &id_text(call, 1));
+    }
     Ok(Ret::Undefined)
 }
 

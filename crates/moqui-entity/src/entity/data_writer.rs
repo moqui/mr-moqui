@@ -733,7 +733,7 @@ fn write_new<T>(
         moqui_lib::private_fs::create_dir_all(parent)
             .map_err(|err| Error::new(format!("could not create {}", parent.display())).with_source(err))?;
     }
-    // an export or snapshot holds decrypted fields: this user's alone, whatever the umask (SEC-DAT-06)
+    // an export or snapshot holds records and password hashes: this user's alone, whatever the umask (SEC-DAT-06)
     let file = moqui_lib::private_fs::file_options()
         .write(true)
         .create_new(true)

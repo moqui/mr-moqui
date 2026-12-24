@@ -238,8 +238,16 @@ along with this software (see the LICENSE.md file). If not, see
             If the value evaluates to a Collection the default comparison operator is IN, otherwise default is EQUALS.
             If a Collection is empty results in a false constraint, unless using a NOT* comparison operator.
         </description></field>
+        <field name="writeMap" type="text-long"><description>
+            A map as filterMap is one, for rows the user may write that filterMap does not match: a row as a create or an
+            update leaves it is admitted when it matches filterMap or this. Needed where filterMap lists the rows by id,
+            as a new row cannot be in the list yet. It says what the user may create, such as the organization or the
+            owner of the row. With none, or an empty one, a row as written is held to filterMap alone. A find, and the
+            stored row an update or a delete changes, are held to filterMap whatever this says.
+            See artifact-execution[AT_ENTITY]@write-filters in the Moqui Conf.
+        </description></field>
         <field name="comparisonEnumId" type="id"/>
-        <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries, default AND.</description></field>
+        <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries (and writeMap entries), default AND.</description></field>
         <field name="someRecordsOnly" type="text-indicator"><description>Y when the map holds back some kinds of the entity's
             records only (a note, a personal record) and lets the others through with no organization tested. The filter
             applies as any other, but does not count as holding the entity's records to the user's organizations when a
@@ -328,6 +336,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="publicKey" type="text-long"><description>RSA public key for key based authentication</description></field>
         <field name="hasLoggedOut" type="text-indicator"><description>Set to Y when user logs out and to N when user logs in.
             If user is session authenticated on request and this is Y then treat as if user not authenticated.</description></field>
+        <field name="accessEndedDate" type="date-time"><description>When every sign-in of the account was last ended at once
+            (IdentityServices revoke#OwnAccess, revoke#AccountAccess, revoke#AllAccess, and an emergency key rotation that
+            ends every session): an SSH connection signed in by the account's password before it ends. An ordinary sign-out does not set it.</description></field>
         <!-- hemp: framework:data-statement/UserAccount#dnkd8 -->
         <field name="disabled" type="text-indicator" default="'N'" enable-audit-log="update"/>
         <field name="disabledDateTime" type="date-time"/>
@@ -1125,7 +1136,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="WebPushSubscription" package="moqui.security.user" cache="never">
         <description>A device a user gets pushes on, by provider (pushProviderEnumId). PushWeb: a browser's Web Push
             subscription (the Push API's PushSubscription). A browser has one endpoint; storing it for another user moves
-            it, so pushes never cross an account switch. Logout deletes it. PushFcm: a native app's Firebase Cloud
+            it, so pushes never cross an account switch. Logout deletes it, and so does the end of its session by a
+            password change or a revoke; a session that only timed out keeps it. PushFcm: a native app's Firebase Cloud
             Messaging registration (register#PushDevice, plans/archive/Mobile-Desktop.md §5), its token in endpoint, tied to the
             device key it was registered with (loginKey): revoking the key deletes it, renewing the key moves it to the new
             key, and one whose key has ended is deleted at the next push. Either one the push service answers as gone
@@ -1150,7 +1162,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
         <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
-        <field name="visitId" type="id"><description>The visit that stored it, for logout</description></field>
+        <field name="visitId" type="id"><description>The visit that stored it, whose end deletes a browser's</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastSuccessDate" type="date-time"/>
         <field name="lastFailureDate" type="date-time"/>
@@ -1189,7 +1201,9 @@ along with this software (see the LICENSE.md file). If not, see
         </field>
         <field name="description" type="text-medium"/>
         <field name="iconName" type="text-short"/>
-        <field name="defaultUserGroupId" type="id" enable-audit-log="true"/>
+        <field name="defaultUserGroupId" type="id" enable-audit-log="true"><description>The group of an account that a
+            sign-in through the flow makes or first links, when no mapped role gives it one. Never given again: an account
+            whose memberships ended signs in with no groups.</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="inbound" type="text-indicator"/>
         <field name="disabled" type="text-indicator" enable-audit-log="true"/>

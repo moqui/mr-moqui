@@ -186,7 +186,9 @@ and asks again with **Remove Anyway**, which moves the clone aside with its chan
 
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
-with the changes when it did not remove a working clone). Each needs the `ADMIN` group.
+with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
+than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well;
+the command line (`moqui load`) and a start have no such check.
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,
@@ -255,7 +257,7 @@ storages follow none, and their error says where the URL redirects to, to store 
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and
 `update#Component` (`mode` now or restart-now), and for a source server's deployment `deploy#AttestedComponent`
-(`attestation`, `signature`, `dataTypes`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
+(`attestation`, `signature`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
 below.
 
 ### Refusals and faults
@@ -295,8 +297,9 @@ deployment, [Pipelines](../interfaces/Pipelines.md#deployments)). In its conf:
 </component-deploy>
 ```
 
-and in `runtime/.env` a secret of at least 32 characters (`openssl rand -hex 32`):
-`moqui_conf__component_deploy__attestation_secret=...`. Give the same secret to the source server as its environment's
+and a secret of at least 32 characters (`openssl rand -hex 32`),
+`moqui_conf__component_deploy__attestation_secret=...`, in the server's environment (`/etc/moqui/environment` of the
+package) or kept by `moqui operator secret put`. A server whose seal is not `dev` ignores a secret in `runtime/.env`. Give the same secret to the source server as its environment's
 token, an item of the environment's operational vault (`GitCiEnvironment:<environmentId>:targetToken`, an API key whose
 `secret` field holds it; [Pipelines](../interfaces/Pipelines.md#deployments)), with this server's base URL (one of
 `public-urls`) as the environment's `targetUrl`. A server the source manages needs none of this: it is deployed to over
