@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 112 Medium findings listed from it are fixed, and 55 Low ones are fixed or accepted, each with its row;
-> 171 Low and 122 Info are open.
+> 15 High and 113 Medium findings listed from it are fixed, and 65 Low ones are fixed or accepted, each with its row;
+> 156 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 171, by area ([below](#open-low-findings)), and about 150 smaller points from the
+- **The open Low findings**: 156, by area ([below](#open-low-findings)), and about 150 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -857,26 +857,26 @@ is added later, and the counts with it.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ADM | | 5 | 1 | 5 | 3 | 14 |
 | AI | | 6 | 6 | 19 | 19 | 50 |
-| BAP | 3 | 7 | 3 | 20 | 5 | 38 |
-| BOS | 2 | 23 | 4 | 18 | 10 | 57 |
+| BAP | 3 | 8 | 6 | 18 | 5 | 40 |
+| BOS | 2 | 23 | 9 | 13 | 10 | 57 |
 | CLI | | 4 | | 23 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
 | DAT | | 5 | 6 | 20 | 17 | 48 |
 | DEV | 1 | 4 | 2 | 10 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
-| GIT | | 7 | 5 | 3 | 2 | 17 |
+| GIT | | 7 | 7 | 1 | 2 | 17 |
 | MAIL | | 1 | 1 | | | 2 |
-| MAR | 2 | 1 | 2 | 5 | 3 | 13 |
+| MAR | 2 | 1 | 2 | | 3 | 8 |
 | OUT | | 2 | | 4 | 4 | 10 |
 | PSA | | 1 | | | | 1 |
 | PSF | | 3 | | 3 | | 6 |
-| PSS | | 1 | | 1 | | 2 |
+| PSS | | 1 | | | | 1 |
 | SCR | 1 | 4 | 2 | 1 | 2 | 10 |
 | SUP | 1 | 2 | 1 | 2 | 1 | 7 |
 | TLS | 2 | 11 | 7 | 7 | 8 | 35 |
 | WEB | 1 | 1 | 3 | | 2 | 7 |
-| **All** | **15** | **112** | **55** | **171** | **122** | **475** |
+| **All** | **15** | **113** | **65** | **156** | **122** | **471** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -944,6 +944,10 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BAP-211 | `mr-boss` `customerservice/Customers.js` | Customer Service showed a customer's tax registration numbers whole to every agent | Low | confirmed, fixed 2026-12-23: its last four characters show (R1c-6) |
 | SEC-BAP-212 | `mr-boss` `shared/RecordFilesServices.xml`; `mr-mantle` `order/OrderFiles.js` | An order's issued documents were kept like any other file, so a person could replace one | Low | confirmed, fixed 2026-12-23: the files that Mantle's services issue are not added, replaced or removed by a person, and one that is not as it was stored is left out (N19-1) |
 | SEC-BAP-213 | `mr-mantle` `request/Channels.js` | A support channel's route could name the forum of another organization's site | Low | confirmed, fixed 2026-12-24: a new route takes a site of the queue's own organization; one that names another keeps it (B2d-7) |
+| SEC-BAP-214 | `mr-mantle` `request/RequestScope.js`; `mr-boss`, `mr-marble` request lists | The cases of a restricted support queue could be found by the organization's other users once the queue had ended | Medium | confirmed, fixed 2026-12-24: a case left in a restricted queue that has ended is its assignee's alone wherever requests are found; those of an open queue are worked by the organization's case managers |
+| SEC-BAP-215 | `mr-mantle` `request/CaseNotes.js`, `record/RecordNotes.js`, `data/InventoryAndWorkDocuments.xml` | A case's internal note could be read or searched from a task, an order or a facility that it was also filed on, and until the next change of a request that had just become a case | Low | confirmed, fixed 2026-12-24: the notes and the search document of each such record leave it out, and the request is indexed again when it becomes a case. An existing search index is built again (Upgrading) |
+| SEC-BAP-216 | `mr-boss` `comms/InboxServices.xml` `unlink#ThreadRecord` | The Inbox took a colleague's message off a record for anyone who could see the record | Low | confirmed, fixed 2026-12-24: it asks for the sender or the right to change the record, as Chatter does (T4-13) |
+| SEC-BAP-217 | `mr-mantle` `product/StoreAdmin.js` | A store could be bound to any open wiki space, whose pages the store then writes | Low | confirmed, fixed 2026-12-24: who binds the space administers it (B2d-5) |
 | SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
 | SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
 | SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
@@ -973,6 +977,11 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BOS-227 | `mr-mantle` `account/PaymentRuns.js`; `mr-boss` `data/BossAccountingSetupData.xml` | One person could make, deliver and reconcile a single outgoing payment of any amount | Low | confirmed, fixed 2026-12-23: above an amount the organization sets, another person approves it. No amount is set by default, and who raises or removes the amount holds `ACCOUNTING_SELF_APPROVAL`, also when preferences are copied. Each payment is judged alone, also several to one payee in a day (N21-2) |
 | SEC-BOS-228 | `mr-mantle` `ledger/AccountingSetup.js` `clone#Preferences` | A copy of accounting preferences took the self-approval setting along without asking its permission | Low | confirmed, fixed 2026-12-23: it stays off in the copy unless its maker holds `ACCOUNTING_SELF_APPROVAL`, and the preview says so (T1b-4) |
 | SEC-BOS-229 | `mr-mantle` `humanres/Employment.js` | A hire from an offer does not ask whether the applicant works for another organization | Low | confirmed, accepted: refusing it would stop ordinary hires (B1b-5) |
+| SEC-BOS-230 | `mr-mantle` `work/MaintenanceDispatch.js` | A maintenance team's default project could be another organization's, and its name was shown | Low | confirmed, fixed 2026-12-24: it is a project of the team's organization that the user may see (T3b-12) |
+| SEC-BOS-231 | `mr-mantle` `work/ResourceServices.xml` `update#Allocation` | An approver could widen their own allocation after another had approved it | Low | confirmed, fixed 2026-12-24: it is requested again, and another approver decides (T3c-4) |
+| SEC-BOS-232 | `mr-boss` `accounting/Collections.js` | The collection choices named a customer's open invoices, and payable schedules, to any Accounting role | Low | confirmed, fixed 2026-12-24: receivables and payables are each for who works with them (B1c-4) |
+| SEC-BOS-233 | `mr-boss` `purchasing/Bills.js` | The text of a match exception gave prices that the page withholds | Low | confirmed, fixed 2026-12-24: without the right to amounts only the exception's name shows (R1c-5) |
+| SEC-BOS-234 | `mr-boss` `projects/ProjectServices.xml` | A project's manager without the money right saw and changed its client budget, and saw its profit | Low | confirmed, fixed 2026-12-24: decided by the owner, a project's money is for those who manage money, on every page, in REST and in exports (R1-7) |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
 | SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
@@ -1099,6 +1108,8 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-GIT-214 | `moqui-git/src/ci/runner/` | A job may keep its runner busy after its time is over | Low | confirmed, fixed 2026-12-23: a step past its time ends, whoever holds its output (N13-8) |
 | SEC-GIT-215 | `moqui-git/src/ci/trust.rs` | The repository of a drive or a wiki space runs pipelines that nobody turned on | Low | confirmed, fixed 2026-12-23: it runs none until they are turned on (N13-9) |
 | SEC-GIT-216 | `mr-mantle` `work/GitServices.xml` `find#TaskReferences` | A commit that names a task is listed on that task, whatever its project | Low | confirmed, accepted: it is how commits are linked, and the guide to Git hosting says so (T3-11) |
+| SEC-GIT-217 | `mr-mantle` `work/GitServices.xml` `resolve#ReviewThread` | A review thread of a Smithy merge request was settled from Projects by a weaker rule than Smithy's | Low | confirmed, fixed 2026-12-24: Smithy's own rule decides (R2-3) |
+| SEC-GIT-218 | `mr-mantle` `work/GitIssues.js` | A repository linked to several projects listed, and took, tasks of those the caller may not see | Low | confirmed, fixed 2026-12-24: only the projects that the caller may view are read, and only one they may update takes a task (R3-4) |
 | SEC-MAIL-201 | `moqui-mail/src/auth.rs` `verify_with` | A message the authentication library cannot read is accepted with no SPF, DKIM or DMARC decision, and the mailbox still reads its From. Needs the mail listener in internet mode | Medium | confirmed in code, fixed 2026-12-22: such a message is refused in internet mode (F13-1) |
 | SEC-MAIL-202 | `moqui-host/src/smtp.rs` | One list serves as the trusted proxies and the allowed clients, so with internet mode and PROXY on and the list empty any peer states its own address | Medium | confirmed in code, fixed 2026-12-22: `smtp-server@proxy-addresses` names the proxies, and with none named the listener does not start (F13-2) |
 | SEC-MAIL-203 | `moqui-mail/src/store.rs` `find_thread` | Finding a message's thread makes a query for each id in References, with no limit. Reached by mail through a gateway or a synced mailbox too | Medium | confirmed in code, fixed 2026-12-22: one query for the nearest 20 (F13-3) |
@@ -1261,7 +1272,7 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-171 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+156 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
 about 150 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
@@ -1269,23 +1280,21 @@ them up. When one is fixed in master its row joins the table above, and its area
 | --- | --- | ---: |
 | ADM | Accounts and the administrator's tools | 5 |
 | AI | Agents, models and the model helper | 19 |
-| BAP | Orders, products, marketing and customer service | 20 |
-| BOS | People, projects, purchasing and accounting | 18 |
+| BAP | Orders, products, marketing and customer service | 18 |
+| BOS | People, projects, purchasing and accounting | 13 |
 | CLI | The browser pages, the desktop app and the phone app | 23 |
 | CLU | Managed instances and links between servers | 7 |
 | COM | Chat, calls, location sharing and mesh radios | 14 |
 | DAT | The seal, vaults and stored credentials | 20 |
 | DEV | Dev AIDE and components | 10 |
 | FIL | Files, shares and the terminal | 9 |
-| GIT | Hosted repositories | 3 |
-| MAR | Marble's screens | 5 |
+| GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
 | PSF | The forum and Smithy | 3 |
-| PSS | Stores and the messages to customers | 1 |
 | SCR | Reading data files | 1 |
 | SUP | The container image and the units | 2 |
 | TLS | Maps, workbooks, co-editing and the data tools | 7 |
-| **All** | | **171** |
+| **All** | | **156** |
 
 ### Info findings of December 23
 
