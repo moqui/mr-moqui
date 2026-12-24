@@ -614,8 +614,9 @@ the deployment: `decide#GitDeployment` is the one approval step (as approving op
    target stores the token nowhere;
 4. records the answer: `deployed` with `deployResult` (`status` deployed or up-to-date, `component`, `commitId`,
    `problems`), the environment's `lastCommitId`, `lastDeploymentId` and `lastDeployDate`; or `failed` with the
-   target's errors in `errorText`, which `get#` and `find#GitDeployment(s)` answer to a maintainer (the delete right)
-   only.
+   target's errors in `errorText`. `get#` and `find#GitDeployment(s)` answer `errorText` and all of `deployResult` to a
+   maintainer (the delete right) only; whoever else views the repository reads the `status`, `component` and `commitId` of
+   `deployResult`. `leaseId` is for a maintainer and who may approve the deployment.
 
 **The attestation** (version 2) is the JSON text of `{kind: "moqui-deploy-attestation", v: 2, audience, repositoryUrl,
 refName, commitId, component, pipeline, pipelineRunId, runNum, runStatus: "success", environment, deploymentId,
@@ -686,7 +687,7 @@ instances over the manager link ([Vault-Instances](../../plans/archive/Vault-Ins
    Component-Deploy's update as the link's caller, waited for until healthy and unsealed, undrained), each change an
    `InstanceAction` with its versions before and after and an annotation in Monitor; no attestation is posted and the
    instances hold no attestation secret;
-3. its `deployResult` names the instances and actions; a failure names the instance that failed and leaves the rest
+3. its `deployResult` names the instances and actions, for a maintainer to read; a failure names the instance that failed and leaves the rest
    unchanged.
 
 A deploy by hand (a new image, a component's commit, or a rollback to the versions an action recorded, refused across

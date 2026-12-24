@@ -554,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="GitDeployments" type="rust" location="moqui_git::ci::service::deploys::find_git_deployments">
         <description>The deployments of a repository the caller views, newest first, paged in the database;
-            errorText to a maintainer (the delete right) only.</description>
+            what the target says of itself (errorText, the rest of deployResult) to a maintainer (the delete right) only.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name</description></parameter>
@@ -568,8 +568,9 @@ along with this software (see the LICENSE.md file). If not, see
                 environmentId, environment, commitId, refName, componentName, statusId, statusCode (requested, waiting-pipeline,
                 waiting-approval, deploying, deployed, failed, refused, cancelled), pipelineRunId, runNum,
                 requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, decidedDate, decisionNote (a maintainer's only),
-                deployResult (the
-                target's answer as JSON), errorText (a maintainer's only: it may hold the target's own words),
+                leaseId (for a maintainer and who may approve it), deployResult (the
+                target's answer as JSON: its status, component and commitId, and for a maintainer its problems, instances
+                and actions), errorText (a maintainer's only: it may hold the target's own words),
                 createdDate, startedDate, finishedDate</description></parameter>
             <parameter name="deploymentCount" type="Integer"><description>All that match</description></parameter>
         </out-parameters>
