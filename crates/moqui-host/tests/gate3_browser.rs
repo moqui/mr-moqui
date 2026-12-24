@@ -4381,7 +4381,9 @@ module.exports = {
         );
         browser.click(
             "Save on the write's confirm",
-            "[...document.querySelectorAll('.q-dialog button')].find((b) => b.innerText.trim() === 'Save')",
+            // the frame's confirm stays under it while it saves, with a Save of its own
+            "[...document.querySelector('.q-dialog [data-assist-canvas-confirm-parameters]').closest('.q-dialog').querySelectorAll('button')]\
+             .find((b) => b.innerText.trim() === 'Save')",
         );
         let start = std::time::Instant::now();
         while field_of(
@@ -4618,6 +4620,8 @@ fn the_workspace_edits_and_saves_a_site_file_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // the other components are upstream, as where the site's alone are developed
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -5260,6 +5264,8 @@ fn the_entity_modeler_extends_an_upstream_entity_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // the other components are upstream, as where the site's alone are developed
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -5529,6 +5535,8 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // the other components are upstream, as where the site's alone are developed
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -6143,6 +6151,8 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // the other components are upstream, as where the site's alone are developed
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -6159,13 +6169,19 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
     );
     browser.eval("moqui.assist.openDrawer(true), moqui.assist.loadPrompts(true), true");
     // Customize this screen: Dev Assist on this page
+    // with the screen builder's beside it, so both are in the drawer's menu
+    browser.wait_for(
+        "the page's actions",
+        "moqui.assist.state.prompts.pageActions.length > 1",
+        WAIT,
+    );
+    browser.click("the drawer's menu", "document.querySelector('#m-assist-menu')");
     browser.wait_for(
         "Customize this screen",
-        // with the screen builder's beside it: the header is right aligned, so the second moves the first
         "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Implementation/Screens/Design\"]')",
         WAIT,
     );
-    // the element's own click: the header settles as its buttons come, so a click by position may land beside it
+    // the element's own click: the menu settles as it opens, so a click by position may land beside it
     browser.eval("document.querySelector('[data-assist-page-action=dev]').click(); true");
     browser.wait_for("the dev agent", "moqui.assist.state.agentId === 'dev'", WAIT);
 
