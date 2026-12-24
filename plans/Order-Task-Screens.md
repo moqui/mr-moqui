@@ -56,9 +56,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O19. Cancelling an order releases the card authorizations it leaves (the user, 2026-12-24), as does cancelling a part whose
   authorization nothing else on the order needs. The cancel never waits for the gateway or fails by it; what is not released stays an alert
   for Accounting. This is the one exception to O2. On a **completed** order an authorization is not released, unless the order was paid another
-  way and is fully settled (the user, 2026-12-24). Read so: everything shipped is billed, every invoice of the order is paid, and by other payments
-  than the one released. This holds too for a partly shipped order that ends completed when the rest is cancelled or rejected: its left
-  authorization is released once the order is settled so, by the daily job if not at once, and stands with the alert until then.
+  way and is **fully paid** (the user, 2026-12-24). Paid means a card payment captured, though the processor has not settled it yet, or a check or other
+  payment received and recorded, though it is not cleared or reconciled yet; one only promised or authorized does not count. Read so: everything
+  shipped is billed, and every invoice of the order is covered by such payments, other than the one released. This holds too for a partly shipped order that ends completed when the rest is cancelled or rejected: its left
+  authorization is released once the order is paid so, by the daily job if not at once, and stands with the alert until then.
 
 **Custom fields**
 

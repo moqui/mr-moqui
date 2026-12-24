@@ -37,7 +37,7 @@ section 7). Open: bulk Edit was not seen in a browser; order pages count 2 to 4 
 mr-marble bc51799a, mr-l10n 51ec798. First: `OrderSettlement.js` `unneeded` lets a declined or cancelled payment count as cover, so a card that is still needed is
 released (shown). Then: the page's "Cancel what is left" and a rejected, partly shipped order release nothing and raise no alert; the daily job can run
 out of time before it releases, and should look a payment up before it releases it. The user has decided (O19): on a completed
-order nothing is released unless it was paid another way and is fully settled. So the review's fix for its points 2 to 4 is made with that condition, not for every completed order. Probes in `briefs/probes/release/` fail on purpose; the result is in the error text.
+order nothing is released unless it was paid another way and is fully paid (captured or received is enough; it need not be settled, cleared or reconciled). So the review's fix for its points 2 to 4 is made with that condition, not for every completed order. Probes in `briefs/probes/release/` fail on purpose; the result is in the error text.
 One failure of `OrderSettlement` "two changes of one order at once" (1 in 14 runs) is not explained: 60 more runs of its cases did not fail.
 
 **Returns, billing and locks** (`OTC-batch17-report3.md`; all 20 points in `OTC-batch17-plan.md`): most of it built, not reviewed. Trees clean. Heads: mr-mantle 9516dd41,
