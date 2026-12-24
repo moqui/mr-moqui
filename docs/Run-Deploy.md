@@ -1212,6 +1212,26 @@ email templates `FACTOR_RECOVERY_LINK`, `_NOTICE`, `_CODE` and `_DONE` (Admin's 
 sites offer it to no customer), a `webHostName` or link base URL for the notices' Cancel link, and two administrators where
 accounts hold sealed permissions.
 
+### Account notices
+
+The owner of an account is told of suspicious sign-in attempts, of changed sign-in details and of credentials that end soon, in
+the application and by mail ([Account-Notices](security/Account-Notices.md)). It is on. For the mails give the email template
+`ACCOUNT_NOTICE` a From address and a mail server that sends, and a `webHostName` where the server's own link base URL is not
+the address people use. The attributes of `user-facade/account-notices`:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | `false` tells nothing of these; the notice of a sign-in from a new device stays |
+| `attempt-hours` | 24 | The hours in which one mail of a kind of attempt goes to an account; more are counted and told together after them |
+| `failures-before` | 3 | How many failed attempts before a sign-in are told of |
+| `change-minutes` | 15 | The minutes in which one mail of a kind of change goes to an account |
+| `lock-mails-per-hour` | 500 | The most mails of locked accounts the server sends in an hour; past them the notice is in the application alone |
+| `reminder-days` | `30,7,1` | How many days before a password, printed code, access token or SSH key ends its owner is reminded; empty for never |
+| `site-service` | | A component's service that answers the site of a customer's account (Mantle's, for PASS) |
+
+Two jobs belong to it: `account_notices` (every 5 minutes: what waited, and failed mails again) and `account_expiry_reminders`
+(daily). Attempts are read from the sign-in history (`login@history-store`).
+
 ### Session limits
 
 How long a sign-in lasts and how many an account may have at once. All but the last are attributes of

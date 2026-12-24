@@ -87,6 +87,9 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
 
+The owner of an account is told of a sign-in from a new device, a lock, a right password with no code after it and a sign-in
+after failed attempts, whatever the pathway ([Account-Notices](Account-Notices.md)). The answer to who signs in says nothing of it.
+
 ## How strong a sign-in at a provider was
 
 An OpenID provider says in its signed ID token how it signed the user in (`acr`, the level; `amr`, the methods) and when
@@ -171,6 +174,8 @@ set before still signs in, and is checked when it is next changed.
 - A lost factor is [recovered](Factor-Recovery.md) by the password and a one-time code: an administrator hands it over after
   verifying the person, or a PASS site mails it after a wait. Nobody ends or adds a factor of somebody else's account that
   a sign-in asks one of.
+- The owner is told by mail when a factor is added or ends, at every address shown to be theirs, and reminded before printed
+  codes end ([Account-Notices](Account-Notices.md)).
 
 ### Which factor a sign-in asks for
 

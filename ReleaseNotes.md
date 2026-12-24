@@ -43,6 +43,10 @@ On by default:
   ([passwords and sign-in codes](docs/Run-Deploy.md#passwords-and-sign-in-codes)). A sent code is good for 10 minutes, in the
   sign-in that asked for it. A lost second factor is replaced by an administrator who verified the person, or for a store's
   customer after a wait ([Factor-Recovery](docs/security/Factor-Recovery.md)).
+- **Account notices.** The owner of an account is told, in the application and by mail, of a lock, a right password with no code
+  after it, a sign-in after failed attempts or from a new device, a new password, address, factor or key, and a password, key or
+  printed codes that end soon. The mails need a From address on the email template `ACCOUNT_NOTICE`
+  ([Account-Notices](docs/security/Account-Notices.md)).
 - **Confirm it is you.** What gives access, takes a copy of much data, or runs code or SQL asks for a sign-in of the last five
   minutes. No API key counts as one; schedules are not asked ([Recent-Auth](docs/security/Recent-Auth.md)).
 - **Browsers.** Over https they use https for every host below the server's, and pages run scripts of this server only: see
