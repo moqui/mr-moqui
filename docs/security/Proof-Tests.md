@@ -19,7 +19,7 @@ Java's Spock suite (`Security*.groovy`) was not ported. A row below that names o
 
 `--serve` starts `moqui test framework --spec ClientFixtures --db snapshot --serve` on a scratch database, under `conf/MoquiLoadTestConf.xml` (`test/client/suite.js`, and `test/acceptance/client/suite.js` for the acceptance specs). That file is the production conf with the screen, transition, and service tarpits off, so `LoadBasic` (an acceptance test) is not answered 429. `SecurityTarpit`, an acceptance test too (`./moq accept framework`), skips on that conf. A skip there is the expected result of `--serve`, as it is for `ClientLimits`, which is opt-in; `./moq test-limits` runs both.
 
-The cross-origin proofs (`V3WebFrontend` and `V4ApiWebService` in `test/proofs/`) fail when the server allows every origin (the dev conf, `moqui_conf__webapp_list__webapp__WEBROOT__allow_origins=*`), as they should. The client specs run on any conf.
+The cross-origin proofs (`V3WebFrontend` and `V4ApiWebService` in `test/proofs/`) fail when the server allows another origin than its own, as they should: the dev conf allows this machine on any port (`moqui_conf__webapp_list__webapp__WEBROOT__allow_origins=localhost,127.0.0.1`). The client specs run on any conf.
 
 Fixture users come from `runtime/components/base/framework/test/ClientFixtures.spec.js`. They are not demo seed. `sec.ip.v4`, `sec.ip.loop`, and `sec.mfa.totp` are rows only. Against a server `--serve` did not start:
 

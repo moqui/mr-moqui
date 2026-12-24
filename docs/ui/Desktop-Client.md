@@ -749,7 +749,8 @@ page cannot pin a key.
 - **On the server.** The same HTTPS listener presents the link key for `moqui-lan/1` and its own certificate to
   everyone else; the connection is a direct one, so its guard, sign-in throttle and rate limits are the server's own,
   with no edge node in front. `client-lan@enabled` turns the path off, and `client-lan@discovery` the DNS-SD
-  responder, which is off by default in production ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+  responder, which is off by default in production and on a dev instance kept on its own machine
+  ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 - **Shown.** An answer over the LAN carries `X-Moqui-Path: lan` from the host; `moqui.connection.lan` follows it, and
   the shell shows "On the local network" beside where it shows offline.
 - **Entered by the user.** The account menu's Local network addresses (`moquiDesktop.lan`, the command `client_lan`)

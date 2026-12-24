@@ -18,8 +18,9 @@ reference rules, reload, the watcher, the schema digest). The command-line tools
 The Dev AIDE gives its users code execution as the server's OS user, so it loads only on a dev instance
 (`instance@purpose` dev). `runtime/components/components.xml` lists `runtime/components/dev` as a set with
 `purpose="dev"`, and the component's own `component.xml` says `purpose="dev"`; on any other purpose each is left out
-with a WARN naming the mark that left it out. Bind a dev server to 127.0.0.1 (open `https://localhost:8443`;
-`moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1`) unless it is a team dev server (below).
+with a WARN naming the mark that left it out. The dev conf keeps a dev server on 127.0.0.1 (open
+`https://localhost:8443`); leave it there unless it is a team dev server (below), which sets its own address
+(`moqui_conf__webapp_list__webapp__WEBROOT__http_bind`).
 
 Its Rust crate is in the builds with the `devtools` feature: Maximal (the default `./moq build`) and Debug, and Lite
 built with `./moq build --lite -- --features devtools` ([Build-Test, Packages](../Build-Test.md#packages)). In another

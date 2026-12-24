@@ -732,7 +732,7 @@
                 grpc-listen-bind defaults to http-bind. A switch is true or false; a port is digits (0 is a port of the
                 kernel's choosing). "off" or an empty port is refused: write the switch.
             http-bind: the address the HTTP and HTTPS listeners bind, every address when empty; 127.0.0.1 keeps them
-                local (a dev instance with the dev-aide gives code execution to its users:
+                local, as the dev conf does (a dev instance with the dev-aide gives code execution to its users:
                 plans/archive/design-dev-aide.md 15).
             allowed-hosts: the Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a
                 listener must name, comma separated, or it is answered 421; empty takes any. The Desktop app's node sets
