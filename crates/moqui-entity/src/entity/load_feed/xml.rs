@@ -25,6 +25,7 @@ use super::loader::{
     Top,
 };
 use super::pull::Pull;
+use super::restore;
 use super::LoadOptions;
 use crate::entity::facade::EntityFacade;
 
@@ -70,7 +71,14 @@ fn load_embedded_document<R: BufRead>(
             if is_data_root(&child.name()) {
                 continue;
             }
-            match parse_top(facade, location, &child)? {
+            let top = match parse_top(facade, location, &child) {
+                Err(err) if restore::restoring() => {
+                    restore::not_a_record(&err);
+                    continue;
+                }
+                top => top?,
+            };
+            match top {
                 Some(Top::Record(mut record)) => {
                     apply_default_values(facade, options, &mut record);
                     total = total.saturating_add(store_record(facade, options, record)?);
@@ -141,9 +149,12 @@ pub(super) fn load_xml_reader(
             return Err(Error::new(format!("{location} ended before the root was closed")));
         }
         let element = input.take_text(xml_element_end, "xml element")?;
-        let top = match parse_flat_top(facade, location, &element)? {
-            Some(top) => Some(top),
-            None => parse_top(facade, location, &MNode::parse_text_raw(location, &element)?)?,
+        let top = match read_top(facade, location, &element) {
+            Err(err) if restore::restoring() => {
+                restore::not_a_record(&err);
+                continue;
+            }
+            top => top?,
         };
         match top {
             Some(Top::Record(mut record)) => {
@@ -162,6 +173,14 @@ pub(super) fn load_xml_reader(
         return Err(Error::new(format!("{location} has trailing content after the root")));
     }
     Ok(total)
+}
+
+/// A top-level element of an `entity-facade-xml` file, from its text.
+fn read_top(facade: &EntityFacade, location: &str, element: &str) -> Result<Option<Top>, Error> {
+    match parse_flat_top(facade, location, element)? {
+        Some(top) => Ok(Some(top)),
+        None => parse_top(facade, location, &MNode::parse_text_raw(location, element)?),
+    }
 }
 
 struct Start {

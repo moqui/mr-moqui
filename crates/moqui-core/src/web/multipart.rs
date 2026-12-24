@@ -30,6 +30,7 @@ use std::sync::Arc;
 use moqui_lib::object::{HostObject, Value};
 use sha2::{Digest, Sha256};
 
+use crate::resource::malware::{self, Refusal};
 use crate::resource::source::{ByteSource, FileSource, MemorySource};
 
 const MAX_PARTS: usize = 2000;
@@ -70,6 +71,8 @@ pub struct UploadedFile {
 enum Content {
     Memory(Arc<[u8]>),
     Spooled(Arc<SpoolFile>),
+    /// The malware scan refused it: no content is kept, and a read of it fails.
+    Refused(Refusal),
 }
 
 /// A file part's content on disk, removed when its request ends ([`SpoolFile::release`]) or with the last reference
@@ -151,6 +154,28 @@ impl UploadedFile {
         self.size
     }
 
+    /// Have the malware scanner look at the content, in its request's `round` ([`malware::Round`]). A file it refuses
+    /// loses its content here, and is refused to its sender once the request's user is known ([`Self::refusal`]). It
+    /// blocks until the scanner answers, so not on a thread that holds a database transaction.
+    pub fn scan(&mut self, round: &mut malware::Round) {
+        let refused = match self.reader() {
+            Ok(mut content) => round.scan(&self.file_name, self.size, &mut content).err(),
+            Err(err) => Some(Refusal::Unavailable(err.message().to_string())),
+        };
+        if let Some(refusal) = refused {
+            self.content = Content::Refused(refusal);
+        }
+    }
+
+    /// Why the malware scan refused the file, if it did.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&Refusal> {
+        match &self.content {
+            Content::Refused(refusal) => Some(refusal),
+            _ => None,
+        }
+    }
+
     /// Whether the content is in memory (not spooled to a file).
     #[must_use]
     pub fn is_in_memory(&self) -> bool {
@@ -163,7 +188,7 @@ impl UploadedFile {
         match (&self.sha256, &self.content) {
             (Some(hash), _) => hash.clone(),
             (None, Content::Memory(bytes)) => crate::resource::blob::blob_id(bytes),
-            (None, Content::Spooled(_)) => String::new(),
+            (None, Content::Spooled(_) | Content::Refused(_)) => String::new(),
         }
     }
 
@@ -179,6 +204,7 @@ impl UploadedFile {
                 let err = moqui_lib::error::Error::new(format!("cannot read the upload {}: {err}", self.file_name));
                 file.failed(&self.file_name, err)
             }),
+            Content::Refused(refusal) => Err(refusal.error(&self.file_name).into()),
         }
     }
 
@@ -195,6 +221,7 @@ impl UploadedFile {
                 file_name: self.file_name.clone(),
                 keep: Arc::clone(file),
             }),
+            Content::Refused(refusal) => return Err(refusal.error(&self.file_name).into()),
         })
     }
 
@@ -214,6 +241,7 @@ impl UploadedFile {
                 file_name: self.file_name.clone(),
                 keep: Arc::clone(file),
             }),
+            Content::Refused(refusal) => return Err(refusal.error(&self.file_name).into()),
         })
     }
 
@@ -279,6 +307,18 @@ pub struct Parsed {
 }
 
 impl Parsed {
+    /// Scan each file ([`UploadedFile::scan`]) up to the first that is refused. Nothing of a request with a refused file
+    /// runs, so the files after it are not sent, and go with their content.
+    pub fn scan(&mut self, round: &mut malware::Round) {
+        for at in 0..self.files.len() {
+            self.files[at].scan(round);
+            if self.files[at].refusal().is_some() {
+                self.files.truncate(at + 1);
+                return;
+            }
+        }
+    }
+
     /// Remove the spool files of the files, as their request ends: every copy of an [`UploadedFile`] (a script's
     /// object, a value in the context) then fails to read. A file in memory is not touched.
     pub fn release(&self) {

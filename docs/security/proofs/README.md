@@ -55,24 +55,24 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 15 | 1 | 3 | 6 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 18 | 1 | 3 | 3 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
-| [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 20 | 3 | 1 | 7 | 0 |
-| [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 8 | 2 | 1 | 3 | 2 |
-| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 0 | 2 | 4 | 0 |
-| [V6 Authentication](V6-Authentication.md) | 47 | 31 | 6 | 1 | 6 | 3 |
+| [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 24 | 4 | 1 | 2 | 0 |
+| [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 11 | 2 | 1 | 0 | 2 |
+| [V5 File Handling](V5-File-Handling.md) | 13 | 7 | 1 | 2 | 3 | 0 |
+| [V6 Authentication](V6-Authentication.md) | 47 | 32 | 6 | 0 | 6 | 3 |
 | [V7 Session Management](V7-Session-Management.md) | 19 | 13 | 2 | 3 | 1 | 0 |
-| [V8 Authorization](V8-Authorization.md) | 13 | 2 | 0 | 3 | 8 | 0 |
-| [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 6 | 0 | 0 | 1 | 0 |
+| [V8 Authorization](V8-Authorization.md) | 13 | 3 | 0 | 5 | 5 | 0 |
+| [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 7 | 0 | 0 | 0 | 0 |
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 0 | 0 | 4 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 16 | 2 | 0 | 6 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 10 | 3 | 0 | 8 | 0 |
-| [V14 Data Protection](V14-Data-Protection.md) | 13 | 3 | 0 | 3 | 7 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 12 | 4 | 0 | 5 | 0 |
+| [V14 Data Protection](V14-Data-Protection.md) | 13 | 4 | 0 | 3 | 6 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 7 | 3 | 4 | 7 | 0 |
-| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 12 | 3 | 0 | 2 | 0 |
-| [V17 WebRTC](V17-WebRTC.md) | 12 | 9 | 0 | 0 | 3 | 0 |
-| **All** | 345 | 192 | 31 | 31 | 76 | 15 |
+| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 13 | 3 | 0 | 1 | 0 |
+| [V17 WebRTC](V17-WebRTC.md) | 12 | 12 | 0 | 0 | 0 | 0 |
+| **All** | 345 | 212 | 34 | 32 | 52 | 15 |
 
 ## Running the proofs
 
@@ -97,7 +97,8 @@ A Configuration row's proof checks the deployment's setting, so it runs only aga
 the project's server: the TLS proofs (4.4.1, 12.2.1, 12.2.2) need `--server https://<host>`, with the plain-http
 address as `--param httpUrl=http://<host>[:port]` when it is not port 80, and 12.2.2 skips with `--insecure`. The
 sign-in limit (6.3.1) is opt-in, since it gets the client's sign-ins limited for a minute: run it alone, once, with
-`--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`.
+`--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`. The malware scan's (5.4.3) runs in both: the
+project's server has a stand-in for a scanner, and a deployment is asked with the EICAR test file.
 
 `./moq test-limits` runs the proofs of the limits on one client (2.4.1, 6.3.1, 15.3.4), and 13.4.5's refusal of
 the status pages, against a test server of its own: web protection on, and a client that is not on loopback. They run

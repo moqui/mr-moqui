@@ -451,7 +451,8 @@
             speak: the tones alone). The default is the browser notice's own words. -->
         <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"/>
     </calls>
-    <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
+    <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false"
+            leg-packets-per-second="5000">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"
                 credential-hours="4" external-urls="" max-allocations="1000" max-kbps="4000" allowed-peers=""
                 auth-secret="CHANGEME"/>
@@ -515,6 +516,9 @@
         <!-- The notification capture for specs: ec.factory.getTool('NotificationCapture').enable() listens on the
              notification topic as the host's socket does, so the shell counts are sent, and keeps the messages -->
         <tool-factory class="moqui_core::notify::capture::NotificationCaptureToolFactory" init-priority="5"/>
+        <!-- A malware scanner for specs: ec.factory.getTool('MalwareScanner').start() is the address of a stand-in for clamd
+             that finds the EICAR test string, for resource-facade/malware-scan@address (docs/dev/JS-Testkit.md) -->
+        <tool-factory class="moqui_core::resource::malware::stand_in::MalwareScannerToolFactory" init-priority="5"/>
     </tools>
 
     <cache-list warm-on-start="true" local-factory="MCache" distributed-factory="MCache">
@@ -754,10 +758,17 @@
                 believed from any peer.
             csp-append: directives added to every screen response's Content-Security-Policy (with a semicolon), or the
                 whole policy where none is set; empty adds none. The Desktop app's sidecar sets upgrade-insecure-requests,
-                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). -->
+                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). A deployment that
+                collects what browsers refuse sets report-uri https://reports.example.com/csp (a service that takes the
+                browsers' JSON posts; the server has none of its own): a report names the page's address.
+            static-types-append: file extensions, comma separated (csv,zip), served from beside a screen besides those a
+                page loads (styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm). A file of any other
+                type there, or with no extension, is a 404; sources (xml, sql, properties, templates) always are.
+            show-version: true shows the version of MR Moqui in the account menu and gives it to the browser and desktop
+                clients; false leaves it out for everyone, and System shows it to those who may open it. -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
                 http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append=""
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append="" static-types-append="" show-version="true"
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 qvt-static-only="false" transfer-workers="4"
@@ -879,6 +890,12 @@
             <!-- Cross-Origin-Opener-Policy: a page another site opens gets no handle on it and gives none; the pages' own pop-ups
                 (the mail sign-in window) still reach the page that opened them. Browsers take it over https and on localhost only -->
             <response-header type="screen-render" name="Cross-Origin-Opener-Policy" value="same-origin-allow-popups"/>
+            <!-- The screen-signed-in headers go on what a signed-in user is answered, but not on a static file (a file under a
+                screen) nor on an answer that says a shared cache may keep it (Cache-Control public: a theme's or a shop's
+                image). Cross-Origin-Resource-Policy: no page of another site shows such an answer as an image, a video, a script
+                or a style, a share link's file too when its visitor is signed in here; pages of this site's other subdomains do.
+                same-origin keeps those out too. Opening a frame or a link, and what is asked with no sign-in, are not held to it -->
+            <response-header type="screen-signed-in" name="Cross-Origin-Resource-Policy" value="same-site"/>
             <!-- CORS actual and preflight headers -->
             <!-- NOTE: Access-Control-Allow-Origin is set dynamically by MoquiServlet if Origin request header value is in the value of the webapp.@allow-origins attribute -->
             <!-- Access-Control-Allow-Credentials - always true so cookies, authc, etc always allowed -->
@@ -937,7 +954,7 @@
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
                     SEC-WEB-87); with PASS sign-in (public/Account.js startSession, completeSession) at
                     its servlet path -->
-                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code" methods="POST"
+                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/FactorRecovery/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code,/rest/s1/pass/v1/sites/*/account/factorrecovery" methods="POST"
                         requests="10" seconds="60" burst="10"/>
                 <!-- git with no credentials (a clone or fetch of a public repository, its LFS files; a clone is three or
                     more requests), under /git/ and at a page's URL on a public-site host. A signed-in client is not
@@ -1011,6 +1028,13 @@
         <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
                phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
+        <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
+            customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it
+            by; 24 at least. staff-code-minutes: how long the code an administrator hands over is good for, 5 to 1440.
+            customer-enabled: false leaves every account to an administrator, as a second factor required of ALL_USERS does.
+            approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
+            (userId), where it limits them to organizations. -->
+        <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call
@@ -1072,12 +1096,18 @@
         of internal addresses: on a production instance, and also for a row or setting that allows the private network.
         Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
         below it), or a URL whose path and those below it are allowed. Empty, the default, is no list. Not held to
-        it: mail to its recipients' servers and XMPP federation, which go where an address says. -->
+        it: mail to its recipients' servers and XMPP federation, which go where an address says.
+        outbound-max-uri-length and outbound-max-header-bytes: the characters of a URL and the bytes of the headers a
+        request to another server may have; a longer one fails here with an error that says so, where the receiver would
+        refuse it. outbound-max-connections: the requests to other servers open at once, each until its answer is read, a
+        model's streamed one too; one more waits up to its connect timeout (10 seconds) for a place and then fails. 0 is no
+        limit for each. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
             image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
             drive-root="dbresource://drive"
-            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400" outbound-hosts="">
+            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400" outbound-hosts=""
+            outbound-max-uri-length="16384" outbound-max-header-bytes="65536" outbound-max-connections="512">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
             folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds (and the most folders below it); a
@@ -1097,6 +1127,15 @@
             or some dozens of phone photos, the larger cost, so the bytes are the limit a heavy user meets first. -->
         <document-reader max-bytes="16777216" result-chars="12000" max-concurrent="4" max-per-user="2" timeout-seconds="30"/>
         <rich-text-images max-per-user="1000" max-bytes-per-user="209715200"/>
+        <!-- The scan for malware of files that people and other systems give the server, by a clamd the deployer runs
+            (docs/Run-Deploy.md, "Malware scan"). address: its host:port, or the path of its Unix socket; empty scans nothing.
+            While it is set, a file is refused when something is found in it, and when the scanner gives no answer within
+            timeout-seconds. max-bytes: the largest file sent to it, no more than its own StreamMaxLength (100 MB as clamd
+            ships). over-size: what becomes of a larger one, refuse or allow (let through, named in the log); refuse, as
+            a file made large would else pass the scan. max-scans: how many files are with the scanner at a time, over all
+            requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
+            them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
+        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
@@ -2276,6 +2315,7 @@
         <load-data location="component://framework/data/DevToolsSecurityData.xml"/>
         <load-data location="component://framework/data/UnitData.xml"/>
         <load-data location="component://framework/data/MoquiSetupData.xml"/>
+        <load-data location="component://framework/data/PublicAccountSetupData.xml"/>
         <load-data location="component://framework/data/TelemetryData.xml"/>
         <load-data location="component://framework/data/RecoverySetupData.xml"/>
         <load-data location="component://framework/data/ReportSetupData.xml"/>

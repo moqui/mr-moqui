@@ -65,7 +65,7 @@ use super::proto::{
 use crate::meshcore::ConnectOptions;
 use crate::network::{
     ChannelRef, DirectSend, Identity, LinkStatus, MeshContact, MeshError, MeshEvent, MeshNetwork, NetworkId,
-    NetworkTraits, NodeKey, NodeKind, RadioSettings, RadioState,
+    NetworkTraits, NodeKey, NodeKind, PacketMark, RadioSettings, RadioState,
 };
 
 /// The wait for the hello's answer, at least (the helper answers at once).
@@ -749,7 +749,8 @@ impl Shared {
         }
     }
 
-    /// A message received: direct (with its sender's key only when `pkc`), or on a channel.
+    /// A message received: direct (with its sender's key only when `pkc`), or on a channel. It is marked by what its
+    /// packet carries: the sender's time, else the packet's id, else nothing (a helper that leaves the id out).
     fn message(&self, message: proto::Message) {
         let Some(from) = number_of(&message.from) else {
             tracing::debug!("{}: a message from an address not read", self.link.label());
@@ -760,6 +761,11 @@ impl Shared {
             .or(message.received_at)
             .and_then(|secs| u32::try_from(secs).ok())
             .unwrap_or_else(now_secs);
+        let mark = match (message.sent_at, message.packet_id) {
+            (Some(secs), _) if u32::try_from(secs).is_ok() => PacketMark::SenderTime,
+            (_, Some(id)) if id != 0 => PacketMark::Id(id),
+            _ => PacketMark::None,
+        };
         match message.channel {
             Some(channel) => self.push(MeshEvent::Channel {
                 channel: match channel {
@@ -768,6 +774,7 @@ impl Shared {
                 },
                 from: Some(from),
                 sent_at,
+                mark,
                 text: message.text,
                 hops: message.hops,
                 snr: message.snr,
@@ -791,6 +798,7 @@ impl Shared {
                     from,
                     sender_key,
                     sent_at,
+                    mark,
                     text: message.text,
                     hops: message.hops,
                     snr: message.snr,

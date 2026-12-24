@@ -19,17 +19,17 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="printJobId" required="true"/>
 
-    <transition name="updatePrintJob"><service-call name="update#moqui.basic.print.PrintJob"/>
+    <transition name="updatePrintJob" method="post"><service-call name="update#moqui.basic.print.PrintJob"/>
         <default-response url="."/></transition>
     <transition-include name="downloadDocument" location="component://tools/screen/System/Print/PrintJob/PrintJobList.xml"/>
 
-    <transition name="sendPrintJob"><service-call name="org.moqui.impl.PrintServices.send#PrintJob"/>
+    <transition name="sendPrintJob" method="post"><service-call name="org.moqui.impl.PrintServices.send#PrintJob"/>
         <default-response url="."/></transition>
-    <transition name="holdPrintJob"><service-call name="org.moqui.impl.PrintServices.hold#PrintJob"/>
+    <transition name="holdPrintJob" method="post"><service-call name="org.moqui.impl.PrintServices.hold#PrintJob"/>
         <default-response url="."/></transition>
-    <transition name="releasePrintJob"><service-call name="org.moqui.impl.PrintServices.release#PrintJob"/>
+    <transition name="releasePrintJob" method="post"><service-call name="org.moqui.impl.PrintServices.release#PrintJob"/>
         <default-response url="."/></transition>
-    <transition name="cancelPrintJob"><service-call name="org.moqui.impl.PrintServices.cancel#PrintJob"/>
+    <transition name="cancelPrintJob" method="post"><service-call name="org.moqui.impl.PrintServices.cancel#PrintJob"/>
         <default-response url="."/></transition>
 
     <actions>

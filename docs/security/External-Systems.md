@@ -29,7 +29,8 @@ A server whose request and service workers could want more connections than a po
 ## External systems
 
 "Default client" is `moqui_lib::http::RestClient`: 10 seconds to connect, 30 in all, 5 redirects on the same host, an
-answer of 16 MiB. "No" under "Tried again" means that the caller gets the error, and a person or a later job tries again.
+answer of 16 MiB, and with all of its kind at most `resource-facade@outbound-max-connections` (512) requests at once in a server, one
+more waiting up to 10 seconds for a place. "No" under "Tried again" means that the caller gets the error, and a person or a later job tries again.
 
 | System | At once | Connect; whole call | Tried again | When it is down |
 | --- | --- | --- | --- | --- |
@@ -37,6 +38,7 @@ answer of 16 MiB. "No" under "Tried again" means that the caller gets the error,
 | MySQL | The pools above | 10 s; a read 600 s, a write 60 s; a cancel 5 s | As Postgres | As Postgres |
 | An external database a developer connects, off production only | 4 | 30 s for a connection | No | That tool's call fails |
 | OpenSearch, with `search-facade@backend` (`postgres`) set to it | No limit of its own | Default client; a report's search under its budget | No | Searches and indexing fail |
+| Malware scanner (clamd), with `resource-facade/malware-scan@address` set | `max-scans` (8), one connection a file; the others wait. clamd takes `MaxThreads` (10) at once | 5 s, the lookup of its name too; `timeout-seconds` (60) for all files of a request with their wait, and for each file of a mail or a push | No; the sender sends the file again, and a mail server its message | Every file is refused with 503, and mail waits on its server |
 | SMTP server of an `EmailServer` | No limit of its own | 60 s to connect, 120 s a session | Only when it refused an OAuth token: once, with a new token, in the same 120 s | The message keeps its error, and a person or the caller sends it again |
 | Mail to MX hosts | 8 sessions | 60 s a command, 10 minutes a domain | After `mail-delivery@retry-seconds` (300), doubling to 4 hours, for `mail-delivery@days` (5) | The sender gets a report |
 | IMAP and POP | 4 accounts syncing | 30 s; a read 60 s, a whole answer `email-client@answer-timeout` seconds | At the account's next sync; IDLE after 30 s, doubling to 15 minutes | The mailbox shows the error; stored mail stays |

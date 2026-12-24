@@ -1,4 +1,4 @@
-// purge#AccessRecords and its job purge_AccessRecords_daily: the sign-ins, refused uses, authorization changes and vault events past
+// purge#AccessRecords and its job purge_AccessRecords_daily: the sign-ins, refused uses and files, authorization changes and vault events past
 // the days of each, what still reads a sign-in, and that the days are not changed unseen (docs/security/Logs.md).
 // Does not prove: that a holder of the entity tools or of the database removes no row; those are not kept from them.
 // Run: ./moq test framework --spec AccessRecordsPurge
@@ -11,9 +11,10 @@ const TABLES = [
     ["moqui.security.UserLoginHistory", "userLoginHistoryId"],
     ["moqui.security.ArtifactAuthzFailure", "failureId"],
     ["moqui.security.AuthzHistory", "authzHistoryId"],
-    ["moqui.security.vault.VaultEvent", "vaultEventId"]
+    ["moqui.security.vault.VaultEvent", "vaultEventId"],
+    ["moqui.security.MalwareFinding", "findingId"]
 ]
-const [SIGN_IN, REFUSED, CHANGED, VAULT] = TABLES.map(([entityName]) => entityName)
+const [SIGN_IN, REFUSED, CHANGED, VAULT, FINDING] = TABLES.map(([entityName]) => entityName)
 const find = (entityName, fields) => ec.entity.find(entityName).condition(fields).useCache(false).disableAuthz()
 const ago = days => new Date(Date.now() - days * DAY)
 const make = (entityName, fields) => ec.entity.makeValue(entityName).setAll(fields).create()
@@ -63,6 +64,7 @@ spec({
             make(REFUSED, {failureId: "ACR_" + id, artifactName: "spec", failureDate: ago(days)})
             make(CHANGED, {authzHistoryId: "ACR_" + id, entityName: "spec", changeKind: "update", changeDate: ago(days)})
             make(VAULT, {vaultEventId: "ACR_" + id, eventDate: ago(days), detail: "spec"})
+            make(FINDING, {findingId: "ACR_" + id, foundDate: ago(days), foundName: "spec"})
         }
     },
     cleanupSpec() {
@@ -106,10 +108,10 @@ feature("each table loses its rows past its days, but no sign-in the new-device 
     },
     then({one, afterOne, all, after}) {
         one.error == "" && all.error == ""
-        Object.keys(one.removed) == ["moqui.security.ArtifactAuthzFailure"]
+        Object.keys(one.removed).sort() == ["moqui.security.ArtifactAuthzFailure", "moqui.security.MalwareFinding"]
         afterOne[0].length == 7
-        afterOne.slice(1) == [["NEW"], ["NEW", "OLD"], ["NEW", "OLD"]]
-        after == [["AWAY_LAST", "HERE_NOW", "HERE_WINDOW"], ["NEW"], ["NEW"], ["NEW"]]
+        afterOne.slice(1) == [["NEW"], ["NEW", "OLD"], ["NEW", "OLD"], ["NEW"]]
+        after == [["AWAY_LAST", "HERE_NOW", "HERE_WINDOW"], ["NEW"], ["NEW"], ["NEW"], ["NEW"]]
         Number(all.removed["moqui.security.UserLoginHistory"]) == 4
     }
 })

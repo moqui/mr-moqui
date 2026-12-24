@@ -75,6 +75,8 @@ mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+mod operator;
+pub use operator::call_as_operator;
 pub mod optional;
 mod outbox;
 pub mod overlay;
@@ -137,7 +139,7 @@ pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
-    agent_room, caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool,
+    agent_room, caps, check_serve_caps, outside, spare_connections, transfer_readers, transfer_workers, RequestPool,
     RequestPoolStatus,
 };
 #[cfg(test)]
@@ -146,6 +148,7 @@ pub(crate) use rest::install;
 #[doc(hidden)]
 pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
+pub(crate) use recent_auth::{assert_job_change, job_asks, StartConfirmed};
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};

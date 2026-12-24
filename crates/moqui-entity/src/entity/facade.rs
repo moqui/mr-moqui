@@ -658,6 +658,12 @@ impl EntityFacade {
         }
     }
 
+    /// Whether a data load may write the keyring row `row` ([`FieldKeySource::check_key_row`]); any, with no key source.
+    pub(crate) fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error> {
+        let source = read(&self.inner.field_key_source).clone();
+        source.map_or(Ok(()), |source| source.check_key_row(row))
+    }
+
     /// Whether a key source is set ([`Self::set_field_key_source`]).
     pub fn has_field_key_source(&self) -> bool {
         read(&self.inner.field_key_source).is_some()
@@ -1328,6 +1334,13 @@ pub trait FieldKeySource: Send + Sync {
     /// Whether keys this source gave are used with no new load: false once the server is sealed, and to one caller at a
     /// time when they are to be read again, so the others go on with the keys held while it reads.
     fn still_held(&self) -> bool;
+
+    /// Whether `row`, a keyring row a data load gives, is of this server's keyring.
+    ///
+    /// # Errors
+    ///
+    /// It does not open here, and why: it is another instance's.
+    fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error>;
 }
 
 /// Why a [`FieldKeySource`] gives no keys, and so whether the ones it gave before may still be used.

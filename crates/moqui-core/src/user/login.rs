@@ -444,6 +444,11 @@ pub fn count_failed_login(user_id: &str) -> Result<(), Error> {
 
 /// The service that compares a code with the user's factors, with no count (`UserServices.xml`).
 const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorCode";
+/// The service that compares a code with the account's recovery of a lost factor, with no count.
+const COMPARE_RECOVERY_CODE: &str = "org.moqui.impl.FactorRecoveryServices.compare#RecoveryCode";
+/// The service that cancels an account's open recovery when a factor of its own was used.
+const CANCEL_RECOVERY: &str = "org.moqui.impl.FactorRecoveryServices.cancel#OnFactorUse";
+const FACTOR_RECOVERY: &str = "moqui.security.FactorRecovery";
 
 /// A second factor's code that stands in for a login (`validate#UserAuthcFactorCode` with `countFailure`,
 /// `ec.user.checkCountedCode`), behind the gate of a password login ([`gate_once`]): an unknown or terminated account
@@ -459,15 +464,67 @@ const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorC
 /// Returns a storage error when the account cannot be read or the failure cannot be counted, and the compare
 /// service's errors.
 pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
-    let checked = counted_code(user_id, code);
+    let checked = counted_code(user_id, code, COMPARE_CODE, &[]);
     // a right one signs nobody in itself: the sign-in it finishes has its own line
     if !matches!(checked, Ok(Some(_))) {
         log_sign_in(SignInResult::Refused, Credential::FactorCode, "code", "", user_id);
+    } else {
+        cancel_recovery(user_id);
     }
     checked
 }
 
-fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
+/// The code of a recovery of a lost factor (`moqui.security.FactorRecovery`): behind the same gate as
+/// [`check_counted_code`], and counted as a failed login when wrong. `site_id` is the PASS site it is given at, empty for
+/// this server's own pages. The recovery's id, or `None`. It is no factor's code: it opens the setting up of a new factor
+/// and finishes no sign-in.
+///
+/// # Errors
+///
+/// As [`check_counted_code`].
+pub fn check_counted_recovery_code(user_id: &str, code: &str, site_id: &str) -> Result<Option<String>, Error> {
+    let checked = counted_code(user_id, code, COMPARE_RECOVERY_CODE, &[("siteId", site_id)]);
+    if !matches!(checked, Ok(Some(_))) {
+        log_sign_in(
+            SignInResult::Refused,
+            Credential::FactorCode,
+            "recovery code",
+            "",
+            user_id,
+        );
+    }
+    checked
+}
+
+/// A right code of the account's own factor shows that the factor is not lost: an open recovery ends with it, whoever
+/// asked for that. In the caller's transaction, as the taking of the code is. The sign-in goes on when the recovery cannot
+/// be ended: the error is logged, and the owner has the notice's Cancel link.
+fn cancel_recovery(user_id: &str) {
+    let _authz = without_authz();
+    if let Err(err) = cancel_open_recovery(user_id) {
+        tracing::error!("The open factor recovery of user {user_id}, whose factor was used, was not cancelled: {err}");
+    }
+}
+
+fn cancel_open_recovery(user_id: &str) -> Result<(), Error> {
+    let open = entity_facade()?
+        .find(FACTOR_RECOVERY)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_in(
+            "statusId",
+            ["FrecRequested", "FrecReady"].map(Value::string).to_vec(),
+        ))
+        .use_cache(false)
+        .count()?;
+    if open > 0 {
+        let parameters = BTreeMap::from([("userId".to_string(), Value::string(user_id))]);
+        crate::service::sync(CANCEL_RECOVERY, &parameters)?;
+    }
+    Ok(())
+}
+
+/// A code behind the login gate, compared by `compare` (its `verified` and `factorId`) with `extra` parameters.
+fn counted_code(user_id: &str, code: &str, compare: &str, extra: &[(&str, &str)]) -> Result<Option<String>, Error> {
     if user_id.is_empty() {
         crate::web::note_auth_failure();
         return Ok(None);
@@ -493,10 +550,11 @@ fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
         Err(err) => return Err(err),
     };
     let parameters = [("userId", user_id), ("code", code)]
-        .into_iter()
-        .map(|(name, value)| (name.to_string(), Value::string(value)))
+        .iter()
+        .chain(extra)
+        .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
         .collect();
-    let compared = crate::service::sync(COMPARE_CODE, &parameters)?;
+    let compared = crate::service::sync(compare, &parameters)?;
     let verified = compared.get("verified").is_some_and(super::factor::truthy);
     let factor_id = verified.then(|| {
         compared
@@ -981,9 +1039,13 @@ pub fn internal_login_user(username: &str) -> Result<(), Error> {
 pub fn internal_login_user_verified(username: &str, second_factor_verified: bool) -> Result<(), Error> {
     // The login that finishes a second factor: the password of this user was checked in this session, and the caller
     // verified the code. It is a sign-in (note_recent_auth); other internal logins (jobs, a verified callback) are not.
+    // The first code of the factor that a recovery set up finishes one as well.
+    let waits = |step| -> Result<bool, Error> {
+        Ok(pre_authc::pre_authenticated(step)?.is_some_and(|waiting| waiting.username == username))
+    };
     let finishes_factor = !username.is_empty()
-        && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
-        && pre_authc::pre_authenticated(pre_authc::Step::SignIn)?.is_some_and(|waiting| waiting.username == username);
+        && ((session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) && waits(pre_authc::Step::SignIn)?)
+            || (second_factor_verified && waits(pre_authc::Step::Enrol)?));
     if second_factor_verified && !finishes_factor {
         log_sign_in(SignInResult::Refused, Credential::FactorFinish, "code", username, "");
         return Err(Error::new(INVALID_LOGIN));
@@ -2731,7 +2793,7 @@ pub(crate) fn note_recent_auth(user_id: &str) {
 }
 
 /// The session's user signed in at `at` (epoch millis; an identity provider's `auth_time`), never later than now.
-fn note_recent_auth_at(user_id: &str, at: i64) {
+pub(crate) fn note_recent_auth_at(user_id: &str, at: i64) {
     if user_id.is_empty() {
         return;
     }
@@ -3265,7 +3327,7 @@ pub(super) fn client_via_edge() -> bool {
 }
 
 /// The request's address, else the one [`with_client_ip`] gave, else empty.
-pub(super) fn client_ip() -> String {
+pub(crate) fn client_ip() -> String {
     let web = crate::web::current_client_ip();
     if !web.is_empty() {
         return web;

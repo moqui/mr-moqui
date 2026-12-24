@@ -40,6 +40,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
+use moqui_core::resource::malware;
 use moqui_core::rust_service;
 use moqui_core::web::multipart::UploadedFile;
 
@@ -837,8 +838,20 @@ impl Connector {
                     fail(&mut response, ROOT_REFUSED);
                     break 'put;
                 }
+                let content = other_text("content");
+                // the file's name may be any, so its text is scanned as an uploaded file was as it arrived; before the
+                // file is looked up, which may take a database connection
+                let file = malware::Incoming {
+                    name: location.rsplit('/').next().unwrap_or_default(),
+                    place: "elFinder",
+                    giver: malware::Giver::Caller,
+                };
+                if let Err(refused) = malware::take(&file, content.len() as u64, &mut content.as_bytes()) {
+                    fail(&mut response, refused.message());
+                    break 'put;
+                }
                 let entry = self.entry(&location)?;
-                self.put_bytes(&entry, other_text("content").as_bytes())?;
+                self.put_bytes(&entry, content.as_bytes())?;
                 response.insert("changed".to_string(), Value::List(vec![self.info(&entry)?]));
             }
             _ => {}

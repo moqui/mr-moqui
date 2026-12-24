@@ -25,6 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
         - A path that ends in a transition (a download, a file, a PDF opened in a new tab; /qapps/<screen>/<transition>):
           the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
           screen's path stays here and opens in the shell.
+        - A path that names a file no app has (/qapps/none.css): the shell answered it with its page and a 200, which a
+          browser or a cache takes for the file. It is a 404 (OWASP ASVS 14.2.5; includes/ShellPath.js, which menuData uses too).
         Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
         never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
         answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
@@ -45,6 +47,12 @@ along with this software (see the LICENSE.md file). If not, see
                 } catch (err) {
                     transition = false
                 }
+            }
+            const names = Array.from(sri.getScreenUrlInfo()?.extraPathNameList || [])
+            if (!documentMode && !transition && ec.resource.script('component://webroot/screen/includes/ShellPath.js').isMissingFile(sri, names)) {
+                const missing = new Error('Not found')
+                missing.moquiErrorKind = 'NotFound'
+                throw missing
             }
             if (documentMode || transition) {
                 const query = String(qappsRequest.queryString || '')
@@ -84,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
         apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
         gateway would refuse is never tried. 401 without a user. -->
-    <transition name="clientConfig" read-only="true" begin-transaction="false">
+    <transition name="clientConfig" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
@@ -94,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rumSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null
                 const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings })
                 config.pageTraceId = ''
-                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: ec.factory.moquiVersion, clientApi: 4 }
+                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
                 config.server.features = { nativePush: { providers: ['fcm', 'unifiedpush'], fcmConfigured: push.fcmConfigured === true,
                     registered: push.registered === true, encrypted: true, ack: true }, placeRef: true }
@@ -168,7 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         get#DevicePackages: the user's own downloads by that device's key; empty when they cannot be read, the devices
         listed all the same), and one signed out (revoke#UserDeviceKey). The services act on the current user's own keys
         and rows only, so they run without authorization, as the shell's own services do. 401 without a user. -->
-    <transition name="clientDevices" read-only="true" begin-transaction="false">
+    <transition name="clientDevices" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else {

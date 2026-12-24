@@ -171,6 +171,8 @@ pub struct Inner {
     progress: Mutex<HashMap<String, Progress>>,
     /// Each radio's airtime meter, by bridge (CM4): kept across its sessions.
     meters: Mutex<HashMap<String, Arc<budget::Meter>>>,
+    /// Held while a channel's message is posted, so two of this node's radios that hear one packet post it once.
+    pub(crate) channel_post: Mutex<()>,
 }
 
 /// The rest of a cut message, when it was cut, and its room (none for the radio's own answer).

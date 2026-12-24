@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- add, newPassword and remove answer with the credentials once (add and newPassword) and never keep them -->
-    <transition name="add">
+    <transition name="add" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.create#SipDevice').parameters({name: name || null,
                 deviceProfile: deviceProfile === 'legacy' ? 'legacy' : 'standard'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="newPassword">
+    <transition name="newPassword" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.rotate#SipDeviceCredential').parameter('sipDeviceId', sipDeviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="remove">
+    <transition name="remove" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.revoke#SipDevice').parameter('sipDeviceId', sipDeviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}

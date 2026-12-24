@@ -37,8 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the proposal: tokens group~a|e~p:permission or group~a|e~a:artifactGroup -->
     <parameter name="changes"/>
 
-    <transition name="userGroupDetail"><default-response url="../GroupDetail"/></transition>
-    <transition name="applyChanges">
+    <transition name="userGroupDetail" method="get"><default-response url="../GroupDetail"/></transition>
+    <transition name="applyChanges" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.apply#MatrixChanges" out-map="applied"
                     in-map="{changes:changes, revisions:(revisions || null), reason:(reason || null)}"/>

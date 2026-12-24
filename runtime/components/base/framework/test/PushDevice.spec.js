@@ -87,10 +87,10 @@ function deviceKey(deviceName) {
     return {key, hash}
 }
 // A POST to a /qapps transition with the device's key in its login_key header, as the app sends it: the JSON answer.
-function post(transition, parameters, key) {
+function post(transition, parameters, key, method = "post") {
     let test = ec.screen.makeTest().rootScreen(WEBROOT)
     if (key) test = test.header("login_key", key)
-    const str = test.render("qapps/" + transition, parameters || {}, "post")
+    const str = test.render("qapps/" + transition, parameters || {}, method)
     ec.message.clearErrors()
     let json = null
     try {
@@ -140,7 +140,7 @@ feature("an app signed in with its device key registers its FCM token, tied to t
         const phone = deviceKey("Push spec phone")
         const first = register(TOKEN_PREFIX + "one", phone.key)
         const stored = row(TOKEN_PREFIX + "one")
-        const config = post("clientConfig", {}, phone.key).json
+        const config = post("clientConfig", {}, phone.key, "get").json
         const second = register(TOKEN_PREFIX + "two", phone.key)
         return {phone, first, stored, config, second, old: row(TOKEN_PREFIX + "one"), now: row(TOKEN_PREFIX + "two")}
     },
@@ -573,7 +573,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             ec.user.logoutLocal()
             ec.user.internalLoginUser("john.doe")
             ec.user.loginUserKey(phone.key)
-            return post("clientConfig", {}, phone.key).json.server.features.speech
+            return post("clientConfig", {}, phone.key, "get").json.server.features.speech
         }
         // No seeded group holds LlmGatewayUse. Temporarily remove that seal during fixture
         // setup and cleanup only, leaving it in place for every clientConfig request.

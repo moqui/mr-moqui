@@ -14,7 +14,9 @@
 
 use serde_json::json;
 
-use super::{answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, surface_lines};
+use super::{
+    answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, recovery_lines, surface_lines,
+};
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -139,6 +141,30 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
     );
 }
 
+/// `moqui operator factor-recovery` prints who may approve each recovery, and a note's control characters as no command to
+/// the terminal.
+#[test]
+fn the_recoveries_print_with_who_approves_them() {
+    assert_eq!(recovery_lines(&json!([])), ["No recovery waits for an approval"]);
+    let rows = json!([
+        {"factorRecoveryId": "100", "username": "kim", "requestedBy": "lee", "verified": "In person",
+            "note": "at the desk\u{1b}[2J", "approvers": []},
+        {"factorRecoveryId": "101", "username": "sam", "requestedBy": "lee", "verified": "In person", "note": "n",
+            "approvers": ["ana", "bo"]},
+    ]);
+    assert_eq!(
+        recovery_lines(&rows),
+        [
+            "100: kim, asked for by lee",
+            "    verified: In person: at the desk?[2J",
+            "    no second administrator can approve it: factor-recovery approve ID does",
+            "101: sam, asked for by lee",
+            "    verified: In person: n",
+            "    a second administrator approves it in Admin: ana, bo",
+        ]
+    );
+}
+
 /// `moqui operator surface` prints each section of the role report (plans/archive/Sealed-Secrets.md §3.9 item 6), "none" for an
 /// empty one, and a part the server could not read.
 #[test]
@@ -188,6 +214,7 @@ fn an_end_links_command_names_its_kinds_and_its_reason() {
         "passDelegations",
         "shareLinks",
         "callLinks",
+        "factorRecoveries",
         "issuedAccess",
         "portalLinks",
         "otherLinks",

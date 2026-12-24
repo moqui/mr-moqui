@@ -563,7 +563,7 @@ pub(super) fn stored_attachments(
         if location.is_empty() {
             return Err(Error::new(format!("attachment {filename} has no location")));
         }
-        let bytes = read_resource(&location)?;
+        let bytes = read_stored(&location, &filename)?;
         let part = AttachmentBytes {
             content_type: fallback_type(&field_text(row, "contentType"), &filename, "application/octet-stream"),
             filename,
@@ -581,8 +581,19 @@ pub(super) fn stored_attachments(
     Ok(())
 }
 
-/// The bytes at a resource location of any kind (a `dbresource://` file among them), through the resource facade.
-fn read_resource(location: &str) -> Result<Vec<u8>, Error> {
+/// The bytes of a stored message's file, which the mail store and the apps keep at `dbresource://`. A row that names
+/// another place, such as a file of the server's disk, is refused, so nobody who can write one mails that file
+/// (`Security.eecas.xml` `EmailMessageAttachmentPlace` refuses the row).
+fn read_stored(location: &str, filename: &str) -> Result<Vec<u8>, Error> {
+    let kept = location
+        .strip_prefix("dbresource://")
+        .is_some_and(|path| path.split('/').all(|part| !matches!(part, "." | "..")));
+    if !kept {
+        tracing::warn!(target: "moqui::security::refused", file = %filename, %location, "mail attachment location refused");
+        return Err(Error::new(format!(
+            "attachment {filename} has the location {location}: a stored message's file is at dbresource://"
+        )));
+    }
     let found = ExecutionContext::with_current(|ctx| ctx.factory().resource().get(location))
         .ok_or_else(|| Error::new("no execution context is entered"))?;
     let reference =
@@ -1271,7 +1282,7 @@ fn push_parameter_attachment(
         tracing::error!(file = %filename, "attachment info is invalid: no content, screen or location");
         return Ok(());
     }
-    match read_location(&location) {
+    match read_location(&location, &filename) {
         Ok(bytes) => {
             let mime = fallback_type(&map_text(map, "contentType"), &filename, "application/octet-stream");
             out.push(AttachmentBytes {
@@ -1341,7 +1352,7 @@ fn push_stored_attachment(out: &mut Vec<AttachmentBytes>, row: &EntityValue, env
         note_error(format!("attachment {filename} has no location"));
         return Ok(());
     }
-    match read_location(&location) {
+    match read_location(&location, &filename) {
         Ok(bytes) => out.push(AttachmentBytes {
             filename,
             content_type: mime_from_name(&field_text(row, "fileName")),
@@ -1371,6 +1382,9 @@ fn render_attachment(
     screen: &ScreenAttachment<'_>,
     env: &RenderEnv,
 ) -> Result<(), Error> {
+    if screen.screen_path.is_empty() {
+        check_attachable(screen.location, screen.filename, true)?;
+    }
     let mut filename = screen.filename.to_string();
     if filename.is_empty() {
         // The name less its extension; Java drops 4 characters, the same for a `.xml` screen, and fails on a
@@ -1452,7 +1466,42 @@ fn expand_text(text: &str) -> Result<String, Error> {
     moqui_core::script::expand(text).map_err(|err| Error::new(err.message()))
 }
 
-fn read_location(location: &str) -> Result<Vec<u8>, Error> {
+/// Refuses an attachment `location` that is not a component's: a screen to render is any `component://<name>/...`
+/// (or `classpath://...`, the framework's) screen, a file sent as it is one under the component's `template` or
+/// `screen` folder. A mail goes out of the server, and whoever writes an `EmailTemplateAttachment` or gives a call its
+/// `attachments` need not be someone who may read the server's disk: a `file:` or plain path, a place under `runtime:`
+/// (its `.env`, its seal, a snapshot), a component's conf and a name that starts with a dot are never attached. Files made
+/// for one mail are given as `contentBytes` or `contentText`.
+fn check_attachable(location: &str, filename: &str, is_screen: bool) -> Result<(), Error> {
+    let in_component = match location.strip_prefix("component://") {
+        Some(rest) => rest.split_once('/').and_then(|(name, path)| {
+            let named = !name.is_empty() && !name.starts_with('.');
+            named.then_some(path)
+        }),
+        None => location.strip_prefix("classpath://"),
+    };
+    let allowed = in_component.is_some_and(|path| {
+        let plain = path
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.contains(['\\', '#', '%']));
+        plain && (is_screen || path.starts_with("template/") || path.starts_with("screen/"))
+    });
+    if allowed {
+        return Ok(());
+    }
+    tracing::warn!(target: "moqui::security::refused", file = %filename, %location, "mail attachment location refused");
+    let rule = if is_screen {
+        "a screen a mail renders is a component's (component://...)"
+    } else {
+        "a file a mail sends is in a component's template or screen folder (component://<name>/template/...)"
+    };
+    Err(Error::new(format!(
+        "attachment {filename} has the location {location}: {rule}"
+    )))
+}
+
+fn read_location(location: &str, filename: &str) -> Result<Vec<u8>, Error> {
+    check_attachable(location, filename, false)?;
     let path = moqui_core::context::locate(location).map_err(|err| Error::new(err.message()))?;
     moqui_lib::vfs::read(&path).map_err(|err| Error::new(format!("could not read attachment {location}: {err}")))
 }

@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="userId"/>
     <parameter name="agentId"/>
     <parameter name="surface"/>
-    <transition name="skillDetail"><default-response url="../SkillDetail"/></transition>
+    <transition name="skillDetail" method="get"><default-response url="../SkillDetail"/></transition>
 
     <actions>
         <if condition="query">

@@ -774,6 +774,98 @@ fn rtp_that_fails_its_srtp_authentication_is_dropped_at_the_sfu() {
     assert!(net.now - after < Duration::from_millis(100), "B still hears A");
 }
 
+/// OWASP ASVS 17.2.5: what a leg sends past its allowance is dropped before it is decrypted, the others hear one another
+/// meanwhile, and the leg is heard again once it stops. A relay link has no allowance of its own: it is another node's.
+/// Does not prove that the socket's buffer has room for the others: the driver empties it (`rtc/driver.rs` `UDP_A_TURN`).
+#[test]
+fn a_leg_that_floods_is_held_to_its_allowance_and_the_others_go_on() {
+    use super::Proto;
+
+    assert_eq!(super::SfuConfig::default().leg_packets_per_second, 5_000);
+    let mut net = Net::new();
+    net.sfu = super::Sfu::new(super::SfuConfig {
+        leg_packets_per_second: 500,
+        ..net.sfu.config().clone()
+    });
+    for leg in ["A", "B", "C"] {
+        net.join(leg, false);
+    }
+    net.run(secs(2));
+    assert_eq!(net.sfu.stats().over_allowance, 0, "what a browser sends is within it");
+    let (source, to) = (net.client("A").public, net.sfu_addr);
+    let mut packet = [0u8; 60];
+    (packet[0], packet[1]) = (0x80, net.opus_pt("A"));
+    let heard = net.received("C", "B", MediaKind::Audio);
+    let accepted = net.sfu.stats().accepted;
+    // five times the allowance, for a second
+    for _ in 0..50 {
+        for _ in 0..50 {
+            let now = net.now;
+            assert!(
+                net.sfu.handle_receive(now, Proto::Udp, source, to, &packet),
+                "A's ICE session takes it"
+            );
+        }
+        net.run(Duration::from_millis(20));
+    }
+    let stats = net.sfu.stats();
+    assert!(stats.over_allowance >= 1_400, "{stats:?}");
+    assert!(stats.accepted - accepted < 2_500, "{stats:?}");
+    let heard = net.received("C", "B", MediaKind::Audio) - heard;
+    assert!(heard >= 48, "C heard {heard} of B's 50 frames");
+    net.run(secs(1));
+    let before = net.received("C", "A", MediaKind::Audio);
+    net.run(secs(1));
+    let heard = net.received("C", "A", MediaKind::Audio) - before;
+    assert!(heard >= 48, "C heard {heard} of A's 50 frames");
+}
+
+/// v5.0.0-17.2.4 (docs/security/proofs/V17-WebRTC.md), past the SRTP layer: packets A's own keys sealed, whose payload is
+/// no VP8, cost those packets alone. The SFU goes on with A's video and sound, and B gets both. What the audio workers
+/// do with a payload that is no Opus is in `malformed_opus_packets_are_dropped_not_a_panic`.
+#[test]
+fn a_malformed_payload_of_an_authenticated_packet_does_not_end_its_leg() {
+    use str0m::rtp::RtpWrite;
+
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    net.run(secs(1));
+    let mid = net.client("A").video_mid.unwrap();
+    let writer = net.client_mut("A").rtc.writer(mid).expect("a writer");
+    let pt = writer
+        .payload_params()
+        .find(|p| p.spec().codec == Codec::Vp8)
+        .map(|p| p.pt())
+        .expect("VP8");
+    for payload in [&[0x90][..], &[0x90, 0x80], &[0xff; 3]] {
+        // the packet after the last one A sent, which the SFU does not get
+        let last = loop {
+            if let Some((_, packet)) = std::iter::from_fn(|| net.take_rtp_to_sfu("A", *pt)).last() {
+                break packet;
+            }
+            net.run(Duration::from_millis(2));
+        };
+        let seq = u64::from(u16::from_be_bytes([last[2], last[3]])) + 1;
+        let time = u32::from_be_bytes([last[4], last[5], last[6], last[7]]) + 90;
+        let now = net.now;
+        let mut api = net.client_mut("A").rtc.direct_api();
+        let stream = api.stream_tx_by_mid(mid, None).expect("A's video stream");
+        stream.write_rtp(RtpWrite::new(pt, seq.into(), time, now, payload.to_vec()).marker(true));
+        net.run(Duration::from_millis(200));
+    }
+    let (video, audio) = (
+        net.received("B", "A", MediaKind::Video),
+        net.received("B", "A", MediaKind::Audio),
+    );
+    net.run(secs(1));
+    assert!(
+        net.received("B", "A", MediaKind::Video) > video + 10,
+        "A's video goes on"
+    );
+    assert!(net.received("B", "A", MediaKind::Audio) > audio + 20, "and its sound");
+}
+
 /// The extensions of a DTLS 1.2 ClientHello or ServerHello `body` from `at` (the extensions' length), by type.
 fn hello_extensions(body: &[u8], mut at: usize) -> Vec<(u16, Vec<u8>)> {
     let read16 = |at: usize| usize::from(u16::from_be_bytes([body[at], body[at + 1]]));

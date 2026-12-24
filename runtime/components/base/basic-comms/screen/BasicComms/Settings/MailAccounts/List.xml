@@ -24,17 +24,17 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Accounts" default-menu-index="1" default-menu-include="false">
 
-    <transition name="syncNow">
+    <transition name="syncNow" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.sync#UserAccounts" in-map="{emailAccountId:emailAccountId}" out-map="syncOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Syncing now; new mail shows in the Inbox as it arrives</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="pause">
+    <transition name="pause" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Sync paused</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="resume">
+    <transition name="resume" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:false}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Sync resumed</message></if></actions>
         <default-response url="."/>

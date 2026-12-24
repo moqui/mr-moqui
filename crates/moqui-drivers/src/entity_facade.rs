@@ -189,6 +189,7 @@ fn other_groups(
             continue;
         }
         let opened = datasource_conf(conf, &group).and_then(|ds| {
+            let mut database = ds.database.clone();
             let (driver, target) = if ds.kind == DatasourceKind::Embedded {
                 let Some(db) = db.filter(|db| db.is_embedded()) else {
                     tracing::info!(
@@ -196,11 +197,9 @@ fn other_groups(
                     );
                     return Ok(None);
                 };
-                let database = if ds.database.is_empty() {
-                    format!("moqui_{group}")
-                } else {
-                    ds.database.clone()
-                };
+                if database.is_empty() {
+                    database = format!("moqui_{group}");
+                }
                 let driver = db
                     .embedded_database_driver(&database)?
                     .ok_or_else(|| Error::new("the embedded cluster is not open"))?;
@@ -209,7 +208,10 @@ fn other_groups(
                 let driver = super::entity_db::server_driver(&ds)?.unwrap_or_else(|| Arc::clone(main_driver));
                 (driver, format!("{} database {} on {}", ds.dialect, ds.database, ds.host))
             };
-            super::entity_db::create_pg_stat_statements(&ds, &*driver);
+            match db {
+                Some(db) => db.create_pg_stat_statements(&ds, &database, &*driver),
+                None => super::entity_db::create_pg_stat_statements(&ds, &*driver, None),
+            }
             let tx = moqui_core::transaction::TransactionManager::new(driver, ds.pool.clone())?;
             tx.configure_from_conf(conf)?;
             let snapshot_reads = ds.snapshot_reads();

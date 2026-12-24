@@ -48,7 +48,7 @@
         app.config.errorHandler = error => { window.moquiReportError=String(error && error.stack || error); };
         app.component('m-markdown',{props:['text'],render(){return h('div',{class:'report-text',
             innerHTML:DOMPurify.sanitize(marked.parse(this.text || ''),{FORBID_TAGS:['style','form','input','button','textarea','select','dialog'],
-                FORBID_ATTR:['style','class','id'],ALLOW_DATA_ATTR:false})});}});
+                FORBID_ATTR:['style','class','id','name'],ALLOW_DATA_ATTR:false})});}});
         app.mount('#report');
         await Vue.nextTick();
         await document.fonts.ready;

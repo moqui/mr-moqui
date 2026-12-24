@@ -83,13 +83,14 @@ return function render(_ctx, _cache) {
                 _createVNode(_component_q_item_section, null, {
                   default: _withCtx(() => [
                     _createElementVNode("a", {
-                      href: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
-                      disable: _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
+                      href: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
+                      disable: _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
                       class: "m-link-text",
                       "data-browser-navigation": "",
-                      "aria-disabled": _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
-                      tabindex: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?-1:undefined,
-                      onClick: $event => ((_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false) && $event.preventDefault())
+                      "data-recent-auth": "",
+                      "aria-disabled": _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
+                      tabindex: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?-1:undefined,
+                      onClick: $event => ((_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false) && $event.preventDefault())
                     }, [
                       _createElementVNode("span", {
                         textContent: _toDisplayString(_ctx.ec.l10n.localize('View it'))
@@ -249,11 +250,11 @@ return function render(_ctx, _cache) {
       name: "EditList",
       id: "EditList",
       action: "/Parity/saveProduct",
-      disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
-      "disable-key": "mqDisable_6e8ee364ab4dc5de",
+      disable: _ctx.$scope['mqDisable_bede78d38aa7b5ea']!==false,
+      "disable-key": "mqDisable_bede78d38aa7b5ea",
       "list-name": "itemsForEdit",
       "column-names": [['itemId'],['name'],['go']],
-      "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_2e2888dee5ba2b1c'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9c6a5fdf17587e16'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
+      "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_d5d726d6b1e19ea8'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_166cca9a306c19c2'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {
@@ -300,8 +301,9 @@ return function render(_ctx, _cache) {
             name: 'EditList_'+_ctx.rowIndex,
             id: 'EditList_'+_ctx.rowIndex,
             action: "/Parity/saveProduct",
-            disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
-            "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9cc8d5944959127'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_13b48b22346ec613'],_ctx.$mq.str(_ctx.$scope['secret'])),'moquiFormName':'EditList','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)}
+            disable: _ctx.$scope['mqDisable_bede78d38aa7b5ea']!==false,
+            "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_f84575a768d188b1'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_7334981c8ec66cfd'],_ctx.$mq.str(_ctx.$scope['secret'])),'moquiFormName':'EditList','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)},
+            "recent-auth": ""
           }, {
             default: _withCtx((formProps) => [
               _createElementVNode("div", {

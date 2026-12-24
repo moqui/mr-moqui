@@ -29,8 +29,9 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="selectedEntity"/>
     <parameter name="viewId"/>
 
-    <!-- the columns of a source: types, editors, keys, what is editable and where it saves -->
-    <transition name="gridColumns" read-only="true" begin-transaction="false">
+    <!-- the columns of a source: types, editors, keys, what is editable and where it saves. This read, the rows and the count are
+        POSTs: the source may be SQL, the filters hold values, and an entity that opens is kept as the user's most recent -->
+    <transition name="gridColumns" method="post" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             let out = {}, errors = null
             try {
@@ -54,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a page of rows for Tabulator's progressive load, with its remote sort and filter -->
-    <transition name="gridRows" read-only="true" begin-transaction="false">
+    <transition name="gridRows" method="post" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             let out = {}, errors = null
             try {
@@ -76,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the exact count of the source's rows with its filter -->
-    <transition name="gridCount" read-only="true" begin-transaction="false">
+    <transition name="gridCount" method="post" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             let out = {}, errors = null
             try {

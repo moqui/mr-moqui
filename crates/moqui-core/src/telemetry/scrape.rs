@@ -966,7 +966,7 @@ after_eof 1
     #[cfg(feature = "telemetry")] // without it a scrape has nowhere to write and says only that
     #[test]
     fn a_target_and_a_check_go_only_to_a_listed_host() {
-        crate::outbound::install_hosts();
+        crate::outbound::install_conf();
         let facade = crate::testing::open();
         for (hosts, listed) in [("api.example.com", false), ("127.0.0.1", true)] {
             let context = crate::context::ExecutionContextFactory::test_context_in(

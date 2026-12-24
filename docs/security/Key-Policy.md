@@ -53,7 +53,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 | Replaced, encryption key | `decrypt-only` | Only opens. For `field` the rewrap job moves every row to the new version; a `vault-machine` item is sealed again at its next use, a radio's kept key within a minute |
 | Replaced, signing key | `decrypt-only` with an end time | Only verifies, for the purpose's lifetime below, then nothing |
 | Refused | `decrypt-only`, below the purpose's floor in `seal.json` | After an emergency rotation a signing key verifies nothing, and no later rotation brings it back |
-| Destroyed | - | Not done: the row of an old version stays, wrapped, since a backup may still need it. `retired` is a state the code would skip and nothing sets. `moqui operator rotate-root`, after which the row is wrapped under a new key, and new backups are what take an old version out of the reach of whoever did not open it before |
+| Destroyed | The row is deleted | By the operator: `moqui operator retire KEY_ID` (`field.1`), refused while a value of the database is under the version, while a signing key still verifies, and within a day of the rotation. The key is then in no place of the server. A backup made before still holds it, wrapped, and its values: destroying old backups is the deployer's. After `moqui operator rotate-root` the rows of later backups are wrapped under a new key, out of the reach of whoever did not open them before |
 
 | Purpose | Kind | Protects, and nothing else | A replaced version verifies for |
 | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `SecretValue` data key, keyring key | AES-256-GCM | Seal the `SecretValue` rows; wrap the keyring's keys | With the root key: the rows move to the new ones, on a cluster once every live member has them, and the ones before are dropped | Nothing |
 | Recovery shares | Shamir shares of a 256-bit key | Open the seal; authorize `rekey` and `rotate-root` | Not replaced by either command; made once at `init`, or at a `rekey` off the `dev` seal | - |
 | `entity-facade@crypt-pass`, `@crypt-pass-old` | A pass | Field encryption on a server with no seal; with one, the `field` purpose does it | By hand, with `--force`; the one replaced becomes `crypt-pass-old`, which only opens | Nothing, once the rewrap has run |
-| `entity-facade/datasource@password`, the embedded database's with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
+| `entity-facade/datasource@password`, the embedded database's superuser with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
 | `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring | By hand | Sessions, on that server |
 | `ssh-server@host-key`, `@host-key-next` | Ed25519 | The SSH server's identity, for git, SFTP and the terminal | In two steps: `moqui operator ssh-host-key next`, then `switch` | Clients that did not take the coming key warn |
 | `terminal@token-key` | HMAC-SHA256 | The token of a program inside a terminal session | By hand | Tokens of sessions that run |
@@ -107,7 +107,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `vault@lease-key` | Ed25519 | Signing the leases of operational vaults | By hand | Approvers check its fingerprint again |
 | DTLS key of a call leg | ECDSA P-256, self-signed | One leg's DTLS handshake, whose fingerprint the signaling carries | Made for each leg, in memory; gone with it | - |
 | SRTP keys | AES-128 or AES-256-GCM, or AES-128-CM with HMAC-SHA1-80 | One leg's media: from its DTLS handshake; for a phone or trunk leg made for the call and sent in the SDP, which TLS carries unless the trunk's provider profile allows UDP or TCP signaling (`Voice.js` `profileAllowsInsecure`) | With each call | - |
-| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one | That person's app |
+| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one; a lost one is [recovered](Factor-Recovery.md) | That person's app |
 | Vault keys and chat device keys | [Vaults](Vaults.md), [Chat-Keys](../interfaces/Chat-Keys.md) | A person's own items and messages; the server holds no key that opens them | By the person's client | - |
 | `component-deploy@attestation-secret`, `@attestation-secret-previous` | HMAC-SHA256 | Signed deploys | Both ends by hand; the previous one is taken meanwhile | Nothing |
 | `pass-authority/client@secret` and `pass@client-secret` | A bearer secret; the authority may keep its SHA-256 | A PASS node's calls to the authority | Both ends by hand | That node until both match |
@@ -161,6 +161,12 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
 | SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
+
+**Below 128 bits.** What the server makes has 128 bits of strength or more. What has less is the other end's choice, and is
+kept knowingly: the 80-bit tag of AES-128-CM with HMAC-SHA1-80, the one SRTP suite that phones and trunks offer (a forged
+packet passes once in 2^80 tries, and is one packet of sound), MD5 in SIP digest as the table says, and keys that others
+make, which are taken as they come: a sign-in provider's RSA-2048 (112 bits), an operator's certificate, a DKIM key set by
+hand.
 
 **Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
 encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:

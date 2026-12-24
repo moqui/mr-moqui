@@ -107,9 +107,13 @@ pub fn supported_versions(factory: &ExecutionContextFactory) -> Vec<String> {
     vec![crate::facade(factory).conf().mcp.protocol_version.clone()]
 }
 
+/// The version this server names itself by, which the protocol requires and no client decides on: the major number alone,
+/// since the Server Card is public and the whole version tells a stranger which fixes are missing (OWASP ASVS 13.4.6).
+pub(crate) const SHOWN_VERSION: &str = env!("CARGO_PKG_VERSION_MAJOR");
+
 /// The server's `Implementation`, in every result's `_meta`.
 pub fn server_info() -> Json {
-    json!({"name": "moqui", "title": "Moqui", "version": env!("CARGO_PKG_VERSION")})
+    json!({"name": "moqui", "title": "Moqui", "version": SHOWN_VERSION})
 }
 
 /// The base URL the server is reached at: the conf's `public-url`, else the request's (a believed proxy's forwarded

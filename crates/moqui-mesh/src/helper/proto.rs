@@ -507,7 +507,8 @@ pub struct Message {
     pub snr: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi: Option<i32>,
-    /// The radio's id for the packet, to drop one heard twice.
+    /// The sender's id for the packet, the same each time it is heard: with the sender's key it is what tells the
+    /// message from the sender's others where `sent_at` is left out. Left out when the packet has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub packet_id: Option<u32>,
 }

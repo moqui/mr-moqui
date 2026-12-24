@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Preferences" default-menu-index="3" menu-image="sym_o_tune" menu-image-type="icon">
 
-    <transition name="storePreferences">
+    <transition name="storePreferences" method="post">
         <actions>
             <script><![CDATA[
                 const ids = String(allLayerIds || '').split(',').map(id => id.trim()).filter(id => id)

@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- New package's Estimate and Build: the form's region, zooms and contents; an unchecked box posts nothing, so is N -->
-    <transition name="createPackage">
+    <transition name="createPackage" method="post">
         <actions>
             <script><![CDATA[
                 const flag = value => [].concat(value ?? []).map(String).includes('Y') ? 'Y' : 'N'
@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="{...packageRequest, basemapLayerIds: basemapLayerIdList.join(',')}"/>
         <error-response url="." parameter-map="{...(packageRequest ?? {}), basemapLayerIds: basemapLayerIdList.join(',')}"/>
     </transition>
-    <transition name="updatePackage">
+    <transition name="updatePackage" method="post">
         <service-call name="org.moqui.maps.MapSourceServices.update#Package" in-map="{packageId:packageId}" out-map="updated"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="cancelPackage">
+    <transition name="cancelPackage" method="post">
         <service-call name="org.moqui.maps.MapSourceServices.cancel#Package" in-map="{packageId:packageId}" out-map="cancelled"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -110,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deletePackage">
+    <transition name="deletePackage" method="post">
         <service-call name="org.moqui.maps.MapSourceServices.delete#Package" in-map="{packageId:packageId}" out-map="deleted"/>
         <actions>
             <if condition="!ec.message.hasError()">

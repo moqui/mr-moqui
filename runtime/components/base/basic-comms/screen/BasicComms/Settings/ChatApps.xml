@@ -20,13 +20,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat apps" default-menu-index="11" server-static="qvt" menu-image="sym_o_forum" menu-image-type="icon">
 
-    <transition name="createXmppPassword">
+    <transition name="createXmppPassword" method="post">
         <service-call name="org.moqui.impl.UserServices.create#UserAppPassword" in-map="{name:name, scope:'xmpp'}" out-map="passwordOut"/>
         <actions><!-- shown once, after the redirect -->
             <script>if (!ec.message.hasError()) { ec.web.sessionAttributes.newXmppPassword = passwordOut.password ?? ''; ec.web.sessionAttributes.newXmppPasswordName = name ?? '' }</script></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="revokeAppPassword">
+    <transition name="revokeAppPassword" method="post">
         <service-call name="org.moqui.impl.UserServices.revoke#UserAppPassword" in-map="{appPasswordId:appPasswordId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Revoked: the app using it is signed out</message></if></actions>
         <default-response url="."/>

@@ -285,7 +285,7 @@ pub(crate) fn number_setting<T: std::str::FromStr>(name: &str, default: T) -> T 
     setting(name).parse().unwrap_or(default)
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -440,6 +440,8 @@ struct Inner {
     /// Writers of a repository in this process take turns; across processes the ref compare-and-set keeps refs
     /// consistent. Kept apart from `repos`, so a refresh that reopens a repository does not give it a second lock.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The mirrors this process fetches now ([`GitProvider::fetch_turn`]).
+    fetching: Mutex<HashSet<String>>,
     /// The runs of each repository's gitECA post events take turns, so they run one change at a time, in order.
     event_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// When each repository's refs last changed (milliseconds): a push of commits dated in the past still changes the
@@ -464,6 +466,15 @@ struct Inner {
     /// The factory this provider is its `git` scheme's, for what it reads with no context entered (a background
     /// thread): the conf's settings and the cluster's members. Weak, as the factory holds the provider.
     factory: std::sync::OnceLock<std::sync::Weak<ExecutionContextFactory>>,
+}
+
+/// A mirror's one fetch in this process, until it is dropped.
+struct FetchTurn(Arc<Inner>, String);
+
+impl Drop for FetchTurn {
+    fn drop(&mut self) {
+        lock_set(&self.0.fetching).remove(&self.1);
+    }
 }
 
 impl std::fmt::Debug for GitProvider {
@@ -540,6 +551,7 @@ impl GitProvider {
                 repos: RwLock::new(HashMap::new()),
                 changing: Mutex::new(Changing::default()),
                 locks: Mutex::new(HashMap::new()),
+                fetching: Mutex::new(HashSet::new()),
                 event_locks: Mutex::new(HashMap::new()),
                 updated: Mutex::new(HashMap::new()),
                 objects: std::sync::OnceLock::new(),
@@ -1379,8 +1391,21 @@ impl GitProvider {
 
     // ---- operations of org.moqui.git.GitServices ----
 
+    /// The turn of a mirror's one fetch in this process: a second one is told so at once, as it would wait for the network
+    /// and the malware scan of the first, on a worker, to fetch the same again.
+    fn fetch_turn(&self, repository_id: &str) -> Result<FetchTurn, Error> {
+        if !lock_set(&self.inner.fetching).insert(repository_id.to_string()) {
+            return Err(Error::of_kind(
+                ErrorKind::Conflict,
+                format!("a fetch of git repository {repository_id} is running"),
+            ));
+        }
+        Ok(FetchTurn(Arc::clone(&self.inner), repository_id.to_string()))
+    }
+
     /// Fetch a `remote` repository's branches and tags into its mirror (created on the first fetch), and record the
-    /// outcome on its row. The new head of its branch.
+    /// outcome on its state, in a transaction of its own: the refs have moved whatever becomes of the caller's, which may
+    /// be past its time after a long fetch. The new head of its branch. Refused at once while another fetch of it runs.
     pub fn fetch(&self, repository_id: &str) -> Result<Option<String>, Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Remote {
@@ -1440,6 +1465,12 @@ impl GitProvider {
                 None => decided.refused_refs.into_iter().collect(),
             }
         };
+        let _fetch = self.fetch_turn(repository_id)?;
+        // a repository made in the caller's transaction is not there for another one yet; asked before the refresh below,
+        // which counts as a change of it
+        let made_now = moqui_lib::sync::lock(&self.inner.changing)
+            .rows
+            .contains_key(repository_id);
         let outcome = {
             // the lease before this process's lock, so no writer holds the lock while it waits on another member
             let shared = self.shared_turn(repository_id, definition.kind)?;
@@ -1492,15 +1523,22 @@ impl GitProvider {
                         .collect();
                     format!("declined: {}", refs.join("; "))
                 });
-                self.remember_head(repository_id, fetched.head, Some(declined.as_deref()));
-                if let Ok(repo) = self.repo(repository_id) {
-                    self.record_update(
-                        repository_id,
-                        &origin,
-                        repo.store.as_ref(),
-                        &fetched.before,
-                        &fetched.changes,
-                    );
+                let record = || {
+                    self.remember_head(repository_id, fetched.head, Some(declined.as_deref()));
+                    if let Ok(repo) = self.repo(repository_id) {
+                        self.record_update(
+                            repository_id,
+                            &origin,
+                            repo.store.as_ref(),
+                            &fetched.before,
+                            &fetched.changes,
+                        );
+                    }
+                };
+                if made_now {
+                    record();
+                } else {
+                    self.kept(repository_id, record);
                 }
                 if let Some(declined) = declined {
                     return Err(Error::new(declined));
@@ -1565,6 +1603,10 @@ impl GitProvider {
                     );
                 }
                 failed.push(id);
+                continue;
+            }
+            if lock_set(&self.inner.fetching).contains(&id) {
+                tracing::debug!(repository = %id, "a fetch of it that a person started is running");
                 continue;
             }
             match self.fetch(&id) {
@@ -1687,7 +1729,8 @@ impl GitProvider {
                     format!("no source to import git repository {repository_id} from"),
                 )
             })?;
-        let mut _scratch = None;
+        // removed when this ends, however it does
+        let mut scratch = None;
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
             if other == repository_id {
@@ -1726,8 +1769,7 @@ impl GitProvider {
                 std::process::id(),
                 jiff::Timestamp::now().as_millisecond()
             ));
-            // removed when this ends, however it does
-            _scratch = Some(Scratch(path.clone()));
+            scratch = Some(Scratch(path.clone()));
             // an http(s) source connects only to a public address, as a mirror's fetch does, unless
             // webhook-private-network allows internal ones: a caller's was checked for one (import_source_allowed), and
             // a name that resolves to an internal address by now is refused. Another scheme is a TERMINAL_HOST or
@@ -1760,7 +1802,22 @@ impl GitProvider {
         } else {
             ErrorKind::General
         };
+        // what came from another server is scanned before the repository has it
+        if scratch.is_some() {
+            self.scan_import(repository_id, from.as_ref(), &branch, &source)?;
+        }
         self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing)
+    }
+
+    /// The malware scan of what an import fetched, before the repository has it.
+    fn scan_import(&self, repository_id: &str, from: &dyn GitStore, branch: &str, source: &str) -> Result<(), Error> {
+        let Some(head) = from.read_ref(&ops::branch_ref(branch))? else {
+            return Ok(());
+        };
+        let haves = self.repo(repository_id)?.store.list_refs("refs/")?;
+        let haves: Vec<ObjectId> = haves.into_iter().map(|(_, id)| id).collect();
+        let place = format!("git import from {}", moqui_core::outbound::redacted(source));
+        server::scan::scan_new(from, &[head], &haves, &place)
     }
 
     fn copy_branch(

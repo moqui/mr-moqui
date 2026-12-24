@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Tables" default-menu-index="4">
 
     <transition-include name="selectDatabase" location="component://tools/template/DatabaseParts.xml"/>
-    <transition name="entityDetail"><default-response url="../../Schema/Entity"/></transition>
+    <transition name="entityDetail" method="get"><default-response url="../../Schema/Entity"/></transition>
     <transition name="countRows" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.dev.DatabaseServices.count#TableRows').parameters({db, tableName: String(context.tableName || '')}).call() || {}

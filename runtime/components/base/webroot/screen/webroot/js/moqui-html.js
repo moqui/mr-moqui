@@ -391,7 +391,39 @@
             })).catch((err) => notify(String(err.message || err), "danger"));
     };
 
+    // The "Confirm it is you" step (moqui.reauth, /js/WebrootReAuth.js), loaded when a form needs it.
+    const withReAuth = () => (root.moqui.reauth ? Promise.resolve() : loadScript("/js/WebrootReAuth.js")).then(() => root.moqui.reauth);
+    // A form whose transition needs a recent sign-in asks before it is sent, so a file in it is sent once and stays chosen when
+    // the user cancels. The server checks too.
+    const initRecentAuth = (form) => {
+        let confirmed = false;
+        let asking = false;
+        form.addEventListener("submit", (event) => {
+            if (confirmed) { confirmed = false; return; }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (asking) return;
+            asking = true;
+            const submitter = event.submitter;
+            withReAuth().then((reauth) => reauth.ensure()).finally(() => { asking = false; }).then(() => {
+                confirmed = true;
+                form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+            }, (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+        });
+    };
+
+    // A link whose transition needs one (a download): the browser follows it once the user confirmed, and stays on the page.
+    let linkAsking = false;
+    const followRecentAuth = (link) => {
+        if (linkAsking) return;
+        linkAsking = true;
+        withReAuth().then((reauth) => reauth.ensure()).finally(() => { linkAsking = false; }).then(() => root.location.assign(link.href),
+            (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+    };
+
     const initForm = (form) => {
+        // first, so nothing else takes the submit it holds
+        if (form.hasAttribute("data-recent-auth")) initRecentAuth(form);
         // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T
         form.addEventListener("formdata", (event) => {
             Array.from(form.elements).forEach((field) => {
@@ -999,6 +1031,8 @@
             if (!target.closest) return;
             const confirmed = target.closest("[data-confirm]");
             if (confirmed && !root.confirm(confirmed.dataset.confirm)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+            const guarded = target.closest("a[data-recent-auth]");
+            if (guarded) { event.preventDefault(); followRecentAuth(guarded); return; }
             const opener = target.closest("[data-dialog]");
             if (opener) { const dialog = doc.getElementById(opener.dataset.dialog); if (dialog) openDialog(dialog); return; }
             const closer = target.closest("[data-close]");

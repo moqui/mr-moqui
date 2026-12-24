@@ -19,7 +19,7 @@
         default-menu-title="Scheduled report" default-menu-include="false">
     <parameter name="screenScheduledId" required="true"/>
 
-    <transition name="recipientChoices" read-only="true">
+    <transition name="recipientChoices" method="get" read-only="true">
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/ReportDelivery.js').recipientChoices({term:term, selected:selected}))</script></actions>
         <default-response type="none"/>
     </transition>

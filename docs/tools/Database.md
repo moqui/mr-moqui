@@ -489,11 +489,12 @@ both whatever calls them.
 - **Read only by default.** `run#Sql` runs statements in a read-only transaction (`SET TRANSACTION READ ONLY`,
   `START TRANSACTION READ ONLY`), so the database refuses writes. A read-only run takes only a query, without the
   calls that reach past the tables (the server's files, other sessions, `pg_notify`, `set_config`, the functions that
-  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres a superuser's run is the role
-  `moqui_sql_reader`'s (`pg_read_all_data`, `pg_monitor`), which the embedded cluster makes at its start and an external
-  server's administrator makes; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
-  too, since MySQL runs it. A run with changes is the connection's own role, the bootstrap superuser's on
-  the embedded cluster. That is why SQL is an `ADMIN_ADV` permission.
+  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres it runs as the role
+  `moqui_sql_reader` where the connection may take it: the embedded cluster makes that role at its start, and an external
+  server's administrator may; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
+  too, since MySQL runs it. A run with changes is the connection's own role: on the
+  embedded cluster `moqui_app`, which owns the databases and is no superuser, so `CREATE DATABASE`, `CREATE ROLE`,
+  `ALTER SYSTEM`, a server file and an extension that is not trusted are refused there.
 - **Allow changes:**
   - With the switch on, Run first asks `classify#Sql`, which lists the statements that may change data.
   - The confirmation gives a one-time token (`moqui.database.SqlRunToken`) for this user, `db` and text, good for ten
@@ -531,6 +532,52 @@ both whatever calls them.
   Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one. A snapshot made without the
   `ADMIN_BACKUP_DOWNLOAD` permission (a scheduled job with no user too) has no restricted entity, password or encrypted
   field and is named `<name>-partial.zip`; any other file is a full one, which only a holder downloads or deletes.
+
+A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust.
+
+A snapshot loads into an instance that has its seed data and an account to sign in with. Upload, Import and Download
+need `ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. They also need a sign-in of the last
+five minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks for the password first, and keeps the chosen file.
+Every way to start an import by hand asks (the service, its job, Service Run), and so does a change of the import's job, its
+schedule and parameters; a scheduled run does not. The import (the service
+`import#EntityDataSnapshot`, which the page starts as a job) goes on past what it cannot load. The messages of its job run
+begin with the totals and the entities left out, and its errors count what failed by entity; both are cut at 4,000
+characters, and the results of the run have the two lists, by entity, uncut.
+
+- **Order.** An export of every entity writes each one after those its foreign keys name. A record whose related record
+  is not there yet waits for it and is written when that one is, so records that refer to one another load in any order.
+  The records that wait may hold 128 MiB; past that one fails, and says to import the snapshot again.
+- **Records that fail.** A record that is refused or cannot be stored is left out, with the records nested in it, and the
+  others are loaded. The failure of an entity counts its records, names the first five for a reason and tells the first
+  five reasons; the server log has the first 100 records of each entity. Records are written up to 500 at a time, each
+  group in a transaction of its own that **Transaction Timeout** bounds, so an import that is interrupted leaves what it
+  has loaded.
+- **Records already here.** The snapshot's record takes the place of one with the same id, but for its created date and
+  creator, which are kept as at any update, and unless it would change a field that cannot be changed once it is stored:
+  that one fails. A field of type `json`, such as `customFields`, is put on the one here as in any load: the keys the
+  snapshot has change, and a key only the row here has stays ([Custom Fields](../data/Custom-Fields.md#writing)). A
+  history or evidence is not replaced: the audit log, sign-ins, refused uses,
+  visits, secret accesses, the audit of SQL, model calls, job runs (`use="logging"`), changes of authorization, vault events
+  and the others of `SNAPSHOT_KEPT_ENTITY_KEYS` (`crates/moqui-entity/src/entity/sensitive.rs`). The row here stays, and
+  the snapshot's fails unless it is the same. Any instance's ids start at the same number, so the first rows of the
+  snapshot's audit log usually do.
+- **Left out by rule.** The records only their own services may write (external database connections, database jobs, the
+  kept uses of protected files, operation receipts, code agent runs, shared locations and their trails), and the running
+  state of the instance the snapshot was taken from (its sessions, locks and cluster members). Enter the connections
+  again; the rest belongs to the other instance (`snapshot_left_out`, in the same file).
+- **Service elements** of a data file are not run: an export writes none. Each service named fails, with how many elements
+  name it.
+- **Sequences** are raised to the snapshot's and never lowered.
+- **Dummy Fks** makes a dummy record for a related one that is in neither the snapshot nor the database. Without it the
+  record that names it is left out. No dummy is made of an account's permissions or another restricted entity.
+- **Entity rules** are off unless **Disable Entity Eca** is false. With them on, a group that fails is written again in
+  smaller ones, and the rules of its records run again each time, a dozen times or so for the record at fault. What a rule wrote in
+  the group's transaction is undone with it; a service it called in a transaction of its own, a mail it sent or a request
+  it made has then happened more than once.
+- **Encrypted values** open only under the seal they were written under. A snapshot of another instance says so: its
+  keyring is not loaded, nor is a record with an encrypted value, and this instance's own keys stay as they are. To move
+  the whole of an instance, move its `seal.json` too ([Run-Deploy](../Run-Deploy.md#where-secrets-live)), or restore a
+  backup.
 
 ## Schema
 
@@ -1026,7 +1073,8 @@ is in a table no set reads (the inventory's exclusions), and the report counts t
   - It is not in the menu. Overview links to it ("External databases") only when the server offers external
     databases to the user.
   - Saving replaces a connection whole, under the password-clearing rule.
-- **Speed Test:** Java's entity speed test, as it was.
+- **Speed Test:** Java's entity speed test. It runs on the Run button's POST, for at most 2,000 calls of each kind, never as the page
+  opens, and shows its results once.
 
 ## External databases
 
@@ -1122,8 +1170,9 @@ are sealed permissions, beside `SQL_RUNNER_WEB` and `GROOVY_SHELL_WEB`: a `UserG
 written only by a caller who has it.
 
 SQL and ETL from SQL read past the entity facade's authorization and field encryption; an encrypted column shows its
-ciphertext. On the embedded cluster they run as the database superuser. That is why they need `ADMIN_ADV`
-permissions.
+ciphertext. That is why they need `ADMIN_ADV` permissions. On the embedded cluster they run as the owner of the
+databases, not as the superuser
+([Roles of the embedded cluster](../security/Attack-Surface-Data.md#roles-of-the-embedded-cluster)).
 
 The public demo replaces SQL, Data Load, Export and Snapshots, Activity, Queries, Connections and Speed Test with a
 disabled screen (`runtime/components/dev/demo/MoquiConf.xml`).
@@ -1149,7 +1198,6 @@ services. The generic tools, entity REST, request loads, ETL targets and every e
 
 - The spreadsheet features and the other items deferred by the plan:
   - saving grid edits to an external database;
-  - SQL on the embedded cluster as a role without superuser;
   - query stats gathered from every cluster member;
   - a load that skips failed rows.
   - Listed in [plans/Remaining-Work.md](../../plans/Remaining-Work.md).

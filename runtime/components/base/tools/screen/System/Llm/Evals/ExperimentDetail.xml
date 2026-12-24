@@ -16,9 +16,9 @@
         <service-call name="org.moqui.agent.AgentEvalServices.record#ReviewScore" in-map="{resultId, scorerId, score, reason}"/>
         <default-response url="."><parameter name="experimentId"/></default-response>
     </transition>
-    <transition name="compare"><default-response url="../Compare"/></transition>
-    <transition name="datasetDetail"><default-response url="../DatasetDetail"/></transition>
-    <transition name="runs"><default-response url="../Runs"/></transition>
+    <transition name="compare" method="get"><default-response url="../Compare"/></transition>
+    <transition name="datasetDetail" method="get"><default-response url="../DatasetDetail"/></transition>
+    <transition name="runs" method="get"><default-response url="../Runs"/></transition>
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentExperiment" value-field="experiment"/>
         <script><![CDATA[

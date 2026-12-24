@@ -58,7 +58,7 @@ feature("remote mappings can search for an enumeration beyond the first page and
                 .render(
                     "Integrations/ConnectionDetail/enumOptions",
                     {adapterKey: "remote", connectionKey: remoteId, term},
-                    "post"
+                    "get"
                 )
             assert.equal(result.status, 200, result.errorMessages.join(" | "))
             return Array.from(result.jsonObject)

@@ -1460,7 +1460,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="adminFromDate" type="date-time"/>
         <field name="adminThruDate" type="date-time"><description>Admin commands end then, when set</description></field>
         <field name="lastSenderStamp" type="number-integer"><description>The sender timestamp (seconds, as the sending
-            radio set it) of the last command line accepted from it: a later line's may not be earlier</description></field>
+            radio set it) of the last command line accepted from it: a later line's may not be earlier. Empty where the
+            network's messages carry no time</description></field>
         <field name="failureCount" type="number-integer"><description>Failures in a row (a wrong code, a bad MAC, a
             replay, a wrong confirmation): each doubles the wait before the next try, 30 seconds to an hour</description></field>
         <field name="nextAttemptDate" type="date-time"><description>No command line from it is taken before then
@@ -1479,7 +1480,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="MeshAdminTrust" package="moqui.chat" use="transactional" cache="never">
         <description>The trusted mark: an admin other than the user (holding MESH_ADMIN_TRUST) lets the user's registered
-            addresses open an admin session with unlock alone, without a second factor. It trades the second factor's
+            addresses open an admin session with unlock alone, without a second factor (on a network whose messages carry no
+            time, Meshtastic, only with a command key). It trades the second factor's
             defence of a stolen radio for access: lock all and the notices remain. Ends at thruDate, or when removed.</description>
         <field name="meshAdminTrustId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -1513,7 +1515,8 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="MeshAdminLine" package="moqui.chat" use="transactional" cache="never">
         <description>A command line accepted from a registered address (the replay checks passed): lineHash, the SHA-256 of
-            the address, the sender timestamp and the text, is seen once (kept until expireDate). externalEventId is the
+            the address, the sender timestamp (or the packet's id, on a network whose messages carry no time, senderStamp
+            then empty) and the text, is seen once (kept until expireDate). externalEventId is the
             id the adapter posts the line under (its CeoInbound ChatEventExternal), by which the node finds it: a bridged
             line with no row here met none of the replay checks. agentRunId: the assist run it started.</description>
         <field name="lineHash" type="id-long" is-pk="true"/>

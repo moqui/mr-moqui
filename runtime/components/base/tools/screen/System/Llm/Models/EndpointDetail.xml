@@ -20,15 +20,15 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="endpointId" required="true"/>
 
-    <transition name="modelList"><default-response url="../ModelList"/></transition>
-    <transition name="modelDetail"><default-response url="../ModelDetail"/></transition>
-    <transition name="storeEndpoint"><service-call name="store#moqui.llm.LlmEndpoint"/>
+    <transition name="modelList" method="get"><default-response url="../ModelList"/></transition>
+    <transition name="modelDetail" method="get"><default-response url="../ModelDetail"/></transition>
+    <transition name="storeEndpoint" method="post"><service-call name="store#moqui.llm.LlmEndpoint"/>
         <default-response url="."/></transition>
-    <transition name="setApiKey"><service-call name="store#moqui.llm.LlmEndpoint" in-map="{llmEndpointId:endpointId, apiKey:apiKey}"/>
+    <transition name="setApiKey" method="post"><service-call name="store#moqui.llm.LlmEndpoint" in-map="{llmEndpointId:endpointId, apiKey:apiKey}"/>
         <default-response url="."/></transition>
-    <transition name="deleteEndpointRow"><service-call name="delete#moqui.llm.LlmEndpoint" in-map="{llmEndpointId: endpointId}"/>
+    <transition name="deleteEndpointRow" method="post"><service-call name="delete#moqui.llm.LlmEndpoint" in-map="{llmEndpointId: endpointId}"/>
         <default-response url="../ModelList"/></transition>
-    <transition name="testEndpoint" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{endpointId:endpointId}"/>
+    <transition name="testEndpoint" method="post" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{endpointId:endpointId}"/>
         <default-response url="."/></transition>
 
     <actions>

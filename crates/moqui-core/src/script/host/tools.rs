@@ -349,7 +349,8 @@ macro_rules! tools_js {
         const l = {};
         for (const name of ["xmlText", "csvText", "jsonText", "dummyFks", "useTryInsert", "onlyCreate",
                 "disableEntityEca", "disableAuditLog", "disableFkCreate", "disableDataFeed", "transactionTimeout",
-                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "confirmDemoData", "csvEntityName",
+                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "confirmDemoData",
+                "restoreSnapshot", "csvEntityName",
                 "csvDelimiter", "csvCommentStart", "csvQuoteChar"])
             l[name] = (value) => { options[name] = value; return l; };
         // Java adds each location to a list; defaultValues adds to the map.
@@ -363,11 +364,13 @@ macro_rules! tools_js {
         // the warning a load gives without confirmDemoData(true), null when there is nothing to confirm
         l.demoDataWarning = () => host.loadData(Object.assign({}, options, { demoDataWarning: true })).demoDataWarning;
         l.componentNameList = (names) => { options.componentNames.push(...Array.from(names || [])); return l; };
-        // A file or location that failed is in failures, with an array given, as {location, reason} (TOOL-UI-006).
-        l.load = (messages, failures) => {
+        // A file or location that failed is in failures, with an array given, as {location, reason} (TOOL-UI-006). With
+        // restoreSnapshot the entities not loaded by rule are in skipped, as {entityName, records, reason}.
+        l.load = (messages, failures, skipped) => {
             const result = host.loadData(options);
             if (Array.isArray(messages)) messages.push(...result.messages);
             if (Array.isArray(failures)) failures.push(...result.failures);
+            if (Array.isArray(skipped)) skipped.push(...result.skipped);
             return result.records;
         };
         // Java's check(): compare the data with the database and write nothing. With no argument the messages of
@@ -2084,6 +2087,7 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         } else {
             crate::entity::load_feed::DemoData::Ask
         },
+        restore: flag("restoreSnapshot"),
         default_values: match options.get("defaultValues") {
             Some(Value::Map(entries)) => entries
                 .iter()
@@ -2102,6 +2106,8 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         ..crate::entity::WriteSwitches::default()
     }
     .enter();
+    // who restores a snapshot was asked before it (import#EntityDataSnapshot), however long it takes: not again for the jobs in it
+    let _asked = flag("restoreSnapshot").then(|| crate::service::StartConfirmed::enter(true));
     let factory = factory()?;
     let check = flag("check");
     let listing = flag("list");
@@ -2167,6 +2173,7 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         records,
         messages,
         failures,
+        skipped,
     } = loaded.map_err(HostError::Lib)?;
     let mut out = indexmap::IndexMap::default();
     out.insert(
@@ -2183,10 +2190,30 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             let mut row = indexmap::IndexMap::default();
             row.insert("location".to_string(), Value::String(failure.location));
             row.insert("reason".to_string(), Value::String(failure.reason));
+            if failure.records > 0 {
+                row.insert(
+                    "records".to_string(),
+                    Value::I64(i64::try_from(failure.records).unwrap_or(i64::MAX)),
+                );
+            }
             Value::Map(row)
         })
         .collect();
     out.insert("failures".to_string(), Value::List(failures));
+    let skipped: Vec<Value> = skipped
+        .into_iter()
+        .map(|skipped| {
+            let mut row = indexmap::IndexMap::default();
+            row.insert("entityName".to_string(), Value::String(skipped.entity_name));
+            row.insert(
+                "records".to_string(),
+                Value::I64(i64::try_from(skipped.records).unwrap_or(i64::MAX)),
+            );
+            row.insert("reason".to_string(), Value::String(skipped.reason));
+            Value::Map(row)
+        })
+        .collect();
+    out.insert("skipped".to_string(), Value::List(skipped));
     out.insert(
         "fieldsChecked".to_string(),
         Value::I64(i64::try_from(fields_checked).unwrap_or(i64::MAX)),
@@ -2209,6 +2236,7 @@ struct SourceLoad {
     records: u64,
     messages: Vec<String>,
     failures: Vec<crate::entity::load_feed::LoadFailure>,
+    skipped: Vec<crate::entity::load_feed::LoadSkipped>,
 }
 
 fn load_source(
@@ -2227,6 +2255,7 @@ fn load_source(
     let mut records = 0;
     let mut messages = Vec::new();
     let mut failures = Vec::new();
+    let mut skipped = Vec::new();
     // A text is request-sized: each write waits, so a record that fails is the one named. As Java, a text that fails
     // fails the load, with the record and the database's reason in the message a script catches.
     let text_options = crate::entity::load_feed::LoadOptions {
@@ -2281,7 +2310,11 @@ fn load_source(
                 let reason = crate::entity::load_feed::error_chain(&err);
                 tracing::error!("Skipping to next file after error loading {location}: {reason}");
                 messages.push(format!("Error loading {location}: {reason}"));
-                failures.push(crate::entity::load_feed::LoadFailure { location, reason });
+                failures.push(crate::entity::load_feed::LoadFailure {
+                    location,
+                    reason,
+                    records: 0,
+                });
                 continue;
             }
         };
@@ -2296,11 +2329,13 @@ fn load_source(
         }
         records += result.records;
         failures.extend(result.failures);
+        skipped.extend(result.skipped);
     }
     Ok(SourceLoad {
         records,
         messages,
         failures,
+        skipped,
     })
 }
 

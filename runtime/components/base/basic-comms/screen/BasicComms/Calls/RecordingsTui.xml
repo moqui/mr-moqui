@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="callSessionId"/>
 
-    <transition name="delete">
+    <transition name="delete" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallRecordingServices.delete#Recording').parameter('callRecordingId', callRecordingId || '')
                 .requireNewTransaction(true).disableAuthz().call()

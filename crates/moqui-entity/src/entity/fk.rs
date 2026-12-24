@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use moqui_db::model::{EntityDefinition, EntityModel, Relationship};
 use moqui_lib::error::Error;
-use moqui_lib::object::Value;
+use moqui_lib::object::{to_plain_string, Value};
 
 use super::facade::{EntityFacade, WriteSwitchScope, WriteSwitches};
 use super::value::EntityValue;
@@ -122,6 +122,48 @@ pub fn missing_related(
     entity_name: &str,
     values: &FieldMap,
 ) -> Result<Vec<MissingRelated>, Error> {
+    missing_related_but(facade, entity_name, values, &mut RelatedSeen::default())
+}
+
+/// The related records [`missing_related_but`] found, so many records that name the same ones are looked up once.
+#[derive(Default)]
+pub(crate) struct RelatedSeen(HashSet<String>);
+
+impl RelatedSeen {
+    /// The most kept; past it they are looked up again.
+    const MOST: usize = 100_000;
+
+    /// Forget them: a transaction that read them is rolled back.
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// A record is there now.
+    pub(crate) fn add(&mut self, key: String) {
+        if self.0.len() >= Self::MOST {
+            self.clear();
+        }
+        self.0.insert(key);
+    }
+
+    /// A record of the entity `related` (its full name) by its primary key.
+    pub(crate) fn key(related: &str, keys: &FieldMap) -> String {
+        let mut key = related.to_string();
+        for value in keys.values() {
+            key.push('\u{1}');
+            key.push_str(&to_plain_string(value));
+        }
+        key
+    }
+}
+
+/// [`missing_related`], not looking up the related records in `seen` again.
+pub(crate) fn missing_related_but(
+    facade: &EntityFacade,
+    entity_name: &str,
+    values: &FieldMap,
+    seen: &mut RelatedSeen,
+) -> Result<Vec<MissingRelated>, Error> {
     let jobs = facade.with_entity(entity_name, |entity, _, model| fk_jobs(entity, model, values))?;
     let own_keys = facade.pk_map(entity_name, values).ok();
     let own_name = facade.with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))?;
@@ -131,7 +173,13 @@ pub fn missing_related(
         if related_name == own_name && own_keys.as_ref() == Some(&job.keys) {
             continue;
         }
-        if !row_exists(facade, &job.related, &job.keys)? {
+        let key = RelatedSeen::key(&related_name, &job.keys);
+        if seen.0.contains(&key) {
+            continue;
+        }
+        if row_exists(facade, &job.related, &job.keys)? {
+            seen.add(key);
+        } else {
             missing.push(MissingRelated {
                 relationship: job.relationship,
                 related: job.related,

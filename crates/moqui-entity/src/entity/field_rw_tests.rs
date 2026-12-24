@@ -1001,6 +1001,10 @@ impl crate::entity::FieldKeySource for Source {
     fn still_held(&self) -> bool {
         false
     }
+
+    fn check_key_row(&self, _row: &crate::entity::EntityValue) -> Result<(), moqui_lib::error::Error> {
+        Ok(())
+    }
 }
 
 /// The keys held stay in use, to read and to write, while the source cannot read newer ones; a refusal drops them.

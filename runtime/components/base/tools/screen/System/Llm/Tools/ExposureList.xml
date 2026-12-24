@@ -19,8 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Exposed Services" default-menu-index="1">
 
-    <transition name="exposureDetail"><default-response url="../ExposureDetail"/></transition>
-    <transition name="createExposure"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentToolExposure"/>
+    <transition name="exposureDetail" method="get"><default-response url="../ExposureDetail"/></transition>
+    <transition name="createExposure" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentToolExposure"/>
         <default-response url="../ExposureDetail" parameter-map="{toolName:toolName}"/>
         <error-response url="."/></transition>
 

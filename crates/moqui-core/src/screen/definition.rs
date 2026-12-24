@@ -296,6 +296,9 @@ pub struct TransitionDef {
     pub name: String,
     /// Lowercase HTTP method, or `any`.
     pub method: String,
+    /// The transition names its `method`. One that does not is `any` too, but takes only what links and forms send
+    /// ([`Self::any_methods`]).
+    pub method_declared: bool,
     /// Location of the screen the transition runs under. A `transition-include` takes the includer.
     pub screen_location: String,
     pub begin_transaction: bool,
@@ -378,6 +381,7 @@ impl TransitionDef {
         Self {
             name: name.to_string(),
             method: if read_only { "any" } else { "post" }.to_string(),
+            method_declared: false,
             screen_location: screen_location.to_string(),
             begin_transaction,
             read_only,
@@ -402,6 +406,23 @@ impl TransitionDef {
         }
     }
 
+    /// The methods a transition of method `any` runs for: with `method="any"` written, as the REST transitions that
+    /// dispatch by method have it, those of a REST call too, and with no method only what links and forms send, so a PUT,
+    /// PATCH or DELETE is not a second way to run a form's action (OWASP ASVS 4.1.4; Java runs it for any method).
+    pub fn any_methods(&self) -> &'static [&'static str] {
+        if self.method_declared {
+            &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+        } else {
+            &["GET", "HEAD", "POST"]
+        }
+    }
+
+    /// Whether a request of `method` (lowercase, a HEAD as the GET it asks about) runs this transition.
+    fn takes(&self, method: &str) -> bool {
+        self.method == method
+            || self.method == "any" && self.any_methods().iter().any(|name| name.eq_ignore_ascii_case(method))
+    }
+
     /// Names of the `parameter` children marked required.
     pub fn required_parameters(&self) -> Vec<&str> {
         self.parameters
@@ -416,11 +437,9 @@ impl TransitionDef {
     fn of(node: &MNode, screen_location: &str, multi_targets: &BTreeSet<String>) -> Result<Self, Error> {
         let name = node.attribute("name").unwrap_or_default();
         let label = format!("{screen_location} transition {name}");
-        let method = node
-            .attribute("method")
-            .map(|text| text.to_ascii_lowercase())
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| "any".to_string());
+        let declared_method = node.attribute("method").filter(|text| !text.is_empty());
+        let method_declared = declared_method.is_some();
+        let method = declared_method.map_or_else(|| "any".to_string(), |text| text.to_ascii_lowercase());
         let mut single_service = None;
         let mut service_actions = None;
         let mut actions = None;
@@ -498,6 +517,7 @@ impl TransitionDef {
         Ok(Self {
             name,
             method,
+            method_declared,
             screen_location: screen_location.to_string(),
             begin_transaction: !node.attribute_is("begin-transaction", "false"),
             read_only,
@@ -1263,16 +1283,20 @@ impl ScreenDef {
     }
 
     /// A transition by name for an HTTP method. A method-specific transition wins over `any`. With no method, as for a
-    /// link, `any` comes first, then `get`, then the first declared; Java finds none there (Parity-Diffs P7-11).
+    /// link, `any` comes first, then `get`, then the first declared; Java finds none there (Parity-Diffs P7-11). A HEAD
+    /// asks for the head of a GET's answer (RFC 9110 9.3.2), so it finds what the GET would.
     pub fn transition(&self, name: &str, method: Option<&str>) -> Option<&TransitionDef> {
-        let method = method.map(str::to_ascii_lowercase).unwrap_or_default();
+        let mut method = method.map(str::to_ascii_lowercase).unwrap_or_default();
+        if method == "head" {
+            method = "get".to_string();
+        }
         self.transitions
             .iter()
             .find(|item| item.name == name && !method.is_empty() && item.method == method)
             .or_else(|| {
-                self.transitions
-                    .iter()
-                    .find(|item| item.name == name && item.method == "any")
+                self.transitions.iter().find(|item| {
+                    item.name == name && item.method == "any" && (method.is_empty() || item.takes(&method))
+                })
             })
             .or_else(|| {
                 self.transitions
@@ -1291,7 +1315,7 @@ impl ScreenDef {
                     return None;
                 }
                 self.transitions.iter().find(|item| {
-                    (item.method == "any" || item.method == method)
+                    item.takes(&method)
                         && item.name.contains(['[', '(', '*', '+', '?', '|', '\\', '.', '{'])
                         && moqui_lib::object::regex_full_match(name, &item.name).unwrap_or(false)
                 })
