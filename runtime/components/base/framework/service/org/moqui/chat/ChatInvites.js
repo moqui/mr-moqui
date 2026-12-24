@@ -530,8 +530,8 @@ function decideOne(chatJoinRequestId, decision) {
     const roomName = room.roomName || room.chatRoomId
     const nm = ec.makeNotificationMessage().topic('ChatJoinDecision').userIds([request.userId]).reason('system')
       .message({ roomName, chatRoomId: room.chatRoomId, approved: decision === 'approve' }).record('moqui.chat.ChatRoom', room.chatRoomId)
-      .title(decision === 'approve' ? ec.resource.expand('You are in ${roomName}', '', { roomName })
-        : ec.resource.expand('Your request to join ${roomName} was declined', '', { roomName }))
+      // a title is a template, filled from the message when it is sent
+      .title(ec.l10n.localize(decision === 'approve' ? 'You are in ${roomName}' : 'Your request to join ${roomName} was declined'))
     if (decision === 'approve') nm.link(roomUrl(room.chatRoomId))
     nm.send()
   } catch (err) {

@@ -38,7 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
             const tail = qappsMatch[1] || ''
             const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
             let transition = false
-            if (!documentMode && tail.length > 1) {
+            // only a path of plain names, and of what a file's name may hold, can be a transition's
+            if (!documentMode && tail.length > 1 && /^[\w./%~+=:@!'()*,;-]+$/.test(tail)) {
                 try {
                     transition = sri.buildUrl('/apps' + tail).isTransition()
                 } catch (err) {
