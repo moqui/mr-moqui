@@ -995,7 +995,8 @@ fn consumers_naming(ec: &ExecutionContext, id: &str, names: &BTreeSet<String>) -
 }
 
 /// The document's definition is read afresh and checked after a change, so a path that does not resolve is refused, and so is
-/// an encrypted entity field anywhere in it: the index would hold it decrypted for every reader of the dataset.
+/// an encrypted entity field, or a custom field limited to groups, anywhere in it: the index would hold it for every reader
+/// of the dataset.
 fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     let _metadata = ec.disable_authz();
     let facade = search::current()?;
@@ -1006,7 +1007,8 @@ fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     let entities = entity(ec)?;
     let info = moqui_core::entity::document::document_info(&entities, document)
         .map_err(|error| fail(format!("document {document} does not resolve: {error}")))?;
-    // the document leaves an encrypted field out (SEC-DAT-02); a dataset refuses it, so its steward sees why
+    // the document leaves an encrypted field and a limited custom one out (SEC-DAT-02); a dataset refuses it, so its steward
+    // sees why
     let mut encrypted = info.omitted.clone();
     let mut failure = None;
     info.walk(|_, node| {
@@ -1029,7 +1031,7 @@ fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     }
     if !encrypted.is_empty() {
         return Err(fail(format!(
-            "an encrypted field is not a dataset field: {}",
+            "an encrypted field, or a custom field limited to groups, is not a dataset field: {}",
             encrypted.join(", ")
         )));
     }

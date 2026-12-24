@@ -632,7 +632,8 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Record header** on detail and 360 screens (style-guide §3.3, §3.4), as in `Projects/Projects/ProjectDetail.xml`:
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
-  see the same header with fewer actions, not a separate label stack.
+  see the same header with fewer actions, not a separate label stack. Actions with no facts beside them stand in the
+  status-bar's column (`m-record-status m-status-with-actions`), not in a foot of their own.
 - **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
   `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
   the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an

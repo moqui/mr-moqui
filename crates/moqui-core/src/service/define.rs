@@ -227,6 +227,8 @@ pub struct ServiceDef {
     pub service_type: String,
     /// `no-remember-parameters`: the hit does not keep the parameters. An implemented service passes it on.
     pub no_remember_parameters: bool,
+    /// `internal`: only the body of another service calls it, which has checked what this one does not.
+    pub internal: bool,
     pub location: String,
     /// The registered function when `kind` is [`ServiceKind::Rust`].
     pub rust_fn: Option<super::rust_services::RustServiceFn>,
@@ -282,6 +284,7 @@ impl ServiceDef {
             kind: ServiceKind::EntityAuto,
             service_type: "entity-implicit".to_string(),
             no_remember_parameters: false,
+            internal: false,
             location: String::new(),
             rust_fn: None,
             native_fn: None,
@@ -1758,6 +1761,7 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
         kind,
         service_type: type_name,
         no_remember_parameters: bool_attr(node, "no-remember-parameters", false),
+        internal: bool_attr(node, "internal", false),
         location,
         rust_fn,
         native_fn,

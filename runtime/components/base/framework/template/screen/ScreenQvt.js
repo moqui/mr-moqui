@@ -549,7 +549,7 @@
                 let ic = ctx(name + "_ic");
                 if (blank(ic) && (!at(widget, "ignore-case") || at(widget, "ignore-case") === "true")) ic = "Y";
                 out[name + "_ic"] = ic || "N";
-            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image") {
+            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image" && kind !== "visible-when" && kind !== "require-when") {
                 out[name] = plain;
             }
         };

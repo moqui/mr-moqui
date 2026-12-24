@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- For the CustomFields spec only: a record with custom fields -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Record">
+    <parameter name="testId"/>
+    <!-- this and store#Record are the guide's example (docs/data/Custom-Fields.md, "The values of a record") -->
+    <transition name="storeFields" method="post">
+        <service-call name="org.moqui.customfieldtest.CustomFieldTestServices.store#Record" in-map="{testId, values: ec.web.parameters}"/>
+        <default-response url="."><parameter name="testId"/></default-response>
+    </transition>
+    <actions><if condition="testId"><entity-find-one entity-name="moqui.test.TestCustomLocked" value-field="record"/></if></actions>
+    <widgets>
+        <custom-fields id="RecordCustom" entity-name="moqui.test.TestCustomLocked" record="record" transition="storeFields"/>
+        <form-list name="Records" list="records" header-dialog="true">
+            <entity-find entity-name="moqui.test.TestCustomLocked" list="records"><search-form-inputs default-order-by="testId"/></entity-find>
+            <field name="testId"><header-field title="Record"/><default-field><display/></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
+        </form-list>
+    </widgets>
+</screen>

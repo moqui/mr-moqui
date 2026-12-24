@@ -5,7 +5,8 @@ entity options, read into a `form-single` or `form-list` by `extends="DbForm#for
 screen form for a user group (`modifyXmlScreenForm`, `DbFormUserGroup`). Answers are a `FormResponse` with its
 `FormResponseAnswer` rows, one per field name. The entities are in `framework/entity/ScreenEntities.xml`, the form is
 built in `crates/moqui-core/src/screen/db_form.rs` and the services are `org.moqui.impl.ScreenServices`, their bodies in
-`framework/service/org/moqui/impl/DbForms.js`.
+`framework/service/org/moqui/impl/DbForms.js`. Fields that users add to the records of an entity, rather than to one form,
+are [custom fields](../data/Custom-Fields.md#on-screens).
 
 ## Text and expressions
 

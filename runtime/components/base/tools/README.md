@@ -101,7 +101,9 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   factors, which other apps mount by location), the Sign-in policy, Identity providers and a provider
   (IdentityProviderDetail) and Sessions. **Settings** (`System/Settings/`): the Instance settings (the registered
   preferences, and where each value of the configuration comes from), Localization (the translations of messages and
-  of registered labels) and the Settings index (SettingsHome: each owner's registered settings landing the viewer may
+  of registered labels), Custom fields (the fields users add to records, each in the dialog EditField, over
+  `org.moqui.impl.CustomFieldServices`, [Custom-Fields.md](../../../../docs/data/Custom-Fields.md#who-defines-a-field)) and the
+  Settings index (SettingsHome: each owner's registered settings landing the viewer may
   open, `ReadinessServices.find#Settings`). **Operations** (`System/Operations/`): Jobs, a job (JobDetail), Job runs, a
   run (JobRunDetail), Notification topics and a topic (TopicDetail), and Health (the readiness checks of every
   lightweight provider, with **Run extended checks** opening the expensive providers on demand, Check again and a registered refresh, `ReadinessServices.get#Readiness`, and the last day's
@@ -196,6 +198,7 @@ one. The map is data only, never authority:
 |---|---|
 | `routes` | `{key: {url, idParameter, parameters, plain}}`: where a link to a record goes under the mount. The keys are the registrations' own (a recovery descriptor's or a transfer target's `ownerRoute`, a provider's or an audit projection's `linkKey`), one key for a screen, a readiness provider's or check's `fixRoute`, a settings entry's `destinationRoute` and a health card's `route`, and the screens' own for a place that is not the framework's (`mailAccount`, `voice`, `dataImport`: the import wizard, by `targetId`). The framework's records have routes by default, to the System screens beside the one shown (`frameworkRoutes` in `template/AdminMount.js`: `adminUser`, `adminGroup`, `adminIdentityProvider`, `adminInstanceSettings`, `adminLocalization`, `adminMessageType`, `adminConnection`, `adminMailRelay`, `adminSystemMessage`, `adminJob`, `adminTopic`, `adminExports`, `adminImport`, `adminBackups`); a mount adds its apps' routes and may replace a framework one (`null` removes it). A route's `url` is a screen path relative to a screen of an area (`<Root>/<Area>/<Screen>`, where every such screen is shown), so it holds under any root, and the link widget disables it for a user its screen does not open to; with `plain: true` it is a URL used as it is, for another app's page (`/qapps/<App>/...`). A key with no route is no link |
 | `hide` | The part keys the mount leaves out |
+| `customFieldApp` | Custom fields: the app's path under the apps root (`Admin`), whose screens a settings administrator of the app manages the fields of. The app takes in `endField` and `restoreField` and has `EditField.xml` as the subscreen `EditField` |
 
 `template/AdminMount.js` answers where a screen stands: `state()` gives `{mounted, raw, routes, hidden}` in a screen's
 actions, and `link(routes, key, id, more)` one record's `{url, parameters, plain, href}` (`more` is what else the link
@@ -227,7 +230,7 @@ Every transition of a raw part carries `AdminMount.js`'s `raw()` as its `conditi
 System screen's location: a grant there would open it under `/apps/system` too. The regression spec is
 `test/AdminMounts.spec.js`, over the test mount `test/screen/AdminMount.xml`; it also reads every screen of the areas
 (its `AREAS` list, which a new area is added to) and fails on a transition that acts and neither calls only
-`org.moqui.admin` services nor carries `raw()`. Its `NOT_AREA_SCREENS` names what an area's directory holds that is not an
+delegated services (its `DELEGATED` list: `org.moqui.admin`'s and `CustomFieldServices`) nor carries `raw()`. Its `NOT_AREA_SCREENS` names what an area's directory holds that is not an
 area's screen (Security's `UserAccount/`), and `UNGUARDED` a transition that acts and writes nothing, each with why.
 
 ## Tests

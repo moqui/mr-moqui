@@ -405,8 +405,8 @@ impl Mapping {
     /// [`Self::validate`], and what only the entity definitions tell: a view over a restricted entity as the source,
     /// the target (also an entity-auto service's) or a lookup; and a source condition, a target's match field, or a
     /// lookup's match or result field that is a field no mapping reads ([`super::access::hidden_fields_of`]: a
-    /// password field, by name or as a view's alias of one, or an encrypted field), so none answers one or matches on
-    /// one.
+    /// password field, by name or as a view's alias of one, an encrypted field, or a custom field the user may not see),
+    /// so none answers one or matches on one. A lookup names one custom field, never all of a record's.
     ///
     /// # Errors
     ///
@@ -451,7 +451,8 @@ impl Mapping {
             refuse_restricted_view(facade, entity, "lookup")?;
             let hidden = hidden_fields_of(facade, entity);
             let lookup_fields = [&field.lookup_match_field, &field.lookup_result_field];
-            if let Some(name) = lookup_fields.into_iter().flatten().find(|name| hidden.contains(name)) {
+            let refused = |name: &&String| hidden.contains(name) || hidden.is_custom_fields(name);
+            if let Some(name) = lookup_fields.into_iter().flatten().find(refused) {
                 return Err(Error::new(format!("{name} is not available in an ETL lookup")));
             }
         }

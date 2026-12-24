@@ -365,6 +365,28 @@ feature('dependent remote dropdowns load initial options with one dependency', {
     assert.match(html, /value-field="geoId"/);
 })(); } });
 
+feature('a visible-when or require-when after a widget leaves the value the widget starts with', { expect() { (function () {
+    const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
+    let html = '';
+    const context = {
+        sri: {
+            write: text => { html += text; }, getFieldValuePlainString: field => ({ groups: '[ONE, TWO]', due: '1798000000000' })[field.attrs.name],
+            getFieldValueString: () => '2026-12-23', getNamedValuePlain: () => null, getFormSavedErrors: () => null,
+            makeUrlByType: () => ({ path: '/qapps/save', getDisableLink: () => false, isScreenUrl: () => false, isTransition: () => true,
+                getTransitionMethod: () => 'post', isReadOnly: () => false })
+        },
+        ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }
+    };
+    runInContext(module.runtime, context);
+    const desc = (name, widget, attrs) => ({ name, field: { name: 'field', attrs: { name } }, subs: [{ cond: null, sets: [], widgets: [
+        { name: widget, attrs }, { name: 'visible-when', attrs: { field: 'kind', value: 'A' } }, { name: 'require-when', attrs: { field: 'kind', value: 'A' } }] }] });
+    context.$mqQvt.formOpen({ name: 'form-single', attrs: { name: 'Edit', transition: 'save' } },
+        [desc('groups', 'drop-down', { 'allow-multiple': 'true' }), desc('due', 'date-time', { type: 'date' })]);
+    const initial = html.match(/:fields-initial="([^"]*)"/)[1];
+    assert.ok(initial.includes("'groups':['ONE','TWO']"), initial);
+    assert.ok(initial.includes("'due':'2026-12-23'"), initial);
+})(); } });
+
 feature('compiled summaries retain header-only filters without adding table columns', { expect() { (function () {
     const T = readModule('../TemplateSupport.js');
     const module = readModule('ScreenQvt.js')(T, readModule('ScreenSupport.js')(T));

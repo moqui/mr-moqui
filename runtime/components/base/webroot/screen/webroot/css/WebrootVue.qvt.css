@@ -679,6 +679,8 @@ span.hover-image-container:hover img.hover-image { display: initial; margin: 10p
 .m-status-bar { gap: 6px 12px; }
 .m-status-stages { gap: 4px; }
 .m-status-actions { gap: 6px; }
+/* a row of controls that stand as far apart whatever margins each has (a dialog's button, a link's form, a chip) */
+.m-row-gap { gap:4px 6px; }
 form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-status-sep { margin: 0 -2px; }
 
@@ -693,27 +695,43 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 @media (min-width:1024px) {
     .m-record-status .m-status-bar { flex-direction:column; align-items:flex-end; }
     .m-record-status .m-status-stages, .m-record-status .m-status-actions, .m-record-actions { justify-content:flex-end; }
+    /* m-status-with-actions: an m-record-status with the record's actions (m-record-foot m-record-actions) under its status-bar;
+       with no divider, and from 1280px in the row of the status-bar's buttons */
+    .m-status-with-actions > .m-record-foot { margin-top:6px; padding-top:0; border-top:0; }
+}
+@media (min-width:1280px) {
+    .m-status-with-actions { display:grid; grid-template-columns:auto auto; justify-content:end; align-items:center; gap:6px 16px; }
+    .m-status-with-actions > .m-status-bar { display:contents; }
+    .m-status-with-actions .m-status-stages { grid-column:1 / -1; }
+    .m-status-with-actions > .m-record-foot { grid-column:2; margin-top:0; }
 }
 
 /* the body of a long record page (style-guide §3.3): in m-record-body, m-record-columns holds the main sections (m-record-main),
    the side boxes (m-record-side) and what comes last (m-record-last), one under the other in that order. From 1100px of its own
-   width, whatever the window has beside it, the side boxes are a column at the right and the last goes on under the main. The
-   side boxes stand beside each other where there is room for two. */
+   width, whatever the window has beside it, the side boxes are a column at the right and the last goes on under the main; with
+   no side boxes the last is that column. The side boxes stand beside each other where there is room for two. */
 .m-record-body { container-type:inline-size; }
 .m-record-columns { display:grid; grid-template-columns:minmax(0, 1fr); }
 .m-record-main, .m-record-last { min-width:0; }
 .m-record-side { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items:start; align-content:start; }
 .m-record-side > * { min-width:0; }
+/* the icon of a link as large as that of a button beside it (a link's q-icon has its 24px as an inline style) */
+:is(.m-record-header, .m-record-columns) :is(a, button) .q-icon[style*="24px"] { font-size:1.3em !important; }
 @container (min-width:1100px) {
     .m-record-columns { grid-template-columns:minmax(0, 1fr) minmax(20rem, 27%); grid-template-rows:auto 1fr; }
     .m-record-side { grid-area:1 / 2 / span 2; }
+    /* a list in m-name-wraps, whose first column is the name: here only the name wraps, and another value of more than 16rem */
+    .m-name-wraps .td:not(:first-child) > .form-group { width:max-content; min-width:100%; max-width:16rem; }
 }
 /* the facts of a record as label and value (m-field-text) in groups (each a child) that stand beside each other, as many as fit;
    m-fact-wide is a line of its own under them */
 .m-fact-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap:0 24px; align-items:start; }
 .m-fact-grid > * { min-width:0; }
-.m-fact-grid .m-field-text { padding:3px 0; grid-template-columns:minmax(6rem, 34%) minmax(0, 1fr); }
+.m-fact-grid .m-field-text { padding:3px 0; grid-template-columns:7rem minmax(0, 1fr); }
 .m-fact-grid > .m-fact-wide { grid-column:1 / -1; }
+/* m-show-all starts in line with what is over it; while it is off, what has no value in its box is not shown */
+.m-show-all { margin-left:-8px; }
+.m-show-all-box:has(.m-show-all:not(.m-show-all--on)) .m-empty { display:none; }
 .markdown-preview { border: 1px solid rgba(0,0,0,0.12); margin-top: 4px; }
 
 /* dashboard and number-card (style-guide §3.1, §8.2): a grid of columns at least --m-dashboard-min wide, as many as fit; a
@@ -1024,7 +1042,6 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-board-card--selected { border-color:var(--q-primary) !important; box-shadow:0 0 0 1px var(--q-primary); }
 /* the tree (view-tree, style-guide §3.15): the first column indented a level at a time, a chevron or an empty gutter before the label,
    guide lines down the open branches; a parent's label medium, a row placed only for a descendant muted; the drop lines and target */
-.m-tree-bar { margin:4px 0 -4px; min-height:32px; }
 .m-list-tree .q-table__container { overflow-x:auto; }
 .m-tree-row:focus { outline:none; }
 .m-tree-row:focus-visible .td { box-shadow:inset 0 0 0 1px var(--q-primary); }
@@ -1050,6 +1067,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-tree-total .td { border-top:1px solid rgba(0,0,0,0.12); }
 .body--dark .m-tree-total .td { border-top-color:rgba(255,255,255,0.16); }
 @media (max-width:599.98px) {
+    .m-tree-label { min-width:9rem; } /* the hours beside it scroll before the title is squeezed */
     .m-tree-indent { background-size:12px 100%; background-image:linear-gradient(to right, transparent 5px, rgba(0,0,0,0.12) 5px, rgba(0,0,0,0.12) 6px, transparent 6px); }
 }
 /* m-elapsed: a running time, its digits of one width so it does not jitter as it ticks */

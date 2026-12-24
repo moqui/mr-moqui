@@ -473,7 +473,7 @@ fn every_keyed_merge_has_its_key_in_the_conf_schema() {
         <user-facade><authz><sealed-permission name="s"/><privileged-group name="g"/></authz></user-facade>
         <resource-facade><resource-reference scheme="s"/><template-renderer extension="e"/><script-runner extension="e"/></resource-facade>
         <screen-facade><screen-text-output type="t"/><screen-output type="t"/>
-            <screen location="l"><subscreens-item name="i"/></screen></screen-facade>
+            <screen location="l"><subscreens-item name="i"/></screen><custom-field-record type="CftUser"/></screen-facade>
         <service-facade><service-location name="l"/><service-type name="t"/><service-file location="f"/>
             <startup-service name="s"/><thread-pool><run-from-pool name="p"/></thread-pool></service-facade>
         <llm-facade><endpoint id="e"><header name="h"/></endpoint><model id="m"><reasoning level="low"/></model>
