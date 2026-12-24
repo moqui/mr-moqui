@@ -394,6 +394,9 @@ function checkedKey(p, stored, entityName) {
     } else if (!/^[a-z][A-Za-z0-9]{0,59}$/.test(key)) refuse(localize("A key is a lower-case letter, then letters and digits, at most 60"), "fieldKey")
     else if (find(FIELD, {entityName, fieldKey: key}).one()) {
         refuse(say("There is a field with the key ${key}, or was one: choose another key", {key}), "fieldKey")
+    } else if (!definesAll() && isUsed(entityName, key)) {
+        // values that no definition names are a general administrator's alone, so one of an app does not open them to others
+        refuse(say("The key ${key} is not free: choose another key", {key}), "fieldKey")
     }
     return key
 }
@@ -498,15 +501,20 @@ function endOption(row, entityName, key) {
     return true
 }
 
+// The count is over the records of every organization, so a manager of an app's screens is told only that there are some.
+function endedText({entityName, fieldKey, label}) {
+    if (!entityOf(entityName) || !isUsed(entityName, fieldKey)) return say("The field ${label} has ended", {label})
+    if (!definesAll()) return say("The field ${label} has ended. Some records keep a value, which may be ones that you do not see", {label})
+    const count = ec.entity.find(entityName).disableAuthz().condition(PREFIX + fieldKey, "is-not-null", null).count()
+    return say("The field ${label} has ended. Records that keep their value: ${count}", {label, count})
+}
+
 function endDefinition(p) {
     const field = changeable(p.customFieldId)
     // one that is as asked stays
     if (!field || (field.thruDate != null) !== !!p.restore) return {}
     field.set("thruDate", p.restore ? null : ec.user.nowTimestamp).update()
-    const count = p.restore || !entityOf(field.entityName) ? 0
-        : ec.entity.find(field.entityName).disableAuthz().condition(PREFIX + field.fieldKey, "is-not-null", null).count()
-    ec.message.addMessage(say(p.restore ? "The field ${label} is back" : count ? "The field ${label} has ended. Records that keep their value: ${count}"
-        : "The field ${label} has ended", {label: field.label, count}), "success")
+    ec.message.addMessage(p.restore ? say("The field ${label} is back", {label: field.label}) : endedText(field), "success")
     if (field.isIndexed === "Y") indexOnCommit(field.customFieldId, null)
     return {}
 }
@@ -757,6 +765,26 @@ function changedText(entityName, record, field, now) {
 
 const defaultOf = field => (field.defaultValue == null ? null : field.type === "CftChoices" ? field.defaultValue.split(",") : field.defaultValue)
 
+// The values that a form's or a service's map gives, by key: customFields.key, customFields.key:type, and a map customFields of
+// either; of two spellings of one key the last. Any other name is the caller's own. Who checks a value before
+// store#CustomFieldValues reads it here, so that no spelling goes past the check.
+function givenValues(values) {
+    const given = new Map()
+    const names = new Set(Object.keys(values || {}))
+    for (const [name, value] of Object.entries(values || {})) {
+        if (name === "customFields" && value !== null && typeof value === "object") {
+            for (const [key, found] of Object.entries(value)) given.set(key.split(":")[0], found)
+        } else if (name.startsWith(PREFIX)) {
+            const key = name.slice(PREFIX.length).split(":")[0]
+            const [, widgetKey, suffix] = /^([A-Za-z0-9]+)_(op|not|ic|display)$/.exec(key) || []
+            if (!widgetKey) given.set(key, value)
+            // what a widget posts beside the value; the operator alone is a list with nothing chosen
+            else if (suffix === "op" && !names.has(PREFIX + widgetKey)) given.set(widgetKey, null)
+        }
+    }
+    return given
+}
+
 function storeValues(p) {
     const definition = entityOf(p.entityName)
     if (!definition) throw new Error(`${p.entityName} has no custom fields`)
@@ -783,20 +811,8 @@ function storeValues(p) {
         return {changedNames: []}
     }
 
-    // what a form posts, and a map of keys; any other name is the caller's own
-    const given = new Map()
-    const names = new Set(Object.keys(p.values || {}))
-    for (const [name, value] of Object.entries(p.values || {})) {
-        if (name === "customFields" && value !== null && typeof value === "object") {
-            for (const [key, found] of Object.entries(value)) given.set(key.split(":")[0], found)
-        } else if (name.startsWith(PREFIX)) {
-            const key = name.slice(PREFIX.length).split(":")[0]
-            const [, widgetKey, suffix] = /^([A-Za-z0-9]+)_(op|not|ic|display)$/.exec(key) || []
-            if (!widgetKey) given.set(key, value)
-            // what a widget posts beside the value; the operator alone is a list with nothing chosen
-            else if (suffix === "op" && !names.has(PREFIX + widgetKey)) given.set(widgetKey, null)
-        }
-    }
+    const given = givenValues(p.values)
+    const names = new Set(Object.keys(p.values))
     const fields = new Map(fieldsFor(entityName, screenPath, record, true).map(field => [field.key, field]))
     const values = record.customFields || {}
     const patch = {}
@@ -869,4 +885,4 @@ function execute(operation, parameters) {
     return operations[operation](parameters || {}) || {}
 }
 
-;({execute})
+;({execute, givenValues})

@@ -350,6 +350,8 @@ Not limited, as whoever has them may read all of the database or decided what is
   offers. They see its values only as a member of one. The limit that a general administrator or a data file set
   (`isAdminLimit` is not `N`) stays, and so does one to a group the app does not offer: the manager changes the rest of such
   a field. A field that is also on another app's screen is in the list of both, and only a general administrator changes it.
+  A key that records already have with no definition is a general administrator's to define, as nobody else sees such values.
+  A manager who ends a field is told that records keep a value and not how many, as the count is over every organization.
 
   An app says which its screens are with a provider in its root screen, whose service implements `get#ManagedScreens`: it
   checks that the user manages the app's settings, and answers the screens they may open, the groups a field may be limited
@@ -401,8 +403,11 @@ The transition passes on all that the form posted, as a service gets only the pa
 </service>
 ```
 
-- **`store#CustomFieldValues`** takes from `values` what a form posts (`customFields.weight`) and a map `customFields`, and
-  leaves any other name alone. It stores the values that are given and answers the `changedNames`. An empty value removes the
+- **`store#CustomFieldValues`** takes from `values` what a form posts (`customFields.weight`, or with its type,
+  `customFields.weight:number-decimal`) and a map `customFields`, and leaves any other name alone. A service that checks a value
+  of its own accord first, such as whether the user sees the party a field names, reads `values` by key with
+  `ec.resource.script("component://framework/service/org/moqui/impl/CustomFields.js").givenValues(values)`, so that no
+  spelling goes past its check. It stores the values that are given and answers the `changedNames`. An empty value removes the
   key. When one is refused, each has its error, on its field, and nothing is stored. A field the user may not change has the
   error of one that is not there. No `values` at all is an error of the caller. Of a date, eight digits alone are a day
   (`20261231`) and fewer are refused.
