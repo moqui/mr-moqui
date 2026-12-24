@@ -51,7 +51,8 @@ const COMPUTES = [
     // (a read unless it says mutation), a call of the Assist drawer, whose GETs are its reads (assist.xml)
     "run#Operation", "call#Providers", "call#Drawer",
     "run#Query", "export#Definitions", "export#CalcDocument", "export#EmailMessage", "echo#Data", "resolve#ConstitutionReference", "access#MeetingBoardImage",
-    // refuses a sign-in that is not recent; the user's organizations, put in the request's user context
+    // refuses a sign-in that is not recent; the user's organizations, put in the request's user context (a choice of one that is
+    // no longer theirs is cleared)
     "require#RecentAuth", "setup#UserOrganizationInfo",
     // makes a factor only with no factorId, which its page requires
     "setup#UserAuthcFactorTotp",
@@ -76,9 +77,20 @@ feature("v5.0.0-3.5.3 and v5.0.0-4.1.4: each transition of the framework's scree
                 ec.service.sync().name(verb + '#Thing').call(); ec.service.sync().name('update', name).call(); ec.service.sync().name(BASE + 'download#File').call()</script></actions>
             <widgets><section name="s" condition="ec.service.sync().name('a.BServices.touch#Row').call()"><widgets>
                 <label text="\${ec.service.sync().name(&quot;a.BServices.mail#Row&quot;).call().text}"/><link url="../Other#part" text="#Heading"/></widgets></section></widgets></screen>`)
-        return { screens, made: found(made, COMPUTES), named: found(named, COMPUTES).writing }
+        // a verb that is an expression, a reading verb that writes, a record told true; and the ones that are no such name
+        const computed = read("z", `<screen><transition name="a" method="get"><service-call name="a.BServices.\${operation}#Row"/></transition>
+            <transition name="b" method="get"><actions><script>ec.service.sync().name(\`a.BServices.\${isNew ? 'create' : 'update'}#Row\`).call()</script></actions></transition>
+            <transition name="c" method="get"><actions><script>ec.service.sync().name('a.BServices.' + verb + '#' + noun).call()</script></actions></transition>
+            <transition name="d" method="get"><actions><script>ec.service.sync().name("a.BServices.create" + "#" + noun).call()</script></actions></transition>
+            <transition name="e" method="get"><actions><script>ec.service.sync().name([verb, noun].join("#")).call()</script></actions></transition>
+            <transition name="f" method="get"><actions><script>ec.service.sync().name(verb + '#a.b.Row').call(); ec.service.sync().name(verb + \`#\${noun}\`).call()</script></actions></transition>
+            <transition name="g" method="get"><service-call name="mantle.ledger.LedgerServices.check#NextFiscalTimePeriods"/></transition>
+            <transition name="h" method="get"><actions><script>row.create(true)</script></actions></transition>
+            <transition name="i" method="get"><actions><script>const tag = '#' + word; const at = [a, b].join('/'); const link = page + '#notes'
+                ec.service.sync().name("a.BServices.get" + "#" + noun).call(); ec.service.sync().name(\`\${BASE}.find#Row\`).call()</script></actions></transition></screen>`)
+        return { screens, made: found(made, COMPUTES), named: found(named, COMPUTES).writing, computed: found(computed, COMPUTES).writing }
     },
-    then({ screens, made, named }) {
+    then({ screens, made, named, computed }) {
         screens.count > 2000
         screens.undeclared.join("\n") == ""
         screens.unreviewed.join("\n") == ""
@@ -87,5 +99,6 @@ feature("v5.0.0-3.5.3 and v5.0.0-4.1.4: each transition of the framework's scree
         made.undeclared.join() == "x#a"
         made.writing.join() == "x#b: store#Row,x#d: entity-update,x#f: clear,x#f: delete,x#f: internalLoginUser,x#f: putText,x#f: sqlUpdate,x: delete#a.Row,x: job,x: send#Row,x: update"
         named.join() == "y: ?#Thing,y: download#File,y: mail#Row,y: send#Mail,y: store#,y: test#Mail,y: touch#Row,y: update#"
+        computed.join() == "z#a: ?#Row,z#b: ?#Row,z#c: ?#,z#d: create#,z#e: ?#,z#f: ?#,z#f: ?#a.b.Row,z#g: check#NextFiscalTimePeriods,z#h: create"
     },
 })
