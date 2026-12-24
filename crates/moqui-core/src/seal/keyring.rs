@@ -2034,7 +2034,8 @@ struct Cached {
 
 static CACHE: std::sync::Mutex<BTreeMap<(std::path::PathBuf, String), Cached>> = std::sync::Mutex::new(BTreeMap::new());
 
-fn forget_cached(keeper: &Keeper) {
+/// Drop the versions held for `keeper`: after a change of the keyring, and at a seal.
+pub(super) fn forget_cached(keeper: &Keeper) {
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.retain(|(path, _), _| path != keeper.path());
 }
@@ -2088,15 +2089,18 @@ fn cached_versions(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result
     };
     let versions = Arc::new(versions);
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache.insert(
-        slot,
-        Cached {
-            reload_at: std::time::Instant::now() + reload,
-            changes,
-            versions: Arc::clone(&versions),
-            legacy,
-        },
-    );
+    // read before a seal and held after it, they would stay in the memory of a sealed server
+    if keeper.is_unsealed() {
+        cache.insert(
+            slot,
+            Cached {
+                reload_at: std::time::Instant::now() + reload,
+                changes,
+                versions: Arc::clone(&versions),
+                legacy,
+            },
+        );
+    }
     Ok((versions, legacy))
 }
 

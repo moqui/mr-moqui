@@ -444,10 +444,17 @@ fn sealed_keys_are_dropped_and_the_bundle_names_the_keyring() {
     let facade = crate::testing::open();
     install(&facade, Arc::clone(&keeper));
     assert!(facade.field_keys().unwrap().is_some());
+    let held = || {
+        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.keys().any(|(path, _)| path == keeper.path())
+    };
+    purpose_versions(&keeper, &facade, SESSION).unwrap();
+    assert!(held());
     let bundle: serde_json::Value = serde_json::from_str(&keeper.export_bundle().unwrap()).unwrap();
     let id = keeper.seal_file().unwrap().keyring.unwrap().id;
     assert_eq!(bundle["keyring_id"], serde_json::Value::String(id));
     keeper.seal();
+    assert!(!held());
     let err = facade.field_keys().unwrap_err();
     assert!(err.message().contains("sealed"), "{err}");
 }

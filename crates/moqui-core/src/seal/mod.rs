@@ -1517,6 +1517,7 @@ impl Keeper {
         }
         // the opened secrets after the state lock is let go: a reader takes the state (the data key) before the cache
         lock(&self.secret_values).clear();
+        keyring::forget_cached(self);
         if was_ephemeral {
             secrets::clear_ephemeral();
         }
