@@ -382,9 +382,11 @@ function linkAddress(p) {
         find(CODE)
             .condition({codeHash: codeHash(given), usedDate: null})
             .condition("expireDate", "greater", ec.user.nowTimestamp)
+            // held until it is used below: of two radios that send it at once the second waits, and finds it used
+            .forUpdate(true)
             .list()
     )[0]
-    if (!code) return {reasonCode: "badCode"}
+    if (!code || code.usedDate) return {reasonCode: "badCode"}
     // the network of the radio the code came through
     const network = networkOfBridge(p.chatBridgeId) || DEFAULT_NETWORK
     const known = addressOf(key, network)
