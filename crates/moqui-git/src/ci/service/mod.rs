@@ -1134,8 +1134,9 @@ fn cancel_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
 }
 
-/// `retry#JobRun`: run an ended job again in its run. Needs the update right. Out: `jobRunId` (the new attempt),
-/// `statusId`.
+/// `retry#JobRun`: run an ended job again in its run. Needs the update right. A job of a protected run has its ref's
+/// secrets again, so only while the ref vouches for the commit ([`trust::vouched_for`]). Out: `jobRunId` (the new
+/// attempt), `statusId`.
 fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((job, run)) = job_of(facade, parameters)? else {
         return none();
@@ -1149,6 +1150,20 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if let Err(why) = super::queue::check_again(facade, &run) {
         add_error(why);
         return none();
+    }
+    if is_yes(&run, "protectedRef") {
+        let Some(provider) = provider() else { return none() };
+        let vouched = {
+            let _rows = crate::rows_guard();
+            trust::vouched_for(&provider, &run)?
+        };
+        if !vouched {
+            add_error(format!(
+                "{} no longer has the commit of this run: run the pipeline for the branch or tag as it is now",
+                crate::server::short_ref(&field(&run, "refName").unwrap_or_default())
+            ));
+            return none();
+        }
     }
     match engine::retry_job(facade, &field(&job, "gitJobRunId").unwrap_or_default()) {
         Ok(id) => Ok(out([
@@ -1169,9 +1184,13 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(run) = run_to_change(facade, parameters, "approving a pipeline run", false)? else {
         return none();
     };
+    let repository = field(&run, "repositoryId").unwrap_or_default();
+    if !queue::on_for(facade, &repository)? {
+        add_error(queue::off_for(&repository));
+        return none();
+    }
     // a run with a job in an environment that requires approval: a maintainer's (the delete right), and never the
     // approval of who triggered it, the pusher of its commit (plans/Dogfood.md §8.4, §8.6)
-    let repository = field(&run, "repositoryId").unwrap_or_default();
     let specs: Vec<serde_json::Value> =
         engine::current_jobs(facade, &field(&run, "pipelineRunId").unwrap_or_default())?
             .iter()

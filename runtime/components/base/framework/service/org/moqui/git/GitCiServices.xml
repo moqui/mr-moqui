@@ -296,7 +296,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="retry" noun="JobRun" type="rust" location="moqui_git::ci::service::retry_job_run">
         <description>Run an ended job again in its run, with the run's trust: a new attempt is queued, the jobs
             skipped for it wait again, and the old attempt is superseded. Needs the update right. A job that still
-            runs is an error.</description>
+            runs is an error, and so is one of a protected run whose branch or tag no longer has the commit.</description>
         <in-parameters>
             <parameter name="jobRunId" required="true"/>
             <parameter name="includeHidden" type="Boolean"/>

@@ -836,6 +836,22 @@ fn a_run_made_again_is_protected_while_its_protected_ref_has_the_commit() {
     assert_eq!(marks(&run), ["Y", "Y", "N"], "the head of the protected branch");
     work.push(&fixture, &[("marker.txt", "next")], "main");
     assert_eq!(marks(&run), ["Y", "Y", "N"], "an older commit of it");
+    // and one job of it, once it ended
+    let run_id = text(&run, "pipelineRunId");
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.cancel#PipelineRun"),
+        &[("pipelineRunId", s(&run_id))],
+    );
+    let job = rows(&fixture, "moqui.resource.GitJobRun", &[("pipelineRunId", &run_id)]).remove(0);
+    let retried = ok(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.retry#JobRun"),
+        &[("jobRunId", s(&text(&job, "gitJobRunId")))],
+    );
+    assert_ne!(to_plain_string(&retried["jobRunId"]), text(&job, "gitJobRunId"));
 
     let feature = work.push(&fixture, &[("feature.txt", "new")], "feature");
     assert_eq!(
