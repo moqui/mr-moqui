@@ -385,7 +385,7 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "7604bd729c56882ad25c43dc200ae1820dcd87a5", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
 oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
@@ -634,10 +634,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # file, not copied (QStorage::from_mapped, Content::from_mmap; upstream's #4061 and #3785, ported,
 # plans/Candle-Upstream.md B), and fused ops for Gated DeltaNet, hyper-connections, decoder steps and gated attention
 # (candle_nn::gated_delta_net, hyper_connection, fused). candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
-stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
-stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }
+stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
+stun-types = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-item-place (docs/Build-Test.md Forks): an update's values nest at
 # most 128 levels, which decoded by a recursion once a level with no limit (plans/archive/Security-Review-Medium.md SEC-TLS-95),
 # and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117); with upstream's #780 cherry-picked,

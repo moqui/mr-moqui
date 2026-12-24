@@ -535,6 +535,49 @@ fn shared_gpu<F: FnOnce() -> Result<Device>>(kind: DeviceKind, make: F) -> Resul
     opened.map_err(Error::Device)
 }
 
+/// An opened GPU that takes no more work, by its name and why, once it has reported an error that lasts: a CUDA context
+/// after a fault in a kernel, or a Vulkan device whose work was lost. Each GPU is opened once a process ([`shared_gpu`])
+/// and only another process can use it again, so the helper asks this after a call that failed and ends itself. It
+/// waits for the work each GPU has.
+pub fn lost_gpu() -> Option<String> {
+    let opened: Vec<(DeviceKind, Device)> = gpus()
+        .iter()
+        .filter_map(|(kind, opened)| Some((*kind, opened.as_ref().ok()?.clone())))
+        .collect();
+    opened.into_iter().find_map(|(kind, device)| {
+        let why = lasting_error(device.as_candle()?)?;
+        Some(format!("{}: {why}", kind_name(kind)))
+    })
+}
+
+/// The error `device` answers every call with from now on, if it does.
+#[cfg_attr(not(any(feature = "cuda", feature = "vulkan")), allow(unused_variables))]
+fn lasting_error(device: &candle_core::Device) -> Option<String> {
+    #[cfg(feature = "cuda")]
+    if let candle_core::Device::Cuda(cuda) = device {
+        let stream = cuda.cuda_stream();
+        // cudarc answers the first call with an error it kept (a buffer's release that failed), which may have passed;
+        // the second answer is the context's own
+        let error = stream.synchronize().or_else(|_| stream.synchronize()).err();
+        return error.filter(|e| cuda_lasts(e.0 as u32)).map(|e| format!("{e:?}"));
+    }
+    #[cfg(feature = "vulkan")]
+    if let candle_core::Device::Vulkan(_) = device {
+        // a submission or a wait that fails marks candle's device lost, and every later operation fails
+        return device.synchronize().err().map(|e| e.to_string());
+    }
+    None
+}
+
+/// Whether CUDA's error `code` leaves "the process in an inconsistent state and any further CUDA work will return the
+/// same error. To continue using CUDA, the process must be terminated and relaunched", as cuda.h says of each of these;
+/// of 710, a kernel's assert, it says that the context "cannot be used anymore, and must be destroyed", which is as
+/// lasting here, where a process opens a GPU once.
+#[cfg(feature = "cuda")]
+fn cuda_lasts(code: u32) -> bool {
+    matches!(code, 226 | 700 | 702 | 710 | 714..=719 | 721 | 810 | 911)
+}
+
 fn metal(ordinal: usize) -> Result<Device> {
     if !built_with().metal {
         return Err(Error::Device("this binary was not built with metal".to_string()));
