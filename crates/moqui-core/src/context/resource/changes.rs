@@ -570,12 +570,7 @@ impl ResourceFacade {
     }
 
     /// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
-    fn tree_total(
-        &self,
-        location: &str,
-        walk: &mut SizeWalk,
-        of: impl Fn(&ResourceStat) -> u64,
-    ) -> Result<u64, Error> {
+    fn tree_total(&self, location: &str, walk: &mut SizeWalk, of: impl Fn(&ResourceStat) -> u64) -> Result<u64, Error> {
         let mut total = 0u64;
         let mut pending = vec![(location.to_string(), 0usize)];
         while let Some((location, depth)) = pending.pop() {
