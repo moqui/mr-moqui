@@ -1230,7 +1230,8 @@
         // aborted signal does).
         // task: name (the window's), channel, start, heard, status, ends, onCutOff, waitsForPage (the page says when it is
         // shown; closed before that, it is waited for pageWaitMs), width, height, pollMs (the check of the window),
-        // statusPollMs, closedWaitMs (how long status is asked once it closed), cutOffMs, cutOffWaitMs, signal.
+        // statusPollMs, closedWaitMs (how long status is asked once it closed), cutOffMs, cutOffWaitMs, signal, closes (the window
+        // is closed when status ends the work, for a page that could go on working in it).
         windowTask: (task) => {
             const { start, heard, status, ends } = task;
             const width = task.width || 520, height = task.height || 680;
@@ -1327,7 +1328,7 @@
                     Promise.resolve().then(() => status(id, asked)).then((answer) => {
                         asking = false;
                         if (done) return;
-                        if (answer) { finish(answer, false); return; }
+                        if (answer) { finish(answer, !!task.closes); return; }
                         if (seen === asked) seen = null;
                         waited();
                     }, () => { asking = false; waited(); });

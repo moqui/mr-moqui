@@ -532,6 +532,16 @@ test("windowTask posts a form into its window, and asks the status once with wha
         assert.deepEqual(cutOffs, []);
     }));
 
+test("windowTask closes its window when the status ends the work, for a task that says so", async () => {
+    for (const closes of [true, undefined])
+        await withForm(async (win, posted) => {
+            const { task } = cardTask(async () => "done", { closes });
+            await waitFor(() => posted.length);
+            assert.equal(await task, "done");
+            assert.equal(!!win.popup.closed, !!closes);
+        });
+});
+
 test("windowTask tells a window cut off by its page from one the user closed, before the page is there and after", async () => {
     // it reads as closed, then its page says that it is there: cut off, so it is waited for, until close()
     await withForm(async (win, posted) => {

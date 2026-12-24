@@ -1967,7 +1967,7 @@ above it; in short:
 - `heard(data, id)` reads a message of the window or the BroadcastChannel `channel`: a result, or what the window's page says of
   itself, `{seen: 'shown' | 'returned' | 'closed'}`. A message only makes the page ask: what is true comes from the server.
 - `status(id, seen)` asks the server, every `statusPollMs` and at once when the window returned or closed. An answer that is not null
-  ends the work.
+  ends the work, and with `closes: true` closes the window too, for a page that could go on working in it.
 - A window whose page cuts it off (`Cross-Origin-Opener-Policy`) reads as closed. `onCutOff()` says so, for the page to offer its user
   a button that says the window is closed (the promise's `close()`), as nothing else can.
 
