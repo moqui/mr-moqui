@@ -49,9 +49,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O16. A check's stub has the account's code masked for all. Whoever may edit a financial account may give it to another owner, without
   `PAYMENT_NUMBER_VIEW`; an owner it was given to needs that permission to see the code whole (the user, 2026-12-23).
 - O17. A proposed change of an approved sales order passes the seller's approval rules (discount, price floor, amount, free line, override)
-  as the order did, for what the change alters: the rule's own approver decides, who wrote the change does not, and a rule met stops the
-  one-step apply. A cancelled line or a lower quantity at the same price asks nobody (the user, 2026-12-24).
-  Self-approval follows the rule as it does for the order itself; the rules judge the order's real total after the change (2026-12-24).
+  as the order did, for what the change alters: the rule's own approver decides, and a rule met stops the one-step apply. A cancelled line or a lower quantity at the same price asks nobody (the user, 2026-12-24).
+  Who wrote the change decides it only where the rule allows self-approval, as for the order itself; the rules judge the order's real total after the change (2026-12-24).
 - O18. Money that a payment gateway has taken is refunded, not cancelled: no void or cancel of such a payment by anyone, nor by cancelling its
   invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
 
