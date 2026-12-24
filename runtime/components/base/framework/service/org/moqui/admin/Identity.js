@@ -147,15 +147,20 @@ function unusable(userId, at, memberRows, proposed, context) {
     return null
 }
 // The allowed addresses as a sign-in reads them (crates/moqui-core/src/web/mod.rs ip_matches): comma separated, each an IPv4
-// address whose parts are a number, * or a range, or an IPv6 address.
+// address whose parts are a number, * or a range, or an IPv6 address. One that no address can match is refused too.
 function validIpAllowed(value) {
     if (!value) return true
     return value.split(",").every(part => {
         const pattern = part.trim()
         if (!pattern) return false
-        if (pattern.includes(":")) return /^[0-9A-Fa-f:.]+$/.test(pattern)
+        if (pattern.includes(":"))
+            return /^[0-9A-Fa-f:.]+$/.test(pattern) && !pattern.includes(":::") && pattern.split("::").length <= 2 &&
+                (pattern.includes("::") || pattern.includes(".") || pattern.split(":").length === 8)
         const parts = pattern.split(".")
-        return parts.length === 4 && parts.every(item => item === "*" || /^\d{1,3}$/.test(item) || /^\d{1,3}-\d{1,3}$/.test(item))
+        return parts.length === 4 && parts.every(item => {
+            const [, low, high] = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(item) || []
+            return item === "*" || (low !== undefined && Number(high ?? low) <= 255 && Number(low) <= Number(high ?? low))
+        })
     })
 }
 // Why an account's allowed addresses may not become ipAllowed, or null when they may: a pattern no sign-in reads; on the

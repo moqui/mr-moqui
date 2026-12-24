@@ -272,6 +272,33 @@ feature("another account's sign-in fields, and enabling or disabling it, need AD
     }
 })
 
+feature("a null for a sign-in field is a change of it, held to the same rule as an empty value", {
+    when() {
+        const fields = () => {
+            const {disabled, ipAllowed, terminateDate} = one("moqui.security.UserAccount", {userId: OWNER})
+            return [disabled, ipAllowed, terminateDate == null ? null : "set"].join()
+        }
+        sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", OWNER).one()
+            account.setFields({disabled: "Y", ipAllowed: "10.9.9.9", terminateDate: ec.user.nowTimestamp}, true, null, null)
+            account.update()
+        })
+        // OTHER may call the account services, without ADMIN_IDENTITY_MANAGE
+        signIn(OTHER)
+        const tried = ["disabled", "ipAllowed", "terminateDate"].map((name) => [call("update#UserAccount", {userId: OWNER, [name]: null}).errors, fields()])
+        const named = call("update#UserAccount", {userId: OWNER, userFullName: "Guard Owner"}).errors
+        signIn(ADMIN)
+        confirm()
+        const cleared = ["disabled", "ipAllowed", "terminateDate"].map((name) => call("update#UserAccount", {userId: OWNER, [name]: null}).errors)
+        return {tried, named, cleared, after: fields()}
+    },
+    then({tried, named, cleared, after}) {
+        tried.every(([errors, kept]) => errors != "" && kept == "Y,10.9.9.9,set")
+        named == ""
+        cleared.join("") == "" && after == "N,,"
+    }
+})
+
 feature("a verified authenticator's secret is not given again", {
     when() {
         ec.user.logoutUser()
@@ -413,7 +440,7 @@ feature("an account's allowed addresses are patterns a sign-in reads, whether it
             return {errors, list: listOf(OTHER)}
         }
         const taken = set("10.1.*.*, 192.168.0.1-9,fd00::1")
-        const refused = ["10.1.0.0/16", "my office", "10.1.0", "10.1.0.1,"].map(set)
+        const refused = ["10.1.0.0/16", "my office", "10.1.0", "10.1.0.1,", "999.1.1.1", "10.1.0.9-1", ":::", "1::2::3", "fd00"].map(set)
         const made = call("create#UserAccount", {username: "guardlist" + Date.now(), newPassword: "Harbor-cedar-46!",
             newPasswordVerify: "Harbor-cedar-46!", ipAllowed: "10.1.0.0/16"})
         return {taken, refused, made, cleared: set("")}
