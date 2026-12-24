@@ -19,7 +19,7 @@ A branch has the same name in the framework checkout and in the component reposi
 
 | Piece | Checkout, branch | Brief and reports (`/mnt/bigdisk/worktrees/briefs/`) | State |
 |---|---|---|---|
-| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest`; a copy with master for review in `otc-quantity`, `otc/release-review` | `OTC-release-on-cancel.md`, `-report.md`, `OTC-release-review.md` | built, reviewed, fixes to make; see below |
+| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest` | `OTC-release-*` | merged 2026-12-24 |
 | Returns, billing and one order of locks (batch 17) | `otc-payments`, `otc/returns` | `OTC-batch17-notes.md`, `-brief.md`, `-plan.md`, `-step2.md`, `-report1.md`, `-report2.md` | see below |
 | Answers to a work item's notice by mail (batch 10, 4 to 6) | `otc-framework`, `otc/commands` | `OTC-batch10-design.md`, `-build.md`, `-fixes2.md`, `-fixes3.md`, `-review2-report.md`, `-review3-report.md` | see below |
 | Custom fields on tasks, import, orders, demo fields (batch 11, 6 to 9) | `otc-review`, `otc/custom-fields` | `OTC-batch11-design.md`, `-build.md`, `-report1.md`, `-fixes1.md` | see below |
@@ -32,20 +32,15 @@ probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans
 **Custom fields: merged 2026-12-24** (tasks, import, orders). Left: the demo fields (commit 9, about 100 lines in mr-boss `data/demo`, section 7 of the design), alone and last, as the specs share
 that data.
 
-**Release on cancel** (`OTC-release-review-report.md`): built, reviewed once, **not ready to land**, no fixes begun. Trees clean. Heads: mr-mantle d8689125, mr-boss 9ed43eb5,
-mr-marble bc51799a, mr-l10n 51ec798. First: `OrderSettlement.js` `unneeded` lets a declined or cancelled payment count as cover, so a card that is still needed is
-released (shown). Then: the page's "Cancel what is left" and a rejected, partly shipped order release nothing and raise no alert; the daily job can run
-out of time before it releases, and should look a payment up before it releases it. The user has decided (O19): on a completed
-order nothing is released unless it was paid another way and is fully paid (captured or received is enough; it need not be settled, cleared or reconciled). So the review's fix for its points 2 to 4 is made with that condition, not for every completed order. Probes in `briefs/probes/release/` fail on purpose; the result is in the error text.
-One failure of `OrderSettlement` "two changes of one order at once" (1 in 14 runs) is not explained: 60 more runs of its cases did not fail.
+**Release on cancel: merged 2026-12-24** after three reviews (`OTC-release-*`, probes `briefs/probes/release*`). Beyond O19: money that a gateway took by hand and that is another amount than ours is never
+recorded as ours; the payment is charged no more until Accounting records the amount taken (`GatewaySends.js` `takenOther`, `settleTaken`). Left: BOSS cannot settle an amount the gateway does not tell, nor of a
+cancelled payment (Marble can); a shared payment with such an amount has no spec; what PayTrace answers after a capture is in Testing-Needed.
 
-**Returns, billing and locks** (`OTC-batch17-report3.md`; all 20 points in `OTC-batch17-plan.md`): most of it built, not reviewed. Trees clean. Heads: mr-mantle 9516dd41,
-mr-boss 91fa80c3. Point 17 (approving past the approval) is on master already. Left: 5, 13 and 18 (designs in the plan, no code), 7 (cut lines in the random run; drop it if
-nothing is found). To run: the wide mr-mantle run again (its 3 failures are fixed, but it was not repeated), mr-boss and mr-marble since the last locks, `work/Event*`, `marketing`, `product/Shop*`,
-mr-pass, the filtered specs, the lints. Then a review; the report says where to look hardest. One to weigh: an invoice of an order or shipment now holds
-the organization's lock while a card gateway answers. Probes: `briefs/probes/returns/README*`, with `MOQUI=/mnt/bigdisk/worktrees/briefs/bin/moqui-master`.
+**Returns, billing and locks** (`OTC-batch17-review1-report.md`, `OTC-batch17-fixes1.md`): built and reviewed; three High findings in the works (a capture by hand against an invoice, a piece replaced beside one
+credited, shares divided under a draft). With the posting guard off, others wait for a card gateway no longer than before. It then merges the release on cancel, takes its locks in the same order, and has a review of
+these changes alone.
 
-All agents of the session that wrote this have stopped, and every `otc-*` checkout is free.
+**Leftovers, first half** (`otc-tasks`, `otc/leftovers`; `OTC-leftovers1-report.md`): built, in review.
 
 ## Order of what is left
 
