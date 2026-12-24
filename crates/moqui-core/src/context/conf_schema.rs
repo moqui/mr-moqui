@@ -321,6 +321,8 @@ pub static CATALOG: &[Unit] = &[
             single("rich-text-images", Class::Live),
             // the scan of files people give the server (resource::malware)
             single("malware-scan", Class::Live),
+            // what is asked of each file as it arrives (resource::arrival)
+            single("uploads", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)

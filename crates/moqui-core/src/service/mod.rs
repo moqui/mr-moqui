@@ -180,3 +180,14 @@ pub(crate) fn parse_json(text: &str) -> Result<moqui_lib::object::Value, crate::
 pub(crate) fn semaphore_entity_name() -> &'static str {
     define::ServiceDef::semaphore_entity()
 }
+
+/// A webp with only the chunks that draw it; none when it cannot be read, or in a build with no `image` feature.
+pub(crate) fn webp_without_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    #[cfg(feature = "image")]
+    return images::webp_without_metadata(bytes).ok();
+    #[cfg(not(feature = "image"))]
+    {
+        let _ = bytes;
+        None
+    }
+}

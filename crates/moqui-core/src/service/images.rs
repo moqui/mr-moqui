@@ -568,7 +568,7 @@ const VP8X_XMP_FLAG: u8 = 0x04;
 /// A webp's bytes with only [`WEBP_KEPT_CHUNKS`] (SEC-CLI-96): its EXIF and XMP chunks are left out and its `VP8X`
 /// header's flags for them cleared to match, the RIFF size written again, and anything after the RIFF data dropped.
 /// The image data is kept as uploaded. A container whose chunks do not fit in it is refused.
-fn webp_without_metadata(bytes: &[u8]) -> Result<Vec<u8>, LibError> {
+pub(super) fn webp_without_metadata(bytes: &[u8]) -> Result<Vec<u8>, LibError> {
     let malformed = || LibError::new("Could not read image: the webp container is not well formed");
     let (header, body) = bytes.split_at_checked(12).ok_or_else(malformed)?;
     let (riff, rest) = header.split_at(4);

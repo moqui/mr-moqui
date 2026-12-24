@@ -1135,6 +1135,12 @@
             requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
             them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
         <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
+        <!-- What is asked of each file a person gives the server by a form, DAV or SFTP, as it arrives; both are off.
+            refuse-archive-links: a zip, tar or tar.gz that holds a symbolic or hard link, or cannot be read, is
+            refused. remove-image-metadata: a jpeg, png or webp is kept without where and when it was taken, with what and
+            by whom (EXIF, XMP, IPTC, comments); its picture, colors and the way up it is shown stay. One it cannot be taken
+            off is refused; other kinds of files are kept as they came. -->
+        <uploads refuse-archive-links="false" remove-image-metadata="false"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
