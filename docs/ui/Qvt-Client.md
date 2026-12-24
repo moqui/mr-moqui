@@ -1989,10 +1989,25 @@ Tabulator's range, so that what is drawn is what an edit acts on. The grid eleme
 the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`): a Vue class binding there would set
 `className` and take Tabulator's away.
 
+## Work in a window of its own
+
+`moqui.windowTask(task)` (`MoquiLib.js`) runs work that is finished in another window: a provider's sign-in, or a payment gateway's card
+page. Call it in the click handler, so the window opens before any request and no popup blocker stops it. Its members are in the comment
+above it; in short:
+
+- `start()` answers `{id, url}` to go to, or `{id, url, fields}` for a page of this server that the window is sent to by a form's POST
+  (`moqui.postForm`), as for a page that acts as it is shown.
+- `heard(data, id)` reads a message of the window or the BroadcastChannel `channel`: a result, or what the window's page says of
+  itself, `{seen: 'shown' | 'returned' | 'closed'}`. A message only makes the page ask: what is true comes from the server.
+- `status(id, seen)` asks the server, every `statusPollMs` and at once when the window returned or closed. An answer that is not null
+  ends the work, and with `closes: true` closes the window too, for a page that could go on working in it.
+- A window whose page cuts it off (`Cross-Origin-Opener-Policy`) reads as closed. `onCutOff()` says so, for the page to offer its user
+  a button that says the window is closed (the promise's `close()`), as nothing else can.
+
 ## Mail sign-in popup
 
 `moqui.oauthPopup(start, status, options)` (`MoquiLib.js`; `docs/interfaces/Mail-OAuth.md`) runs a mail account's sign-in with Google or Microsoft in a
-popup. Call it in the click handler, so the window opens before any request and no popup blocker stops it; `start()` is the app's request
+popup, a `windowTask`. Call it in the click handler, so the window opens before any request and no popup blocker stops it; `start()` is the app's request
 to `EmailClientServices.start#OAuthSignIn` (a promise of `{authUrl, signInId}`), `status(signInId)` its request to `get#OAuthStatus`. The
 callback page (`/emailOAuth/callback/{oauthProviderEnumId}`) posts `{type: 'moqui-email-oauth', signInId, status, errorCode, message, emailAccountId, emailAddress,
 expectedAddress}` to its opener on this page's own origin and on the BroadcastChannel `moqui-email-oauth` (a provider page may cut
