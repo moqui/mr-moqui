@@ -42,6 +42,8 @@ RestrictSUIDSGID=true
 # the rest: the node that dials it, the site's address, the calls' media server and the name server.
 #   IPAddressDeny=any
 #   IPAddressAllow=localhost 10.0.0.0/24
+# Where /etc/resolv.conf names a name server at a link-local address (some clouds do), allow that one address:
+#   IPAddressAllow=169.254.169.253
 IPAddressDeny=link-local
 
 [Install]
