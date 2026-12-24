@@ -661,7 +661,7 @@ pub fn send_digests(session: &Session, facade: &EntityFacade) -> usize {
 }
 
 fn digest_to_channel(radio: &Radio, row: &EntityValue, line: &str, at: i64) -> bool {
-    let Some(slot) = text(row, "externalRoomId").and_then(|room| radio.slot_of(&room)) else {
+    let Some(room) = text(row, "externalRoomId").filter(|room| radio.slot_of(room).is_some()) else {
         return false;
     };
     let need = i64::try_from(radio.channel_airtime(line).as_millis()).unwrap_or(i64::MAX);
@@ -669,9 +669,10 @@ fn digest_to_channel(radio: &Radio, row: &EntityValue, line: &str, at: i64) -> b
         return false;
     };
     let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-    match radio.send_channel(&slot, line, sent_at) {
-        Ok(()) => true,
-        Err(error) => {
+    match radio.send_to_room(&room, line, sent_at) {
+        None => false,
+        Some(Ok(())) => true,
+        Some(Err(error)) => {
             tracing::info!("Mesh bridge {}: a digest did not go: {error}", radio.bridge_id);
             false
         }
