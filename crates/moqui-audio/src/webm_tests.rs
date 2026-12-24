@@ -121,7 +121,7 @@ fn a_recorders_live_webm_is_written_as_ogg_opus_that_plays_the_same() {
     let remuxed = to_ogg_opus(&file, 7).unwrap();
     assert!(remuxed.duration_ms.abs_diff(2_000) <= 20, "{} ms", remuxed.duration_ms);
     let ogg = remuxed.ogg;
-    let read = crate::ogg::packets(&ogg).unwrap();
+    let read = crate::ogg::packets(&ogg).collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(read[0], head(1, 312), "the OpusHead kept");
     assert_eq!(&read[2..], &packets[..]);
     let decoded = decode_opus(&ogg, 10).unwrap();
@@ -181,7 +181,7 @@ fn a_muxers_webm_with_block_groups_and_lacing_reads_to_the_same_packets() {
 }
 
 fn packets_of(ogg: &[u8]) -> Vec<Vec<u8>> {
-    packets(ogg).unwrap()
+    packets(ogg).map(|packet| packet.unwrap().into_owned()).collect()
 }
 
 #[test]

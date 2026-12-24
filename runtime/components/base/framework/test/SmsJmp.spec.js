@@ -289,10 +289,56 @@ feature("a JMP command's SIP account becomes the number's JMP trunk, the same tr
         trunk.host == "jmp2.example.auth.bandwidth.com" && Number(trunk.port) == 5008
         trunk.transportEnumId == "VtrUdp" && trunk.mediaEncryptionEnumId == "VmePlain"
         trunk.isRegister == "Y" && trunk.emergencyCapable == "N"
+        trunk.ownPhoneNumber == NUM_MINE
         notJmp.reasonCode == "notJmp"
         other.reasonCode == "notMine"
         owner.reasonCode == "federationOff"
         jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.isRegister == "Y" && jmp.port == 5008
+    }
+})
+
+feature("a trunk set up from a number's own account is that number's alone, and goes when the number is routed elsewhere", {
+    when() {
+        const bridgeId = xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
+        const apply = () => sys(() => ec.service.sync().name(JMPS + "apply#SipAccount").parameters({chatBridgeId: bridgeId,
+            username: "15550009103", password: "golf hotel india", server: "jmp.example.auth.bandwidth.com:5008"}).call()) || {}
+        const trunkRow = (voiceTrunkId) => sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", voiceTrunkId).one())
+        // as the Numbers screen saves it, its texts' bridge with it
+        const store = (routeId, voiceTrunkId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId,
+            voiceTrunkId, messagingBridgeId: bridgeId})
+        const own = apply().voiceTrunkId
+        // its number's call goes on past the number (no SIP engine runs here)
+        const received = sys(() => ec.service.sync().name(VOICE + "receive#PhoneCall").parameters({voiceTrunkId: own, toNumber: NUM_MINE,
+            fromNumber: "+15552229109", instanceId: "sms-jmp-spec-node"}).call()) || {}
+        ec.message.clearErrors()
+        const saved = store(OWNER, own)
+        const kept = {number: numberRow(NUM_MINE).voiceTrunkId, trunk: !!trunkRow(own)}
+        const moved = store(OTHER_USER, own)
+        const after = {number: numberRow(NUM_MINE).voiceTrunkId, trunk: !!trunkRow(own)}
+        // an administrator's JMP trunk of the number, at the account's host, keeps its settings and takes the new password
+        const made = admin(VOICE + "store#VoiceTrunk", {name: "Our JMP line", host: "jmp.example.auth.bandwidth.com", port: 5008,
+            providerProfileEnumId: "VppJmp", transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain", isRegister: "Y",
+            username: "15550009103", password: "an earlier one"}).voiceTrunkId
+        store(OWNER, made)
+        const again = apply().voiceTrunkId
+        ec.message.clearErrors()
+        const trunk = trunkRow(again)
+        const password = JSON.parse(String(trunk.authJson)).password
+        sys(() => {
+            ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_MINE).updateAll({voiceTrunkId: null})
+            ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", made).deleteAll()
+        })
+        return {own, received, saved, kept, moved, after, made, again, trunk, password}
+    },
+    then({own, received, saved, kept, moved, after, made, again, trunk, password}) {
+        received.reasonCode == "voiceUnavailable"
+        saved.errors == "" && saved.trunkCleared == false
+        kept.number == own && kept.trunk
+        moved.errors == "" && moved.trunkCleared == true
+        !after.number && !after.trunk
+        again == made
+        trunk.name == "Our JMP line" && !trunk.ownPhoneNumber
+        password == "golf hotel india"
     }
 })
 

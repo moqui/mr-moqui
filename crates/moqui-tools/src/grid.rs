@@ -42,6 +42,7 @@ use moqui_core::entity::{Condition, EntityFacade, EntityFind, EntityValue};
 use moqui_core::screen::agent_tools::for_agent;
 use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_core::transaction::TransactionAttribute;
+use moqui_db::json_field::JSON_TYPE;
 use moqui_db::model::{EntityDefinition, FieldDefinition};
 
 use crate::audit::{self, Actor, AuditEntry};
@@ -266,6 +267,7 @@ fn kind_of(field_type: &str) -> (&'static str, Option<&'static str>) {
         "time" => ("time", Some("time")),
         "date-time" => ("date-time", Some("datetime")),
         "binary-very-long" | "binary" => ("binary", None),
+        JSON_TYPE => ("long-text", None),
         kind if kind.starts_with("number") || kind.starts_with("currency") => ("number", Some("number")),
         _ => ("text", Some("input")),
     }
@@ -1138,6 +1140,7 @@ fn row_value(facade: &EntityFacade, entity: &EntityDefinition, value: &EntityVal
         };
         let shown = match read {
             Some(value) if field.encrypt && !matches!(value, Value::Null) => Value::string(MASK),
+            Some(value @ Value::Map(_)) => Value::String(moqui_lib::json::to_json(&value).to_string()),
             Some(value) => value,
             None => Value::Null,
         };

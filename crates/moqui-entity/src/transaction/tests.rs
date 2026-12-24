@@ -765,6 +765,24 @@ fn reserve_work_does_not_take_the_enlisted_connection() {
     assert_eq!(mgr.with_connection(conn_id).expect("still enlisted"), enlisted);
 }
 
+/// A connection with a session lock never goes back to the pool, whether its work ends, fails or panics.
+#[test]
+fn reserve_work_with_session_state_closes_its_connection() {
+    let (mgr, driver) = harness(small());
+    let _clean = Clean(&mgr);
+    mgr.with_reserve_closed_after(|conn| conn.execute("lock", &[]))
+        .expect("reserve");
+    let failed: Result<(), Error> = mgr.with_reserve_closed_after(|_| Err(Error::new("no")));
+    assert!(failed.is_err());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = mgr.with_reserve_closed_after(|_| -> Result<(), Error> { panic!("in the work") });
+    }));
+    assert!(panicked.is_err());
+    let stats = mgr.stats();
+    assert_eq!((stats.reserve_idle, stats.checked_out), (0, 0));
+    assert_eq!(driver.connects(), 3);
+}
+
 #[test]
 fn fresh_connections_run_application_sql_before_any_checkout_test() {
     let (mgr, driver) = harness(small());

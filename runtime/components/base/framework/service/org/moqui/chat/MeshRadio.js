@@ -271,7 +271,12 @@ function linkSafe(row) {
 /** Whether the caller may act on a radio's key: ChatBridgeAdmin, the sealed MESH_RADIO_KEY and a recent sign-in. */
 function keyCaller() {
     if (!admin()) return {reasonCode: "notAllowed"}
-    if (!ec.user.hasPermission(KEY_PERMISSION)) return refuse("notAllowed", "A radio's key needs the Mesh radio key permission")
+    return sealedCaller(KEY_PERMISSION, "A radio's key needs the Mesh radio key permission")
+}
+
+/** Why the caller may not do what needs the sealed `permission` (`text`, when they lack it) and a recent sign-in. */
+function sealedCaller(permission, text) {
+    if (!ec.user.hasPermission(permission)) return refuse("notAllowed", text)
     // require#RecentAuth, with authorization on (this file's operations run with it off, which that service would take
     // as a job's call and pass): refused, it adds its error and the X-Moqui-Reauth header, so a browser form asks the
     // user to confirm who they are and sends again
@@ -476,4 +481,4 @@ function execute(op, parameters) {
     }
 }
 
-;({execute})
+;({execute, sealedCaller})

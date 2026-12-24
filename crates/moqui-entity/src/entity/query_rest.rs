@@ -1744,10 +1744,10 @@ pub(crate) fn each_code_view_row(
     } else {
         Some(tx.scope(None)?)
     };
-    tx.with_connection(|conn| conn.open_stream(&prepared.sql, &prepared.params))?;
+    tx.with_own_connection(|conn| conn.open_stream(&prepared.sql, &prepared.params))?;
     after_statement(facade, tx, false);
     let read = (|| loop {
-        match tx.with_connection(|conn| conn.next_row())? {
+        match tx.with_own_connection(|conn| conn.next_row())? {
             Some(row) => body(prepared.row(facade, row)?)?,
             None => return Ok(()),
         }
@@ -2272,6 +2272,8 @@ fn scalar_string(value: &Value, iso: bool) -> String {
     }
     match value {
         Value::Bytes(bytes) => STANDARD.encode(bytes),
+        // a json field's document
+        Value::Map(_) => moqui_lib::json::to_json(value).to_string(),
         other => to_plain_string(other),
     }
 }

@@ -776,7 +776,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/archive/Sealed-Secrets.md
             §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
             moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before
-            verify nothing from now on, every session ends (sessionsEnded) and externalList names the credentials to change
+            verify nothing from now on, every session ends (sessionsEnded), with the SSH connections signed in by a password,
+            and externalList names the credentials to change
             at their providers. Needs the sealed KEY_ROTATE and a sign-in in the last five minutes (reasonCode
             reauthRequired when not); writes an audit row for each purpose rotated, with no value.</description>
         <in-parameters>

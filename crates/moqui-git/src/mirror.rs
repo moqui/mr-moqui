@@ -327,7 +327,9 @@ impl GitProvider {
             if let Some(why) = creator_without_right(&row, &repository_id) {
                 // the credential is not used for a user who no longer administers the repository
                 lease.check()?;
-                self.pause_mirror(mirror_id, &why);
+                if self.pause_mirror(mirror_id, &why) {
+                    notify(&row, &why, Notice::Paused(self.managers(&repository_id)));
+                }
                 return Err(Error::new(why));
             }
             let credential = text(row.get("credential"));
@@ -349,7 +351,7 @@ impl GitProvider {
                     let message = kept_text(&smart_http::redact(err.message(), credential.as_deref()));
                     let first = self.record_mirror(mirror_id, request_id, Err(&message), started);
                     if first {
-                        notify_failure(&row, &message);
+                        notify(&row, &message, Notice::Fails);
                     }
                     return Err(Error::new(message));
                 }
@@ -477,8 +479,8 @@ impl GitProvider {
         Ok(pushed)
     }
 
-    /// Pause a mirror (`disabled` Y, nothing due) with why on its row, in a transaction of its own.
-    fn pause_mirror(&self, mirror_id: &str, why: &str) {
+    /// Pause a mirror (`disabled` Y, nothing due) with why on its row, in a transaction of its own. Whether it is paused.
+    fn pause_mirror(&self, mirror_id: &str, why: &str) -> bool {
         let paused = (|| -> Result<(), Error> {
             let entity = self.entity()?;
             let transactions = entity.transactions_for(GIT_REPOSITORY_MIRROR)?;
@@ -497,9 +499,59 @@ impl GitProvider {
             })?;
             Ok(())
         })();
-        if let Err(err) = paused {
+        if let Err(err) = &paused {
             tracing::error!(mirror = mirror_id, "cannot pause the push mirror: {err}");
         }
+        paused.is_ok()
+    }
+
+    /// The users who manage the drive that a repository holds: its owner, and its members and the members of its groups
+    /// with the manage permission now. None for a repository of no drive.
+    fn managers(&self, repository_id: &str) -> Vec<String> {
+        let found = (|| -> Result<Vec<String>, Error> {
+            let entity = self.entity()?;
+            let Some(drive) = entity
+                .find("moqui.resource.ResourceDrive")?
+                .disable_authz()
+                .eq("repositoryId", Value::string(repository_id))
+                .one()?
+            else {
+                return Ok(Vec::new());
+            };
+            let now = stamp(now_millis());
+            let members = entity
+                .find("moqui.resource.ResourceDriveMember")?
+                .disable_authz()
+                .eq("driveId", drive.get("driveId").cloned().unwrap_or(Value::Null))
+                .eq("permissionEnumId", Value::string("RdpManage"))
+                .list()?;
+            let open = |row: &&EntityValue| moqui_core::user::membership_open(row, &now);
+            let mut users: Vec<String> = text(drive.get("ownerUserId")).into_iter().collect();
+            users.extend(members.iter().filter(open).filter_map(|row| text(row.get("userId"))));
+            let groups: Vec<Value> = members
+                .iter()
+                .filter(open)
+                .filter_map(|row| text(row.get("userGroupId")).map(Value::string))
+                .collect();
+            if !groups.is_empty() {
+                let of_groups = entity
+                    .find("moqui.security.UserGroupMember")?
+                    .disable_authz()
+                    .condition(Condition::is_in("userGroupId", groups))
+                    .list()?;
+                users.extend(of_groups.iter().filter(open).filter_map(|row| text(row.get("userId"))));
+            }
+            users.sort_unstable();
+            users.dedup();
+            Ok(users)
+        })();
+        found.unwrap_or_else(|err| {
+            tracing::warn!(
+                repository = repository_id,
+                "the managers of the repository's drive were not read: {err}"
+            );
+            Vec::new()
+        })
     }
 
     /// Record a push's outcome on the mirror's row, in a transaction of its own. A success clears the error and the
@@ -609,10 +661,27 @@ fn lease_name(mirror_id: &str) -> String {
     format!("git-mirror:{mirror_id}")
 }
 
-/// Tell the user who stored the mirror that its pushes fail (topic [`FAILURE_TOPIC`], kept and shown as an alert).
-fn notify_failure(row: &EntityValue, error: &str) {
-    let Some(user_id) = credential_owner(row) else {
-        return;
+/// What is told of a mirror ([`notify`]).
+enum Notice {
+    /// Its pushes fail now.
+    Fails,
+    /// It is paused until its credential is given again. These manage the repository's drive.
+    Paused(Vec<String>),
+}
+
+/// Tell the user who gave the mirror's credential that its pushes fail or that it is paused (topic [`FAILURE_TOPIC`], kept
+/// and shown as an alert). Of a pause, which that user may not be there to undo, those who manage the repository are told
+/// too: of its drive, else the administrators.
+fn notify(row: &EntityValue, error: &str, notice: Notice) {
+    let mut users: Vec<String> = credential_owner(row).into_iter().collect();
+    let (state, group) = match notice {
+        Notice::Fails if users.is_empty() => return,
+        Notice::Fails => ("fails", None),
+        Notice::Paused(managers) => {
+            let group = managers.is_empty().then_some("ADMIN");
+            users.extend(managers);
+            ("is paused", group)
+        }
     };
     let repository_id = text(row.get("repositoryId")).unwrap_or_default();
     let mirror_id = text(row.get("mirrorId")).unwrap_or_default();
@@ -627,17 +696,20 @@ fn notify_failure(row: &EntityValue, error: &str) {
     message.insert("mirrorId".to_string(), Value::string(&mirror_id));
     message.insert("url".to_string(), Value::string(&shown));
     message.insert("error".to_string(), Value::string(error));
-    let sent = moqui_core::notify::NotificationMessage::new()
-        .topic(FAILURE_TOPIC)
+    message.insert("paused".to_string(), Value::Bool(state == "is paused"));
+    let mut note = moqui_core::notify::NotificationMessage::new();
+    note.topic(FAILURE_TOPIC)
         .sub_topic(&repository_id)
-        .user_id(&user_id)
-        .title(format!("The push mirror of {repository_id} to {shown} fails"))
+        .user_ids(users)
+        .title(format!("The push mirror of {repository_id} to {shown} {state}"))
         .message_map(message)
         .persist(true)
-        .show_alert(true)
-        .send();
-    if let Err(err) = sent {
-        tracing::warn!(mirror = %mirror_id, "the push mirror failure was not notified: {err}");
+        .show_alert(true);
+    if let Some(group) = group {
+        note.user_group_id(group);
+    }
+    if let Err(err) = note.send() {
+        tracing::warn!(mirror = %mirror_id, "that the push mirror {state} was not notified: {err}");
     }
 }
 

@@ -279,7 +279,6 @@ fn rename_to_first(
 ///
 /// The refusal, or the engine's error.
 pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Result<Model<'static>, Error> {
-    let engine = |message: String| Error::new(format!("Spreadsheet engine: {message}"));
     if let Some(refused) = refusal(&model, data_sheets, true) {
         return Err(Error::new(refused));
     }
@@ -311,7 +310,7 @@ pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Resul
             to_stored_form(worksheet);
         }
     }
-    Model::from_workbook(workbook, "en").map_err(engine)
+    moqui_core::workbook::model_of(workbook)
 }
 
 /// An uploaded workbook's file name as a title may take it: its last part, no control character, at most 200.

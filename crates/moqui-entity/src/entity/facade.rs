@@ -545,6 +545,9 @@ impl EntityFacade {
 
     /// Overlay pool for sim mode. `None` with no starter means sim cannot be entered.
     pub fn set_sim_transactions(&self, transactions: Option<TransactionManager>) {
+        if let Some(overlay) = &transactions {
+            overlay.set_overlay();
+        }
         let mut slot = write(&self.inner.sim_tx);
         *slot = transactions;
     }

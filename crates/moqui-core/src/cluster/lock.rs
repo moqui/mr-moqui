@@ -22,6 +22,7 @@ use moqui_lib::object::Value;
 
 use super::conditional::{update_where, Commit};
 use crate::context::Error;
+use crate::entity::direct;
 use crate::entity::EntityFacade;
 use crate::user::{stamp_value, value_millis};
 
@@ -83,6 +84,7 @@ impl<'a> Name<'a> {
             };
             Ok((statement, safe, tx.clone()))
         })?;
+        let _kept = direct::keep(ENTITY);
         let result = tx.with_reserve(|conn| {
             conn.execute(
                 &insert,
@@ -186,6 +188,7 @@ impl<'a> Name<'a> {
             let (stmt, tx) = facade.with_group(ENTITY, |def, dialect, _, tx| {
                 Ok((sql::delete(def, dialect, Some(&condition))?, tx.clone()))
             })?;
+            let _kept = direct::keep(ENTITY);
             return Ok(tx.with_reserve(|conn| conn.execute(&stmt.sql, &stmt.params))? > 0);
         }
         let fields = [
@@ -224,6 +227,7 @@ impl<'a> Name<'a> {
         let (stmt, tx) = facade.with_group(ENTITY, |def, dialect, _, tx| {
             Ok((sql::delete(def, dialect, Some(&self.condition()))?, tx.clone()))
         })?;
+        let _kept = direct::keep(ENTITY);
         tx.with_reserve(|conn| conn.execute(&stmt.sql, &stmt.params))?;
         Ok(())
     }

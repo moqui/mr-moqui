@@ -25,10 +25,11 @@ const CONF: &str = r#"<database-list>
   <dictionary-type type="id" java-type="String" default-sql-type="VARCHAR(40)"/>
   <dictionary-type type="date-time" java-type="Timestamp" default-sql-type="TIMESTAMP"/>
   <dictionary-type type="text-medium" java-type="String" default-sql-type="VARCHAR(255)"/>
+  <dictionary-type type="json" java-type="Map" default-sql-type="CLOB"/>
 </database-list>"#;
 
 const ENTITIES: &str = r#"<entities>
-  <entity entity-name="Draft" package="app">
+  <entity entity-name="Draft" package="app" custom-fields="true">
     <field name="draftId" type="id" is-pk="true"/>
     <field name="siteId" type="id"/>
     <field name="partyId" type="id"/>
@@ -148,6 +149,66 @@ const found = list.find(row => row.draftId === id)
     assert_eq!(unresolved, 1, "app.Nothing");
 }
 
+/// A key of a json field is a name of its own in a map; a name that is not a key, or of another field, is not, nor is
+/// the json field itself.
+#[test]
+fn a_key_of_a_json_field_is_a_field_of_a_find_map() {
+    let text = r#"ec.entity.find("app.Draft").condition({"customFields.severity": s, "customFields.no-key": n}).list()
+ec.entity.find("app.Draft").condition({"body.severity": s}).list()
+ec.entity.find("app.Draft").condition({draftId: id, "customFields.weight:number-decimal": w}).one()
+ec.entity.find("app.Draft").condition({siteId: id, customFields: {severity: s}}).list()
+"#;
+    let (lines, _) = found(text, Source::Js);
+    assert_eq!(
+        lines,
+        [
+            "find-map-pk-drops 3 customFields.weight:number-decimal",
+            "find-map-unknown-field 1 customFields.no-key",
+            "find-map-unknown-field 2 body.severity",
+            "find-map-unknown-field 4 customFields",
+        ]
+    );
+}
+
+/// A bulk change refuses a name that is no field when it runs, so it is found wherever the map is written: in the find, in
+/// a constant, or in a call of the file's function that deletes by it.
+#[test]
+fn a_name_no_field_has_is_found_in_the_map_of_a_bulk_change() {
+    let text = r#"ec.entity.find("app.Draft").condition({siteId: s, userId: u}).deleteAll()
+ec.entity.find("app.Draft").condition({userId: u}).condition("siteId", s).disableAuthz().updateAll({siteId: t})
+ec.entity.find("app.Draft").condition({draftId: d, userId: u})
+    .purge()
+const key = {siteId: s, userId: u}
+ec.entity.find("app.Draft").condition(key).deleteAll()
+ec.entity.find("app.Draft").condition(key).list()
+const clear = (entity, conditions) => ec.entity.find(entity).condition(conditions).disableAuthz().deleteAll()
+clear("app.Draft", {userId: u})
+clear("app.Draft", key)
+clear("app.Draft", {siteId: s})
+function touch(entity, conditions, fields) {
+    return find(entity, conditions).updateAll(fields)
+}
+touch("app.Member", {draftId: d}, {siteId: s})
+const each = (entity, id) => ec.entity.find(entity).condition("siteId", id).deleteAll()
+each("app.Draft", {nope: 1})
+find("app.Draft", {userId: u}).updateAll({siteId: t})
+"#;
+    let (lines, _) = found(text, Source::Js);
+    assert_eq!(
+        lines,
+        [
+            "bulk-map-unknown-field 1 userId",
+            "bulk-map-unknown-field 10 userId",
+            "bulk-map-unknown-field 15 draftId",
+            "bulk-map-unknown-field 18 userId",
+            "bulk-map-unknown-field 2 userId",
+            "bulk-map-unknown-field 3 userId",
+            "bulk-map-unknown-field 6 userId",
+            "bulk-map-unknown-field 9 userId",
+        ]
+    );
+}
+
 #[test]
 fn a_helper_that_applies_each_entry_or_takes_the_first_row_drops_nothing_beside_the_key() {
     let text = r#"const one = (entity, map) => {
@@ -189,7 +250,7 @@ const row = {entityName: "app.Draft"}
 
 /// A helper and a constant taken from another file are read as that file defines them: a `one` that passes the map
 /// drops the fields beside the key; one that applies each entry drops nothing, and refuses a name that is no field
-/// itself, so it is not read.
+/// itself, so it is not read; one that deletes by the map is a bulk change.
 #[test]
 fn a_helper_or_constant_taken_from_another_file_is_read_there() {
     let dir = std::env::temp_dir().join(format!("moqui-script-lint-{}", std::process::id()));
@@ -209,7 +270,8 @@ const one = (entity, fields) => {
     .unwrap();
     std::fs::write(
         service.join("Lib.js"),
-        "const one = (entity, map) => ec.entity.find(entity).condition(map).one()\n;({one})\n",
+        "const one = (entity, map) => ec.entity.find(entity).condition(map).one()\n\
+         const clear = (entity, map) => ec.entity.find(entity).condition(map).deleteAll()\n;({one, clear})\n",
     )
     .unwrap();
     std::fs::write(
@@ -220,6 +282,7 @@ const lib = ec.resource.script("component://app/service/Lib.js")
 row(F + "Draft", {draftId: id, siteId: s})
 lib.one(F + "Draft", {draftId: id, siteId: s})
 row(F + "Draft", {draftId: id, userId: u})
+lib.clear(F + "Draft", {userId: u})
 "#,
     )
     .unwrap();
@@ -234,6 +297,7 @@ row(F + "Draft", {draftId: id, userId: u})
     assert_eq!(
         lines,
         [
+            "bulk-map-unknown-field addon/app/service/Use.js:7",
             "find-map-pk-drops addon/app/service/Use.js:5",
             // their `one` helpers are copies of the library's too
             "script-lib-copy addon/app/service/Core.js:2",
@@ -465,7 +529,7 @@ fn write_library_baseline() {
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();
-    let (report, _) = lint_files(&components, &roots, &model());
+    let (report, _) = lint_files(&components, &roots, &model()).unwrap();
     let prefix = format!("{} ", library_copies::RULE);
     let entries: BTreeSet<&str> = report
         .findings

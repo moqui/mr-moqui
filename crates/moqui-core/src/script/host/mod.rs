@@ -116,6 +116,11 @@ pub enum ArgKind {
     /// A parameters map: `ec.context` itself is [`Arg::WholeContext`] (the whole context, read from the stack), anything
     /// else a value.
     Parameters,
+    /// What gives a find its conditions, as [`ArgKind::Parameters`]: a condition, a map or a list of them. A script `Map`,
+    /// alone or in the list, is the map of its entries.
+    Conditions,
+    /// [`ArgKind::Conditions`], optional, `ec.context` a map as any other.
+    OptConditions,
     /// The optional exception of a log call, as text: `name: message` of an error, its `message` alone, or a string.
     Thrown,
     /// An object of a host class ([`Arg::Host`], its state); anything else throws a `TypeError`.
@@ -141,6 +146,7 @@ impl ArgKind {
                 | Self::Callback
                 | Self::Whole
                 | Self::Parameters
+                | Self::Conditions
                 | Self::Host
                 | Self::Node
         )
@@ -160,6 +166,8 @@ impl ArgKind {
             | Self::Context
             | Self::Thrown
             | Self::Parameters
+            | Self::Conditions
+            | Self::OptConditions
             | Self::Node
             | Self::OptNode => "value",
             Self::Host => "object",
@@ -197,7 +205,7 @@ pub enum Arg {
     Number(f64),
     /// The index of a function for [`EngineOps::call_back`].
     Callback(usize),
-    /// `ec.context` passed as a parameters map ([`ArgKind::Parameters`]).
+    /// `ec.context` passed as a parameters map ([`ArgKind::Parameters`], [`ArgKind::Conditions`]).
     WholeContext,
     /// The entries of an additional-context object.
     Context(Option<moqui_lib::object::ValueMap>),

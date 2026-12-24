@@ -59,11 +59,12 @@ pub(super) fn greeting_location(location: &str) -> bool {
     [GREETING_ROOT, PROMPT_ROOT].iter().any(|root| under(root, location))
 }
 
-fn under(root: &str, location: &str) -> bool {
+/// Whether `location` is a file below `root` (which ends with `/`), with no part that leads elsewhere.
+pub(super) fn under(root: &str, location: &str) -> bool {
     location.strip_prefix(root).is_some_and(|rest| {
         !rest.is_empty()
             && !rest
-                .split('/')
+                .split(['/', '\\'])
                 .any(|part| part.is_empty() || part == "." || part == "..")
     })
 }

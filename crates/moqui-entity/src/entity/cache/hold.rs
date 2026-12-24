@@ -23,6 +23,7 @@ use std::sync::Arc;
 use moqui_db::sql::Lock;
 use moqui_lib::error::Error;
 
+use super::super::value::put_update;
 use super::{write_pk, FieldMap, MemRow, Op};
 
 /// One held write: the values as given (`plain`), as written to the database (`sealed`), and the primary key text.
@@ -438,10 +439,7 @@ impl<'h> Overlay<'h> {
                 }
                 Op::Update | Op::Upsert => {
                     if let Some(row) = self.at_pk.get(pk).and_then(|&index| self.rows[index].as_mut()) {
-                        let fields = Arc::make_mut(&mut row.fields);
-                        for (key, value) in &held.plain {
-                            fields.insert(key.clone(), value.clone());
-                        }
+                        put_update(Arc::make_mut(&mut row.fields), &held.plain);
                         row.trusted = false;
                         continue;
                     }
@@ -453,7 +451,7 @@ impl<'h> Overlay<'h> {
                     let fields = match (base, held.operation) {
                         (Some(base), _) => {
                             let mut fields = FieldMap::clone(&base);
-                            fields.extend(held.plain.iter().map(|(key, value)| (key.clone(), value.clone())));
+                            put_update(&mut fields, &held.plain);
                             fields
                         }
                         (None, Op::Upsert) => held.plain.clone(),

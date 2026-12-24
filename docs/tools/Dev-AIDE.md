@@ -1194,9 +1194,12 @@ keyboard first:
 
 ## The command line
 
-These need a build with `devtools`. Each reads the files into a memory index on a model-only boot (no database), and
-takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
-keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
+These need a build with `devtools`. Each reads the files into a memory index on a boot for the artifacts only: no
+database, and nothing of the project's conf runs or is opened (its seal, secrets, tool factories and `.env` settings), so
+one may check a checkout that somebody else wrote. A spec run (`moqui test`, Dev AIDE's own) is not so: it starts the
+runtime of that tree with all that its conf names, so run one only where you would start the server. Each takes
+`--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server` keeps, or
+`MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
 - **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
   expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;

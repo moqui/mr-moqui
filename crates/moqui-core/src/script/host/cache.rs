@@ -14,8 +14,15 @@
 
 //! `ec.cache`, and the named framework cache `getCache(name)` returns. A name the conf does not define is made with the
 //! default settings on first use, as Java's `getCache`.
+//!
+//! In a sim a cache reads as the server's with the sim's own changes over it ([`SimCache`]): what a try or a preview
+//! puts in one, from rows that are its own, is given to nobody else and goes with the sim.
+
+use std::collections::{BTreeSet, HashMap};
 
 use moqui_lib::object::{HostObject, Value};
+
+use crate::entity::cache::{sim_entered, with_sim_local};
 
 use super::{method, with_ec, Call, HostClass, HostError, Ret};
 
@@ -86,15 +93,131 @@ fn get_cache(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Object(HostObject::new(CacheName(name)), &CACHE))
 }
 
+/// The sim's changes, by cache name.
+#[derive(Default)]
+struct SimCaches(HashMap<String, SimCache>);
+
+/// What a sim changed of one cache: whether it cleared it, and since then the entries it put and (`None`) removed.
+#[derive(Default)]
+struct SimCache {
+    cleared: bool,
+    entries: HashMap<String, Option<Value>>,
+}
+
+/// A cache as the caller has it: the server's, with the sim's changes over it in a sim.
+struct Named<'a> {
+    name: &'a str,
+    cache: &'a moqui_lib::cache::MCache<String, Value>,
+}
+
+impl Named<'_> {
+    /// `body` on what the sim changed of this cache; `None` with no sim open.
+    fn in_sim<T>(&self, body: impl FnOnce(&mut SimCache) -> T) -> Option<T> {
+        with_sim_local(|caches: &mut SimCaches| body(caches.0.entry(self.name.to_string()).or_default()))
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Value>, moqui_lib::error::Error> {
+        let changed = self.in_sim(|sim| match sim.entries.get(key) {
+            Some(entry) => Some(entry.clone()),
+            None => sim.cleared.then_some(None),
+        });
+        match changed.flatten() {
+            Some(entry) => Ok(entry),
+            None => self.cache.get(&key.to_string()),
+        }
+    }
+
+    fn put(&self, key: String, value: Value) -> Result<(), moqui_lib::error::Error> {
+        if sim_entered() {
+            self.in_sim(|sim| sim.entries.insert(key, Some(value)));
+            return Ok(());
+        }
+        self.cache.put(key, value).map(|_| ())
+    }
+
+    /// Whether the value was put, the key not being there.
+    fn put_if_absent(&self, key: String, value: Value) -> Result<bool, moqui_lib::error::Error> {
+        if !sim_entered() {
+            return self.cache.put_if_absent(key, value);
+        }
+        if self.contains_key(&key)? {
+            return Ok(false);
+        }
+        self.put(key, value)?;
+        Ok(true)
+    }
+
+    fn contains_key(&self, key: &str) -> Result<bool, moqui_lib::error::Error> {
+        if sim_entered() {
+            return Ok(self.get(key)?.is_some());
+        }
+        self.cache.contains_key(&key.to_string())
+    }
+
+    /// Whether the key was there.
+    fn remove(&self, key: &str) -> Result<bool, moqui_lib::error::Error> {
+        if !sim_entered() {
+            return self.cache.remove(&key.to_string());
+        }
+        let there = self.contains_key(key)?;
+        self.in_sim(|sim| sim.entries.insert(key.to_string(), None));
+        Ok(there)
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let server = || self.cache.entry_infos().into_iter().map(|entry| entry.key);
+        self.in_sim(|sim| {
+            let mut keys: BTreeSet<String> = if sim.cleared {
+                BTreeSet::new()
+            } else {
+                server().collect()
+            };
+            for (key, entry) in &sim.entries {
+                if entry.is_some() {
+                    keys.insert(key.clone());
+                } else {
+                    keys.remove(key);
+                }
+            }
+            keys.into_iter().collect()
+        })
+        .unwrap_or_else(|| server().collect())
+    }
+
+    fn len(&self) -> usize {
+        if sim_entered() {
+            self.keys().len()
+        } else {
+            self.cache.len()
+        }
+    }
+}
+
+/// Clear the cache `name` in this thread's sim. `false` with no sim open.
+fn clear_in_sim(name: &str) -> bool {
+    with_sim_local(|caches: &mut SimCaches| {
+        let cleared = SimCache {
+            cleared: true,
+            entries: HashMap::new(),
+        };
+        caches.0.insert(name.to_string(), cleared);
+    })
+    .is_some()
+}
+
 /// `body` over the cache the receiver names.
 fn with_cache<T>(
     call: &Call<'_>,
-    body: impl FnOnce(&moqui_lib::cache::MCache<String, Value>) -> Result<T, moqui_lib::error::Error>,
+    body: impl FnOnce(&Named<'_>) -> Result<T, moqui_lib::error::Error>,
 ) -> Result<T, HostError> {
     let name = call.this::<CacheName>()?;
     let found = with_ec(|ec| ec.factory().cache().get_or_create(&name.0))?;
     match found {
-        Ok(cache) => body(&cache).map_err(HostError::Lib),
+        Ok(cache) => body(&Named {
+            name: &name.0,
+            cache: &cache,
+        })
+        .map_err(HostError::Lib),
         Err(err) => Err(HostError::message(err.message())),
     }
 }
@@ -140,6 +263,9 @@ fn clear_by_prefix(call: &mut Call<'_>) -> Result<Ret, HostError> {
         let caches = ec.factory().cache();
         let names = caches.names().unwrap_or_default();
         for name in names.iter().filter(|name| name.starts_with(&prefix)) {
+            if clear_in_sim(name) {
+                continue;
+            }
             if let Err(err) = caches.clear(name) {
                 tracing::error!("Cache {name} was not cleared: {}", err.message());
             }
@@ -245,9 +371,7 @@ fn remove_all(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 fn key_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let keys: Vec<String> = with_cache(call, |cache| {
-        Ok(cache.entry_infos().into_iter().map(|entry| entry.key).collect())
-    })?;
+    let keys: Vec<String> = with_cache(call, |cache| Ok(cache.keys()))?;
     Ok(keys.into())
 }
 
@@ -263,6 +387,9 @@ fn size(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// Clear the cache. A name that is not a conf cache may be the screen definitions or an entity list cache.
 fn clear(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.this::<CacheName>()?;
+    if clear_in_sim(&name.0) {
+        return Ok(Ret::Undefined);
+    }
     let cleared = with_ec(|ec| ec.factory().cache().clear(&name.0))?;
     if let Err(err) = cleared {
         return Err(HostError::message(err.message()));

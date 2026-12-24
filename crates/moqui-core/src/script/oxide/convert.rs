@@ -302,6 +302,66 @@ pub(super) fn to_host<J: Js>(js: &mut J, engine: &OxideEngine, value: &Value) ->
     to_host_in(js, engine, value, &mut Vec::new())
 }
 
+/// What gives a find its conditions as a host value: [`to_host`], and a script `Map`, the value itself or an item of its
+/// list, as the map of its entries. The host knows no `Map`, so anywhere else it is a map with none of them.
+pub(super) fn conditions_to_host<J: Js>(js: &mut J, engine: &OxideEngine, value: &Value) -> Result<HostValue, Conv> {
+    let mut converted = to_host(js, engine, value)?;
+    let Value::Object(object) = value else {
+        return Ok(converted);
+    };
+    match &mut converted {
+        HostValue::Map(_) => {
+            if let Some(entries) = map_entries(js, engine, object)? {
+                return Ok(entries);
+            }
+        }
+        HostValue::List(items) => {
+            for (index, item) in (0u32..).zip(items.iter_mut()) {
+                if !matches!(item, HostValue::Map(_)) {
+                    continue;
+                }
+                if let Value::Object(object) = js.get_property(object, &PropertyKey::index(index))? {
+                    if let Some(entries) = map_entries(js, engine, &object)? {
+                        *item = entries;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(converted)
+}
+
+/// The entries of a script `Map`; `None` for any other object. A key that is no text is an error: it names no field.
+fn map_entries<J: Js>(js: &mut J, engine: &OxideEngine, object: &ObjectRef) -> Result<Option<HostValue>, Conv> {
+    let prototype = js.get_prototype_of(object)?;
+    if prototype.as_ref() == Some(&engine.protos.object_prototype)
+        || !reaches(js, prototype, &engine.protos.map_prototype)?
+    {
+        return Ok(None);
+    }
+    let pairs = js.call(
+        &engine.protos.array_from,
+        Value::Undefined,
+        &[Value::Object(object.clone())],
+    )?;
+    let HostValue::List(pairs) = to_host(js, engine, &pairs)? else {
+        return Ok(None);
+    };
+    let mut entries = indexmap::IndexMap::default();
+    for pair in pairs {
+        let HostValue::List(pair) = pair else { continue };
+        let mut pair = pair.into_iter();
+        let (Some(HostValue::String(name)), Some(value)) = (pair.next(), pair.next()) else {
+            return Err(Conv::Error(
+                "a Map of conditions has a key that is not a field's name".to_string(),
+            ));
+        };
+        entries.insert(name, value);
+    }
+    Ok(Some(HostValue::Map(entries)))
+}
+
 /// A value that is not an object as a host value.
 fn scalar_to_host(value: &Value) -> Result<HostValue, Conv> {
     Ok(match value {

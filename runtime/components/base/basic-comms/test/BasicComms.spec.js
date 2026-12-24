@@ -254,6 +254,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
         const mesh = sys(() => {
             ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", meshKey).condition("thruDate", null).updateAll({thruDate: ec.user.nowTimestamp})
+            // a code is made after the user confirmed who they are
+            call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })

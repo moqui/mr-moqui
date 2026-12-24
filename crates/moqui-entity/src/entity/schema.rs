@@ -312,6 +312,7 @@ fn field_schema(field_type: &str) -> moqui_lib::object::ValueMap {
     let json_type = match field_type {
         "number-integer" | "number-float" | "number-decimal" | "number-rate" | "currency-amount"
         | "currency-precise" => "number",
+        moqui_db::json_field::JSON_TYPE => "object",
         _ => "string",
     };
     let mut map = IndexMap::default();

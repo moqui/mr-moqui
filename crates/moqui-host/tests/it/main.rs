@@ -106,6 +106,7 @@ mod git_storage;
 mod grant_periods;
 mod import_evidence;
 mod jingle;
+mod json_fields;
 mod lan_reach;
 #[cfg(feature = "devtools")]
 mod landing;

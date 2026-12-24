@@ -33,7 +33,11 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   64-bit Linux a seccomp filter refuses it any new socket, and Landlock holds it from TCP and, on a kernel that has the
   rules, from Unix sockets and from signalling other processes. On any Unix it writes no core file, which would hold a
   user's file; where the system hands a crash to a program instead (Linux's `core_pattern` with a `|`), that program
-  decides what it keeps. What the system does not have is a warning in its log, and it goes on with the rest.
+  decides what it keeps. What the system does not have is a warning in its log, and it goes on with the rest, unless
+  the conf's `media@require-sandbox` is on (`--require-sandbox`, off by default): then a helper that Landlock or the
+  seccomp filter does not hold answers its hello with `refused` and the reason and ends (exit status 4), and media
+  processing is unavailable there, as it always is on macOS and Windows with the setting on. A kernel that has a part of
+  Landlock's rules counts as having it. A helper older than the option ends before its hello, so it converts nothing either.
 
 ## The supervisor
 

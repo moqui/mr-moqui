@@ -587,13 +587,31 @@ const NODE_AUDIO_ROOTS: [&str; 2] = ["dbresource://moqui/call/voicemail/", "dbre
 /// Whether `location` is a node's own call audio ([`NODE_AUDIO_ROOTS`]) rather than the deployment's (the hold music,
 /// the queue's and voicemail's prompts), which is the same for both sides and read where it is.
 pub(super) fn node_audio(location: &str) -> bool {
-    NODE_AUDIO_ROOTS.iter().any(|root| location.starts_with(root))
+    NODE_AUDIO_ROOTS.iter().any(|root| super::audio::under(root, location))
+}
+
+/// Whether `location` is audio this node's own configuration names: the hold music, or a file of the queue's or the
+/// voicemail's prompt folder. The services of a paired node name the audio of its calls, and of what is not that node's
+/// own ([`node_audio`]) only this is read here.
+fn deployment_audio(location: &str, setting: &dyn Fn(&str) -> String) -> bool {
+    let music = setting("calls@hold-music-location");
+    if !music.trim().is_empty() && music.trim() == location {
+        return true;
+    }
+    ["calls/queue@prompt-location", "voicemail@prompt-location"]
+        .iter()
+        .any(|name| {
+            let folder = setting(name);
+            let folder = folder.trim().trim_end_matches('/');
+            !folder.is_empty() && super::audio::under(&format!("{folder}/"), location)
+        })
 }
 
 /// [`location_bytes_job`], with `message` when the call plays a saved message. A paired node's call (on an edge node,
 /// or an all-in-one node, E12) reads what this node keeps of that node's audio, and a file it does not keep comes from
-/// the local node (E8, `edge.rs` `fetch_audio`), a greeting or prompt kept for the next time. The server's own calls,
-/// and the deployment's audio in any call ([`node_audio`]), read the location as on a normal node.
+/// the local node (E8, `edge.rs` `fetch_audio`), a greeting or prompt kept for the next time. The server's own calls
+/// read the location as on a normal node, and a paired node's call reads the deployment's audio so
+/// ([`deployment_audio`]) and nothing else.
 pub(super) fn call_audio_job(
     factory: &Arc<moqui_core::context::ExecutionContextFactory>,
     location: &str,
@@ -608,9 +626,17 @@ pub(super) fn call_audio_job(
             let _authz = moqui_core::context::ExecutionContext::with_current(
                 moqui_core::context::ExecutionContext::disable_authz,
             );
-            let Some(node) = node.filter(|_| node_audio(&location)) else {
+            let Some(node) = node else {
                 return factory.resource().location_bytes(&location);
             };
+            if !node_audio(&location) {
+                if deployment_audio(&location, &moqui_core::context::conf_env::setting) {
+                    return factory.resource().location_bytes(&location);
+                }
+                return Err(moqui_core::context::Error::new(
+                    "a paired node's call plays that node's audio, or what this node's configuration names",
+                ));
+            }
             let kept = moqui_core::edge::media::kept_audio_location(&node, &location);
             match factory.resource().location_bytes(&kept) {
                 Ok(None) => {
@@ -816,7 +842,9 @@ impl Engine {
                 .filter(|g| !g.trim().is_empty())
                 .map(|text_given| GreetingText {
                     text: text_given,
-                    user_id: Some(text(&out, "greetingUserId")).filter(|id| !id.is_empty()),
+                    // a paired node's user is no user here, so speaking its greeting counts against none
+                    user_id: Some(text(&out, "greetingUserId"))
+                        .filter(|id| !id.is_empty() && super::owners::owner_of(&leg) == Owner::Own),
                 }),
             max_ms,
             target: serde_json::json!({"voicemailBoxId": text(&out, "voicemailBoxId"), "callSessionId": call_id,

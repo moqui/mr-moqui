@@ -18,6 +18,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, Weak};
 
+use moqui_db::json_field::CUSTOM_FIELDS;
 use moqui_lib::object::{
     basic_convert, convert_checked, decimal_compare, decimal_eq, is_empty, regex_full_match, to_plain_string, Value,
 };
@@ -48,25 +49,56 @@ pub(crate) fn called_from_outside() -> bool {
     !ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false)
 }
 
-/// Whether `value` stands in for a record: a map given for a parameter declared `EntityValue`, or a list with a map in it
-/// for a list of them. Such a parameter saves a service the find its caller has made, and the service trusts its fields,
-/// so from outside a service only a record that was found (an entity value) is taken; a map is dropped as an undeclared
-/// parameter is, and the service finds the record itself.
+/// Whether `value` stands in for a record: anything but an entity value given for a parameter declared `EntityValue`, or
+/// but a list of them for one that takes a list. Such a parameter saves a service the find its caller has made, and the
+/// service trusts it, so from outside a service only a record that was found is taken. A blank is as if none were given.
 fn stands_in_for_record(param: &ParamDef, value: &Value) -> bool {
-    let is_record = |java_type: &str| java_type.ends_with("EntityValue");
-    match value {
-        Value::Map(_) => is_record(&param.java_type),
-        Value::List(items) => {
-            let of_records = param.java_type.ends_with("EntityList")
-                || param.children.iter().any(|child| is_record(&child.java_type));
-            (of_records || is_record(&param.java_type)) && items.iter().any(|item| matches!(item, Value::Map(_)))
+    use crate::entity::{EntityList, EntityValue};
+    use crate::script::host::entities::{EntityCell, ListRow, ScriptList};
+    let java_type = short_type(&param.java_type);
+    let one = java_type == "EntityValue";
+    // the entries of a map are asked about one by one ([`nested`])
+    let many = java_type == "EntityList"
+        || !java_type.ends_with("Map")
+            && param
+                .children
+                .iter()
+                .any(|child| short_type(&child.java_type) == "EntityValue");
+    if !(one || many) || is_empty(value) {
+        return false;
+    }
+    let is_record = |value: &Value| match value {
+        Value::Object(object) => {
+            object.downcast::<EntityCell>().is_some()
+                || object.downcast::<ListRow>().is_some()
+                || object.downcast::<EntityValue>().is_some()
         }
         _ => false,
+    };
+    let found = match value {
+        _ if one => is_record(value),
+        Value::List(items) => items.iter().all(is_record),
+        Value::Object(list) => list.downcast::<ScriptList>().is_some() || list.downcast::<EntityList>().is_some(),
+        _ => false,
+    };
+    !found
+}
+
+/// Take what stands in for a record out of the `params` of a call from outside `service`: it is dropped as an undeclared
+/// parameter is, and the service finds the record itself.
+fn drop_stand_in(service: &str, param: &ParamDef, params: &mut BTreeMap<String, Value>) -> bool {
+    let stands_in = params
+        .get(&param.name)
+        .is_some_and(|value| stands_in_for_record(param, value));
+    if stands_in {
+        tracing::warn!(service, parameter = %param.name, "A record given from outside a service is not used");
+        params.remove(&param.name);
     }
+    stands_in
 }
 
 /// The parameters as `def` takes them: defaulted, converted and checked. `outside`: the call comes from no service
-/// ([`called_from_outside`]), so a parameter for a record takes no map ([`stands_in_for_record`]).
+/// ([`called_from_outside`]), so a parameter for a record takes only one that was found ([`stands_in_for_record`]).
 pub(crate) fn clean(
     def: &ServiceDef,
     input: std::borrow::Cow<'_, BTreeMap<String, Value>>,
@@ -87,13 +119,8 @@ pub(crate) fn clean(
             continue;
         }
         known.insert(param.name.clone());
-        if outside
-            && params
-                .get(&param.name)
-                .is_some_and(|value| stands_in_for_record(param, value))
-        {
-            tracing::warn!(service = %def.name, parameter = %param.name, "A record given from outside a service is not used");
-            params.remove(&param.name);
+        if outside {
+            drop_stand_in(&def.name, param, &mut params);
         }
         // A value that is there is taken out to clean, not copied (a map or list may be large), and put back when the
         // parameter keeps it as it was; a blank one stays, for a default that reads it.
@@ -110,7 +137,8 @@ pub(crate) fn clean(
         }
         match cleaned {
             Ok(Some(value)) => {
-                let value = nested(param, value, &param.name, &mut failed, def.validate_input);
+                let service = outside.then_some(def.name.as_str());
+                let value = nested(param, value, &param.name, &mut failed, def.validate_input, service);
                 scope.set(&param.name, &value)?;
                 params.insert(param.name.clone(), value);
             }
@@ -148,15 +176,23 @@ pub(crate) fn clean(
 }
 
 /// Java's `nestedParameterClean` for a `Map` parameter with nested `<parameter>` elements: each entry is cleaned and
-/// checked as a parameter, named `parent.child` in an error. Validating, only the declared entries are kept.
-fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, String)>, validate: bool) -> Value {
+/// checked as a parameter, named `parent.child` in an error. Validating, only the declared entries are kept. `outside`:
+/// the service, when the call comes from outside one ([`drop_stand_in`]).
+fn nested(
+    param: &ParamDef,
+    value: Value,
+    path: &str,
+    failed: &mut Vec<(String, String)>,
+    validate: bool,
+    outside: Option<&str>,
+) -> Value {
     let Value::Map(input) = value else {
         return value;
     };
     if param.children.is_empty() {
         return Value::Map(input);
     }
-    let source: BTreeMap<String, Value> = input
+    let mut source: BTreeMap<String, Value> = input
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
@@ -166,14 +202,17 @@ fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, 
         if child.name.is_empty() || child.required == Required::Disabled {
             continue;
         }
+        if outside.is_some_and(|service| drop_stand_in(service, child, &mut source)) {
+            out.shift_remove(&child.name);
+        }
         let child_path = format!("{path}.{}", child.name);
         match clean_param(child, &source, &mut scope, validate) {
             Ok(Some(value)) => {
-                let value = nested(child, value, &child_path, failed, validate);
+                let value = nested(child, value, &child_path, failed, validate, outside);
                 out.insert(child.name.clone(), value);
             }
             Ok(None) => {
-                if let Some(value) = input.get(&child.name) {
+                if let Some(value) = source.get(&child.name) {
                     out.insert(child.name.clone(), value.clone());
                 }
             }
@@ -530,7 +569,8 @@ pub fn auto_entity_name(def: &ServiceDef, auto: &AutoParams) -> Result<String, E
     Ok(entity_name)
 }
 
-/// The parameters `auto-parameters` makes from the fields of `entity`.
+/// The parameters `auto-parameters` makes from the fields of `entity`. Its custom fields are not among them: a service
+/// that takes `customFields` declares it, and so checks what is in it (docs/data/Custom-Fields.md).
 pub fn auto_fields(
     auto: &AutoParams,
     entity: &moqui_db::model::EntityDefinition,
@@ -570,7 +610,7 @@ pub fn auto_fields(
             Include::NonPk => !is_pk,
             Include::All => true,
         };
-        if !take || auto.exclude.iter().any(|excluded| excluded == name) {
+        if !take || name == CUSTOM_FIELDS || auto.exclude.iter().any(|excluded| excluded == name) {
             continue;
         }
         params.push(ParamDef {

@@ -30,7 +30,7 @@ ec.service.special().name("my.Services.notify#Shipped").parameters({ shipmentId 
 | `ec.service.sync()` | Runs in the caller's thread. `call()` returns the out-parameters. A failed call adds its errors to `ec.message` and the caller checks `ec.message.hasError()` ([Services](../logic/Services.md)) |
 | `ec.service.async()` | `call()` queues the call and returns nothing; `callFuture()` returns an object with `isDone()` and `get(timeoutMillis)` |
 | `ec.service.job(jobName)` | `parameters(map)`, `parameter(name, value)`, `run()`. A job that cannot start is an error in `ec.message` and `run()` returns null |
-| `ec.service.special()` | `name(...)`, `parameters(map)`, `parameter(name, value)`, then `registerOnCommit()` or `registerOnRollback()` |
+| `ec.service.special()` | `name(...)`, `parameters(map)`, `parameter(name, value)`, then `registerOnCommit()`, `registerOnRollback()` or, on this thread right after the commit, `runOnCommit()` |
 | `<service-call name="..." in-map="..." out-map="..."/>` | The same call from XML actions ([JS-XML-Actions](JS-XML-Actions.md)) |
 
 The builder members (`disableAuthz()`, `requireNewTransaction()`, `softValidate()`, `transactionTimeout()`, ...) are in [JS-Core-API](JS-Core-API.md). Writing a service is in [JS-Service-Scripts](JS-Service-Scripts.md), and what a failed call does to the transaction is in [Services](../logic/Services.md).
@@ -90,7 +90,7 @@ ec.service.sync().name("store#moqui.security.UserPreference")
 | Verb | |
 |---|---|
 | `create#Entity` | Creates the record. With one primary key field left out, it gets the entity's next sequenced id. With several, when the last one is left out it gets the next secondary sequence within the others (an item sequence id). A `fromDate` primary key left out is now |
-| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one |
+| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one. A status that a flow has is not cleared by a call in a request |
 | `store#Entity` | Creates the record when any primary key field is missing (sequenced as `create#`), else creates or updates it by its primary key. The `statusId` check of `update#` applies when the record exists |
 | `delete#Entity` | Deletes the record. Every primary key field is needed; `*` in one or more of them deletes each record that matches the other fields given |
 
@@ -594,7 +594,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.store#LocalizedMessage` | `original*`, `locale*`, `localized`, `expectedRevision` |
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
-| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts` |
+| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |

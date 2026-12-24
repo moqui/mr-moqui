@@ -101,6 +101,8 @@ const HELPERS: &[Helper] = &[
     helper(&["checkedRowsIn"], (3, 4), &[]),
     helper(&["checkedCall"], (1, 2), &["ec.service", "call("]),
     helper(&["checkedProbe"], (1, 2), &["ec.service", "probe("]),
+    helper(&["uncheckedCall"], (1, 2), &["ec.service", "call("]),
+    helper(&["uncheckedProbe"], (1, 2), &["ec.service", "probe("]),
     authz_off(&["find"], (1, 2), &["ec.entity.find"]),
     helper(&["one"], (1, 2), &[".one()"]),
     helper(&["oneWith"], (3, 3), &[]),
