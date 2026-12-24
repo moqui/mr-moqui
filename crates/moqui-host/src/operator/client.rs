@@ -526,7 +526,8 @@ fn sessions_not_ended(answer: &Value) -> Option<String> {
         format!("The sessions of {accounts} account(s) were not all ended")
     };
     Some(format!(
-        "{what}: see the log, then end them with `moqui operator end-links --reason TEXT`"
+        "{what}: see the log, then end them with `moqui operator end-links --reason TEXT`, which also ends every link, \
+         invitation and code that was handed out"
     ))
 }
 

@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             const notEnded = rotateOut?.sessionsNotEnded ? ec.l10n.localize('unknown') : Number(rotateOut?.accountsNotEnded || 0)
             if (notEnded)
                 ec.message.addMessage(ec.l10n.localize('Accounts whose sessions were not all ended') + ': ' + notEnded + '. '
-                    + ec.l10n.localize('See the log, then run: moqui operator end-links'), 'danger')
+                    + ec.l10n.localize('See the log, then run: moqui operator end-links (it also ends every link, invitation and code that was handed out)'), 'danger')
             if (Array.from(rotateOut?.externalList || []).length)
                 ec.message.addMessage(ec.l10n.localize('Change these at their providers') + ': '
                     + Array.from(rotateOut.externalList).join(', '), 'warning')

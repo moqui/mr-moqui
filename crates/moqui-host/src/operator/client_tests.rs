@@ -259,7 +259,7 @@ fn an_emergency_rotation_says_which_sessions_it_did_not_end() {
         "{some}"
     );
     let none = sessions_not_ended(&json!({"sessionsNotEnded": true})).unwrap();
-    assert!(none.contains("end-links"), "{none}");
+    assert!(none.contains("end-links") && none.contains("invitation"), "{none}");
 }
 
 #[test]
