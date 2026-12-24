@@ -938,6 +938,7 @@ fn end_frame_write(facade: &EntityFacade, token: u64, full_name: &str) {
     // the generations again: a definition or index read while the frame was open saw the rows as they were before it
     note_screen_config(facade, full_name);
     note_feed_definition(facade, full_name);
+    note_custom_field(facade, full_name);
     note_localized(facade, full_name);
     // The writes again, now that other threads may have read and cached the rows as they were before the end: one
     // sweep for all of them.
@@ -1481,6 +1482,25 @@ pub fn feed_definition_generation(facade: &EntityFacade) -> u64 {
     facade.inner.feed_definition_generation.load(AtomicOrdering::Acquire)
 }
 
+/// Counts writes to the custom field definitions, here or from a cluster peer, so they are read again
+/// ([`super::custom_fields`]). Counted again at the end of the write's transaction, as [`feed_definition_generation`]
+/// is. Reading it takes no lock.
+pub fn custom_field_generation(facade: &EntityFacade) -> u64 {
+    facade.inner.custom_field_generation.load(AtomicOrdering::Acquire)
+}
+
+fn note_custom_field(facade: &EntityFacade, full_name: &str) {
+    if super::custom_fields::is_definition(full_name) {
+        for generation in [
+            &facade.inner.custom_field_generation,
+            // a document leaves out the key of a field limited to groups
+            &facade.inner.feed_definition_generation,
+        ] {
+            generation.fetch_add(1, AtomicOrdering::AcqRel);
+        }
+    }
+}
+
 /// A data feed or data document definition entity: `DataFeed`, `DataFeedDocument`, or any `moqui.entity.document`
 /// entity. `DataFeedPending` rows are work, not definitions.
 pub(crate) fn is_feed_definition(full_name: &str) -> bool {
@@ -1600,13 +1620,14 @@ fn write_hooks(
 /// The entity-changed notice (plans/archive/High-Level-Review.md HL-024): moves every cache kept from entity rows outside the
 /// list and count caches, from this one place, for a write here (when it is over), a cluster peer's invalidation
 /// ([`clear_one_cache`]) and a whole-cache clear (`None`, every entity: [`clear_all_list_caches`]). The screen
-/// configuration, feed definition and localized generations, the definitions built at runtime, and through the
-/// `note_write` hook the authorization generation (group membership, tarpit rules and entity filter sets).
+/// configuration, feed definition, custom field and localized generations, the definitions built at runtime, and
+/// through the `note_write` hook the authorization generation (group membership, tarpit rules and entity filter sets).
 pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
     let Some(entity_name) = entity_name else {
         for generation in [
             &facade.inner.screen_config_generation,
             &facade.inner.feed_definition_generation,
+            &facade.inner.custom_field_generation,
             &facade.inner.localized_generation,
         ] {
             generation.fetch_add(1, AtomicOrdering::AcqRel);
@@ -1620,6 +1641,7 @@ pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
     let full_name = meta.as_ref().map_or(entity_name, |meta| meta.full_name.as_str());
     note_screen_config(facade, full_name);
     note_feed_definition(facade, full_name);
+    note_custom_field(facade, full_name);
     note_localized(facade, full_name);
     super::derived::note_write(facade, full_name);
     (crate::hooks::get().note_write)(Some(full_name));
@@ -1639,6 +1661,7 @@ pub fn peers_may_cache(facade: &EntityFacade, entity_name: &str) -> bool {
     let name = meta.full_name.as_str();
     let noticed = name.starts_with("moqui.screen.Subscreens")
         || is_feed_definition(name)
+        || super::custom_fields::is_definition(name)
         || name == "moqui.basic.LocalizedEntityField"
         || name == "moqui.basic.LocalizedMessage"
         || name.starts_with("moqui.entity.view.DbViewEntity")
@@ -2972,8 +2995,8 @@ fn cmp_order(left: &Value, right: &Value, descending: bool, nulls_first: bool) -
     }
 }
 
-/// `condition` with each text value converted to its field's date, time or number type, as a condition binds it in
-/// SQL (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
+/// `condition` with each value converted to its field's type, as a condition binds it in SQL
+/// (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
 /// memory has the time. `None` when the condition needs no change.
 pub(crate) fn typed_condition(
     facade: &EntityFacade,
@@ -2990,11 +3013,13 @@ pub(crate) fn typed_condition(
 /// [`typed_condition`] on one condition; `None` when nothing in it changes.
 fn retype(entity: &moqui_db::model::EntityDefinition, condition: &Condition) -> Option<Condition> {
     let typed = |field: &FieldRef, value: &Value| -> Option<Value> {
-        if field.entity_alias.is_some() || !matches!(value, Value::String(_)) {
+        if field.entity_alias.is_some() {
             return None;
         }
         let converted = moqui_db::sql::typed_value(entity.java_type_of(&field.name), value.clone());
-        (converted != *value).then_some(converted)
+        // by kind too: a number equals its text here
+        let changed = std::mem::discriminant(&converted) != std::mem::discriminant(value) || converted != *value;
+        changed.then_some(converted)
     };
     let one = |field: &FieldRef, value: &Value, make: fn(FieldRef, Value) -> Condition| {
         typed(field, value).map(|value| make(field.clone(), value))

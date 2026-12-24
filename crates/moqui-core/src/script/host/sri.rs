@@ -119,12 +119,12 @@ const SRI_JS: &str = r#"(function (global, hidden) {
     };
     for (const name of ["sendRedirectAndStopRender", "baseLinkUrl", "getBaseLinkUrl", "setFocusField", "uniqueId",
         "htmlText", "write", "stamp", "renderSection", "renderSectionValue", "renderSectionInclude", "checkCondition", "renderSubscreen", "renderIncludeScreen",
-        "renderDynamicForm", "renderUserColumnsForm", "renderText", "renderTextValue", "renderInlineText",
+        "renderDynamicForm", "renderFormForUser", "renderText", "renderTextValue", "renderInlineText",
         "writeInlineText", "takeTemplateWrite",
         "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
-        "getNamedValuePlain", "getFieldEntityValue", "getFieldOptions", "openFormList", "startFormListRow",
+        "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
         "endFormListRow", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
         "formListColumnCharWidths", "getFormNode", "getFormInstance", "getFormHiddenParameters",
         "getSavedFindFullLocation", "getUserFormListFinds", "getUserDefaultFormListFindId",
@@ -185,13 +185,7 @@ static SRI: &[Method] = &[
         render_include_screen
     ),
     method!("sri", "renderDynamicForm", [Text], Release, render_dynamic_form),
-    method!(
-        "sri",
-        "renderUserColumnsForm",
-        [Text],
-        Release,
-        render_user_columns_form
-    ),
+    method!("sri", "renderFormForUser", [Text], Release, render_form_for_user),
     method!("sri", "renderText", [Text, OptText], Release, render_text),
     method!("sri", "renderTextValue", [Text, OptText], Release, render_text_value),
     method!("sri", "renderInlineText", [Text], render_inline_text),
@@ -240,6 +234,20 @@ static SRI: &[Method] = &[
     ),
     method!("sri", "getNamedValuePlain", [Text, Node], Keep, get_named_value_plain),
     method!("sri", "getFieldEntityValue", [Node], Keep, get_field_entity_value),
+    method!(
+        "sri",
+        "hasCustomFields",
+        [Text, Text, OptText, OptBool],
+        Keep,
+        has_custom_fields
+    ),
+    method!(
+        "sri",
+        "customFieldText",
+        [Text, Text, OptValue],
+        Keep,
+        custom_field_text
+    ),
     method!("sri", "getFieldOptions", [Node], Release, get_field_options),
     method!("sri", "openFormList", [Text, OptBool], Release, open_form_list),
     method!("sri", "startFormListRow", [Value, Int], Release, start_form_list_row),
@@ -533,10 +541,10 @@ fn render_dynamic_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(done())
 }
 
-fn render_user_columns_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+fn render_form_for_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = opt_text(call, 0).to_string();
     let runner = call.ops.screen_runner()?;
-    in_render(|state| logic::render_user_columns_form(state, runner, &name)).map(Ret::from)
+    in_render(|state| logic::render_form_for_user(state, runner, &name)).map(Ret::from)
 }
 
 fn render_include_screen(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -780,6 +788,18 @@ fn get_named_value_plain(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn get_field_entity_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let widget = node(call, 0)?;
     in_render(|_| logic::get_field_entity_value(&widget)).map(Ret::from)
+}
+
+fn has_custom_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity_name, record, path) = (opt_text(call, 0), opt_text(call, 1), opt_text(call, 2));
+    let may_change = call.bool(3).unwrap_or(false);
+    in_render(|state| logic::has_custom_fields(state, entity_name, record, path, may_change)).map(Ret::from)
+}
+
+fn custom_field_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity_name, key) = (opt_text(call, 0).to_string(), opt_text(call, 1).to_string());
+    let text = crate::screen::custom_fields::custom_field_text(&entity_name, &key, &call.value_or_null(2));
+    Ok(Ret::from(text))
 }
 
 /// The `[key, text]` pairs the shim makes a `Map` of, so the order of the options is kept whatever the keys look like.

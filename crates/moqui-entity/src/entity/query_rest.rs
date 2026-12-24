@@ -242,6 +242,10 @@ pub fn rest(
             ErrorKind::Unauthorized,
             "This mail server belongs to a mail account: it is changed in the account's own settings",
         ));
+    } else if verb != Verb::Delete {
+        if let Some(refusal) = super::custom_fields::write_refusal(facade, &full_name, &parameters) {
+            return Err(kinded(ErrorKind::Validation, refusal));
+        }
     }
     // Java's generic entity REST never reads without a limit: with `pageNoLimit` it still takes 100.
     parameters.remove("pageNoLimit");
@@ -472,7 +476,7 @@ fn unopened_fields(
     keep_opened: bool,
     left_out: &mut dyn FnMut(&str),
 ) -> crate::entity::FieldMap {
-    let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
+    let encrypted = sensitive::encrypted_fields(facade, value.entity_name());
     if encrypted.is_empty() {
         return value.fields().clone();
     }

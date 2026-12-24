@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- For the CustomFields spec only: the forms an app has of a record, all on one page: of records that are there, with a field
+    of its own, and of a new one, made of nothing, of what the screen knows and of another record -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Forms">
+    <actions>
+        <entity-find entity-name="moqui.test.TestCustomLocked" list="recordList">
+            <econdition field-name="testId" operator="like" value="FORM%"/><order-by field-name="testId"/></entity-find>
+        <set field="known" from="{testTypeEnumId: 'CftDate'}"/>
+        <set field="copied" from="Object.assign({}, recordList.find(record => record.testId === 'FORM3')?.getMap(), {testId: null})"/>
+    </actions>
+    <widgets>
+        <section-iterate name="Records" list="recordList" entry="record"><widgets>
+            <form-single name="Edit" map="record" transition=".">
+                <field name="testId"><default-field><hidden/></default-field></field>
+                <field name="customFields.note" from="record.customFields?.note"><default-field title="Our note"><text-line/></default-field></field>
+                <auto-fields-custom entity-name="moqui.test.TestCustomLocked" screen-path="customFieldsTest/Record"/>
+                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+            </form-single>
+        </widgets></section-iterate>
+        <form-single name="New" map="nothing" transition=".">
+            <field name="testTypeEnumId"><default-field title="Type"><drop-down><option key="CftText"/><option key="CftDate"/></drop-down></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked" screen-path="customFieldsTest/Record"/>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+        <form-single name="Known" map="known" transition=".">
+            <field name="testTypeEnumId"><default-field><hidden/></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked" screen-path="customFieldsTest/Record"/>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+        <form-single name="Copy" map="copied" transition=".">
+            <field name="testTypeEnumId"><default-field><hidden/></default-field></field>
+            <field name="customFields.pieces" from="copied.customFields?.pieces"><default-field title="Pieces"><display also-hidden="false"/></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked" screen-path="customFieldsTest/Record"/>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

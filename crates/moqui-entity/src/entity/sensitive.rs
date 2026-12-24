@@ -231,6 +231,12 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "acmename",
     "acmechallenge",
     "acmecertificate",
+    // a custom field's key, type and group limit: CustomFieldServices keep what its stored values are and who sees them
+    "customfield",
+    "customfieldoption",
+    "customfieldscreen",
+    "customfieldrecordtype",
+    "customfieldusergroup",
     // a job's serviceName and parameters run with authorization off; its users decide whom it runs as
     "servicejob",
     "servicejobparameter",
@@ -578,16 +584,28 @@ pub struct GenericAccess {
     pub secret: Vec<String>,
     /// The encrypted fields ([`encrypted_fields`]): answered only as whether one is set, never a condition.
     pub encrypted: Vec<String>,
+    /// The custom fields the current user may not see ([`super::custom_fields`]): never answered, never a condition.
+    pub custom: super::custom_fields::CustomFieldLimits,
 }
 
 impl GenericAccess {
     /// A field generic access never answers in clear or takes a condition or order on: a password field (by name on
-    /// any entity, or by origin through a view) or an encrypted one.
+    /// any entity, or by origin through a view), an encrypted one, or a custom field the user may not see, named as a
+    /// key (`customFields.weight`) or as an alias of a view. `customFields` itself is not one: its value is limited
+    /// ([`Self::limit`]).
     #[must_use]
     pub fn hidden(&self, field: &str) -> bool {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field)
             || self.secret.iter().any(|name| name == field)
             || self.encrypted.iter().any(|name| name == field)
+            || self.custom.hides(field)
+    }
+
+    /// `value` of `field` as generic access answers it: of a record's `customFields`, only the ones the user sees. For a
+    /// field that is not [`Self::hidden`].
+    #[must_use]
+    pub fn limit(&self, field: &str, value: Value) -> Value {
+        self.custom.limit(field, value)
     }
 
     /// A password field, by name on any entity or by origin through a view.
@@ -596,10 +614,22 @@ impl GenericAccess {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field) || self.secret.iter().any(|name| name == field)
     }
 
-    /// The fields of one record as generic access answers them: the password fields left out, and each encrypted
-    /// field replaced by `<field>IsSet`, true when it has a value.
+    /// `value` of `field` as an answer or a file has it, or `None` for a field left out: a hidden one, and
+    /// `customFields` with no value the user sees.
+    fn shown(&self, field: &str, value: Value) -> Option<Value> {
+        if self.hidden(field) {
+            return None;
+        }
+        let had = !value.is_null();
+        let value = self.limit(field, value);
+        (!had || !value.is_null()).then_some(value)
+    }
+
+    /// The fields of one record as generic access answers them: the password fields and the custom fields the user may
+    /// not see left out, and each encrypted field replaced by `<field>IsSet`, true when it has a value.
     #[must_use]
-    pub fn conceal(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    pub fn conceal(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
         let mut out = Vec::with_capacity(fields.len());
         for (name, value) in fields {
             if self.encrypted.contains(&name) {
@@ -607,18 +637,25 @@ impl GenericAccess {
                     format!("{name}IsSet"),
                     Value::Bool(!moqui_lib::object::is_empty(&value)),
                 ));
-            } else if !self.hidden(&name) {
+            } else if let Some(value) = self.shown(&name, value) {
                 out.push((name, value));
             }
         }
         out
     }
 
-    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields left
-    /// out.
+    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields, and the
+    /// custom fields the user may not see, left out.
     #[must_use]
-    pub fn drop_hidden(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-        fields.into_iter().filter(|(name, _)| !self.hidden(name)).collect()
+    pub fn drop_hidden(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
+        fields
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = self.shown(&name, value)?;
+                Some((name, value))
+            })
+            .collect()
     }
 }
 
@@ -633,6 +670,7 @@ pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -
         write: read && !is_generic_write_refused(entity_name) && !is_generic_write_refused(&full_name),
         secret: secret_fields(facade, entity_name),
         encrypted: encrypted_fields(facade, entity_name),
+        custom: super::custom_fields::CustomFieldLimits::of(facade, entity_name),
     }
 }
 
@@ -823,6 +861,8 @@ mod tests {
             "moqui.server.AcmeCertificate",
             "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
+            "moqui.entity.CustomField",
+            "moqui.entity.CustomFieldUserGroup",
             "moqui.monitor.RecoveryAction",
             "moqui.monitor.RecoveryAdapter",
             "moqui.monitor.RecoveryPolicy",

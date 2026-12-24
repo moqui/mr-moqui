@@ -17,6 +17,7 @@
 pub mod audit_identity;
 pub mod cache;
 pub mod crypto;
+pub mod custom_fields;
 pub mod datasource;
 pub mod decrypt_log;
 pub mod document;

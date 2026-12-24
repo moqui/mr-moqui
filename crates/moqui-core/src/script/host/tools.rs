@@ -1191,6 +1191,8 @@ macro_rules! tools_js {
     // ... and the entities their writes refuse besides: those only their own services write; with a field name, also a
     // password field of the entity and an identity field of UserAccount
     wu.isGenericWriteRefused = host.isGenericWriteRefused;
+    // a record's getPlainValueMap as those tools show it
+    wu.genericRecord = host.genericRecord;
 })"#
     };
 }
@@ -1345,6 +1347,7 @@ static METHODS: &[Method] = &[
         [OptValue, OptValue],
         is_generic_write_refused
     ),
+    method!("tools", "genericRecord", [OptValue], generic_record),
     method!(
         "tools",
         "getAvailableTimeZones",
@@ -3605,6 +3608,44 @@ fn is_generic_write_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 || identity(&name)
         }
     }))
+}
+
+/// `WebUtilities.genericRecord(plainValueMap)`: what `getPlainValueMap` gives, each record in it as generic access answers
+/// one ([`crate::entity::sensitive::GenericAccess::conceal`]), by the entity its `_entity` names; the records of an entity
+/// generic access does not read left out. Null for null.
+fn generic_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let facade = entity_facade()?;
+    Ok(Ret::Value(
+        concealed(&facade, call.value_or_null(0)).unwrap_or(Value::Null),
+    ))
+}
+
+fn concealed(facade: &crate::entity::EntityFacade, value: Value) -> Option<Value> {
+    match value {
+        Value::Map(entries) => {
+            let entity = entries.get("_entity").map(moqui_lib::object::to_plain_string);
+            let fields: Vec<(String, Value)> = match entity {
+                Some(entity) => {
+                    let access = crate::entity::sensitive::generic_access(facade, &entity);
+                    if !access.read {
+                        return None;
+                    }
+                    access.conceal(entries.into_iter().collect())
+                }
+                None => entries.into_iter().collect(),
+            };
+            Some(Value::Map(
+                fields
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, concealed(facade, value)?)))
+                    .collect(),
+            ))
+        }
+        Value::List(items) => Some(Value::List(
+            items.into_iter().filter_map(|item| concealed(facade, item)).collect(),
+        )),
+        other => Some(other),
+    }
 }
 
 fn camel_case_to_pretty(call: &mut Call<'_>) -> Result<Ret, HostError> {

@@ -83,6 +83,10 @@ pub struct EntityHooks {
     pub agent_id: fn() -> Option<String>,
     /// The user is in the group.
     pub in_group: fn(&str) -> Result<bool, Error>,
+    /// The user holds the permission.
+    pub has_permission: fn(&str) -> Result<bool, Error>,
+    /// The user acts by a credential made for one purpose (an app password, an access token, a key for one service).
+    pub narrow_credential: fn() -> bool,
     /// The user's locale (`ec.user.locale`).
     pub locale: fn() -> String,
     /// The user's time zone, else the server's.
@@ -180,6 +184,8 @@ impl EntityHooks {
         visit_id: || None,
         agent_id: || None,
         in_group: |_| Ok(false),
+        has_permission: |_| Ok(false),
+        narrow_credential: || false,
         locale: || "en_US".to_string(),
         time_zone: moqui_lib::object::text_time_zone,
         entity_eca_disabled: || false,
@@ -391,4 +397,36 @@ pub fn trace_transaction() -> Option<Box<dyn TransactionTrace>> {
 /// [`StatementTrace`] of one statement, inside a trace.
 pub fn trace_statement(sql: &str) -> Option<Box<dyn StatementTrace>> {
     (get().trace_statement)(sql)
+}
+
+/// The user of this crate's own tests, which have no framework: none, or one of
+/// [`crate::testing::json_fields::VIEWERS`].
+#[cfg(test)]
+pub(crate) mod viewer {
+    use std::cell::Cell;
+
+    use super::EntityHooks;
+
+    thread_local! {
+        static USER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    /// Run `body` as `user`: `member` is in every group, and `admin` in none and administers the custom fields.
+    pub(crate) fn as_user<T>(user: &'static str, body: impl FnOnce() -> T) -> T {
+        USER.set(Some(user));
+        let result = body();
+        USER.set(None);
+        result
+    }
+
+    inventory::submit! {
+        EntityHooks {
+            user_id: || USER.get().map(str::to_string),
+            in_group: |_| Ok(USER.get() == Some("member")),
+            has_permission: |permission| {
+                Ok(USER.get() == Some("admin") && permission == crate::entity::custom_fields::ADMIN_PERMISSION)
+            },
+            ..EntityHooks::NONE
+        }
+    }
 }

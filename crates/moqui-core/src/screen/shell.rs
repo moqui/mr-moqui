@@ -169,7 +169,7 @@ pub struct PageAction {
 /// The provider hooks an app root's `shell-providers` may declare (plans/archive/Comms-Framework.md §3.3): services the framework
 /// calls through [`crate::service`]'s `call#Providers` and combines, so several apps answer one hook. Each is declared
 /// with a provider-qualified `name`, a `service` and a `sequence`, and merged by `name` in a screen-extend.
-pub const PROVIDER_HOOKS: [&str; 17] = [
+pub const PROVIDER_HOOKS: [&str; 18] = [
     "inbox-source",
     "recipient-source",
     "record-lookup",
@@ -195,6 +195,8 @@ pub const PROVIDER_HOOKS: [&str; 17] = [
     // a person's details for a form of a web page: the user's own and the contacts they may see (ShellServices
     // get#FillRecords, the desktop's "Fill from a contact"; plans/archive/Autofill-Tools.md §3.8)
     "fill-source",
+    // the screens whose custom fields the current user manages (CustomFieldServices store#CustomField)
+    "custom-field-screens",
 ];
 
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root

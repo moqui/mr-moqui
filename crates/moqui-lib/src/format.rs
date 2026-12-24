@@ -243,7 +243,8 @@ fn digits(value: Decimal, layout: &Layout) -> (String, String) {
     }
     let max_frac = u32::try_from(layout.max_frac).unwrap_or(u32::MAX).min(28);
     let rounded = value.round_dp_with_strategy(max_frac, RoundingStrategy::MidpointNearestEven);
-    let text = format!("{:.*}", max_frac as usize, rounded);
+    // with no precision: `Decimal` panics on one that takes it past the digits it can hold
+    let text = rounded.to_string();
     let (int_part, frac_part) = text.split_once('.').unwrap_or((text.as_str(), ""));
     let mut frac = frac_part.trim_end_matches('0').to_string();
     while frac.len() < layout.min_frac {
@@ -594,6 +595,32 @@ mod tests {
         assert_eq!(format_number(value, Some("0.00"), "en_US").unwrap(), "0.14");
         let value = Decimal::from_str("2.5").unwrap();
         assert_eq!(format_number(value, Some("0"), "en_US").unwrap(), "2");
+    }
+
+    #[test]
+    fn a_number_has_as_many_digits_as_a_decimal_holds() {
+        let shown = |text: &str, pattern: Option<&str>| {
+            format_number(Decimal::from_str(text).unwrap(), pattern, "en_US").unwrap()
+        };
+        let twenty = "12345678901234567890";
+        assert_eq!(shown(twenty, None), "12,345,678,901,234,567,890");
+        assert_eq!(shown(twenty, Some("0.00")), "12345678901234567890.00");
+        assert_eq!(shown(&format!("-{twenty}.5"), None), "-12,345,678,901,234,567,890.5");
+        // half-even, to the even digit below and above
+        assert_eq!(shown(&format!("{twenty}.125"), Some("0.00")), "12345678901234567890.12");
+        assert_eq!(shown(&format!("{twenty}.135"), Some("0.00")), "12345678901234567890.14");
+        assert_eq!(shown(&format!("{twenty}.5"), Some("0")), twenty);
+        let most = "1234567890123456789012345678";
+        assert_eq!(shown(most, None), "1,234,567,890,123,456,789,012,345,678");
+        assert_eq!(shown(most, Some("0.00")), format!("{most}.00"));
+        assert_eq!(
+            shown("123456789012345678901234567.5", Some("0")),
+            "123456789012345678901234568"
+        );
+        assert_eq!(
+            shown("79228162514264337593543950335", Some("0.0")),
+            "79228162514264337593543950335.0"
+        );
     }
 
     #[test]

@@ -59,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-single"/>
             </xs:choice>
             <xs:element minOccurs="0" ref="field-layout"/>
@@ -220,6 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-list"/>
             </xs:choice>
             <xs:element name="form-list-column" minOccurs="0" maxOccurs="unbounded"><xs:annotation>
@@ -623,6 +625,40 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="field-type" default="find-display" type="auto-field-type"/>
         <xs:attribute name="auto-columns" default="true" type="boolean"/>
+    </xs:complexType></xs:element>
+    <xs:element name="auto-fields-custom"><xs:annotation><xs:documentation>
+            The custom fields defined for an entity (docs/data/Custom-Fields.md, On screens) that the user sees and that
+            are on this screen: in a form-single an input or a display each, in a form-list a column each, with a
+            condition in the find options and in the column picker as defined. They are named customFields.[key]. In a
+            form-single the values are those of the customFields of the form's map, and a map without the entity's
+            primary key is a new record, which gets the defaults and is asked for what is required. A field the form has
+            itself is left as it is. Each render merges them for its user; a form that gets none is rendered as without
+            this element.
+        </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="field-type" default="edit">
+            <xs:annotation><xs:documentation>edit: an input for each field the user may change, in a form-single.
+                display: text only, and no condition in a list. find-display: a list's, with its conditions.
+                A form-list always displays; edit is the same as find-display there.</xs:documentation></xs:annotation>
+            <xs:simpleType>
+                <xs:restriction base="xs:token">
+                    <xs:enumeration value="edit"/>
+                    <xs:enumeration value="display"/>
+                    <xs:enumeration value="find-display"/>
+                </xs:restriction>
+            </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="screen-path" type="xs:string"><xs:annotation><xs:documentation>The screen the fields are chosen for,
+            as a path below the apps root (Projects/WorkItems/WorkItemDetail), expanded; the screen being rendered when left
+            out. For a form on a dialog or a tab of its own.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="options-transition" type="xs:string"><xs:annotation><xs:documentation>A transition of the screen that
+            answers the options of a user or party field as dynamic-options takes them, given term, customFieldId and type
+            (CftUser or CftParty). Without it such a field is a text-line for the ID.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="after" type="name-field"><xs:annotation><xs:documentation>The form's field that the custom fields
+            follow; the field before this element when left out. In a field-layout they go below the line of that field,
+            or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
+            share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">

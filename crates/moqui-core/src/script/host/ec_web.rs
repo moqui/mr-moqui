@@ -185,8 +185,9 @@ fn map_value(entries: std::collections::BTreeMap<String, Value>) -> Value {
 }
 
 /// A value for a JSON response with its entity values and lists as plain maps and lists, at any depth, as Java's Jackson
-/// writes them (`sendJsonResponse(enumList)` sends the rows, not "<object>").
-fn json_plain(value: Value) -> Value {
+/// writes them (`sendJsonResponse(enumList)` sends the rows, not "<object>"). What leaves names out of an answer
+/// ([`crate::entity::custom_fields::strip_custom_fields`]) looks in maps, so it comes after this.
+pub(crate) fn json_plain(value: Value) -> Value {
     match value {
         Value::Object(_) => {
             if let Some(map) = crate::script::value_map(&value) {
@@ -204,7 +205,8 @@ fn json_plain(value: Value) -> Value {
 }
 
 fn send_json_response(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::web::send_json_response(json_plain(call.value_or_null(0)));
+    let body = crate::entity::custom_fields::strip_custom_fields(json_plain(call.value_or_null(0)));
+    crate::web::send_json_response(body);
     Ok(Ret::Undefined)
 }
 

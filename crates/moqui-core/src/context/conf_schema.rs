@@ -327,6 +327,7 @@ pub static CATALOG: &[Unit] = &[
             keyed("screen-output", &["type"], SCREENS),
             keyed("screen", &["location"], SCREENS).children(&[keyed("subscreens-item", &["name"], SCREENS)]),
             single("pdf", Class::Live),
+            keyed("custom-field-record", &["type"], SCREENS),
         ]),
     single(
         "service-facade",

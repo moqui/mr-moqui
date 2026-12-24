@@ -47,6 +47,7 @@ use super::suggest;
 use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
+use moqui_db::json_field::JSON_TYPE;
 
 /// Rows when neither the call nor the model says.
 pub const DEFAULT_LIMIT: usize = 25;
@@ -704,10 +705,13 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
     let secrets = conf
         .conf()
         .data_entity_secrets(&text_of("packageName"), &text_of("entityName"));
+    // the custom fields the user sees, of a view's aliases too
+    let limits = moqui_core::entity::custom_fields::CustomFieldLimits::of(&facade, &full);
     let names: Vec<&str> = all_fields
         .iter()
         .filter(|(name, encrypted, _)| !encrypted && (secrets || !secret_name(name)))
         .map(|(name, _, _)| name.as_str())
+        .filter(|name| !limits.hides(name))
         .collect();
     let unknown = |field: &str| {
         ToolError::new(
@@ -716,6 +720,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         )
         .did_you_mean(suggest::nearest(field, names.iter().copied(), 3))
     };
+    // a record's custom fields as a whole take no test and no order, which would tell of the ones the user does not see
+    let refuse_whole = |field: &str| {
+        let whole = |(name, _, kind): &(String, bool, String)| name == field && kind == JSON_TYPE;
+        if !all_fields.iter().any(whole) {
+            return Ok(());
+        }
+        Err(ToolError::new(
+            "unknown_field",
+            format!("{field} is a map of values: a test and an order name another field."),
+        ))
+    };
     let now = user_now(ctx);
     let (tests, resolved) = tests_of(read.filters, &now);
     let mut conditions = Vec::new();
@@ -723,6 +738,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         if !names.contains(&field.as_str()) {
             return Err(unknown(field));
         }
+        refuse_whole(field)?;
         let value = Value::string;
         conditions.push(match test {
             Test::Equals(text) => Condition::equals(field.as_str(), value(text)),
@@ -751,6 +767,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
             if !names.contains(&field) {
                 return Err(unknown(field));
             }
+            refuse_whole(field)?;
             order.push((field.to_string(), descending));
         }
     }
@@ -768,9 +785,14 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         }
         read.fields.to_vec()
     };
+    // the audit log has the values of custom fields too
+    let unseen = limits.audit_condition();
     let find = || -> Result<moqui_core::entity::EntityFind, moqui_lib::error::Error> {
         let mut find = facade.find(&full)?.disable_authz();
         for condition in &conditions {
+            find = find.condition(condition.clone());
+        }
+        if let Some(condition) = &unseen {
             find = find.condition(condition.clone());
         }
         Ok(find)
@@ -792,6 +814,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         .limit(i64::try_from(read.limit).unwrap_or(25))
         .list()
         .map_err(failed)?;
+    // of a record's custom fields, the ones the user sees whose name says no secret
+    let cell = |field: &str, value: &Value| match limits.document(field) {
+        Some(_) => match limits.limit(field, value.clone()) {
+            Value::Map(mut keys) => {
+                keys.retain(|key, _| secrets || !secret_name(key));
+                moqui_lib::json::to_json(&Value::Map(keys)).to_string()
+            }
+            _ => String::new(),
+        },
+        None => to_plain_string(value),
+    };
     let rows: Vec<Vec<String>> = rows
         .values()
         .iter()
@@ -801,7 +834,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
                 .map(|field| {
                     row.get(field)
                         .filter(|value| !value.is_null())
-                        .map(to_plain_string)
+                        .map(|value| cell(field, value))
                         .unwrap_or_default()
                 })
                 .collect()

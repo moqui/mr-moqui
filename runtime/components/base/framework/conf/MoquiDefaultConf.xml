@@ -1154,6 +1154,8 @@
             (/usr/bin, /snap/bin, /opt; /Applications; Program Files). Startup logs each one found and the one used. With
             none the server starts and PDF reports it is not available. -->
         <pdf chromium-path="" page-limit="4" timeout="60" preview-max-size="26214400"/>
+        <!-- what a custom field of a user is a record of; a component with parties says what one of a party is -->
+        <custom-field-record type="CftUser" entity-name="moqui.security.UserAccount" text="UserAccountNameTemplate"/>
         <!-- Each type is written by a JavaScript macro module, see framework/template/screen/. These are the only render
             modes: there are none built in. output-kind is how a failed section is written (text, html, vue or json);
             without it the mime type decides: application/json is json, text/html is html, anything else text. -->

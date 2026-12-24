@@ -257,11 +257,12 @@ fn fenced_call(call: &SimCall, label: &str) -> Result<BTreeMap<String, Value>, S
     }
     let (ran, effects) = {
         let fence = fence::enter_sim(label.to_string());
-        let ran = moqui_core::service::call::sync_checked(
-            &call.service_name,
-            &call.parameters,
-            &moqui_core::service::call::CallOptions::default(),
-        );
+        // a user's step is refused the custom fields the call it tries would be; one of the system's own work is not
+        let options = moqui_core::service::call::CallOptions {
+            on_behalf: moqui_core::user::current_user_id().is_ok_and(|user| user.is_some()),
+            ..Default::default()
+        };
+        let ran = moqui_core::service::call::sync_checked(&call.service_name, &call.parameters, &options);
         let effects: Vec<String> = fence.violations().iter().map(fence::Violation::describe).collect();
         (ran, effects)
     };

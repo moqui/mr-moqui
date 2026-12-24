@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- EditField: the form of a custom field, new or changed, in a dialog of CustomFields (docs/data/Custom-Fields.md). What it
+    offers, and what it may save, are the user's by org.moqui.impl.CustomFieldServices. An app that shows CustomFields at a
+    location of its own takes this screen in as its subscreen. -->
+<!-- hemp: tools:outline/CustomFields -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Custom field" default-menu-include="false" standalone="true">
+    <parameter name="customFieldId"/>
+
+    <transition name="storeField" method="post">
+        <actions>
+            <service-call name="org.moqui.impl.CustomFieldServices.store#CustomField" out-map="stored"
+                    in-map="ec.resource.script('component://tools/template/CustomFieldForm.js').parameters(context)"/>
+            <if condition="ec.message.hasError()"><script>ec.resource.script('component://tools/template/CustomFieldForm.js').showErrors()</script>
+                <else><message type="success">Custom field saved</message></else></if>
+        </actions>
+        <default-response url=".."/>
+        <error-response url="."/>
+    </transition>
+    <!-- the screens that show the custom fields of a record, the fields that say its type, and their values -->
+    <transition name="choices" method="get" read-only="true">
+        <parameter name="choice"/>
+        <actions>
+            <service-call name="org.moqui.impl.CustomFieldServices.find#CustomField" out-map="found"
+                    in-map="{customFieldId, entityName, includeEnded: true, appPath: ec.context.adminMount?.customFieldApp}"/>
+            <script><![CDATA[
+                const form = ec.resource.script('component://tools/template/CustomFieldForm.js')
+                const field = customFieldId ? found.fieldList[0] : null
+                ec.web.sendJsonResponse(choice === 'screens'
+                    ? form.withHeld(found.screenList.filter(screen => screen.entityNames.includes(entityName)).map(screen => ({value: screen.screenPath, label: screen.label})), field?.screens)
+                    : choice === 'typeFields' ? found.typeFieldList.map(field => ({value: field.name, label: field.label}))
+                    : form.withHeld(found.typeFieldList.find(field => field.name === typeFieldName)?.values, field?.typeFieldName === typeFieldName ? field.recordTypes : []))
+            ]]></script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.impl.CustomFieldServices.find#CustomField" out-map="found"
+                in-map="{customFieldId: customFieldId || '-', includeEnded: true, appPath: ec.context.adminMount?.customFieldApp}"/>
+        <script><![CDATA[
+            const form = ec.resource.script('component://tools/template/CustomFieldForm.js')
+            field = customFieldId ? found.fieldList[0] : null
+            mayEdit = customFieldId ? !!field?.mayEdit : found.entityList.length > 0
+            fieldValues = form.values(field)
+            groupOptions = form.withHeld(found.groupList.map(group => ({value: group.userGroupId, label: group.label})),
+                field?.userGroups.map(group => ({value: group.userGroupId, label: group.label})))
+            if (!field && found.entityList.length === 1) fieldValues.entityName = found.entityList[0].entityName
+            // a limit that a general administrator set, or to groups that the user's app does not offer, is not theirs to change
+            limitText = !field || field.mayLimit ? '' : field.groupsText
+                ? ec.resource.expand('Only ${groups}. Only a general administrator changes this.', null, {groups: field.groupsText})
+                : ec.l10n.localize('No group. Only a general administrator changes this.')
+            endedOptions = Array.from(field?.options || []).filter(option => option.ended).map(option => `${option.optionValue} = ${option.label}`).join(', ')
+        ]]></script>
+    </actions>
+    <widgets>
+        <section name="EditSection" condition="mayEdit">
+            <widgets>
+                <!-- hemp: tools:outline/CustomFields#e4hzn -->
+                <form-single name="CustomField" transition="storeField" map="fieldValues">
+                    <field name="customFieldId"><default-field><hidden/></default-field></field>
+                    <field name="revision"><default-field><hidden/></default-field></field>
+                    <field name="entityName">
+                        <conditional-field condition="field" title="Record"><display text="${field.entityLabel}"/></conditional-field>
+                        <default-field title="Record" required="true"><drop-down required-manual-select="true">
+                            <list-options list="found.entityList" key="${entityName}" text="${label}"/></drop-down></default-field>
+                    </field>
+                    <field name="label"><default-field title="Label" required="true"><text-line size="40" maxlength="255"/></default-field></field>
+                    <field name="fieldKey">
+                        <conditional-field condition="field" title="Key"><display/></conditional-field>
+                        <default-field title="Key"><text-line size="30" maxlength="60"/>
+                            <label type="div" style="text-caption m-muted" text="The name in finds, exports and services, which never changes. Left empty, it is made from the label."/></default-field>
+                    </field>
+                    <field name="fieldTypeEnumId">
+                        <default-field title="Type" required="true" tooltip="Stays as it is once a record has a value"><drop-down required-manual-select="true">
+                            <entity-options key="${enumId}" text="${description}"><entity-find entity-name="moqui.basic.Enumeration">
+                                <econdition field-name="enumTypeId" value="CustomFieldType"/><order-by field-name="sequenceNum"/></entity-find></entity-options>
+                        </drop-down></default-field>
+                    </field>
+                    <field name="help"><default-field title="Help" tooltip="Shown with the field in a form"><text-line size="60" maxlength="1000"/></default-field></field>
+                    <field name="sequenceNum"><default-field title="Order" tooltip="Fields are shown by this number, those without one last"><text-line size="5" format="0"/></default-field></field>
+
+                    <field name="isRequired"><default-field title=""><check><option key="Y" text="Required"/></check></default-field></field>
+                    <field name="defaultValue"><default-field title="Default"><text-line size="30" maxlength="255"/>
+                        <label type="div" style="text-caption m-muted" text="For a new record. For a list, one of its options."/></default-field></field>
+                    <field name="minValue"><default-field title="Minimum"><text-line size="20"/>
+                        <visible-when field="fieldTypeEnumId" value="CftInteger,CftDecimal,CftDate,CftDateTime"/></default-field></field>
+                    <field name="maxValue"><default-field title="Maximum"><text-line size="20"/>
+                        <visible-when field="fieldTypeEnumId" value="CftInteger,CftDecimal,CftDate,CftDateTime"/></default-field></field>
+                    <field name="maxLength"><default-field title="Maximum length"><text-line size="8" format="0"/>
+                        <visible-when field="fieldTypeEnumId" value="CftText,CftLongText,CftLink"/></default-field></field>
+                    <field name="optionText"><default-field title="Options, one on each line">
+                        <text-area rows="6" cols="50"/>
+                        <label type="div" style="text-caption m-muted" text="A new option is its label alone. For the others keep what is before the =, which records hold, and change the label after it. One that is left out ends when a record has it."/>
+                        <visible-when field="fieldTypeEnumId" value="CftChoice,CftChoices"/></default-field></field>
+                    <field name="endedOptions">
+                        <conditional-field condition="endedOptions !== ''" title="Ended options"><display text="${endedOptions}"/></conditional-field>
+                        <default-field><hidden/></default-field></field>
+
+                    <field name="screens"><default-field title="Screens" tooltip="${found.mayShare ? 'With none it is on every screen that shows the record' : 'The screens you manage'}">
+                        <drop-down allow-multiple="true" allow-empty="true"><dynamic-options transition="choices" server-search="false" parameter-map="{choice:'screens', customFieldId:customFieldId}">
+                            <depends-on field="entityName"/></dynamic-options></drop-down></default-field></field>
+                    <field name="typeFieldName"><default-field title="Limit to a type of record" tooltip="For some types of record alone: choose which type, then its values">
+                        <drop-down allow-empty="true"><dynamic-options transition="choices" server-search="false" parameter-map="{choice:'typeFields'}">
+                            <depends-on field="entityName"/></dynamic-options></drop-down></default-field></field>
+                    <field name="recordTypes"><default-field title="Types">
+                        <drop-down allow-multiple="true" allow-empty="true"><dynamic-options transition="choices" server-search="false" parameter-map="{choice:'types', customFieldId:customFieldId}">
+                            <depends-on field="entityName"/><depends-on field="typeFieldName"/></dynamic-options></drop-down></default-field></field>
+                    <field name="showInList"><default-field title=""><check><option key="Y" text="A column in lists"/></check></default-field></field>
+                    <field name="isFilter"><default-field title=""><check><option key="Y" text="In find options"/></check></default-field></field>
+                    <field name="isIndexed"><default-field title="" tooltip="Finds by the field are faster on a large table"><check><option key="Y" text="Indexed"/></check></default-field></field>
+
+                    <field name="limitToGroups">
+                        <conditional-field condition="limitText !== ''" title="Seen by"><display text="${limitText}" also-hidden="false"/>
+                            <label type="div" style="text-caption m-muted" text="General administrators always see it."/></conditional-field>
+                        <default-field title="Seen by"><drop-down>
+                            <option key="N" text="Everyone who sees the record"/><option key="Y" text="Only the groups below"/></drop-down>
+                            <label type="div" style="text-caption m-muted" text="General administrators always see it."/></default-field></field>
+                    <field name="seeGroups"><conditional-field condition="limitText !== ''"><ignored/></conditional-field>
+                        <default-field title="Groups that see it">
+                        <drop-down allow-multiple="true" allow-empty="true"><list-options list="groupOptions" key="${value}" text="${label}"/></drop-down>
+                        <visible-when field="limitToGroups" value="Y"/></default-field></field>
+                    <field name="changeGroups"><conditional-field condition="limitText !== ''"><ignored/></conditional-field>
+                        <default-field title="Groups that change it" tooltip="These see it too">
+                        <drop-down allow-multiple="true" allow-empty="true"><list-options list="groupOptions" key="${value}" text="${label}"/></drop-down>
+                        <visible-when field="limitToGroups" value="Y"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    <field-layout>
+                        <field-group title="Field">
+                            <field-row><field-ref name="entityName"/><field-ref name="fieldTypeEnumId"/></field-row>
+                            <field-row><field-ref name="label"/><field-ref name="fieldKey"/></field-row>
+                            <field-row><field-ref name="help"/><field-ref name="sequenceNum"/></field-row>
+                        </field-group>
+                        <field-group title="Values">
+                            <field-ref name="optionText"/><field-ref name="endedOptions"/>
+                            <field-row><field-ref name="isRequired"/><field-ref name="defaultValue"/></field-row>
+                            <field-row><field-ref name="minValue"/><field-ref name="maxValue"/></field-row>
+                            <field-ref name="maxLength"/>
+                        </field-group>
+                        <field-group title="Where it is shown">
+                            <field-ref name="screens"/>
+                            <field-row><field-ref name="typeFieldName"/><field-ref name="recordTypes"/></field-row>
+                            <field-row-big><field-ref name="showInList"/><field-ref name="isFilter"/><field-ref name="isIndexed"/></field-row-big>
+                        </field-group>
+                        <field-group title="Who sees it">
+                            <field-ref name="limitToGroups"/>
+                            <field-row><field-ref name="seeGroups"/><field-ref name="changeGroups"/></field-row>
+                        </field-group>
+                        <field-ref name="customFieldId"/><field-ref name="revision"/><field-ref name="submitButton"/>
+                    </field-layout>
+                </form-single>
+            </widgets>
+            <fail-widgets><label type="p" style="m-muted" text="This custom field is not there, or is not yours to change."/></fail-widgets>
+        </section>
+    </widgets>
+</screen>

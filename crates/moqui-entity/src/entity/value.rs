@@ -2528,8 +2528,12 @@ fn pk_key(entity: &EntityDefinition, values: &FieldMap) -> u64 {
     hasher.finish()
 }
 
+/// The key's values as [`pk_condition`]'s statement binds them.
 fn pk_params(entity: &EntityDefinition, values: &FieldMap) -> Result<Vec<Value>, Error> {
-    Ok(pk_values(entity, values)?.into_values().collect())
+    Ok(pk_values(entity, values)?
+        .into_iter()
+        .map(|(field, value)| moqui_db::sql::typed_value(entity.java_type_of(&field), value))
+        .collect())
 }
 
 fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Condition, Error> {

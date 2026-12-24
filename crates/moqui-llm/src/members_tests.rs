@@ -1743,11 +1743,32 @@ fn an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write() {
         Some("old text"),
         "a proposal writes nothing"
     );
+    // a record's custom fields are no field for it, whose current values it would show the model and the user
+    moqui_core::testing::json_fields::limited_record(&bed.facade);
+    let asked = [
+        ("entityName", "moqui.test.TestCustom"),
+        ("recordId", "LIMITED"),
+        ("fieldName", "customFields"),
+    ];
+    let asked = asked.map(|(name, value)| (name.to_string(), text(value)));
+    let service = "org.moqui.agent.AiTaskServices.propose#AiFieldValue";
+    let refused = moqui_core::service::sync(service, &asked.into_iter().collect()).unwrap();
+    assert!(!refused.contains_key("currentValue"), "{refused:?}");
+    let told = bed.ctx.message().errors().join("\n");
+    assert!(told.contains("is not a field AI may propose"), "{told}");
+    bed.ctx.message().clear_errors();
     // Update with AI: the approval card, then the write
     fake::script(
         &bed.endpoint,
         vec![
             fake::Reply::text(r#"{"value": "new text", "reason": "clearer"}"#),
+            // the model goes on to a custom field, which the tool sets no more than the services propose one
+            tool_step(
+                "s2",
+                "set_field",
+                json!({"entityName": "moqui.test.TestCustom", "pk": {"testId": "LIMITED"},
+                    "fieldName": "customFields.open", "value": "written"}),
+            ),
             fake::Reply::text("Saved."),
         ],
     );
@@ -1808,6 +1829,8 @@ fn an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write() {
         approval::ApprovalStatus::Executed
     );
     assert_eq!(described(&bed).as_deref(), Some("new text"));
+    let told = fake::requests(&bed.endpoint).pop().unwrap().to_string();
+    assert!(told.contains("customFields.open is not a field to set"), "{told}");
     // ec.llm.startRun starts a background (job) run: AgentUse alone is not enough, as for start#AgentRun
     row(&bed.facade, "moqui.security.UserGroup", &[("userGroupId", "USE_ONLY")]);
     row(

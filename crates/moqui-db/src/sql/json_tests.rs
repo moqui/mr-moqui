@@ -568,6 +568,21 @@ fn an_order_by_a_short_type_is_the_index_expression_alone() {
     }
 }
 
+/// The order of the whole documents would show that of values the find leaves out.
+#[test]
+fn an_order_by_a_whole_json_field_is_an_error() {
+    let (model, dialects) = model();
+    let task = model.entity("test.Task").unwrap();
+    for database in ["postgres", "mysql8", "sqlite"] {
+        let dialect = dialects.get(database).unwrap();
+        for order in ["customFields", "-customFields", "^customFields"] {
+            let order = [OrderBy::parse(order).unwrap()];
+            let error = select(task, dialect, &[], None, &order, LimitOffset::default()).unwrap_err();
+            assert!(error.message().contains("names one key of it"), "{database} {error}");
+        }
+    }
+}
+
 #[test]
 fn an_alias_all_leaves_the_custom_fields_out() {
     let (model, _) = load(

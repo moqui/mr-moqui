@@ -994,14 +994,30 @@ fn a_disallowed_origin_is_refused_before_the_request_runs() {
 #[test]
 fn script_send_json_response_writes_the_web_slot() {
     let context = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    context.factory().set_entity(facade.clone());
     let _entered = context.enter();
+    {
+        let _authz = context.disable_authz();
+        crate::testing::json_fields::limited_record(&facade);
+    }
+    // whoever asks: an administrator of the custom fields sees every one on a screen
+    crate::user::session::set_user("admin", "admin");
     let _web = crate::web::install(BTreeMap::new());
-    crate::script::run_script("ec.web.sendJsonResponse({loggedIn:true})").unwrap();
+    // a record's custom fields may be limited to groups and are left out; a list of that name is no record's
+    let answer = format!(
+        "ec.web.sendJsonResponse({{loggedIn: true, tasks: [{{id: 1, customFields: {{shut: '{}'}}}}], customFields: ['other']}})",
+        crate::testing::json_fields::SHUT_VALUE
+    );
+    crate::script::run_script(&answer).unwrap();
     let (status, _headers, body, sent) = crate::web::take_output();
     assert!(sent);
     assert_eq!(status, 200);
-    let text = String::from_utf8(body).unwrap();
-    assert!(text.contains("loggedIn"), "{text}");
+    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"loggedIn": true, "tasks": [{"id": 1}], "customFields": ["other"]})
+    );
 }
 
 /// SEC-RTE-90 and MD5-5: a JSON response whose request was refused (errors a script or service added, validation errors
@@ -1569,6 +1585,7 @@ mod always_errors;
 mod anonymous;
 mod authc;
 mod boxes;
+mod custom_fields;
 mod db_forms;
 mod decimal;
 mod files;

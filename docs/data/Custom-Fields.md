@@ -2,7 +2,7 @@
 
 Named values in one column of a record, for fields an application's users define: the `json` field type, how a find reads
 one key of it, how an update changes only the keys given, and the indexes. An entity with `custom-fields="true"` has such
-a field, `customFields`, audited and indexed.
+a field, `customFields`, audited and indexed, and [definitions](#definitions) that say what its keys are and who sees them.
 
 ```xml
 <entity entity-name="OrderHeader" package="mantle.order" custom-fields="true">
@@ -14,9 +14,9 @@ const heavy = ec.entity.find("mantle.order.OrderHeader").condition("customFields
     .condition("customFields.weight:number-decimal", "greater", 2).orderBy("-customFields.weight:number-decimal").list()
 ```
 
-The entity layer checks the names and the kinds of values. It knows no definitions: which keys an entity has, their
-options and who may see or set them are the services' to check, so a path that reads or writes the field with no such
-service (the entity REST calls, an entity-auto service, a data file) checks none of that.
+The entity layer checks the names and the kinds of values of every write. Against the definitions, a script's own finds
+and writes are not checked: what they show and store is theirs to decide. The paths that take any entity's fields from a
+request or show them all are limited to what the user may see and change ([Who sees a field](#who-sees-a-field)).
 
 ## The field
 
@@ -65,8 +65,9 @@ A given value that is not of the type is an error. A name of the field that is n
 as a condition of its own; in a map of conditions, an order and a selection it is left out, as any name that is not a field
 is. The field itself is a map, which no condition compares: a value for it is an error in a condition and in a map of
 conditions alike, for a read and a change, other than null, which asks whether the row has no values. Compare its keys,
-`{"customFields.severity": "low"}`. A find by the context's names, or by a search form's input, leaves the field out, as
-the context has whatever a service or a form put there.
+`{"customFields.severity": "low"}`. Nor is it an order, which would tell of the values of every key: an `order-by` of the
+field is an error. A find by the context's names, or by a search form's input, leaves the field out, as the context has
+whatever a service or a form put there, and so does the input's `orderByField`.
 
 A bulk change (`deleteAll`, `updateAll`, `purge`, `entity-delete-by-condition`) is refused, before it reads a row, when
 a map given as its condition names a field or key the entity does not have, or when the context or the input had a value
@@ -229,6 +230,273 @@ An entity-auto service, the entity REST calls, a data file and an export take it
 file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update.
 
 A row with no custom field spends no room on it: a null column is a bit, and the row is not in the index.
+
+## Definitions
+
+A row of `moqui.entity.CustomField` defines one key of one entity:
+
+| Field | What it says |
+|---|---|
+| `entityName`, `fieldKey` | The entity's full name and the key. The pair is unique, a field that ended included, so old values never come back with a new meaning |
+| `label`, `help`, `sequenceNum` | What a form shows, and the order: by number, those without one last |
+| `fieldTypeEnumId` | The type, below |
+| `isRequired`, `defaultValue`, `minValue`, `maxValue`, `maxLength` | What a value must be |
+| `showInList`, `isFilter`, `isIndexed` | A column of the entity's lists, in their find options, an index of its own |
+| `typeFieldName` | The entity's field that the values of `CustomFieldRecordType` are of |
+| `limitToGroups` | `Y` limits the field to the groups of `CustomFieldUserGroup`. General administrators always see it |
+| `isAdminLimit` | `N` when an app's manager set that limit. With `Y`, or none, as from a data file, it is a general administrator's, which [no other changes](#who-defines-a-field) |
+| `thruDate` | When the field ended: forms, lists and the input of a search form leave it out, and the values stay |
+
+| Entity | Its rows |
+|---|---|
+| `CustomFieldOption` | The values of a list, each with its label. One that ended still has its label on a record that holds it |
+| `CustomFieldScreen` | The screens the field is on, as paths under the apps root. With none it is on every screen that shows the entity's custom fields. This is about where a field is shown, and keeps nothing secret |
+| `CustomFieldRecordType` | The types of record the field is for. With none, all |
+| `CustomFieldUserGroup` | With `limitToGroups` `Y`, the groups that see the field, and `mayChange` `Y` for those that change it |
+
+| Type (`fieldTypeEnumId`) | Compares and is stored as |
+|---|---|
+| `CftText`, `CftLongText`, `CftLink` | `text-medium`, `text-very-long`, `text-long` |
+| `CftInteger`, `CftDecimal` | `number-integer`, `number-decimal` |
+| `CftDate`, `CftDateTime` | `date`, `date-time` |
+| `CftYesNo` | `text-indicator` |
+| `CftChoice`, `CftChoices`, `CftUser`, `CftParty` | `id`; `CftChoices` is a list of option values |
+
+The definitions are read once and kept until one changes, on every server of a cluster. The generic tools, the entity REST
+calls and a mapping of an ETL import cannot write them: a service or a data file does.
+
+### Who sees a field
+
+Whoever reads a record sees its custom fields and changes them, but for a field with `limitToGroups` `Y`: its groups see
+it, and only the groups with `mayChange` `Y` change it. General administrators always see it: the holders of
+`CUSTOM_FIELD_ADMIN`, who change its values only as members of a group that may. With `Y` and no group nobody else sees it,
+so a lost row never opens a field. A job that runs as no user sees no limited field.
+
+A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, and changed by nobody. The first time one is
+left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
+is one. A definition whose key is none (a data file may have one) is left out with an error in the log, and so is its field.
+
+An API key and an agent act for a user, and see and change what that user does. What `CUSTOM_FIELD_ADMIN` shows is the
+exception. A run from which it is withheld sees a limited field only by the user's groups, and so does a credential made for
+one purpose, with the work its request starts: an app password, an access token, a key for one service, an MCP client's
+token. A sign-in, a device's key and an SSH key see what the administrator does. Rust code that calls a service with
+parameters another chose, as an agent's tool does, says so with `CallOptions::on_behalf`: an entity-auto write then takes
+only the custom fields the user may change, as one that a request makes itself.
+
+#### The ways out
+
+No one place sees every value that leaves the server, so each way out keeps the limit itself, and has a line here with the
+test that a value limited to others does not get out by it, nor a write of one in. All use one record and one value,
+`limited_record` of `moqui_entity::testing::json_fields`, and its `VIEWERS`: a user outside the field's group, a member of
+it, and a general administrator, who gets the value where the member does and writes it no more than the first. What a line
+leaves out for everyone it leaves out for them too. **A new way for records to leave or enter is a new line**:
+`every_way_out_in_the_guide_has_its_test` reads this table.
+
+<!-- ways out -->
+| Way | What it does with a field the user does not see | Test in `crates/` |
+|---|---|---|
+| A form or a list with `auto-fields-custom`, `custom-fields` | Has no such field | `moqui-core/src/screen/tests/custom_fields.rs::a_records_form_has_the_custom_fields_of_its_user`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices`, `moqui-core/src/screen/tests/custom_fields.rs::the_widget_shows_a_records_fields_and_a_dialog_that_changes_them` |
+| Entity REST, an entity resource of Service REST, a record in the Tools app | Leaves it out; refuses a write of it as of a name that is no field | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most` |
+| An entity-auto service that a request calls or queues, that a generic tool calls (`generic()`), that a `ServiceJob` names | Refuses a write of it, in a nested record too, and a delete that picks its records by it | `moqui-core/src/service/call_tests.rs::a_write_from_outside_takes_the_custom_fields_the_user_may_change` |
+| The answer of a service by REST | Has no `customFields` map in any record, for everyone | `moqui-core/src/service/rest_tests.rs::service_results_lose_user_account_secrets_and_nulls` |
+| `sendJsonResponse` | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests.rs::script_send_json_response_writes_the_web_slot` |
+| The data of a static screen | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests/statics.rs::actions_answers_the_package_without_the_lists_and_with_plain_values` |
+| The input of a search form | Takes no condition or order on it, nor an order on `customFields`; refuses a bulk change that names it | `moqui-entity/src/entity/custom_fields_tests.rs::a_search_takes_no_condition_or_order_on_a_limited_field` |
+| The data grid | Leaves it out; refuses a sort, a filter and a change of it | `moqui-tools/src/grid_tests.rs::a_row_has_the_custom_fields_the_user_sees` |
+| An export to a file | Leaves it out | `moqui-entity/src/entity/data_writer_tests.rs::an_export_has_the_custom_fields_the_user_sees` |
+| The source, the lookups and the target of an ETL mapping | Leaves it out of a row; refuses a lookup by it or of it, or of `customFields`, and a write of it | `moqui-tools/src/etl/service_tests.rs::a_mapping_reads_and_writes_the_custom_fields_the_user_may` |
+| A data document, its feeds and search index, a report's dataset | Leaves a limited field out for everyone, with a warning in the log; the dataset is refused, as every reader of the report would see it | `moqui-entity/src/entity/custom_fields_tests.rs::a_document_leaves_a_limited_field_out` |
+| A report's lookup | Is not resolved | `moqui-report/src/lookup_tests.rs::a_lookup_refuses_secret_fields_other_keys_and_restricted_entities` |
+| The audit log | Leaves the changes of it out of a search, a list with `customFieldAuditCondition` and a lookup, their values out of a single row, and the old and new values out of a data document, unless its relationship names a field that is no custom one, as an order's `statusLogs` does | `moqui-entity/src/entity/custom_fields_tests.rs::the_audit_log_shows_no_change_of_a_limited_field` |
+| An agent's `data` on an entity | Leaves it out; refuses a filter and an order on it, or on `customFields` | `moqui-llm/src/tools/core_tests.rs::data_reads_basic_entities_directly_and_refuses_the_rest` |
+| A service an agent calls, its approval card and what is kept of it | The result has no `customFields` map in any record, for everyone; the card and its snapshot not this field; a write of it is refused before it is asked for, and when it runs | `moqui-llm/src/tools/lazy_tests.rs::a_tool_keeps_the_custom_fields_the_user_does_not_see` |
+| The preview of an agent's change, the steps of its plan | Say that it changes and neither value | `moqui-llm/src/approval/preview.rs::a_previewed_custom_field_limited_to_others_is_shown_without_its_values` |
+| Any of these by an app password, an access token or a key for one service | Shows a general administrator what a user outside the field's groups sees, and a member what they see | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices` |
+| Update with AI | Takes no custom field, for everyone | `moqui-llm/src/members_tests.rs::an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write` |
+<!-- end of the ways out -->
+
+Where a map is left out whole, the records are plain maps that no longer say their entity, so there is nothing to limit by.
+A service that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a
+text under that name, as another system's JSON may have, stays.
+
+Not limited, as whoever has them may read all of the database or decided what is read:
+
+- a script's own finds and writes, and a service's calls of entity-auto services;
+- a data file, a full backup, an entity sync and the copies between a cluster's servers;
+- the SQL screen, the server's shell, and System › Audit's raw log, for the instance administrator;
+- a trace of a request in the Dev AIDE, which has each `customFields` an entity call read or wrote, and the address with the
+  values a user searched for.
+
+### Who defines a field
+
+`org.moqui.impl.CustomFieldServices` makes and changes definitions, as System › Settings › Custom fields does:
+
+| Service | |
+|---|---|
+| `find#CustomField` | The fields the user may see the definition of, each with `mayEdit`, and the records, screens and groups a field may have |
+| `store#CustomField` | Makes a field, or changes one. What is wrong is an error of its field |
+| `end#CustomField` | Ends a field, or brings one back with `restore`. Nothing is deleted |
+
+- **`CUSTOM_FIELD_ADMIN`** (granted to `ADMIN`), a general administrator, defines any field, and is needed for one that is on
+  every screen. They [see the values of every field](#who-sees-a-field), and change the groups of a limited one only when
+  they see it: not by a credential made for one purpose, unless they are in one of its groups.
+- **A manager of an app's screens** defines the fields that are on those screens alone, and may limit one to groups the app
+  offers. They see its values only as a member of one. The limit that a general administrator or a data file set
+  (`isAdminLimit` is not `N`) stays, and so does one to a group the app does not offer: the manager changes the rest of such
+  a field. A field that is also on another app's screen is in the list of both, and only a general administrator changes it.
+
+  An app says which its screens are with a provider in its root screen, whose service implements `get#ManagedScreens`: it
+  checks that the user manages the app's settings, and answers the screens they may open, the groups a field may be limited
+  to, and in `recordLabels` what the app calls a record (`{'mantle.work.effort.WorkEffort': 'Task'}`; without it, the name
+  of the entity). A path that is of no screen is left out with an error in the log.
+
+  ```xml
+  <shell-providers><custom-field-screens name="shop.fields" service="shop.SettingServices.get#ManagedScreens"/></shell-providers>
+  ```
+
+  A holder of `CUSTOM_FIELD_ADMIN` chooses from what the providers answer them, so a provider answers them its screens too.
+  A save asks again, for the screens the field has and the ones it is given: an app cannot take over another app's field.
+  The app shows the screen among its own settings
+  ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)).
+
+What stays as it is made: the entity and the key always, the type once a record has the key. An option left out of the list
+goes when no record has it and ends when one does. A label, a help text, an option and a default may not have `${` in them, as
+they are attributes of a form. A field that a data document has cannot be limited to groups.
+
+An index of a field (`isIndexed`) is made on commit, dropped when the field ends or is no longer indexed, and made again when
+it comes back. One the database does not make is logged, and finds work without it.
+
+### The values of a record
+
+Two `internal` services read and store a record's values by the definitions. **Neither checks the record: the service that
+calls them has**, so [only a service may call them](../logic/Services.md#a-service-that-only-services-call). `CALLERS`
+in the spec `CustomFields` of tools lists each that does, with its check: a new one is a line there.
+
+The transition passes on all that the form posted, as a service gets only the parameters it declares:
+
+```xml
+<transition name="updateTask" method="post">
+    <service-call name="shop.TaskServices.update#Task" in-map="{workEffortId, values: ec.web.parameters}"/>
+    <default-response url="."/>
+</transition>
+```
+
+```xml
+<service verb="update" noun="Task">
+    <in-parameters>
+        <parameter name="workEffortId" required="true"/>
+        <parameter name="values" type="Map"/>
+    </in-parameters>
+    <actions>
+        <!-- first the check that the user may change this task, then the task's own fields -->
+        <service-call name="org.moqui.impl.CustomFieldServices.store#CustomFieldValues"
+                in-map="{entityName: 'mantle.work.effort.WorkEffort', primaryKey: {workEffortId}, values}"/>
+    </actions>
+</service>
+```
+
+- **`store#CustomFieldValues`** takes from `values` what a form posts (`customFields.weight`) and a map `customFields`, and
+  leaves any other name alone. It stores the values that are given and answers the `changedNames`. An empty value removes the
+  key. When one is refused, each has its error, on its field, and nothing is stored. A field the user may not change has the
+  error of one that is not there. No `values` at all is an error of the caller. Of a date, eight digits alone are a day
+  (`20261231`) and fewer are refused.
+- **What was left alone.** A form posts what each field started from (`customFieldsRead`). A field that the form gives back
+  as it was given is untouched: both are read as the field's type, so `"2.50"` is 2.5, a moment is one without the seconds a
+  form does not show, one in the hour a clock change repeats is itself, and one stored with no offset, as an import may do,
+  is in UTC. Nothing of it is written, checked or refused, so it keeps a value that is none of its type, and neither a rule
+  made stricter since nor a limit to other groups blocks the form. A value from a caller with no form is what it says, to the
+  millisecond.
+- **Two people at once.** So a field its user left alone keeps what someone else gave it meanwhile, and one that both changed
+  is refused with who changed it to what. This holds for any entity, with `optimistic-lock` or not. A caller without a form
+  passes the `lastUpdatedStamp` it read instead, which refuses the whole save when the record has another now. **Compare the
+  stamp once**: a service that stores the record's own fields first compares it before that, and leaves it out here, as its
+  own write has changed it.
+- **A new record.** Say `isCreate`: everything the form shows is then stored, what a copy or a form filled beforehand started
+  from too, by the rules a value has today. A required field of the screen that the user may change must be given; a field that
+  is not given gets its default, one the user does not see too, without telling, unless the record has a value already. For an
+  existing record a required field may be left out, as one made required later has no value yet, but not emptied.
+- **Of another record type.** A form posts the fields it hides when the user chooses another type. So a value that comes with
+  the record's type (the field's `typeFieldName`) is left out when the field is not for that type: it is neither asked for
+  nor stored. Any other value of a field that is not for the record's type is refused, as when someone else changed the type
+  while the form was open.
+- The screen is the one the form was on (`customFieldsScreen`, which a form posts); `screenPath` says another. What the
+  browser posts can be changed: a request made by hand can name another screen, and is then neither asked for the required
+  fields of this one nor given their defaults. Where a field must be given whoever calls, the service passes its `screenPath`.
+- Call it after the record's own fields are stored: the record's type says which fields it has.
+- **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
+  `text` (the value as shown) and `options`, of the fields the user sees. Give this in a service's answer, as an answer that
+  has a `customFields` map loses it ([Who sees a field](#who-sees-a-field)). Without a `primaryKey` it answers a new record's.
+
+A script reads the definitions with [`ec.entity.getCustomFields`](../dev/JS-Core-API.md#entity-definitions-and-admin-calls),
+and an audit list leaves the changes of limited fields out with `ec.entity.customFieldAuditCondition`.
+
+In Rust, `moqui_entity::entity::custom_fields` answers who sees and changes a field: `custom_field_access(facade, entity)`
+for a record's `customFields`, and `sensitive::generic_access` for any field, a view's aliases among them.
+
+### On screens
+
+`auto-fields-custom` in a form adds the fields defined for an entity that the user sees and that are on this screen, each
+named `customFields.<key>`. A field that ended is left out, and one the form has itself stays as it is; what that one started
+from is posted with the others.
+
+```xml
+<form-single name="EditTask" transition="updateTask" map="task">
+    <field name="workEffortId"><default-field><hidden/></default-field></field>
+    <field name="workEffortTypeEnumId"><default-field title="Type"><drop-down>...</drop-down></default-field></field>
+    <auto-fields-custom entity-name="mantle.work.effort.WorkEffort" options-transition="customFieldOptions"/>
+    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+</form-single>
+```
+
+| Attribute | |
+|---|---|
+| `field-type` | `edit` (the default): an input for each field the user may change, text for the others. `display`: text only. A list always shows text, and has no find options with `display` |
+| `screen-path` | The screen the fields are chosen for, a path below the apps root (`Projects/WorkItems/WorkItemDetail`), when it is not the one rendered: a dialog's, or a tab's. It is expanded, so a screen that several apps show takes it from its context |
+| `options-transition` | Answers the options of a user or party field as [dynamic-options](../dev/Practices-App-Dev.md) takes them, given `term`, `customFieldId` and `type` (`CftUser`, `CftParty`), and checks what the user may search. Without it the field takes an ID |
+| `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
+| `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
+
+- **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. A map that
+  does not have the entity's primary key is a new record, which shows the defaults and asks for what is required: an empty or
+  null one, one with what the screen knows beforehand, or a copy, `Object.assign({}, task.getMap(), {workEffortId: null})`.
+  **The map of a record that is there must have its key.** A form without it would post what it shows as new, over what
+  someone else changed meanwhile, so saving it is refused with a fault of the form, and the log names the entity; so is a new
+  record whose service leaves out `isCreate`. A copy whose form shows a custom field as a `<display/>` of its own gives that
+  `also-hidden="false"`: it posts the value else, which is refused for a user who may not change the field. Opening a record
+  that has no value gives it none, and does not ask for it. A field for some types of record shows and is required by the
+  form's own type field when that is an input, else by the record's type. The form also posts what its fields started from
+  and the screen they were chosen for, in two hidden fields, so the transition passes all of `ec.web.parameters` on to its
+  service, as [above](#the-values-of-a-record), and one of a shared screen need not know where it is shown.
+- **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
+  choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
+  compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
+  `searchFormMap`.
+
+Where a record's own form is a place of its own, or there is none, `custom-fields` shows the values, two on a line, with an
+Edit button that opens the form for them:
+
+```xml
+<custom-fields id="TaskCustom" entity-name="mantle.work.effort.WorkEffort" record="task"
+        transition="storeCustomFields" read-only="${!canUpdate}"/>
+```
+
+It stands for a section with those two forms, so every render mode draws it, and it takes `screen-path` and
+`options-transition` as `auto-fields-custom` does. It is nothing when the record is null or has no field to show, and has no
+Edit button without a `transition`, when it is `read-only`, or for a user who may change none of the fields. The form posts
+the record's key, its `lastUpdatedStamp`, the fields and what they started from; the transition's service checks the record,
+whatever the widget shows.
+
+A label, a help text and an option are shown as written: nothing in them is run. The fields are added for each render, as
+who sees them is the user's; a form that gets none is the one its screen has, and costs what it did. In the qvt mode such a
+screen is not one with a static template.
+
+### Limits
+
+- **Choices that are no option.** In the html mode a form shows only the options of a field of several choices. A stored
+  value that is none of them, which only an import can bring, is lost when the form is saved. The other modes keep it.
+- **Documents of the audit log.** A field that is in a data document cannot be limited to groups. A document of the audit
+  log's own (`moqui.entity.EntityAuditLog`) does not name the field, so it does not stop the limit, and what its index took
+  in before the limit stays there until the document is indexed again. No document of the framework's is one.
 
 ## Tests
 

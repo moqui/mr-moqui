@@ -1332,7 +1332,7 @@ impl EntityFind {
                                     .sql)
                                 })?
                                 .to_string(),
-                            params: vec![pk.clone()],
+                            params: vec![pk],
                         },
                         None => {
                             select_with_head(&shape.head, entity, dialect, condition.as_ref(), &order, page, &options)?
@@ -1513,15 +1513,15 @@ fn pk_names(entity: &moqui_db::model::EntityDefinition) -> impl Iterator<Item = 
     aliases.chain(fields)
 }
 
-/// A find of every column by the single primary key, with no order or page. Its SQL does not change with the key, which
-/// is bound as given; text for a key that is not text is left to the full render, which converts it.
-fn lone_pk_equals<'a>(
+/// The key of a find of every column by the single primary key, with no order or page, as the condition binds it. The
+/// find's SQL does not change with the key.
+fn lone_pk_equals(
     entity: &moqui_db::model::EntityDefinition,
-    condition: Option<&'a Condition>,
+    condition: Option<&Condition>,
     order: &[OrderBy],
     page: LimitOffset,
     options: &SelectOptions,
-) -> Option<&'a Value> {
+) -> Option<Value> {
     if !order.is_empty() || page.is_set() || options.distinct || options.lock.is_locking() || options.having.is_some() {
         return None;
     }
@@ -1531,13 +1531,9 @@ fn lone_pk_equals<'a>(
     };
     match condition {
         Some(Condition::Equals(field, value))
-            if field.entity_alias.is_none()
-                && field.expr.is_none()
-                && field.name == key.name
-                && !value.is_null()
-                && (!matches!(value, Value::String(_)) || key.is_text()) =>
+            if field.entity_alias.is_none() && field.expr.is_none() && field.name == key.name && !value.is_null() =>
         {
-            Some(value)
+            Some(moqui_db::sql::typed_value(Some(&key.java_type), value.clone()))
         }
         _ => None,
     }
