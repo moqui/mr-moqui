@@ -879,6 +879,14 @@ From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this fo
   To settle with it: a field that only some groups may see, a required field or an option list that differs on the target, several
   source records for one target (an invoice of two orders), and whether a later change of the source follows.
 
+## One day for everyone on an order
+
+From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
+user's own time zone, so users in different zones can see different days for one order, and an order can be late for one of them and not
+yet for another. The seller's day for everyone (the time zone of the selling organization, or of the facility it ships from) would be one
+day in every app, for the customer too. It has to change every order screen, list, form, alert and email together, with the days already
+stored, which are moments in the time zone of who entered them.
+
 ## PayTrace's card fields on a page apart
 
 Staff add a customer's new card in PayTrace's fields, whose script runs at BOSS's own address and could change what BOSS keeps in the
