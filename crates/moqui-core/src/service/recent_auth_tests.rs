@@ -141,6 +141,21 @@ fn a_person_is_asked_at_the_start_of_a_job_the_conf_names() {
     }
 }
 
+/// A name in the conf that is no service's holds no job, so the start says it (`moqui-host` `register_services`).
+#[test]
+fn a_job_name_of_the_conf_that_is_no_service_is_told() {
+    let conf = r#"<moqui-conf><user-facade><authz>
+        <recent-auth-job name="org.moqui.impl.BasicServices.noop"/>
+        <recent-auth-job name="org.moqui.impl.BasicServices.no#Such"/>
+        <recent-auth-job name="app.PayServices.proces#Pay"/></authz></user-facade></moqui-conf>"#;
+    let ctx = ExecutionContextFactory::test_context_in(conf, ServicePools::idle(), crate::context::framework_dir());
+    let _entered = ctx.enter();
+    assert_eq!(
+        super::undefined_recent_auth_jobs(),
+        ["org.moqui.impl.BasicServices.no#Such", "app.PayServices.proces#Pay"]
+    );
+}
+
 /// A write of a job asks by what the job is and what the write makes it. A queued call's row is the framework's, written and
 /// removed as its caller: it asks nobody, or it would stay and run again. (Each way of writing one: the tools component's
 /// `SnapshotJobChange.spec.js`.)

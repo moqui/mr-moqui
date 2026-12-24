@@ -97,6 +97,7 @@ agent's tool and a script meet the same check:
 | What runs code on the server: the command line (`js` does, as Moqui Java's Groovy shell), its lines sent by chat, an expression in an ETL mapping, and the Terminal's host and thread terminals, on the server's own machine too, those that Dev-AIDE's Rebuild and Run locally open among them | when one is opened (`term/access.rs` `check_opened`) | each line, an attach, and each other of them that the session opens, while it uses one; a window that only watches; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
 | Components: `load#Component`, `load#ComponentData`, `deploy#Component`, `update#Component`, `remove#Component` | each | a preview, a scan, discarding a staged one; the command line's own commands, a start, an attested deploy |
 | Conf: `save#ConfFile`; in Dev-AIDE a save, new file, move, delete or replace of a file of `runtime/conf` or a `MoquiConf.xml` (`Context::confirm_conf`) | each save, when the text can be saved | `reload#Conf`, which reads the files the server has; an agent's own write, which its tier allows (who approves it is asked, [below](#an-agents-action)); a worktree or a hosted branch, which is not loaded; what git writes ([below](#an-agents-action)) |
+| Jobs: a `ServiceJob` made or given another service, a parameter of one made, changed or removed, and a user added to a job that runs as its user (`Security.eecas.xml` `RecentAuthJob`, `RecentAuthJobParameter`, `RecentAuthJobUser`, `JobRecentAuth.js`): the schedule runs it with nobody to ask | each | its schedule, pause, topic, history and who is told; the start of one whose service does not ask; a job that seed data, a component or the server makes. A job that [asks at its start](#a-snapshot) asks for all of these |
 | Settings of the instance: a write of `moqui.server.InstancePreference` (`Security.eecas.xml` `RecentAuthInstancePreference`), from System › Settings, BOSS's Admin, `store#InstancePreference` and entity REST; Agent Code's server settings and policies (`update#Settings`); Dev-AIDE's settings (`set#Setting`) | each | a person's own preferences; what the server keeps there for itself |
 | Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, ending it earlier or starting it later; what a rule gives |
 | Row filters: a write that ends one (`ArtifactAuthzFilter`, `EntityFilterSet`, `EntityFilter`) or may let more through it: another map, entity or set, a condition for when it applies, an "or", a missing field allowed (`GrantRecentAuth.js` `widens`); one that opens a data document to who is held to organizations | each | one more filter, and a condition taken away, which only narrow; a label |
@@ -106,6 +107,8 @@ every use keeps it open, until an hour with no use, a sign-out or another user's
 opened it is asked itself, and refused, so opening is not only the page's matter. The SQL page opens it as it is shown
 (`open#SqlRunner`), the terminal's with its first run (`check#SqlRunner` says whether to show the form for the sign-in). One
 tool does not open the other: the SQL Runner is one, what runs code on the server the second.
+Typing in a terminal that is open is not such a use. That terminal goes on, however long it is worked in, and after an hour
+in which none was opened or attached to, the next one asks.
 
 **What a rule gives** asks nobody: a sign-in through a provider, a hire's or a withdrawn separation's groups, the groups of
 an invitation as it is accepted (who invited was asked), a service team's group, a seed load, a job, a setup service, the
@@ -150,15 +153,24 @@ mr-mantle asks where the operation is done, so BOSS, Marble, REST and a script a
 | --- | --- | --- |
 | A payment run (`PaymentRuns.js`): approving it, executing or resuming it, a part of that called by itself, and writing its bank file | each; an execution once, however long | making, changing, sending or cancelling one; a file that was written before |
 | Payroll: approving a pay run and making it final, a pay adjustment's approval, processing a period or a person's pay, approving a period's invoices, making, authorizing and delivering its payments, reopening a period (`PayrollRuns.js`, `PayrollObligations.js`, `PayInputs.js`, `PayrollServices.xml`), and any write of the older payroll's adjustments (`RecentAuth.eecas.xml`) | each | a calculation, a preview, an adjustment proposed or refused, a run sent back to review |
-| Bank accounts, of a person, a supplier, a customer, an organization or a payroll (`RecentAuth.eecas.xml`, `RecentAuthRules.js`, `store#CustomerBankAccount`): one made, its number, bank or NACHA setup changed, its owner or purpose changed, one taken up again after its end | each | ending or removing one, its label, balances and next check number |
+| Bank accounts, of a person, a supplier, a customer, an organization or a payroll (`RecentAuth.eecas.xml`, `RecentAuthRules.js`, `store#CustomerBankAccount`): one made, its number, bank or NACHA setup changed, its owner, purpose or start changed (the one that started last is paid), one taken up again after its end, on Settings › Payment methods too (`store#PaymentMethod`) | each | ending or removing one, its label, balances and next check number |
 
-A shopper's cards, subscriptions and payments at a PASS site, and cards everywhere, are not asked.
+| Two parties made one (`merge#Parties`) where either has a bank account, as the bills of both are then paid there | each | a merge with no bank account; a user's own personal contact, unless it has one itself |
+| A payment run, a pay run or a pay adjustment set to approved by a write of its row, as in Tools' Edit (`RecentAuth.eecas.xml`) | each | any other status; hours and salary, which are approved as they are made |
+
+A shopper's cards, subscriptions and payments at a PASS site, and cards everywhere, are not asked. Nor are the approval of
+one payment by itself, a bank file made or sent by itself outside a payment run, and an organization's own accounting
+settings.
+
+**Approvals from the notifications.** `NotificationTopic.approveRecentAuth` says that a topic's approve service asks (a pay
+run, a pay adjustment), so BOSS's and Marble's lists ask before an Approve is sent, and Approve selected asks once, before it
+approves any. The service asks by itself whatever the topic says.
 
 ### A service of a component
 
 A service that asks calls `UserSecurityChecks.assertRecentAuth()`, or an ECA rule of the entity does. A service that also runs
 as a job has no session to ask in its run, so the component names it in its conf, and who starts or changes a job of it is
-asked, as for the snapshot's jobs:
+asked, as for the snapshot's jobs. A name there that is no service's is an error in the log at the start:
 
 ```xml
 <user-facade><authz><recent-auth-job name="mantle.humanres.PayrollServices.process#TimePeriodPay"/></authz></user-facade>
@@ -188,9 +200,9 @@ with `ec.entity.makeDataLoader()` itself, which asks for neither the permission 
 server can.
 
 A run of the schedule has no person to ask and goes on: whoever gave the job its schedule was asked. The server's commands,
-a seed load, and a test or a setup script with nobody signed in are not asked. Nor is a person who writes another job, or
-who changes whom the job tells (`ServiceJobUser`: an import never runs as them), nor an import, which asked before it began,
-about the jobs among its records. The SQL Runner (`SQL_RUNNER_WEB`) writes the table, not the entity, and asks as it is
+a seed load, and a test or a setup script with nobody signed in are not asked. Nor is a person who changes the schedule of
+another job, or whom a job tells (`ServiceJobUser`: an import never runs as them), nor an import, which asked before it began,
+about the jobs among its records. What another job runs [asks too](#administrators-tools). The SQL Runner (`SQL_RUNNER_WEB`) writes the table, not the entity, and asks as it is
 opened, not for the job. The time an upload took to arrive does not count against its sign-in: it is measured from when the request came.
 
 The download of a snapshot asks in its transition, a partial one's too, after `ADMIN_BACKUP_DOWNLOAD` for one that is not
@@ -217,8 +229,7 @@ A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and
 sent once and stays chosen when the user cancels. An account that confirms at its provider leaves the page for it, so it
 chooses the file again. A `link` with it to a transition (a download) asks before the browser follows it, or before its form is
 sent, and a `form-list` before a row is, or before its CSV or XLSX link is followed. It may be an expression, as on System ›
-Operations › Job, whose forms ask only for a job that imports or exports a snapshot or backs up the database
-(`UserSecurityChecks.jobAsksRecentAuth`); in the rows of a list it is each row's own, so a membership with no end, which its
+Operations › Job, whose schedule asks only for a job that asks at its start (`UserSecurityChecks.jobAsksRecentAuth`); in the rows of a list it is each row's own, so a membership with no end, which its
 row can only end, does not ask. The attribute is a convenience: the server asks itself.
 
 An SSO-only account (no password) confirms one of two ways:
@@ -281,11 +292,12 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   password, email and credential revoke, each allowed after `reauthenticate#User`; the owner's own features unchanged.
 - `./moq test tools --spec SnapshotRecentAuth`: a snapshot's upload and import refused by each way to start them, with
   nothing stored or started, then allowed; its download refused without the sign-in or the permission, then sent;
-  `SnapshotJobChange` (tools): each way of writing its job, refused with nothing written and then taken, and another job's not
-  asked. `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which jobs ask, a tool that is opened, a
+  `SnapshotJobChange` (tools): each way of writing its job, refused with nothing written and then taken, and what another job
+  runs, but not the rest of it. `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which jobs ask, a tool that is opened, a
   rule's grant, and a long upload.
 - `./moq test framework --spec RecentAuthOperations`: an export, a backup, the SQL Runner, a component's load, a grant,
-  a setting and a row filter, each refused and then done; `cargo test -p moqui-devkit --lib conf_edit` a conf save, `cargo
+  a setting and a row filter, each refused and then done, and two rules over the sources of every loaded component: a page that
+  sends what asks says so (`RecentAuthPages.js`), and one that asks has the terminal's form; `cargo test -p moqui-devkit --lib conf_edit` a conf save, `cargo
   test -p moqui-host --lib term::access` the command line, host and thread terminals; `moqui test-client framework --proofs`
   two of them over HTTP (V7).
   `./moq test tools --spec SqlTui,ConfView`: the terminal's SQL page and conf form.
@@ -296,6 +308,7 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   --lib a_change_set_with_conf`: which change sets do.
 - `./moq test mr-mantle --spec AccountingPaymentRunControls,PayRuns,PayObligations,PayInputs,PayrollServices,PayrollAdjustments,PaymentMethodServices,AccountingCustomerFinance`:
   money, each refused and then done, with what is not asked; `./moq test mr-boss --spec
-  AccountingPaymentRuns,AccountingBanking,PeoplePayInputs` and `./moq test mr-marble --spec PaymentMethodForm` their pages.
+  AccountingPaymentRuns,AccountingBanking,PeoplePayInputs,Notifications,Contacts,ContactsDuplicates` and `./moq test mr-marble
+  --spec PaymentMethodForm,PartyDuplicates,MyAccountNotifications` their pages.
 
 **Not checked live:** a real SSO provider's `prompt=login`, `max_age` and `auth_time`.

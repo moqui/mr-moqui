@@ -324,7 +324,8 @@ apps session cannot be driven.
 - **What runs code on the server asks as it is opened** for a sign-in in the last five minutes, on this machine too: the
   command line (its `js`), a host session and a thread terminal
   ([Recent sign-in](../security/Recent-Auth.md#administrators-tools)). All of them stay open to the browser session
-  while it uses one, to an hour without, so a new window or tab, or another of them, asks nothing more. The Desktop app's
+  while it uses one, to an hour without, so a new window or tab, or another of them, asks nothing more. Typing in an open
+  one does not count as such a use: it goes on, and the next one opened after an hour asks. The Desktop app's
   own node in process is not asked, nor a window that only watches.
 - **From anywhere else** (a LAN, a VPN, the edge node, a tunnel tool or a proxy on this machine) the command line and
   host sessions need `moqui_conf__terminal__remote=true`, HTTPS, and a sign-in within the last hour, asked when a session is opened

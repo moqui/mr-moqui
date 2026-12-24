@@ -3,7 +3,7 @@
 // that is authorized, and of every write that ends a row filter or lets more through it, whatever screen, service or tool
 // makes it. Taking access away does not ask: an end, an earlier one, a later start, or one more filter.
 // A write with authorization disabled answers for itself, and so does one a rule gives (UserSecurityChecks.recentAuthAnswered).
-const {text, toMillis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {find, text, toMillis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const fields = {
     UserGroupMember: ["userGroupId", "userId", "fromDate", "thruDate"],
     UserGroupPermission: ["userGroupId", "userPermissionId", "fromDate", "thruDate"],
@@ -33,15 +33,16 @@ const loosening = {
         someRecordsOnly: given => !whenYes(given)
     }
 }
-const find = (entity, fields) => ec.entity.find("moqui.security." + entity).condition(fields).useCache(false).disableAuthz()
-const scopeOf = entityFilterSetId => text(entityFilterSetId && find("EntityFilterSet", {entityFilterSetId}).one()?.organizationScope)
+// the row as it is stored: a set changed in this transaction is not what a cache has
+const stored = (entity, fields) => find("moqui.security." + entity, fields).useCache(false)
+const scopeOf = entityFilterSetId => text(entityFilterSetId && stored("EntityFilterSet", {entityFilterSetId}).one()?.organizationScope)
 // A data document is read by a user held to their organizations only when a filter by organization is on each of its entities
 // (document_unheld_entity): one more such filter opens the documents of its entity.
 function opensDocuments(entity, value) {
     const scope = scopeOf(value.get("entityFilterSetId"))
     if (entity === "EntityFilter") return scope !== "" && !whenYes(text(value.get("someRecordsOnly")))
     return entity === "ArtifactAuthzFilter" && ["Active", "Other"].includes(scope) &&
-        find("ArtifactAuthzFilter", {artifactAuthzId: value.get("artifactAuthzId")}).list().some(row => scopeOf(row.entityFilterSetId) === "Member")
+        stored("ArtifactAuthzFilter", {artifactAuthzId: value.get("artifactAuthzId")}).list().some(row => scopeOf(row.entityFilterSetId) === "Member")
 }
 function widens(entity, value, original, operation) {
     if (operation === "create") return opensDocuments(entity, value)

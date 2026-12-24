@@ -494,7 +494,8 @@ inbox, which leaves the approvals waiting: an approval is decided, not read), an
 `refuse#NotificationMessage`, whose decision is final for the message (every recipient's row is marked viewed, so the others no longer
 see it waiting; an approval that each of several users decides is a message per user), which call the services the topic names
 (`approveServiceName`, `refuseServiceName`) with `recordEntityName`, `recordId`, `message` (the messageJson map) and, for a refuse,
-`reason` (required when the topic has `refuseReasonRequired`).
+`reason` (required when the topic has `refuseReasonRequired`). A topic whose approve service asks for a recent sign-in says it
+with `approveRecentAuth`, so a page asks before it sends ([Recent-Auth](../security/Recent-Auth.md#money)).
 
 **Screen context.** The `context` element (`<context record-entity record-id title selection-form state/>`) writes an `m-screen-context`; in a
 server-static screen its attributes are bound over the screen's actions data. The root keeps the registrations of the mounted ones in

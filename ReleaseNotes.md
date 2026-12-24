@@ -48,8 +48,8 @@ On by default:
   printed codes that end soon. The mails need a From address on the email template `ACCOUNT_NOTICE`
   ([Account-Notices](docs/security/Account-Notices.md)).
 - **Confirm it is you.** What gives access, takes a copy of much data, runs code or SQL (every terminal on the server too),
-  changes a setting or the conf, or, with mr-mantle, moves money (payment runs, payroll, bank accounts) asks for a sign-in of
-  the last five minutes. So does approving an agent's change of the conf or its use of a terminal. No API key counts as one;
+  changes a setting, the conf or what a job runs, or, with mr-mantle, moves money (payment runs, payroll, bank accounts) asks
+  for a sign-in of the last five minutes. So does approving an agent's change of the conf or its use of a terminal. No API key counts as one;
   schedules are not asked ([Recent-Auth](docs/security/Recent-Auth.md)).
 - **Browsers.** Over https they use https for every host below the server's, and pages run scripts of this server only: see
   "Response headers" in the checklist before you put the server under a name that has other sites below it.

@@ -3222,6 +3222,11 @@ fn register_services(
             skipped.len()
         );
     }
+    for name in moqui_core::service::undefined_recent_auth_jobs() {
+        tracing::error!(
+            "The conf's recent-auth-job {name} is no service: who starts a job of the one that was meant is not asked for a recent sign-in"
+        );
+    }
     Ok(())
 }
 

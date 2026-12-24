@@ -507,18 +507,27 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/BackupDestination.js')
             .job(eecaOperation, jobName, serviceName, originalValue)</script></actions>
     </eeca>
-    <!-- Who gives a job that imports a data snapshot its schedule, its service or a parameter decides what the schedule then
-        writes with nobody to ask, and of one that exports a snapshot or backs up the database what leaves it, so they are
-        asked for the recent sign-in the service itself asks for, whatever screen, tool or service writes the rows
-        (docs/security/Recent-Auth.md; service/recent_auth.rs assert_job_change, by the list a job's start asks by). Nobody
-        signed in, as a seed load or the server, is not asked, nor is a write of another job. -->
+    <!-- The schedule runs a job with nobody to ask, so who makes a job, or changes its service, one of its parameters or whom
+        it runs as, confirms who they are (docs/security/Recent-Auth.md; JobRecentAuth.js), whatever screen, tool or service
+        writes the rows. Of a job that imports or exports a data snapshot, backs up the database or runs a service a
+        component names (recent-auth-job), any write asks, its schedule's too, and one with authorization off
+        (service/recent_auth.rs assert_job_change, by the list a job's start asks by). Nobody signed in, as a seed load or
+        the server, is not asked. -->
     <eeca id="RecentAuthJob" entity="moqui.service.job.ServiceJob"
             on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)</script></actions>
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)
+            if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+                .asks("ServiceJob", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
     </eeca>
     <eeca id="RecentAuthJobParameter" entity="moqui.service.job.ServiceJobParameter"
             on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)</script></actions>
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)
+            if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+                .asks("ServiceJobParameter", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
+    </eeca>
+    <eeca id="RecentAuthJobUser" entity="moqui.service.job.ServiceJobUser" on-create="true" run-before="true">
+        <actions><script>if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+            .asks("ServiceJobUser", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
     </eeca>
     <eeca id="BackupDestinationRemote" entity="moqui.service.message.SystemMessageRemote"
             on-create="true" on-update="true" run-before="true" get-original-value="true" run-on-error="true">

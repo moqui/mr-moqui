@@ -753,7 +753,7 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), urlNoparam: at(n, "url-noparam") === "true",
                     load: at(n, "dynamic-load-id"), target: at(n, "target-window"), btnType: at(n, "btn-type"), linkType: at(n, "link-type"),
-                    recentAuth: xn(at(n, "recent-auth")) === "true",
+                    recentAuth: at(n, "recent-auth"),
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message"),
                     // a btn-type with ${ can differ by row, so it is expanded each time
                     btn: at(n, "btn-type").indexOf("${") >= 0 ? undefined : btnAttr(n)
@@ -762,6 +762,8 @@
             }
             return l;
         };
+        // an expression is this page's and this row's own, never the one kept with the element
+        const asksFirst = (l) => xn(l.recentAuth) === "true";
 
         // The id of a link in a field: fid's, then the url, its parts read once for each element (a list asks it on every row).
         const linkFieldId = (n) => {
@@ -829,7 +831,7 @@
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
                     "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
-                    "data-recent-auth": l.recentAuth && parts.url.isTransition() ? true : null, accesskey: accessKey(n)
+                    "data-recent-auth": asksFirst(l) && parts.url.isTransition() ? true : null, accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
@@ -851,7 +853,7 @@
             let out = "<form" + A({
                 method: "post", action: parts.url.url, name: formId || null, id: formId || null, target: at(n, "target-window") || null,
                 "data-bg": background ? true : null, "data-reload": reload, "data-msg": message, "data-hide": hide,
-                "data-recent-auth": linkOf(n).recentAuth ? true : null
+                "data-recent-auth": asksFirst(linkOf(n)) ? true : null
             }) + ">" +
                 "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
             Object.keys(params).forEach((key) => { out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });

@@ -427,3 +427,34 @@ feature("each screen that asks has the terminal's Confirm it is you, with its tr
         made == ["", "no transition", "no section", null]
     }
 })
+
+// The other side of the rule above: a page that sends what asks says so (recent-auth), found from the sources by
+// test/RecentAuthPages.js, in every component that is loaded. What sends the same transition and is not asked, with why:
+const NOT_ASKED = {
+    "component://mr-boss/screen/Accounting/Settings/PaymentMethods.xml#NewMethod sends save": "makes a method that is no bank account",
+    "component://mr-boss/screen/People/Payroll/PayAdjustments.xml#RefuseAdjustment sends decideAdjustment": "refuses",
+    "component://mr-boss/screen/People/Payroll/PayRunDetail.xml#ReturnRun sends decideRun": "returns the run"
+}
+feature("each page that sends an operation that asks for a recent sign-in says so, and so does each notification that approves by one", {
+    when() {
+        const Pages = ec.resource.script("component://framework/test/RecentAuthPages.js")
+        const asks = Pages.asksOf()
+        const problems = Pages.silentPages(asks).filter(problem => !NOT_ASKED[problem])
+        const topics = sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationTopic").condition("approveServiceName", "is-not-null", null).list())
+            .filter(topic => asks.has(topic.approveServiceName) !== (topic.approveRecentAuth === "Y")).map(topic => topic.topic))
+        // the controls: a service that asks, one that calls it, a form that sends either without saying so and one that says so
+        const made = Pages.asking(Pages.servicesOf("component://spec/service/spec/Ask.xml", `<services>
+            <service verb="do" noun="Asked"><actions><script>UserSecurityChecks.assertRecentAuth()</script></actions></service>
+            <service verb="do" noun="Caller"><actions><service-call name="spec.Ask.do#Asked"/></actions></service>
+            <service verb="do" noun="Other"><actions><script>note("assertRecentAuth")</script></actions></service></services>`))
+        const page = (service, attribute) => Pages.silent("spec", `<screen><transition name="save"><service-call name="${service}"/></transition>
+            <widgets><form-single name="F" transition="save" ${attribute}><field name="a"/></form-single></widgets></screen>`, made).length
+        return {problems, topics, controls: [page("spec.Ask.do#Asked", ""), page("spec.Ask.do#Caller", ""), page("spec.Ask.do#Caller", 'recent-auth="true"'),
+            page("spec.Ask.do#Other", "")]}
+    },
+    then({problems, topics, controls}) {
+        problems.join("\n") == ""
+        topics.join(", ") == ""
+        controls == [1, 1, 0, 0]
+    }
+})
