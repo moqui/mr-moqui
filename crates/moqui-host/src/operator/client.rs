@@ -131,6 +131,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             if status["status"]["method"] == "dev" {
                 println!("{OFF_DEV}");
             }
@@ -152,6 +155,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             println!("Export the recovery bundle again: moqui operator export-seal <file>");
             Ok(())
         }
@@ -789,8 +795,10 @@ fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
 }
 
 /// Said after the rekey off the dev seal, whose file held what wraps the data keys.
-const OFF_DEV: &str = "The production seal replaces the dev seal. The data keys predate it (the dev seal's file held \
-                       what wraps them): once the server serves, `moqui operator rotate field` makes new ones.";
+const OFF_DEV: &str =
+    "The production seal replaces the dev seal. The keyring's keys and the stored secrets predate it \
+                       (the dev seal's file held what wraps them): once the server serves, `moqui operator rotate all \
+                       --emergency` makes new keys (every session ends).";
 
 fn unseal(to: &Transport, options: &[&str]) -> Result<(), Error> {
     to.needs_server("unseal")?;

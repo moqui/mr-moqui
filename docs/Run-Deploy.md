@@ -1820,7 +1820,7 @@ moqui operator unseal --recovery         # one recovery share, which opens any m
 moqui operator seal                      # drop every key from memory now and close the listeners
 moqui operator rekey --method shamir     # wrap the root key under another method, with the recovery shares
 moqui operator rekey --method passphrase # off the dev seal: a new root key and the recovery shares (no server needed)
-moqui operator rotate-root               # a new root key, every wrap rewritten in one rename, with the recovery shares
+moqui operator rotate-root               # a new root key, and new keys under it, in one rename, with the recovery shares
 moqui operator export-seal FILE          # the recovery bundle: seal.json and the database identity, mode 0600
 moqui operator init --from FILE          # restore a bundle on a clean runtime, then unseal --recovery
 moqui operator secret put NAME           # keep a secret (echo off, stdin, or --file PATH); never printed
@@ -1935,18 +1935,23 @@ socket (Windows) does not start in production without its `seal.json`.
 passphrase is lost, and they authorize `rekey` and `rotate-root`; a `passphrase` seal's current passphrase authorizes
 `rekey` too (`moqui operator rekey --method M` asks for it; `--recovery` asks for the shares instead), a wrong one counted
 as at `unseal`. `rekey` keeps the root key and the recovery shares;
-`rotate-root` makes a new root key, writes the new wraps beside the old ones and switches `seal.json` in one rename (a
-crash before it leaves the old root in use), and keeps the recovery shares. Run `rotate-root` first after a process
-compromise. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
+`rotate-root` makes a new root key and, under it, a new key for the keyring's rows and one for the stored secrets,
+seals the bootstrap secrets again, and switches `seal.json` in one rename (a crash before it leaves the old root in
+use); it keeps the recovery shares. The server then writes those rows under the new keys and moves the ones it has, each
+in a transaction of its own; `seal.json` keeps the keys before beside the new ones until ten minutes after the last row
+is moved, so a stop at any point leaves a seal and a database that open, and the next start goes on. With no server
+running the next start does all of it. The keyring's own keys stay the same until `rotate`: after a process compromise
+run `rotate-root` first, then `rotate all --emergency`, whose new keys nothing the old root key opened can open. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
 **Off the `dev` seal.** A runtime first started as a dev or test instance has the `dev` seal, whose file holds its root
 key, and no recovery shares. Started as production, the server does not open it: it waits sealed, saying "a dev seal on
 a production instance", and `moqui operator rekey --method passphrase` (or another method, or `init --method M`, which
 over the dev seal is the same rekey) makes its production seal, with nothing to enter but the new method's input: a new
-root key, the bootstrap secrets, the `SecretValue` data key and the keyring's key moved onto it, and the recovery shares
-made and printed once. It needs no server: with none running it works on the files. The data keys themselves predate
-it, as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
+root key with new keys under it as `rotate-root` makes them, the bootstrap secrets moved onto it, and the recovery
+shares made and printed once. It needs no server: with none running it works on the files. The keyring's own keys and
+the stored secrets predate it, as whoever read the dev seal's file could have opened them: once the server serves,
+`moqui operator rotate all --emergency` makes new keys (every session ends). `moqui
 load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
 An archive of a development runtime (`./moq archive`) carries its `dev` seal only with its embedded database; on a
 production host its first `moqui load` or `moqui` at a terminal then asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
@@ -1959,7 +1964,10 @@ so `rotate-root` is refused on a member while the cluster has other live members
 cannot tell: while the server does not serve yet, or when the members cannot be read (`--force` goes on). To rotate a
 cluster's root: run `rotate-root` on one member with the others stopped (or `rotate-root --force` on it, which rotates
 its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
-(`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live
+(`init --from`), `unseal --recovery` and `rekey` to that member's own method. While a live member has not been restored,
+the keyring's rows and the stored secrets stay under the keys before, which every member opens, and the log names it
+every ten minutes; `rotate --emergency` is refused until then, as what it made would still open with the old root's
+keys, and with `--force` too it does not wait: the members not restored read no key until they are. A coordinated rotation across live
 members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
 built (plans/archive/Sealed-Secrets.md §3.3).
 
@@ -2121,7 +2129,8 @@ later starts answer from the wallet, and the person is asked only when it cannot
 
 **Backup and restore.** A database backup is useless without the matching `seal.json`. Write the recovery bundle at
 init and after each `rekey`, `rotate-root` and bootstrap-secret change, and keep it with the offline backups, apart
-from the shares. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
+from the shares. A database backup made before a `rotate-root` opens only with a bundle made before it (the
+recovery shares are the same): keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`
 for the new host's TPM. The old host's TPM is not needed.
 

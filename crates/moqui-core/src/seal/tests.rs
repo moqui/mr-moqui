@@ -134,8 +134,8 @@ fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
     dev.start(Mode::Operator).unwrap();
     dev.set_bootstrap_secret("transactional-password", b"pg-secret")
         .unwrap();
-    let data_key = dev.secret_value_key().unwrap();
-    let keyring_key = dev.keyring().unwrap().key;
+    let data_key = dev.secret_value_key().unwrap().write;
+    let keyring_key = dev.keyring().unwrap().key.write;
     let dev_root = dev.status().root_id;
     let dev_file = dev.seal_file().unwrap();
     drop(dev);
@@ -176,8 +176,16 @@ fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
             .as_slice(),
         b"pg-secret"
     );
-    assert_eq!(production.secret_value_key().unwrap().as_bytes(), data_key.as_bytes());
-    assert_eq!(production.keyring().unwrap().key.as_bytes(), keyring_key.as_bytes());
+    assert_eq!(
+        production.secret_value_key().unwrap().write.as_bytes(),
+        data_key.as_bytes()
+    );
+    assert_eq!(
+        production.keyring().unwrap().key.write.as_bytes(),
+        keyring_key.as_bytes()
+    );
+    // new ones are there for the rows, which stay under these until the server has moved them (settle_tests.rs)
+    assert!(production.is_settling());
     // a second rekey by the dev authorization is refused: the seal is a passphrase seal now
     assert!(production
         .rekey(rotate::Rekey {
@@ -592,8 +600,8 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     let issued = init(&made, MethodKind::Passphrase, Some("correct horse battery"));
     made.set_bootstrap_secret("transactional-password", b"pg-secret")
         .unwrap();
-    let data_key = made.secret_value_key().unwrap();
-    let keyring_key = made.keyring().unwrap().key;
+    let data_key = made.secret_value_key().unwrap().write;
+    let keyring_key = made.keyring().unwrap().key.write;
     let root_id = made.status().root_id;
     // a lost passphrase: three recovery shares open the seal
     let keeper = keeper(&scratch, "test");
@@ -638,9 +646,9 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
             .as_slice(),
         b"pg-secret"
     );
-    assert_eq!(reopened.secret_value_key().unwrap(), data_key);
+    assert_eq!(reopened.secret_value_key().unwrap().write, data_key);
     // the keyring key too, so the keyring rows in the database still open (S1)
-    assert_eq!(reopened.keyring().unwrap().key, keyring_key);
+    assert_eq!(reopened.keyring().unwrap().key.write, keyring_key);
     // too few or wrong recovery shares do not rekey
     assert!(reopened
         .rekey(rotate::Rekey {
@@ -668,8 +676,8 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
     let keeper = Arc::new(keeper(&scratch, "production"));
     let issued = init(&keeper, MethodKind::Shamir, None);
     keeper.set_bootstrap_secret("crypt-pass", b"field-key-pass").unwrap();
-    let data_key = keeper.secret_value_key().unwrap();
-    let keyring_key = keeper.keyring().unwrap().key;
+    let data_key = keeper.secret_value_key().unwrap().write;
+    let keyring_key = keeper.keyring().unwrap().key.write;
     let old_root = keeper.status().root_id;
     let old_text = std::fs::read_to_string(scratch.seal_path()).unwrap();
 
@@ -721,9 +729,10 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
         next.bootstrap_secret("crypt-pass").unwrap().unwrap().as_slice(),
         b"field-key-pass"
     );
-    assert_eq!(next.secret_value_key().unwrap(), data_key);
-    // the keyring key too, so the keyring rows in the database still open (S1)
-    assert_eq!(next.keyring().unwrap().key, keyring_key);
+    // the keys the database's rows are under stay until the server has moved them to the new ones (settle_tests.rs)
+    assert_eq!(next.secret_value_key().unwrap().write, data_key);
+    assert_eq!(next.keyring().unwrap().key.write, keyring_key);
+    assert!(next.is_settling());
     // the old method shares no longer open it
     let old_shares = reopen(&scratch, "production");
     old_shares.set_base_delay(Duration::from_millis(1));

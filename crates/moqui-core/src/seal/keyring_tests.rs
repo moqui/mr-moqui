@@ -384,7 +384,7 @@ fn the_newest_version_that_opens_must_be_active() {
     newer.set(
         "wrappedKey",
         Value::string(wrap_row(
-            &keyring.key,
+            &keyring.key.write,
             "field.2",
             FIELD,
             DECRYPT_ONLY,

@@ -52,6 +52,7 @@ mod recovery;
 pub mod report;
 pub mod rotate;
 pub mod secrets;
+pub mod settle;
 pub mod terminal;
 pub mod v2_only;
 
@@ -517,6 +518,8 @@ pub struct Keeper {
     next_watch: AtomicU64,
     /// The SecretValue rows opened so far (S4, [`secrets`]), dropped at `seal`.
     secret_values: Mutex<secrets::Cache>,
+    /// Whether [`settle::start`] runs for this seal.
+    settling: AtomicBool,
 }
 
 #[derive(Default)]
@@ -765,6 +768,7 @@ impl Keeper {
             watchers: Mutex::new(Vec::new()),
             next_watch: AtomicU64::new(1),
             secret_values: Mutex::default(),
+            settling: AtomicBool::new(false),
         };
         drop(keeper.inner());
         Ok(keeper)
@@ -1150,6 +1154,7 @@ impl Keeper {
             )),
             // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
             keyring: Some(keyring::initial(&root)),
+            previous: Vec::new(),
             v2_only: std::collections::BTreeSet::new(),
             // fixed here: an outer node never takes another zone's seal (S6)
             zone: Some(conf.zone.name().to_string()),
