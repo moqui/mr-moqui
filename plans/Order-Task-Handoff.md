@@ -15,7 +15,7 @@ A branch has the same name in the framework checkout and in the component reposi
 
 | Piece | Checkout, branch | Brief and reports (`/mnt/bigdisk/worktrees/briefs/`) | State |
 |---|---|---|---|
-| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest`; a copy with master for review in `otc-quantity`, `otc/release-review` | `OTC-release-on-cancel.md`, `-report.md`, `OTC-release-review.md` | built, in review; see below |
+| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest`; a copy with master for review in `otc-quantity`, `otc/release-review` | `OTC-release-on-cancel.md`, `-report.md`, `OTC-release-review.md` | built, reviewed, fixes to make; see below |
 | Returns, billing and one order of locks (batch 17) | `otc-payments`, `otc/returns` | `OTC-batch17-notes.md`, `-brief.md`, `-plan.md`, `-step2.md`, `-report1.md`, `-report2.md` | see below |
 | Answers to a work item's notice by mail (batch 10, 4 to 6) | `otc-framework`, `otc/commands` | `OTC-batch10-design.md`, `-build.md`, `-fixes2.md`, `-fixes3.md`, `-review2-report.md`, `-review3-report.md` | see below |
 | Custom fields on tasks, import, orders, demo fields (batch 11, 6 to 9) | `otc-review`, `otc/custom-fields` | `OTC-batch11-design.md`, `-build.md`, `-report1.md`, `-fixes1.md` | see below |
@@ -32,6 +32,13 @@ framework f87abf918, mr-mantle f617c3a49, mr-boss 54f9ca2fb, mr-l10n e4eb19a. It
 `cargo lint-min`, the screen lint and the HEMP check (not run after the last change), a review (the report's end says where to look hardest: `WorkItemCustom.js`,
 `Edit.xml toldValues`, `WorkItemFind.js`), land; then commit 9 alone and last, as the specs share its data (what it holds is in the report and in the design's
 section 7). Open: bulk Edit was not seen in a browser; order pages count 2 to 4 queries more with no field defined, part of it noise; three specs are over their time on a loaded machine; agents' tools were not tried.
+
+**Release on cancel** (`OTC-release-review-report.md`): built, reviewed once, **not ready to land**, no fixes begun. Trees clean. Heads: mr-mantle d8689125, mr-boss 9ed43eb5,
+mr-marble bc51799a, mr-l10n 51ec798. First: `OrderSettlement.js` `unneeded` lets a declined or cancelled payment count as cover, so a card that is still needed is
+released (shown). Then: the page's "Cancel what is left" and a rejected, partly shipped order release nothing and raise no alert; the daily job can run
+out of time before it releases, and should look a payment up before it releases it. For the user: whether the job may also release what stands on orders
+completed without a cancel, which is the simplest fix for the second but wider than O19. Probes in `briefs/probes/release/` fail on purpose; the result is in the error text.
+One failure of `OrderSettlement` "two changes of one order at once" (1 in 14 runs) is not explained: 60 more runs of its cases did not fail.
 
 (more being filled in)
 
