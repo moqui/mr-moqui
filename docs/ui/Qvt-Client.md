@@ -1466,8 +1466,12 @@ header's Chat badge (`counts.chat`, the app's counts service adding `get#UnreadC
 
 **The outbox.** A screen sends a message with `moqui.chat.send({chatRoomId, url, params, text, threadRootEventSeq, hasFiles})`: `url` is
 its send transition, `params` its other parameters, `text` what its pending row shows. The item is kept first in `localStorage`
-(`moqui.chat.outbox.<userId>`, under the account's storage scope in a desktop client, so it outlives the page and other tabs see it through `storage` events) with a `clientRef`, then posted with
-it (in the desktop client the host's outbox keeps and sends it instead: below, In the desktop app); the server answers a clientRef it has seen with the first message (`duplicate`), so a message is posted once however often it is tried.
+(`moqui.chat.outbox.<userId>/<clientRef>`, under the account's storage scope in a desktop client, so it outlives the page and other tabs
+see it through `storage` events) with a `clientRef`, then posted with it. It is sealed as a draft is (`moqui.sealUnsent`; in the clear with
+its user over plain http, which has no Web Crypto), which takes a moment, so `state.outbox` is the outbox and the storage follows it; what
+the storage did not take is tried again at each flush, and the browser asks before such a page is left. In the desktop client the host's
+outbox keeps and sends it instead (below, In the desktop app). The server answers a clientRef it has seen with the first message
+(`duplicate`), so a message is posted once however often it is tried.
 `send` resolves `{sent: true, json}` when answered now, `{queued: true}` when it waits, `{failed: true, error}` when refused, and rejects when
 the outbox cannot keep it (50 items, 64 KB each). A send that did not go is classified by its status (`classify`): no answer, 408, 429 and
 5xx try again after `backoff` (2, 5, 15, then 60 seconds); 401, and a 403 with no reason, hold until the next flush that sends all; a 403
