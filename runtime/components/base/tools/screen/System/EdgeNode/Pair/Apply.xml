@@ -27,12 +27,13 @@ along with this software (see the LICENSE.md file). If not, see
     TURN secret and the row. Phones write edge/node@sip-enabled in runtime/.env (off: the trunks and fallbacks go to the
     edge node empty, and its link-kept SipNode row takes no new call), with lines for the two replicated sets, the
     row, the phones' realm, the registrar and the numbers' fallbacks; with phones the DNS records add the edge node's
-    SIP domain's _sips._tcp, _sip._udp and _sip._tcp records. Next goes on to Test once Apply ran. -->
+    SIP domain's _sips._tcp, _sip._udp and _sip._tcp records. Next goes on to Test once Apply ran, and
+    runs that test. -->
 <!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Apply" default-menu-index="4" menu-image="sym_o_published_with_changes" menu-image-type="icon">
 
-    <transition name="applySetup">
+    <transition name="applySetup" method="post">
         <actions><script><![CDATA[
             let choices = null
             try { choices = JSON.parse(ec.web.sessionAttributes.edgeSetup || 'null') } catch (e) { choices = null }
@@ -62,11 +63,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="confirmApply">
+    <transition name="confirmApply" method="post" begin-transaction="false">
         <actions><script><![CDATA[
             let kept = null
             try { kept = JSON.parse(ec.web.sessionAttributes.edgeApplied || 'null') } catch (e) { kept = null }
-            if (!kept?.configured) ec.message.addError(ec.l10n.localize('Apply the setup first'))
+            if (!kept?.configured) { ec.message.addError(ec.l10n.localize('Apply the setup first')); return }
+            // the next step shows what the edge node answered; a test of this setup that went through is not run again
+            const test = ec.resource.script('component://tools/template/EdgeSetupTest.js')
+            if (!test.kept() || test.kept().error) test.run()
         ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>

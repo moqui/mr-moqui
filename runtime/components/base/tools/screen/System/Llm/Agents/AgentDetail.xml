@@ -24,24 +24,24 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="agentId" required="true"/>
 
-    <transition name="storeAgent"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"/>
+    <transition name="storeAgent" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
-    <transition name="setDisabled"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"
+    <transition name="setDisabled" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"
             in-map="{agentId: agentId, disabled: disabled, lastUpdatedStamp: lastUpdatedStamp}"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
-    <transition name="storeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
+    <transition name="storeRemoteEndpoint" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
             in-map="{agentId: agentId, kindEnumId: kindEnumId, url: url, token: token, description: description, disabled: disabled, allowWrites: allowWrites}"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
-    <transition name="removeRemoteEndpoint"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
+    <transition name="removeRemoteEndpoint" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteEndpoint"
             in-map="{agentId: agentId, remove: 'Y'}"/>
         <default-response url="." parameter-map="{agentId: agentId}"/>
         <error-response url="."/></transition>
     <transition-include name="getUserList" location="component://tools/template/UserChoiceTransitions.xml"/>
     <!-- the user groups a role group is chosen from, by id or description -->
-    <transition name="getGroupList">
+    <transition name="getGroupList" method="get" read-only="true">
         <actions>
             <!-- the System > Llm always-actions refused (no AgentAdmin): a transition's actions run after it (Java's rule), so
                  this read stops here and answers that error (plans/archive/MR-Upgrade-Framework.md, Always-actions errors) -->
@@ -57,9 +57,9 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="promptPreview"><default-response url="../../PromptPreview" parameter-map="{agentId: agentId}"/></transition>
-    <transition name="models"><default-response url="../../Models/ModelList"/></transition>
-    <transition name="toolPolicies"><default-response url="../../Tools/Policies" parameter-map="{agentId: agentId}"/></transition>
+    <transition name="promptPreview" method="get"><default-response url="../../PromptPreview" parameter-map="{agentId: agentId}"/></transition>
+    <transition name="models" method="get"><default-response url="../../Models/ModelList"/></transition>
+    <transition name="toolPolicies" method="get"><default-response url="../../Tools/Policies" parameter-map="{agentId: agentId}"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentDefinition" value-field="agent"/>

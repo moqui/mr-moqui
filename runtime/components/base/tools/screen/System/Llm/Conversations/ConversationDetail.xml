@@ -20,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Conversation" default-menu-index="2" default-menu-include="false">
 
     <parameter name="conversationId" required="true"/>
-    <transition name="conversationList"><default-response url="../ConversationList"/></transition>
-    <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
+    <transition name="conversationList" method="get"><default-response url="../ConversationList"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../../Runs/RunDetail"/></transition>
     <!-- why the viewer opens another user's private conversation: kept in the session for the next view alone, in no URL -->
-    <transition name="openPrivate"><parameter name="reason" required="true"/>
+    <transition name="openPrivate" method="post"><parameter name="reason" required="true"/>
         <actions><script>ec.web.sessionAttributes.auditReason = JSON.stringify({id: conversationId, reason})</script></actions>
         <default-response url="."/></transition>
 

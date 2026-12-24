@@ -32,6 +32,7 @@
 //! A call may span media nodes (W7): [`Sfu::link`] opens a relay link from a leg node to the call's node, and the two
 //! SFUs' [`RelayMessage`]s, carried by the caller, negotiate it.
 
+mod allowance;
 pub mod audio;
 pub mod record;
 pub mod sfu;

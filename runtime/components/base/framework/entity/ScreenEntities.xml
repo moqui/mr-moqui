@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <index-field name="aliasPath"/><index-field name="fromDate"/>
         </index>
     </entity>
-    <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration">
+    <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration" generic-access="read">
         <description>For scheduled screen renders to send by email and/or write to a resource location. Primarily intended for use
             on report screens with a form-list and saved-finds enabled, referencing the formListFindId for saved columns, parameters, etc.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>

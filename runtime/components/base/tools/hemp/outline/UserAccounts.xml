@@ -76,8 +76,9 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="e1u3i" kind="table" label="Authentication Methods">
             <shows>the second factors of the account</shows>
-            <interaction>an app, single use codes, a mail address or a phone added, or one ended</interaction>
-            <response>single use codes show once; the others are to be proved</response>
+            <interaction>an app, single use codes, a mail address or a phone added, or one ended, of the own account or of one
+                that has none; for another user's lost one, how they were verified, then a code to hand over</interaction>
+            <response>single use codes and a recovery's code show once; the others are to be proved</response>
             <link type="designs" ref="story/AdministerSignIn#ak8td"/>
             <link type="designs" ref="framework:story/SignIn#ax6sv"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UserAuthcFactorList"/>
@@ -85,6 +86,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorSingleUse"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorEmail"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorSms"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#RecoverFactor"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#FactorRecoveryList"/>
         </element>
         <element id="efl3k" kind="table" label="Open Public File Links">
             <shows>the public links to files the account made that still open, never the link itself</shows>

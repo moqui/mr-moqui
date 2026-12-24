@@ -62,6 +62,10 @@ pub(crate) struct FromNode;
 #[cfg(feature = "grpc")]
 pub(crate) type GrpcServes = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Whether the OTLP receiver takes a request for the `Host` named now, over HTTP or, `true`, over gRPC
+/// ([`WebApp::otlp`]).
+pub(crate) type OtlpServes = Arc<dyn Fn(&str, bool) -> bool + Send + Sync>;
+
 /// What a request is served with: the router, and the limits and web protection in front of it. The listeners and the
 /// edge link's down connection share it (plans/archive/Edge-Node.md §5.3).
 #[derive(Clone)]
@@ -91,6 +95,8 @@ pub(crate) struct WebApp {
     /// router, which answers Not Found (plans/archive/Edge-Node2.md §4.2).
     #[cfg(feature = "grpc")]
     pub refusing_host: Option<RefusingHost>,
+    /// Whether the OTLP receiver takes an ingest request now, which it then sheds by its key; `None` is never.
+    pub otlp: Option<OtlpServes>,
     /// The `Host` names a request straight to a listener must give (`webapp-list/webapp[webroot]@allowed-hosts`); `None` takes any
     /// ([`host_allowed`]).
     pub allowed_hosts: Option<Arc<Vec<String>>>,
@@ -104,6 +110,7 @@ impl WebApp {
             guard,
             security_headers: None,
             allowed_hosts: None,
+            otlp: None,
             edge: None,
             #[cfg(feature = "git")]
             site_host: None,
@@ -505,7 +512,7 @@ fn h2_answer(
             }
             Ok(response)
         };
-        if let Some(refused) = head_refused(web, &mut request, &peer, (remote.ip(), client)) {
+        if let Some(refused) = head_refused(web, &mut request, &peer, (remote.ip(), client), Some(true)) {
             return Box::pin(std::future::ready(secured(crate::grpc_listen::refused(&refused))));
         }
         // the PASS authority reads the client's address from these (`crate::pass_authority`), the OTLP receiver tells
@@ -668,12 +675,13 @@ fn raw_host<B>(request: &hyper::Request<B>) -> &str {
 
 /// The refusal of a request by its head, before anything serves it: the host name, the URI length, web protection's
 /// rules and rate limits for `from` (the peer's address and the client), and load shedding (whose note goes to the
-/// request's extensions).
+/// request's extensions). `ingest`: what the OTLP receiver could take it over, gRPC (`true`) or HTTP; none for neither.
 fn head_refused<B>(
     web: &WebApp,
     request: &mut hyper::Request<B>,
     peer: &Peer,
     from: (IpAddr, IpAddr),
+    ingest: Option<bool>,
 ) -> Option<Response> {
     let (remote, client) = from;
     let raw_host = raw_host(request);
@@ -695,10 +703,19 @@ fn head_refused<B>(
         request.method().as_str()
     };
     let (path, headers) = (request.uri().path(), request.headers());
+    // the receiver sheds what it takes itself
+    let receivers = ingest.is_some_and(|grpc| {
+        crate::guard::ingest_path(path) == Some(grpc) && web.otlp.as_ref().is_some_and(|takes| takes(raw_host, grpc))
+    });
     let checked = web
         .guard
         .check(remote, client, &host, method, path, headers)
-        .and_then(|()| web.guard.check_load(client, &host, path, headers));
+        .and_then(|()| {
+            if receivers {
+                return Ok(None);
+            }
+            web.guard.check_load(client, &host, path, headers)
+        });
     match checked {
         Ok(note) => {
             if let Some(note) = note {
@@ -762,7 +779,10 @@ where
     let host = crate::guard::request_host(&named_host);
     // a CI token whose answer says it was found good is recorded for web protection, here and on an edge node in front
     let ci_token = crate::guard::ci_credential(request.uri().path(), request.headers());
-    let refused = head_refused(web, &mut request, peer, (remote.ip(), client));
+    // over HTTP, for the receiver of this server: not a request an edge node forwards
+    let ingest = crate::guard::ingest_path(&path).is_some()
+        && !web.edge.as_ref().is_some_and(|front| front.target(&request).is_some());
+    let refused = head_refused(web, &mut request, peer, (remote.ip(), client), ingest.then_some(false));
     // a websocket, a git clone or push (which has its own idle timeout), an upload (whose screen has the
     // deadline once it has arrived), and a model call of the LLM gateway (whose own timeout bounds it, answered in
     // the OpenAI shape) run as long as they need

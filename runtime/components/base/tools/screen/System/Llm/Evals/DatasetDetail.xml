@@ -27,9 +27,9 @@
         ]]></script></actions>
         <default-response url="."><parameter name="datasetId"/></default-response>
     </transition>
-    <transition name="experiments"><default-response url="../Experiments"/></transition>
-    <transition name="experimentDetail"><default-response url="../ExperimentDetail"/></transition>
-    <transition name="runs"><default-response url="../Runs"/></transition>
+    <transition name="experiments" method="get"><default-response url="../Experiments"/></transition>
+    <transition name="experimentDetail" method="get"><default-response url="../ExperimentDetail"/></transition>
+    <transition name="runs" method="get"><default-response url="../Runs"/></transition>
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentDataset" value-field="dataset"><field-map field-name="agentDatasetId" from="datasetId"/></entity-find-one>
         <script><![CDATA[

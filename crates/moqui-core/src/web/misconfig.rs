@@ -140,6 +140,20 @@ fn is_same_origin_redirect_matches_the_groovy_rows() {
     for (url, allowed) in rows {
         assert_eq!(super::is_same_origin_redirect(url, Some("localhost")), allowed, "{url}");
     }
+    // the host as a browser reads it (ASVS 1.5.3): the port is not part of it, an IPv6 address is in brackets
+    assert!(super::is_same_origin_redirect(
+        "HTTPS://LocalHost:8443/apps",
+        Some("localhost")
+    ));
+    assert!(super::is_same_origin_redirect("https://[::1]:8443/apps", Some("[::1]")));
+    assert!(!super::is_same_origin_redirect(
+        "https://[::2]:8443/apps",
+        Some("[::1]")
+    ));
+    assert!(!super::is_same_origin_redirect(
+        "https://evil.example?@localhost/",
+        Some("localhost")
+    ));
 }
 
 #[test]

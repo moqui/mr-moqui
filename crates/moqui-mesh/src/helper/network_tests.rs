@@ -208,6 +208,44 @@ fn a_direct_message_names_its_sender_by_key_only_when_it_came_by_pkc() {
 }
 
 #[test]
+fn a_message_is_marked_by_what_its_packet_carries() {
+    let (fake, network) = started(FakeHelperConfig::meshtastic("Base", &key("0b")));
+    connected(&network);
+    let mark = |sent_at: Option<u64>, packet_id: Option<u32>, channel: Option<proto::ChannelRef>| {
+        assert!(fake.emit(&FromHelper::Message(proto::Message {
+            from: "!a1b2c3d4".to_string(),
+            pkc: channel.is_none(),
+            public_key: channel.is_none().then(|| key("a1")),
+            channel,
+            text: "hello".to_string(),
+            sent_at,
+            received_at: Some(1_700_000_100),
+            packet_id,
+            ..proto::Message::default()
+        })));
+        match event(&network, |event| {
+            matches!(event, MeshEvent::Direct { .. } | MeshEvent::Channel { .. })
+        }) {
+            MeshEvent::Direct { sent_at, mark, .. } | MeshEvent::Channel { sent_at, mark, .. } => (sent_at, mark),
+            _ => unreachable!(),
+        }
+    };
+    // a radio running Meshtastic: the packet's id, and when it was heard
+    assert_eq!(mark(None, Some(77), None), (1_700_000_100, PacketMark::Id(77)));
+    assert_eq!(
+        mark(None, Some(77), Some(proto::ChannelRef::Index(1))),
+        (1_700_000_100, PacketMark::Id(77))
+    );
+    // a network whose packets carry the sender's time
+    assert_eq!(
+        mark(Some(1_700_000_000), Some(77), None),
+        (1_700_000_000, PacketMark::SenderTime)
+    );
+    // a helper that leaves the id out
+    assert_eq!(mark(None, None, None), (1_700_000_100, PacketMark::None));
+}
+
+#[test]
 fn a_send_to_a_key_goes_to_its_node_and_each_outcome_comes_back() {
     let mut config = FakeHelperConfig::meshtastic("Base", &key("0b"));
     config.contacts = vec![ann()];

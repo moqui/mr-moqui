@@ -309,6 +309,7 @@ pub fn call(
         &field(&environment, "vaultId"),
         field(&environment, "machineAccess") == "Y",
         std::slice::from_ref(&binding),
+        &[],
         "ssh",
         lease_id,
     )?;

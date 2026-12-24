@@ -227,7 +227,9 @@ leaves `customFields` out, so that it is read and written only where someone dec
 - a form's `auto-fields-entity` and `auto-fields-service`, which leave out every json field.
 
 An entity-auto service, the entity REST calls, a data file and an export take it, as they take every field. In a data
-file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update.
+file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update, and
+so does the import of a [data snapshot](../tools/Database.md#export-and-snapshots), which names a record whose values it
+refuses and goes on.
 
 A row with no custom field spends no room on it: a null column is a bit, and the row is not in the index.
 

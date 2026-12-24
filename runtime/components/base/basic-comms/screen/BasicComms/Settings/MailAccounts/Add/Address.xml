@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="delivery"/>
     <parameter name="fresh"/>
 
-    <transition name="findServers">
+    <transition name="findServers" method="post">
         <actions><script><![CDATA[
             const L = (text) => text.length > 255 ? text : ec.l10n.localize(text)
             const address = String(emailAddress || '').trim()

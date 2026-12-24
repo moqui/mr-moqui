@@ -25,7 +25,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 
@@ -749,6 +749,60 @@ impl Resource for MemoryResource {
 impl MemoryResource {
     fn display_location(&self) -> &str {
         &self.location
+    }
+}
+
+/// What a walk for the size of a tree may still read. Past it the size is not known: an error, never what was counted by
+/// then, so a quota is not judged by part of a tree.
+#[derive(Clone, Copy, Debug)]
+pub struct SizeWalk {
+    left: usize,
+    until: Option<Instant>,
+    stopped: bool,
+}
+
+impl SizeWalk {
+    /// The most files and directories one walk counts: more than any drive people work in, and seconds of reading.
+    pub const MAX_ENTRIES: usize = 1_000_000;
+
+    /// A walk of at most `entries` files and directories, and no longer than `until`.
+    pub fn new(entries: usize, until: Option<Instant>) -> Self {
+        Self {
+            left: entries,
+            until,
+            stopped: false,
+        }
+    }
+
+    /// Count one file or directory.
+    ///
+    /// # Errors
+    ///
+    /// When there were as many as the walk may count, or its time is over.
+    pub fn count(&mut self) -> Result<(), Error> {
+        if self.left == 0 {
+            self.stopped = true;
+            return Err(Error::new(
+                "the size is not known: there are more files than are counted",
+            ));
+        }
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            self.stopped = true;
+            return Err(Error::new("the size is not known: counting the files took too long"));
+        }
+        self.left -= 1;
+        Ok(())
+    }
+
+    /// Whether [`Self::count`] ended the walk, and not a failure to read.
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+impl Default for SizeWalk {
+    fn default() -> Self {
+        Self::new(Self::MAX_ENTRIES, None)
     }
 }
 

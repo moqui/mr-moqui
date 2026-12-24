@@ -22,6 +22,27 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.public.AccountServices.begin#Registration"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.verify#Registration"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.request#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.request#StaffRecovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.approve#StaffRecovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.approve#ByOperator"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.start#ByOperator"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.find#WaitingApprovals"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.reveal#StaffCode"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.cancel#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.find#Recoveries"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.request#CustomerRecovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.send#CustomerLink"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.start#CustomerRecovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.cancel#ByLink"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.cancel#OnFactorUse"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.advance#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.run#FactorRecoveries"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.send#Notice"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.compare#RecoveryCode"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.use#RecoveryCode"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.get#Enrolment"/>
+    <link type="implements" artifact="service:org.moqui.impl.FactorRecoveryServices.confirm#Enrolment"/>
+    <link type="implements" artifact="service:org.moqui.public.AccountServices.manage#FactorRecovery"/>
     <trigger>Someone has no account yet, or cannot sign in to theirs.</trigger>
     <step id="tf3v1"><text>Create the first administrator only while no account exists, for a local request or one
         that knows the setup secret.</text></step>
@@ -31,4 +52,11 @@ along with this software (see the LICENSE.md file). If not, see
         good.</text></step>
     <step id="tyc3l"><text>Open the account with the password chosen, or let its password be set; after a mailed password, end
         the account's keys and app passwords too.</text></step>
+    <step id="t5frv"><text>For a lost second factor, verify the person as well as when it was set up: an administrator who
+        sees or calls them, with a second one for an account that has or lately had sealed access, and the server's operator
+        where no administrator could; or, for a customer, the mailbox and a wait
+        of days, with notices to every address they have and a link that cancels it.</text></step>
+    <step id="t8fru"><text>Take the recovery's code beside the password, and let that session set up one new second factor and
+        nothing else; entered again before that is done, the code opens it again and ends the session before. The old ones work until the new one gave its first code, and one used meanwhile ends the
+        recovery.</text></step>
 </process-outline>

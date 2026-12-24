@@ -128,7 +128,8 @@ passkeys, are listed with a size for the owner.
 ### E. Lost-factor recovery
 
 6.4.4. I write a two-page design for PASS customers and BOSS staff while the lanes run and **stop for the owner's approval**.
-Then one agent builds it. The rest does not wait for it.
+Then one agent builds it. The rest does not wait for it. Built 2026-12-23
+([Factor-Recovery](../docs/security/Factor-Recovery.md)).
 
 ### F. Close
 

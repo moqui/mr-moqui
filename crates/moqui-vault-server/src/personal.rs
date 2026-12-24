@@ -363,7 +363,7 @@ fn store_key_check(params: &Params, facade: &EntityFacade) -> Out {
     if check.checker_user_id != me || check.checker_key_id != field(&mine, "personalKeyId") {
         return Err(fail("A key check is stored only by its maker, with their active key"));
     }
-    check.checked_verify_key(&public_of(&mine)?.verify).map_err(refused)?;
+    check.signed_by(&public_of(&mine)?.verify).map_err(refused)?;
     if check.checked_key_id == "lease-key" {
         if !check.checked_user_id.is_empty() {
             return Err(fail("A check of the lease key names no user"));

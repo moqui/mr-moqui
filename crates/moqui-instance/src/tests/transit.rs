@@ -20,6 +20,7 @@
 //! taken only signed by the old one); each share goes to one current holder, indexed once; the relay holds ciphertext
 //! only, for holders, in time.
 
+use moqui_lib::object::Value;
 use moqui_vault::hpke::SecretKey;
 use moqui_vault::managed::{self, ProofLink, UnsealKey};
 use moqui_vault::personal::PersonalKey;
@@ -103,6 +104,39 @@ fn action_of(why: &str) -> String {
         .and_then(|rest| rest.split(';').next())
         .unwrap()
         .to_string()
+}
+
+/// An instance whose root key was changed before its manager was told asks at every status it sends: each is refused, and
+/// the administrators hear of it once in the hour.
+#[test]
+fn an_instance_that_goes_on_asking_with_a_changed_root_key_is_told_of_once() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    super::load(&facade, "InstanceTypeData.xml");
+    let env = environment(&facade, "IupAutomatic", "", "");
+    let id = instance(&facade, &env, "fp-changed");
+    let ephemeral = SecretKey::random(&mut OsRng).public().unwrap().as_bytes().to_vec();
+    let unseal = |root: u8| {
+        let wrap = wrapped(&facade, &id, &[root; 32]);
+        sys(|| transit::unseal(&facade, &ask(&id, "fp-changed", "10.0.0.1", &wrap, &ephemeral)))
+    };
+    assert!(matches!(unseal(5), Ok(Answer::Sealed { .. })));
+    let before = super::notices_of(&facade, transit::REFUSED_TOPIC);
+    for _ in 0..3 {
+        assert!(unseal(6).is_err());
+    }
+    assert_eq!(super::notices_of(&facade, transit::REFUSED_TOPIC), before + 1);
+    let recorded = sys(|| {
+        facade
+            .find(ACTION)
+            .unwrap()
+            .eq("appInstanceId", Value::string(&id))
+            .eq("statusId", Value::string("IasRefused"))
+            .list()
+            .unwrap()
+            .len()
+    });
+    assert_eq!(recorded, 1);
 }
 
 #[test]

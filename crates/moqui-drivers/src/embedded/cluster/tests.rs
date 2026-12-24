@@ -18,6 +18,7 @@ use moqui_core::driver::{DbConnection, DbDriver};
 use moqui_lib::object::{basic_convert, Value};
 
 use super::super::super::postgres::PostgresConn;
+use super::super::{APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE};
 use super::*;
 
 pub(super) struct DirGuard(pub(super) PathBuf);
@@ -109,7 +110,7 @@ fn a_datasource_with_pg_stat_statements_has_the_extension_loaded() {
     let conf = moqui_core::entity::datasource::datasource_conf(&conf, "transactional").unwrap();
     assert!(conf.pg_stat_statements && conf.preload_pg_stat_statements);
     std::fs::create_dir_all(&dir).unwrap();
-    let db = crate::entity_db::open(conf, &dir, &dir.join("install"), 10).unwrap();
+    let db = crate::entity_db::open(conf, &dir, ClusterPasswords::default(), &dir.join("install"), 10).unwrap();
     let mut conn = db.driver.connect().unwrap();
     let rows = conn
         .query_once(
@@ -123,6 +124,9 @@ fn a_datasource_with_pg_stat_statements_has_the_extension_loaded() {
         .unwrap();
     assert_eq!(rows[0].get("io"), Some(&Value::string("on")));
     conn.query_once("SELECT count(*) FROM pg_stat_statements", &[]).unwrap();
+    // the extension is the superuser's; the application's role reads it and resets its counts (Tools, Queries)
+    conn.query_once("SELECT pg_stat_statements_reset() AS reset", &[])
+        .unwrap();
     drop(conn);
     drop(db);
 }
@@ -499,14 +503,19 @@ fn same_version_restart_keeps_the_row() {
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
 }
 
-/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
-/// holds it, a cold start with it serves the data, and one with another password is refused.
+/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the roles' passwords given (from `seal.json`), no file under the
+/// cluster holds one, a cold start with them serves the data, and one with another superuser's password is refused.
 #[test]
-fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_opens_with_it() {
+fn a_cluster_with_its_passwords_given_keeps_no_password_file_and_a_cold_start_opens_with_them() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
+    let (app, replication) = ("the-sealed-app-password-91c2", "the-sealed-replication-password-e05b");
     let with = |password: &str| StartOptions {
-        password: Some(SuperuserPassword(password.to_string())),
+        passwords: ClusterPasswords {
+            superuser: Some(password.to_string()),
+            app: Some(app.to_string()),
+            replication: Some(replication.to_string()),
+        },
         ..StartOptions::new(20)
     };
     // its tools put the password into a URL as it is: base64's / and + are refused before anything starts
@@ -540,16 +549,20 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
             }
         }
     }
-    assert!(!dir.join("pgpass").exists());
+    for file in ["pgpass", APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE] {
+        assert!(!dir.join(file).exists(), "{file}");
+    }
     for file in &files {
         let bytes = std::fs::read(file).unwrap();
-        assert!(
-            !bytes
-                .windows(password.len())
-                .any(|window| window == password.as_bytes()),
-            "{} holds the password",
-            file.display()
-        );
+        for password in [password, app, replication] {
+            assert!(
+                !bytes
+                    .windows(password.len())
+                    .any(|window| window == password.as_bytes()),
+                "{} holds {password}",
+                file.display()
+            );
+        }
     }
     // a cold start: another password is refused, the given one serves the row
     let refused = EmbeddedCluster::start_with(&dir, &with("not-the-password"))
@@ -583,11 +596,11 @@ fn a_closed_seal_falls_back_to_pgpass_only_when_the_cluster_has_one() {
         })
         .unwrap();
     keeper.seal();
-    let err = sealed_password(&runtime, &dir).unwrap_err();
+    let err = sealed_passwords(&runtime, &dir).unwrap_err();
     assert!(err.to_string().contains("no pgpass"), "{err}");
     assert!(!dir.join("pgpass").exists());
     std::fs::write(dir.join("pgpass"), "a-cluster-made-before-s4").unwrap();
-    assert!(sealed_password(&runtime, &dir).unwrap().is_none());
+    assert!(sealed_passwords(&runtime, &dir).unwrap().superuser.is_none());
 }
 
 static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -717,6 +730,34 @@ fn a_lock_copied_from_another_live_cluster_is_not_adopted() {
     assert!(err.message().contains("copied lock"), "{err}");
     assert!(process_live(pid), "the live postmaster was touched");
     drop(cluster);
+}
+
+/// A lock file with a negative pid is a standalone backend's (initdb's own, `postgres --single`): one of a process that is
+/// gone, as a first start killed at the wrong moment leaves, does not stop the next start; one of a live process does,
+/// and says whose it is.
+#[test]
+fn a_standalone_backends_lock_stops_a_start_only_while_the_process_lives() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let lock = cluster.data_dir().join("postmaster.pid");
+    let data = cluster.data_dir().display().to_string();
+    drop(driver);
+    drop(cluster);
+    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let left = format!("-{}\n{data}\n1766500000\n0\n\n", child.id());
+    std::fs::write(&lock, &left).unwrap();
+    let err = start_error(&dir);
+    assert!(
+        err.message()
+            .contains(&format!("standalone Postgres process {}", child.id())),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), left);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (_cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    driver.connect_postgres().unwrap();
 }
 
 /// A postmaster whose owner process is gone, as one a killed node leaves, is taken over: the next start keeps the same
@@ -1813,4 +1854,40 @@ fn a_restore_takes_only_moqui_sibling_dumps() {
         vec![("moqui_content".to_string(), saves.join("moqui_content.dump"))]
     );
     let _ = std::fs::remove_dir_all(&saves);
+}
+
+/// While another process works on a stopped cluster no start opens it, and while one starts it no command takes it. The
+/// lock goes with its holder, so the file that stays keeps nobody out.
+#[test]
+fn a_stopped_cluster_is_kept_to_the_command_that_works_on_it() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::embedded::plain_path(std::fs::canonicalize(&dir).unwrap());
+
+    // another process's lock, as a file of its own
+    let other = offline_file(&dir).unwrap();
+    other.try_lock().unwrap();
+    let refused = EmbeddedCluster::start(&dir, 5).map(drop).unwrap_err().to_string();
+    assert!(
+        refused.contains("a command works on the stopped database in"),
+        "{refused}"
+    );
+    assert!(!dir.join("data").exists(), "nothing was started");
+    assert!(lock_offline(&dir).is_err());
+    drop(other);
+
+    let start = starting(&dir).unwrap();
+    assert!(start.is_some());
+    assert!(
+        lock_offline(&dir).is_err(),
+        "a start holds it until its postmaster is there"
+    );
+    drop(start);
+
+    let held = lock_offline(&dir).unwrap();
+    assert!(starting(&dir).unwrap().is_none(), "the command's own start goes on");
+    drop(held);
+    assert!(dir.join(OFFLINE_FILE).exists());
+    assert!(starting(&dir).unwrap().is_some());
 }

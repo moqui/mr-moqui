@@ -31,6 +31,7 @@ use super::implementation::{
     extra_ca_certificates, fail, find_one, force_new, note_error, note_fault, parse_port, private_network_denied,
     require_host, TestStep, SERVER,
 };
+use super::scan::NotYet;
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, has_error, param_text};
@@ -66,7 +67,10 @@ pub(super) fn poll_server(
     };
     let host = field_text(&server, "storeHost");
     let user = field_text(&server, "mailUsername");
-    let password = field_text(&server, "mailPassword");
+    let password = match server.secret_text("mailPassword") {
+        Ok(password) => password.unwrap_or_default(),
+        Err(err) => return fail(err.to_string()),
+    };
     if host.is_empty() {
         note_error(format!("EmailServer [{server_id}] has no storeHost"));
     }
@@ -138,6 +142,9 @@ pub(super) fn poll_server(
     // one message's errors do not stop the services the next one's rules call.
     let mut errors = Vec::new();
     let max_message = max_message();
+    let time = super::scan::Time::of(
+        moqui_core::transaction::thread_time_remaining().unwrap_or(std::time::Duration::from_secs(600)),
+    );
     for id in ids {
         // a message over the largest size is left on the server, as its read would fail the poll each time
         match store.size(&id) {
@@ -168,6 +175,18 @@ pub(super) fn poll_server(
         if settings.skip_seen && message.seen {
             continue;
         }
+        let message = match scanned(message, &time) {
+            Ok(message) => message,
+            // the scanner does not answer: the next poll reads this one and the others again
+            Err(NotYet::NoScanner(text)) => {
+                errors.push(text);
+                break;
+            }
+            Err(NotYet::Outlasted(text) | NotYet::NoTime(text)) => {
+                errors.push(text);
+                continue;
+            }
+        };
         if let Err(text) = receive(facade, &message, &server_id) {
             tracing::error!("email ECA rules failed for message {id} of {server_id}, left on the server: {text}");
             errors.push(text.to_string());
@@ -191,6 +210,21 @@ pub(super) fn poll_server(
         note_fault(text);
     }
     Ok(BTreeMap::new())
+}
+
+/// The message without the files the malware scan refuses ([`super::scan::in_counted_session`]).
+fn scanned(message: Inbound, time: &super::scan::Time) -> Result<Inbound, NotYet> {
+    let clean = match super::scan::in_counted_session(&message.raw, "", time)?.raw {
+        std::borrow::Cow::Borrowed(_) => return Ok(message),
+        std::borrow::Cow::Owned(raw) => parse_rfc822(&raw),
+    };
+    Ok(Inbound {
+        id: message.id,
+        seen: message.seen,
+        flags: message.flags,
+        received: message.received,
+        ..clean
+    })
 }
 
 /// Runs the email ECA rules for one message in a new transaction. A rule that fails, or an error a rule leaves in the
@@ -660,6 +694,18 @@ fn open_store(settings: &StoreSettings) -> Result<Box<dyn Mailbox>, Error> {
     }
 }
 
+/// Why a store at `host` is not signed in to with a stored password that could not be decrypted: checked by each sign-in
+/// with a password, so none sends the placeholder it reads as.
+pub(super) fn password_opened(password: &str, host: &str) -> Result<(), String> {
+    if moqui_core::entity::field_rw::is_decrypt_failed(password) {
+        return Err(format!(
+            "The stored password for the mail server {host} could not be decrypted, so it is not used; the server's log \
+             says why"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn use_tls(protocol: &str, port: u16) -> bool {
     matches!(protocol, "imaps" | "pop3s") || port == 993 || port == 995
 }
@@ -897,6 +943,9 @@ impl Pop3 {
     fn open_as(settings: &StoreSettings, token: Option<&str>) -> Result<Self, Error> {
         if settings.folder != "INBOX" {
             return Err(Error::new(format!("No {} folder found", settings.folder)));
+        }
+        if token.is_none() {
+            password_opened(&settings.password, &settings.host).map_err(Error::new)?;
         }
         // They go into the USER and PASS lines (or the XOAUTH2 response) as they are.
         if [

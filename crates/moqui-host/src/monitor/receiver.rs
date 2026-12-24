@@ -246,18 +246,27 @@ pub(crate) fn admit(factory: &ExecutionContextFactory) -> Result<tokio::sync::Ow
 }
 
 /// Fast-shed an already-shed key before taking a concurrency permit or reading the body, then admit, authenticate
-/// `token`, check load shedding and per-key rate limits.
+/// `token`, check load shedding and per-key rate limits. A request with no key, or one not known to be good yet, first
+/// counts against its client, `from`, in the web's load shedding, and is shed with it: the web leaves these paths to
+/// the receiver, which knows no actor for it.
 pub(crate) async fn authorize(
     factory: &Arc<ExecutionContextFactory>,
     token: String,
     declared_bytes: u64,
+    from: Option<(&crate::guard::Guard, std::net::IpAddr)>,
 ) -> Result<Authorized, Refusal> {
+    let hash = token_hash(&token);
+    let shed = receiver_shed(factory);
+    let hint = shed.lookup_hint(&hash);
+    if let (None, Some((guard, client))) = (&hint, from) {
+        if let Decision::Shed { retry_after, .. } = guard.client_load(client, declared_bytes) {
+            return Err(Refusal::shed(retry_after));
+        }
+    }
     if token.is_empty() {
         return Err(Refusal::new(401, "an ingest key is required"));
     }
-    let hash = token_hash(&token);
-    let shed = receiver_shed(factory);
-    if let Some(hint_key) = shed.lookup_hint(&hash) {
+    if let Some(hint_key) = hint {
         if let Some(Decision::Shed { retry_after, .. }) = shed.shedder.pre_check_shed(&hint_key, declared_bytes) {
             tracing::debug!(key = %hint_key, "telemetry receiver shed an ingest request before authentication");
             return Err(Refusal::shed(retry_after));
@@ -571,7 +580,8 @@ async fn ingest(
                 .map(|peer| peer.0.ip())
         });
     let token_given = !token.is_empty();
-    let authorized = match authorize(&state.factory, token, declared_bytes).await {
+    let from = client.map(|client| (&*state.guard, client));
+    let authorized = match authorize(&state.factory, token, declared_bytes, from).await {
         Ok(authorized) => authorized,
         Err(refusal) => {
             if let Some(client) = client {

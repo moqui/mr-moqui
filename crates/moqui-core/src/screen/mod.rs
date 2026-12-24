@@ -253,7 +253,11 @@ pub fn serve_at_to(
         return web::early_error(factory, &request, 401, "Origin not allowed");
     }
     if request.method.eq_ignore_ascii_case("options") {
-        return web::finish_response(factory, &request, WebResponse::new(204, Vec::new()), true);
+        let mut answer = WebResponse::new(204, Vec::new());
+        if let Some(allowed) = options_allowed(factory, &request, root) {
+            answer.headers.push(("Allow".to_string(), allowed.join(", ")));
+        }
+        return web::finish_response(factory, &request, answer, true);
     }
     let parsed = match web::parse_body(&request) {
         Ok(parsed) => parsed,
@@ -303,6 +307,29 @@ pub fn serve_at_to(
         Err(err) => web::json_error_of(&err),
     };
     web::finish_response(factory, &request, response, false)
+}
+
+/// The methods of the screen, transition or file an OPTIONS asks about, found as a request for it would find it and with
+/// nothing of it run. None where the screens do not answer the path (a script's servlet, a token route, whose token only
+/// a request checks) and for one a request would be told is not there.
+fn options_allowed(factory: &Arc<ExecutionContextFactory>, request: &WebRequest, root: &str) -> Option<Vec<String>> {
+    let context = (!crate::context::ExecutionContext::is_entered()).then(|| factory.new_context());
+    let _entered = context.as_ref().map(|context| context.enter());
+    let screens = factory
+        .webapp_scripts()
+        .match_servlet(&request.path)
+        .is_some_and(|found| matches!(found.servlet.handler, crate::web::servlet::Handler::Screen));
+    if !screens
+        || token_route::find(factory, &request.path).is_some()
+        || public_site::refuses_framework_route(factory, request, false)
+    {
+        return None;
+    }
+    let site = public_site::resolve(factory, request).ok()?;
+    let (root, path) = site
+        .as_ref()
+        .map_or((root, request.path.as_str()), |site| (&site.root, &site.path));
+    render::allowed_methods(factory, root, path)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -507,7 +534,10 @@ fn handle(
     let committed = web::stream::committed();
     let choice = match decided.get() {
         Some(choice) => choice,
-        None => session_choice(new_session, matches!(&outcome, Ok(response) if is_public(response)))?,
+        None => session_choice(
+            new_session,
+            matches!(&outcome, Ok(response) if web::is_public(response)),
+        )?,
     };
     if choice.declined {
         user::session::take_back_request_visit();
@@ -563,7 +593,7 @@ fn handle(
     };
     // a device's daily new secret goes on a response that reaches its browser with the header (this one, not streamed,
     // not one a shared cache may keep), else it is not made: a browser that misses it is stopped as a copy (user/device.rs)
-    if let Some(device) = device.as_mut().filter(|_| !is_public(&response)) {
+    if let Some(device) = device.as_mut().filter(|_| !web::is_public(&response)) {
         match device.rotate() {
             Ok(Some(cookie)) => response.headers.push(("Set-Cookie".to_string(), cookie)),
             Ok(None) => {}
@@ -611,6 +641,9 @@ fn run_request(
     if public_site::refuses_framework_route(factory, request, servlet_route) {
         user::session::decline_session();
         return Ok(web::json_error(404, "Not found"));
+    }
+    if let Some(refused) = refused_file(factory, request, root, parameters) {
+        return Ok(refused);
     }
     scripts.run_actions("before-request", parameters)?;
     let Some(found) = scripts.match_servlet(&request.path) else {
@@ -724,7 +757,8 @@ fn serve_servlet(
     }
 }
 
-/// The HTTP log's session, visitor, and username. Read before the session guard drops.
+/// The HTTP log's session, visitor, and username, and whether the answer is a static file. Read before the session guard
+/// drops.
 fn stamp_http_log(response: &mut WebResponse) {
     let user::HttpLogIdentity {
         session_id: session,
@@ -742,6 +776,7 @@ fn stamp_http_log(response: &mut WebResponse) {
     {
         attributes.insert("exception.message".into(), Value::string(error));
     }
+    response.static_file = web::static_file();
     response.http_log = web::HttpLogIdentity {
         attributes,
         user_id: user::current_user_id().ok().flatten(),
@@ -911,6 +946,7 @@ fn dispatch_request(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -927,6 +963,7 @@ fn fop_response() -> Result<WebResponse, Error> {
             body,
             stream,
             http_log: web::HttpLogIdentity::default(),
+            static_file: false,
         });
     }
     let bytes = PdfRenderer::render(&String::from_utf8_lossy(&body))?;
@@ -947,6 +984,7 @@ fn fop_response() -> Result<WebResponse, Error> {
         body: bytes,
         stream: None,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -992,6 +1030,39 @@ fn device_page(status: u16, text: &str) -> WebResponse {
         .headers
         .push(("Cache-Control".to_string(), "private, no-store".to_string()));
     response
+}
+
+/// The answer to a request with a file the malware scan refused ([`web::multipart::UploadedFile::scan`]): nothing of the request
+/// runs, so nothing of it is kept. Each such file is logged, a finding with its record.
+fn refused_file(
+    factory: &Arc<ExecutionContextFactory>,
+    request: &WebRequest,
+    root: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<WebResponse> {
+    use crate::resource::malware;
+    let files = &request.multipart.as_ref()?.files;
+    let mut refused = None;
+    for file in files {
+        let Some(refusal) = file.refusal() else { continue };
+        let place = format!("{} {}", request.method, token_route::redact(factory, &request.path));
+        let err = malware::refuse(
+            &malware::Incoming {
+                name: &file.file_name,
+                place: &place,
+                giver: malware::Giver::Caller,
+            },
+            refusal,
+        );
+        refused.get_or_insert(err);
+    }
+    let err = refused?;
+    let status = web::status_for(&err);
+    let message = web::error_text(status, &err);
+    let mut response = error_page(factory, request, root, parameters, status, &err, &message)
+        .unwrap_or_else(|| web::json_error(status, &message));
+    web::add_retry_after(&mut response.headers, &err);
+    Some(response)
 }
 
 /// The html page for a failure, when the client takes html and the path is not an API path: the `error/*`
@@ -1091,6 +1162,7 @@ fn error_page(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -1119,16 +1191,6 @@ fn not_modified(request: &WebRequest, response: &mut WebResponse) {
     }
 }
 
-/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
-fn is_public(response: &WebResponse) -> bool {
-    response.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("cache-control")
-            && value
-                .split(',')
-                .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
-    })
-}
-
 /// What the end of a request decides about its session. A page a shared cache may keep, for a visitor with no live
 /// session and nobody signed in, gets no session: no cookie or token is sent and the session made for the request is
 /// not kept (impl-shop F42). A signed cookie naming a session that is gone counts as none, so a public response never
@@ -1141,7 +1203,7 @@ struct SessionChoice {
     discard: bool,
 }
 
-/// The choice for a request whose response is `public` ([`is_public`]), as the request stands now.
+/// The choice for a request whose response is `public` ([`web::is_public`]), as the request stands now.
 fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Error> {
     let declined = user::session::session_declined();
     // a scoped key's request runs as its user, whom the session never holds: what the session itself has decides
@@ -1192,7 +1254,7 @@ struct HeadParts {
 /// request; preferences set after the head goes are not sent.
 fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
     Box::new(move |head: &mut WebResponse| {
-        let choice = session_choice(parts.new_session, is_public(head))?;
+        let choice = session_choice(parts.new_session, web::is_public(head))?;
         parts.decided.set(Some(choice));
         if !(choice.discard || choice.declined) {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool

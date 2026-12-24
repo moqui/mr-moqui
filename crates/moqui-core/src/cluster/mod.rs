@@ -472,7 +472,12 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
         .entity()
         .ok_or_else(|| Error::new("the entity facade is not installed"))?;
     let instance_id = ensure_instance_id(factory)?;
-    let fingerprints = configured_fingerprints()?;
+    let fingerprints = configured_fingerprints().map_err(|err| {
+        // the certificate is a stored secret by default: with a seal from before a new root key none of them opens
+        crate::seal::keyring::ring()
+            .and_then(|ring| crate::seal::keyring::earlier_seal(&ring.keeper, &facade))
+            .unwrap_or(err)
+    })?;
     let base_url = cluster_base_url(factory)?;
     reject_peer_mismatch(&facade, factory, &instance_id, &fingerprints)?;
     warn_ssh_key_mismatch(&facade, factory, &instance_id);

@@ -537,6 +537,24 @@ fn the_bots_messages_have_a_room_of_their_own_both_ways() {
     assert_eq!(attr(&sent[0], "to"), GATEWAY);
     assert!(sent[0].contains("<body>balance</body>"));
     assert_eq!(bed.delivery(&room, seq).0, "CdsAccepted");
+
+    // the bot hears the number's person while the number texts through this bridge
+    {
+        let _authz = bed.ctx.disable_authz();
+        let number = bed
+            .facade
+            .find("moqui.call.PhoneNumber")
+            .unwrap()
+            .eq("phoneNumber", text(bed.ours));
+        number
+            .update_all(vec![("messagingBridgeId".to_string(), Value::Null)])
+            .unwrap();
+    }
+    let seq = bed.send(&room, "balance", &[]);
+    bed.round();
+    assert_eq!(bed.sent().len(), 0);
+    let (state, reason, ..) = bed.delivery(&room, seq);
+    assert_eq!((state.as_str(), reason.as_str()), ("CdsFailed", "notBridgeOwner"));
 }
 
 #[test]

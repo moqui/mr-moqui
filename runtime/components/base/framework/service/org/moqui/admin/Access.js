@@ -141,8 +141,9 @@ function ownPrivilegedRefusal(account, groupId, privileged = privilegedIds(), se
     return {reasonCode: "OWN_ACCOUNT", reason: groupId + what + ": another access administrator gives it to your own account"}
 }
 const adminMember = () => ec.user.isInGroup("ADMIN")
-// Whether groupId is a bundle that registers a sensitive capability (a CpkSensitive permission).
-const sensitiveBundle = groupId => rows(BUNDLE_PERMISSION, {userGroupId: groupId, capabilityKindEnumId: "CpkSensitive"}).length > 0
+// Whether groupId is a bundle that registers a sensitive capability (a CpkSensitive permission or artifact binding).
+const sensitiveBundle = groupId =>
+    [BUNDLE_PERMISSION, BUNDLE_ARTIFACT].some(entity => rows(entity, {userGroupId: groupId, capabilityKindEnumId: "CpkSensitive"}).length > 0)
 // A current grant of groupId the actor does not hold already and that is sensitive, or null: a permission that is sealed
 // or that a bundle registers as CpkSensitive, or an allowing artifact binding that a CpkSensitive bundle registers and no
 // plain bundle registers as far (a reader bundle's view binding of the same artifact group makes a view binding plain,

@@ -39,6 +39,45 @@ const BLOCKED_EXTENSIONS: [&str; 9] = [
     "sql",
 ];
 
+/// The file types sent from beside a screen: what a page loads or shows. A file of another type, or with no extension, is
+/// not found, so a note, an archive or a configuration file left in the directory is not published (OWASP ASVS 13.4.7).
+/// `webapp@static-types-append` adds types; a source ([`BLOCKED_EXTENSIONS`]) stays refused even then.
+const SERVED_EXTENSIONS: [&str; 31] = [
+    "css",
+    "js",
+    "mjs",
+    "json",
+    "webmanifest",
+    "wasm",
+    "html",
+    "htm",
+    "txt",
+    // a public island's component, loaded by URL, and the whiteboard's shape libraries
+    "qvue",
+    "excalidrawlib",
+    "svg",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "avif",
+    "heic",
+    "heif",
+    "ico",
+    "woff",
+    "woff2",
+    "ttf",
+    "otf",
+    "eot",
+    "pdf",
+    "mp3",
+    "mp4",
+    "webm",
+    // a map tile archive, read by range
+    "pmtiles",
+];
+
 /// A versioned or minified file: its name changes with its content, so it is kept a year (not in Java).
 const LONG_CACHE: &str = "public, max-age=31536000, immutable";
 
@@ -82,8 +121,8 @@ pub fn file_under(
         return None;
     }
     // A template is never a file to send. It is the child content of a screen that says include-child-content, which
-    // renders it inside the screen; under any other screen it is refused, as a source.
-    if is_blocked(&location)
+    // renders it inside the screen; under any other screen it is refused, as a source and a type that is not served are.
+    if !is_served_type(&location, &factory.webapp_setting("webroot", "static-types-append"))
         && !(is_template(factory, &location)
             && facade
                 .screen_def(factory, screen_location)
@@ -202,11 +241,31 @@ pub fn is_text(location: &str) -> bool {
     kind.starts_with("text/") || kind.contains("json") || kind.contains("xml") || kind.contains("javascript")
 }
 
-fn is_blocked(location: &str) -> bool {
-    let name = location.rsplit('/').next().unwrap_or(location).to_ascii_lowercase();
-    name.rsplit('.')
-        .next()
-        .is_some_and(|extension| name.contains('.') && BLOCKED_EXTENSIONS.contains(&extension))
+/// Whether the file at `location` is of a type that is sent: on the list ([`SERVED_EXTENSIONS`]) or one of `added` (the
+/// conf's `webapp@static-types-append`: extensions, comma separated), and no source. Two files `./moq build-js` writes
+/// beside a component's browser libraries go by their names: the libraries' licence notices, which their licences ask to
+/// give with them, are sent, and the list of their versions and hashes, which the build and the server read and no page
+/// does, is not (OWASP ASVS 13.4.6).
+fn is_served_type(location: &str, added: &str) -> bool {
+    let (dir, name) = location.rsplit_once('/').unwrap_or(("", location));
+    if name == "NOTICES.md" {
+        return true;
+    }
+    // in any case, as a disk may find it
+    if name.eq_ignore_ascii_case("MANIFEST.json") && dir.ends_with("/libs") {
+        return false;
+    }
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let extension = extension.to_ascii_lowercase();
+    if BLOCKED_EXTENSIONS.contains(&extension.as_str()) {
+        return false;
+    }
+    SERVED_EXTENSIONS.contains(&extension.as_str())
+        || added
+            .split(',')
+            .any(|name| name.trim().trim_start_matches('.').eq_ignore_ascii_case(&extension))
 }
 
 /// The media type by file name. A text type names its character set.

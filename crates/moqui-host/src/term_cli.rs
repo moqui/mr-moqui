@@ -96,11 +96,10 @@ impl Client {
             Some(_) => self.http.post(&url),
             None => self.http.get(&url),
         };
-        let mut query: Vec<(&str, String)> = query.to_vec();
+        request = request.query(query).header("Accept", "application/json");
         if !self.ticket.is_empty() {
-            query.push(("ticket", self.ticket.clone()));
+            request = request.header(crate::term::token::TICKET_HEADER, &self.ticket);
         }
-        request = request.query(&query).header("Accept", "application/json");
         request = match &self.auth {
             Auth::Token { session, token } => request
                 .header(crate::term::token::SESSION_HEADER, session)

@@ -359,6 +359,41 @@ fn a_session_cookie_with_no_key_id_is_read_under_the_conf_key() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The links of a lost factor's recovery (`FactorRecovery.js` `pageLink`, whose spec reads these names in the mails) have
+/// their token in a parameter that the stored visit leaves out, of its request and of its referrer.
+#[test]
+fn a_visit_keeps_no_token_of_a_recovery_link() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let _request = VisitRequestGuard::set(VisitRequest {
+        url: "https://erp.example.com/FactorRecovery?startToken=followed-secret&page=1".to_string(),
+        referrer: "https://erp.example.com/FactorRecovery?cancelToken=cancel-secret".to_string(),
+        user_agent: "Firefox/140.0".to_string(),
+        locale: "de_DE".to_string(),
+        client_ip: "203.0.113.9".to_string(),
+    });
+    let _guard = bind(ctx.factory(), None, None, false).unwrap();
+    set_user("ada", "ada");
+    start_deferred_visit().unwrap();
+    let visit = facade
+        .find(VISIT)
+        .unwrap()
+        .eq("visitId", Value::string(visit_id().unwrap().unwrap()))
+        .one()
+        .unwrap()
+        .unwrap();
+    let (request, referrer) = (text(&visit, "initialRequest"), text(&visit, "initialReferrer"));
+    assert!(
+        request.starts_with("https://erp.example.com/FactorRecovery") && request.contains("page=1"),
+        "{request}"
+    );
+    assert!(!request.contains("secret"), "{request}");
+    assert!(
+        referrer.contains("/FactorRecovery") && !referrer.contains("secret"),
+        "{referrer}"
+    );
+}
+
 /// A visit records the request that starts it, as Java's; a user ends another session of theirs by its visit (its
 /// row goes, its live copy is retired, so its cookie starts over signed out, and the Visit gets its thruDate), but
 /// not the current one and not another user's.
@@ -1487,6 +1522,31 @@ fn signing_out_everywhere_ends_the_old_id_at_once() {
     for arrived in [Some(before), None] {
         assert_eq!(user_of(&factory, &old_cookie, arrived), Some(None));
     }
+    assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
+}
+
+/// In a transaction the account's sessions end once more when it has committed, and the one that asked goes on over both.
+#[test]
+fn signing_out_everywhere_in_a_transaction_leaves_the_session_that_asked() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, other) = signed_in_ada(&factory, &facade);
+    let step = |cookie: Option<&str>, work: &dyn Fn()| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, cookie.map(cookie_value), None, false).unwrap();
+        work();
+        guard.session_cookie_header().unwrap()
+    };
+    let own = step(None, &|| login::login_user("ada", "Secret1!").unwrap());
+    let kept = step(Some(&own), &|| {
+        let tx = facade.transactions_for(login::USER_ACCOUNT).unwrap();
+        assert!(tx.begin(None).unwrap());
+        end_user_sessions("ada", None).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    });
+    assert_eq!(user_of(&factory, &other, None), Some(None));
     assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
 }
 

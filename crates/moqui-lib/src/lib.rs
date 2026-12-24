@@ -53,6 +53,8 @@ pub mod markdown;
 pub mod net;
 pub mod node;
 pub mod object;
+#[cfg(feature = "http")]
+pub mod outbound_limits;
 pub mod pim;
 pub mod pmtiles;
 pub mod private_fs;

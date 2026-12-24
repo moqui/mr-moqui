@@ -56,6 +56,7 @@ use super::implementation::{find_one, force_new, note_error};
 use super::inbound::stamp_millis;
 use super::sync::{value_millis, value_number, ACCOUNT, SERVER};
 use moqui_core::context::ExecutionContext;
+use moqui_core::entity::field_rw::is_decrypt_failed;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis, param_text, take_errors_string};
 use moqui_core::user::session::{current_user_id, session_attribute, update_session_attribute};
@@ -81,7 +82,6 @@ const EARLY_MILLIS: i64 = 60 * 1000;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 /// The `type` of the callback page's message, and the name of its BroadcastChannel (`moqui.oauthPopup`).
 const MESSAGE_TYPE: &str = "moqui-email-oauth";
-const DECRYPT_FAILED: &str = moqui_core::entity::field_rw::DECRYPT_FAILED;
 
 // ---- providers ----
 
@@ -192,7 +192,7 @@ impl Provider {
         let pick = |own: String, field: &str| if own.is_empty() { field_text(row, field) } else { own };
         let mut client_secret = pick(conf("client-secret"), "clientSecret");
         let id = field_text(row, "oauthProviderEnumId");
-        if client_secret == DECRYPT_FAILED {
+        if is_decrypt_failed(&client_secret) {
             tracing::error!(
                 "EmailOAuthProvider {id}: the clientSecret cannot be decrypted; the provider is not offered"
             );
@@ -632,7 +632,7 @@ fn stored_row(row: &EntityValue, server_id: &str, refresh: &str, rejected: Optio
     if stored.token.is_empty() || !stored.usable(refresh, rejected) {
         return None;
     }
-    if stored.token == DECRYPT_FAILED {
+    if is_decrypt_failed(&stored.token) {
         tracing::warn!("Email server {server_id}: the stored OAuth access token cannot be decrypted; it is refreshed");
         return None;
     }
@@ -726,7 +726,7 @@ pub(super) fn access_token(
         }
     }
     let refresh = field_text(&server, "oauthRefreshToken");
-    if !refresh.is_empty() && refresh != DECRYPT_FAILED {
+    if !refresh.is_empty() && !is_decrypt_failed(&refresh) {
         if let Some(token) =
             cached(server_id, &refresh, rejected).or_else(|| stored(facade, server_id, &refresh, rejected))
         {
@@ -743,7 +743,7 @@ pub(super) fn access_token(
         mark_sign_in_needed(facade, server_id, &text, "no refresh token is stored");
         return Err(TokenError::SignIn(text));
     }
-    if refresh == DECRYPT_FAILED {
+    if is_decrypt_failed(&refresh) {
         return Err(undecryptable(server_id));
     }
     if let Some(token) = cached(server_id, &refresh, rejected) {
@@ -822,7 +822,7 @@ fn refresh_locked(
             "no refresh token is stored".to_string(),
         ));
     }
-    if refresh == DECRYPT_FAILED {
+    if is_decrypt_failed(&refresh) {
         return Ok(Refresh::Failed(undecryptable(server_id)));
     }
     if let Some(row) = facade
@@ -2468,7 +2468,7 @@ fn revoke_server(facade: &EntityFacade, server_id: &str, clear: bool) -> Result<
         update.set("oauthRefreshToken", Value::Null);
         update.update(facade)?;
     }
-    if token.is_empty() || token == DECRYPT_FAILED {
+    if token.is_empty() || is_decrypt_failed(&token) {
         return Ok(false);
     }
     let provider_id = field_text(&server, "oauthProviderEnumId");

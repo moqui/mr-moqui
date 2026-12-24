@@ -190,6 +190,26 @@ The rest are the login steps (`login#UserAccount`, `validate#ExternalUserAuthcCo
 rules `minLength`, `minDigits`, `minOthers`; `disabled` when no account exists but `user-facade/login@initial-admin-enabled` is off) and
 `create#InitialAdminAccount`, which refuses unless it is needed; its `joinAdvanced` puts the account in `ADMIN_ADV` too.
 
+The services that make or end a factor or its codes refuse another user's account whose sign-in asks for a second factor.
+
+### FactorRecoveryServices
+
+The recovery of a lost second factor ([Factor-Recovery](../security/Factor-Recovery.md)). A refusal is `applied` false with
+`reasonCode` and `reason`. Mantle's `IdentityServices` has the same for a caller scoped to organizations.
+
+| Service | |
+|---|---|
+| `request#StaffRecovery` | `userId*`, `verifyMethodEnumId` (`FvmInPerson`, `FvmVideoCall`, `FvmPhoneCall`), `verifyNote` → `factorRecoveryId`, `approvalRequired`, `operatorApproves`, `personTold` (false when the server cannot mail the owner) |
+| `approve#StaffRecovery`, `cancel#Recovery` | `factorRecoveryId*`: the second administrator's approval; the end of an open one |
+| `reveal#StaffCode` | `factorRecoveryId*` → `recoveryCode`, `codeExpireDate`, `username`: once, to who asked for it |
+| `find#Recoveries` | `userId*` → `recoveryList`, `canRequest` |
+
+The administrator signed in themselves in the last minutes; a job under their name, or Login as, has no such sign-in. The rest
+are the sign-in pages' (`use#RecoveryCode`, `get#Enrolment`, `confirm#Enrolment`,
+`cancel#ByLink`), the customer's steps (`request#CustomerRecovery`, `start#CustomerRecovery`), `moqui operator`'s
+(`find#WaitingApprovals`, `approve#ByOperator`, `start#ByOperator`: nobody else's, `ec.user.operatorUid()`), the job's
+(`run#FactorRecoveries`) and the server's own.
+
 ### SystemMessageServices
 
 Messages to and from other systems, kept as `SystemMessage` records with a status, retried by jobs.
@@ -216,7 +236,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 | `get#DataFeedLatestDocuments` | `dataFeedId*` → `documentList`, and moves the feed's `lastFeedStamp` |
 | `create#`, `update#`, `clone#DataDocument`; `create#`, `update#`, `delete#` of `DataDocumentField` and `DataDocumentCondition` | Defining data documents in the database: any for who may change them in Tools, and for another user a report of a group of theirs ([Attack-Surface-Tools](../security/Attack-Surface-Tools.md)) |
 | `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename` (the file's name ends in `-partial` for a user without `ADMIN_BACKUP_DOWNLOAD`), `fileType` → `recordsWritten` |
-| `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded` |
+| `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded`, `failures` (`{location, reason, records}`, each an error too), `skipped` (`{entityName, records, reason}`, left out by rule) |
 | `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
 | `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull |
@@ -452,7 +472,7 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
 | `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
-| `save#Text` | `driveId*`, `path*`, `text`, `versionNote` → `versionName`; refused past the drive's quota |
+| `save#Text` | `driveId*`, `path*`, `text`, `versionNote` → `versionName`; refused past the drive's quota. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
 | `move#Resource`, `copy#Resource` | `driveId*`, `path` or `pathList`, `toDriveId`, `toPath`, `conflictPolicy` → `movedList`, `copiedList` |
@@ -502,6 +522,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `SpreadsheetServices.calculate#Spreadsheet` | `location` or `contentBytes` (an xlsx with formulas), `cellValues` (cell to value: `B2`, `Inputs!B2`; a text is set as typed, so `=B2*2` is a formula), `readCells` (cells and ranges), `outputLocation`, `returnBytes` → `sheetNameList`, `valueMap`, `textMap` (as formatted), `contentBytes`. Sets the cells, evaluates the workbook on the IronCalc engine and reads; xlsx only, and a workbook given back keeps no charts, images or pivot tables |
 | `SpreadsheetServices.load#SpreadsheetEntity` | `entityName*`, `location` or `contentBytes`, `fieldMap`, `loadMode` → `recordCount` |
 | `ResourceServices.upload#RichTextImage`, `get#RichTextImage` | `contentFile*` → `url`; `imageId*` → `location` |
+| `MalwareServices.scan#File` | `location` or `content` (bytes or text), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `message`, when the file is refused; `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned. For bytes that come in Base64 or in parts; an uploaded file has been scanned ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
 | `ResourceServices.gc#ContentBlobs` | `dryRun` → `deletedCount`, `deletedBytes`: the job that removes unreferenced blobs |
 | `CollabServices.get#CollabDocument`, `save#CollabDocument` | `documentKey*`, `versionNote` → `snapshotText`, `isOpen`, `versionName`. The `collab` feature |
 | `DavServices.get#SyncAddresses` | `driveId` → `enabled`, `davUrl`, `filesUrl`, `calendarsUrl`, `addressBooksUrl`, `sftpUrl` ([Sync](../interfaces/Sync.md)). The `dav` feature |
@@ -588,7 +609,7 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `sso.RecentAuthServices.reauthenticate#User` | `password`, `code` → `reauthenticated`, `codeNeeded`, `sendableFactors` |
 | `public.AccountServices.start#Session`, `complete#Session`, `end#Session` | `input` → `result`: sign in and out |
 | `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
-| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account` | `input` → `result` |
+| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account`, `manage#FactorRecovery` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify |
 
 ## Administration: `org.moqui.admin`
@@ -609,6 +630,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
 | `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
+| `IdentityServices.revoke#AllAccess` | `kindList`, `countOnly`, `reason` → `revokedCounts`, `failedKinds`, `pausedJobNames`. Every account's; `ADMIN_IDENTITY_MANAGE`, `ADMIN_IDENTITY_GLOBAL` and a recent sign-in |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |
@@ -627,7 +649,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ReadinessServices.find#Settings` | The settings index: `text`, `ownerApp`, `settingsGroupEnumId` → `entries` (the registered `SettingsEntry` rows whose screen opens to the caller's own groups, each with `destinationRoute` and `providerKey`), `appOptions`, `groupOptions`. A signed-in user |
 | `ReadinessServices.check#InstanceSetup` | One of the framework's own checks, by its provider's key: `providerKey*` → `checks`. `ADMIN_OVERVIEW_VIEW` |
 
-`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
+`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A component that gives out links, codes or invitations ends its own when every one is ended by a post-service rule on `IdentityServices.end#ComponentLinks` (`kind`, `countOnly` → `endedCount`, `failedCount`), with `org/moqui/admin/GivenLinks.js` ([Credentials](../security/Credentials.md#ending-access)). A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
 
 ## Git: `org.moqui.git`
 
@@ -636,7 +658,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | Service | |
 |---|---|
 | `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
-| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId` |
+| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId`. A fetch may take minutes: call it with no transaction in place |
 | `GitServices.get#GitRefs` | `repositoryId*`, `refType` → `defaultBranch`, `headCommitId`, `refList` |
 | `GitServices.get#GitLog` | `repositoryId*`, `revision`, `path`, `afterCommitId`, `limit` → `commitList`, `hasMore` |
 | `GitServices.get#GitCommit` | `repositoryId*`, `commitId*`, `stats` → `commit`, `fileList`, `insertions`, `deletions` |
@@ -662,7 +684,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitReviewServices.propose#MergeRequest` | `repositoryId*`, `targetRef*`, `headCommitId*`, `topic`, `title`, `description`, `draft`, `mergeRequestId` → `mergeRequestId`, `mergeRequestNum`, `created`: what a push to `refs/for/<branch>` calls; authorization disabled only |
 | `GitReviewServices.detach#MergeRequestSource` | `mergeRequestId*` → `sourceDetachedDate`: a merge request from a fork stops following the fork's branch; the delete right on the fork, its author, or authorization disabled |
 | `GitReviewServices.set#MergeRequestHidden` | `mergeRequestId*`, `hidden` → `hiddenDate`: its head is not fetched or read by id while hidden; authorization disabled, else the delete right |
-| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
+| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval needs it: `GitHeadRequired`; when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
 | `GitServices.queue#GitWebhookEvent`, `GitReviewServices.queue#MergeRequestEvent` | `repositoryId*`, `event*`, `action`, `payload`; `mergeRequestId*`, `action*`: an event to the repository's webhooks. The update right on the repository, or authorization disabled |
 | `GitCiServices.find#PipelineRuns` | `repositoryId*`, `refName`, `event`, `statusId`, `mergeRequestId`, `commitId`, `pipelineName`, `pageIndex`, `pageSize`, `includeHidden` → `runList`, `runCount`: pipeline runs ([Pipelines](../interfaces/Pipelines.md#services)) |
 | `GitCiServices.get#PipelineRun`, `get#JobRun` | `pipelineRunId` (or `repositoryId`, `runNum`); `jobRunId*` → `run`, `jobList`, `canUpdate`; `job`, `stepList`, `failedTestList`, `artifactList` |
@@ -676,7 +698,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitCiServices.find#CiEnvironments`, `store#CiEnvironment`, `delete#CiEnvironment` | `repositoryId` or `ownerId`; `environmentId`, `name`, `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `allowedRefs`, `dataTypes` → `environmentList` (`hasToken`, never the token; `targetUrl` and `cloneUrl` to a maintainer only), `environmentId`, `deleted` |
 | `GitCiServices.request#GitDeployment` | `repositoryId*`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message`. Needs update ([Pipelines](../interfaces/Pipelines.md#deployments)) |
 | `GitCiServices.decide#GitDeployment`, `cancel#GitDeployment` | `deploymentId*`, `decision` (approve, refuse), `reason` → `statusId`. Decide: an approver, never the requester; cancel: update or the requester |
-| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` to a maintainer only |
+| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` and all of `deployResult` to a maintainer only (others: its `status`, `component` and `commitId`), `leaseId` also to who may approve it |
 | `GitCiServices.find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken` | `runnerPoolId`, `poolName`, `instanceHostId`, `poolKind`, `trusted`, `enabled`, `maxConcurrent`, `allowedImages`, limits → `poolList`, `runnerPoolId`, `token` |
 | `GitCiServices.get#RunnerUsage`, `delete#RepositoryRuns` | `repositoryId` or `ownerId`, `periodKey` → `minutesUsed`, `secondsUsed`, `untrustedMinutesUsed`, `jobCount`, `runningCount`; `repositoryId*` → `runCount` (a repository's runs, secrets, environments and schedules removed; `delete#GitRepository` does this itself) |
 | `GitCiServices.check#PipelineRun`, `get#PipelineRunUrl` | Interfaces: what the conf's `git-ci` `run-check-service` and `run-url-service` receive and answer |

@@ -1,7 +1,7 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
 // The paths of a drive as the file services take them (org.moqui.resource.FileServices), for a signed-in user and for the
-// visitor of a public link alike, and the walk of a folder's files for a zip, an export or a copy.
+// visitor of a public link alike, the walk of a folder's files for a zip or an export, and the bytes a drive uses.
 
 /** The path's segments joined by '/', with no empty one and no '.'. */
 const clean = (path) => String(path == null ? '' : path).split('/').filter((part) => part && part !== '.').join('/')
@@ -54,4 +54,29 @@ function walkFiles({ children, onFile, onSkipped = null, maxFolders = 20000, max
   return whole
 }
 
-;({ clean, pathWithin, inTrash, reachable, walkFiles })
+/**
+ * The bytes the files of a drive use, with the call recordings of a personal drive's owner, which count toward its quota
+ * (CallRecordings.js). Null when they are not known, which is logged: the storage cannot be read, it holds more files than
+ * are counted, or they were not counted in maxMillis. A quota refuses what it cannot judge, and a page shows no size.
+ */
+function usedBytes(drive, maxMillis = null) {
+  const recordings = drive.driveKindEnumId === 'RdkPersonal' && drive.ownerUserId
+    ? Number(ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingBytes')
+      .parameter('userId', drive.ownerUserId).disableAuthz().call()?.recordingBytes || 0) : 0
+  const files = treeBytes(drive, maxMillis)
+  return files == null ? null : files + recordings
+}
+
+/** The bytes of the drive's files alone, else as usedBytes. */
+function treeBytes(drive, maxMillis = null) {
+  try {
+    const bytes = ec.resource.getTreeSize(drive.rootLocation, maxMillis)
+    if (bytes != null) return Number(bytes)
+    ec.logger.info(`Drive ${drive.driveId} at ${drive.rootLocation} was not sized in ${maxMillis} ms`)
+  } catch (e) {
+    ec.logger.warn(`Drive ${drive.driveId} at ${drive.rootLocation} could not be sized: ${e}`)
+  }
+  return null
+}
+
+;({ clean, pathWithin, inTrash, reachable, walkFiles, usedBytes, treeBytes })

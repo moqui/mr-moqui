@@ -16,7 +16,6 @@
 
 mod options;
 
-use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,12 +59,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         options::private_file(&options.journal)?;
     }
     let password = options::password()?;
-    let mut db_conf = entity_db::transactional_conf(&factory)?;
-    entity_db::embedded_password(&factory, &mut db_conf, &cluster)?;
+    let db_conf = entity_db::transactional_conf(&factory)?;
+    let passwords = entity_db::embedded_passwords(&factory, &db_conf, &cluster)?;
     let pool = crate::load_pool(&db_conf.pool);
     let install = embedded::shared_install_dir(&runtime, &cluster);
     let connections = pool.max + entity_facade::embedded_group_pool_max(&factory);
-    let db = entity_db::open(db_conf, &cluster, &install, connections)?;
+    let db = entity_db::open(db_conf, &cluster, passwords, &install, connections)?;
     let result = (|| {
         let target = target_id(&db)?;
         let facade = entity_facade::open_entity_facade_for_db(&factory, &db, pool)?;
@@ -126,23 +125,17 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
 }
 
 /// EmbeddedCluster normally adopts live postmasters. A snapshot must have a stopped cluster to itself.
-/// The lock also excludes a second importer while the first is starting PostgreSQL.
-fn offline(cluster: &Path) -> Result<File, Error> {
+/// The lock also keeps another importer, and a server that is started, from the cluster while this one runs.
+fn offline(cluster: &Path) -> Result<embedded::OfflineLock, Error> {
     let data = cluster.join("data");
-    if !data.join("PG_VERSION").is_file() || data.join("postmaster.pid").try_exists().unwrap_or(true) {
-        return Err(Error::new(
-            "Import requires a stopped, seeded embedded PostgreSQL target",
-        ));
+    let refused = || Error::new("Import requires a stopped, seeded embedded PostgreSQL target");
+    if !data.join("PG_VERSION").is_file() {
+        return Err(refused());
     }
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(cluster.join(".snapshot-lock"))
-        .map_err(|err| Error::new("Cannot open import lock").with_source(err))?;
-    lock.try_lock()
-        .map_err(|_| Error::new("Target already has an importer"))?;
+    let lock = embedded::lock_offline(cluster)?;
+    if data.join("postmaster.pid").try_exists().unwrap_or(true) {
+        return Err(refused());
+    }
     Ok(lock)
 }
 

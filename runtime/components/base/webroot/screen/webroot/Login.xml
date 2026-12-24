@@ -80,7 +80,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="screen-last"/>
         <error-response url="."/>
     </transition>
-    <transition name="logout">
+    <!-- any: the pages' Logout is a link, and it must work after the session's token is gone; a script may post it. It is not
+        read-only, so a GET another site started, or an image or script of a page, is refused (SEC-WEB-04) -->
+    <transition name="logout" method="any">
         <actions>
             <!-- after an SSO login, logout#User also ends the session at the identity provider and redirects -->
             <set field="moquiAuthFlowExternalLogout" from="ec.web.sessionAttributes.moquiAuthFlowExternalLogout"/>
@@ -94,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="/"/>
         <error-response url="."/>
     </transition>
-    <transition name="removePreAuth">
+    <transition name="removePreAuth" method="post">
         <actions><script>
             ec.web.sessionAttributes.remove("moquiPreAuthc")
             ec.web.sessionAttributes.remove("moquiPreAuthcUsername")
@@ -148,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- For a client with no page (the terminal's login dialog over moqui tui server): whether the first administrator
         is to be created, with the password rules and the session token to post createInitialAdminAccount with. Once any
         account exists it answers needed false and nothing else, and sends no session. -->
-    <transition name="initialAdminNeeded" read-only="true" require-session-token="false">
+    <transition name="initialAdminNeeded" method="get" read-only="true" require-session-token="false">
         <actions>
             <service-call name="org.moqui.impl.UserServices.get#InitialAdminNeeded" out-map="adminNeeded"/>
             <script>
@@ -251,6 +253,10 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NeedsSetupSection" condition="hasUserAccounts"><widgets>
                 <!-- primary scenario, main login screen -->
                 <render-mode><text type="html" location="component://webroot/screen/webroot/Login.html.fancy"/></render-mode>
+                <!-- the code of a lost factor's recovery, while the sign-in form asks for the factor's -->
+                <section name="LostFactorSection" condition="secondFactorRequired &amp;&amp; signInCode"><widgets>
+                    <render-mode><text type="html" location="component://webroot/screen/webroot/SecondFactorLost.html.fancy"/></render-mode>
+                </widgets></section>
                 <section name="InitialAdminDisabledSection" condition="initialAdminDisabled"><widgets>
                     <render-mode><text type="html"><![CDATA[<p class="muted center" id="InitialAdminDisabled">${html(disabledNote)}</p>]]></text>
                         <text type="tui"><![CDATA[[{"t":"text","id":"InitialAdminDisabled","style":"quote","text":${JSON.stringify(disabledNote)}}]]]></text></render-mode>

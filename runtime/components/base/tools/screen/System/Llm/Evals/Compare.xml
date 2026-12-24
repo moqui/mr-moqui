@@ -4,7 +4,7 @@
 <!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Compare" default-menu-include="false">
     <parameter name="baseId" required="true"/><parameter name="otherId"/>
-    <transition name="experimentDetail"><default-response url="../ExperimentDetail"/></transition>
+    <transition name="experimentDetail" method="get"><default-response url="../ExperimentDetail"/></transition>
     <actions><script><![CDATA[
         const num = v => v == null ? null : v.toNumber ? v.toNumber() : Number(v)
         const find = (n, c) => Array.from(ec.entity.find(n).condition(c).disableAuthz().list())

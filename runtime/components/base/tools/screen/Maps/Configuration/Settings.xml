@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- New provider: a connection of the mapProvider kind only, saved disabled (store#Connection, which checks
         ADMIN_CONNECTION_MANAGE), then opened in ConnectionDetail -->
-    <transition name="createProvider">
+    <transition name="createProvider" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#Connection" out-map="stored"
                     in-map="{adapterKey:'mapProvider', values:{connectionId:(newConnectionId || ''), description:newDescription}}"/>
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeProfile">
+    <transition name="storeProfile" method="post">
         <service-call name="org.moqui.maps.MapServices.store#ProfileSettings" out-map="stored"
                 in-map="{profileId:profileId, enabled:(enabled || null), makeDefault:(makeDefault === 'Y'),
                     viewProjection:(viewProjection !== undefined &amp;&amp; viewProjection !== null ? String(viewProjection) : null)}"/>
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Add OGC layer's choices: the tested OGC providers, and for one its layers (what), or a layer's styles, formats,
         CRSs or matrix sets, from its recorded capabilities -->
-    <transition name="ogcOptions" read-only="true">
+    <transition name="ogcOptions" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.maps.MapServices.get#OgcLayerOptions" out-map="found"
                     in-map="{providerId:(providerId || null), ogcLayers:(ogcLayers || null)}"/>
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeOgcLayer">
+    <transition name="storeOgcLayer" method="post">
         <service-call name="org.moqui.maps.MapServices.store#OgcLayer" out-map="stored"
                 in-map="{providerId:providerId, ogcLayers:ogcLayers, layerName:(layerName || null), ogcStyles:(ogcStyles || null),
                     ogcFormat:(ogcFormat || null), crs:(crs || null), ogcMatrixSet:(ogcMatrixSet || null), ogcTime:(ogcTime || null),

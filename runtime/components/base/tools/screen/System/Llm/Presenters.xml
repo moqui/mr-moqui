@@ -18,11 +18,11 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Presenters" default-menu-index="16">
 
-    <transition name="endPresenter">
+    <transition name="endPresenter" method="post">
         <service-call name="org.moqui.agent.PresenterServices.end#PresenterSession" in-map="{presenterSessionId: presenterSessionId, reason: 'admin'}"/>
         <default-response url="."/>
     </transition>
-    <transition name="endAll">
+    <transition name="endAll" method="post">
         <service-call name="org.moqui.agent.PresenterServices.endAll#PresenterSessions"/>
         <default-response url="."/>
     </transition>

@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendSticker">
+    <transition name="sendSticker" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatStickerServices.send#Sticker').parameters({chatRoomId: chatRoomId || '',
                 chatStickerId: chatStickerId || '', replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendLocation">
+    <transition name="sendLocation" method="post">
         <actions><script><![CDATA[
             let place = {}
             try { place = JSON.parse(locationJson || '{}') } catch (err) { place = {} }
@@ -138,28 +138,28 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the pack management of the two screens -->
-    <transition name="createStickerPack">
+    <transition name="createStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.create#StickerPack" in-map="{packName: packName, server: String(server) === 'true'}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateStickerPack">
+    <transition name="updateStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.update#StickerPack" in-map="{chatStickerPackId: chatStickerPackId, packName: packName || null,
                 hidden: hidden == null || hidden === '' ? null : String(hidden) === 'true'}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteStickerPack">
+    <transition name="deleteStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.delete#StickerPack" in-map="{chatStickerPackId: chatStickerPackId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addSticker">
+    <transition name="addSticker" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.add#Sticker" in-map="{chatStickerPackId: chatStickerPackId, file: file, emoji: emoji, altText: altText}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeSticker">
+    <transition name="removeSticker" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.remove#Sticker" in-map="{chatStickerId: chatStickerId}"/>
         <default-response url="."/>
         <error-response url="."/>

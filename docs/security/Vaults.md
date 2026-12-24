@@ -200,7 +200,10 @@ field, so no find, cache, export or sync decrypts it. An operation of the enviro
 "machine", recorded and used as any other; the environment is the operation's own, which the provision, deploy and
 rotation operations (M1, M3, M5) pass from the `InstanceEnvironment` of the instance they act on, never one a request
 names; a CI run reaches its https runner host with the key the host's environment (`InstanceHost.environmentId`) holds,
-under a machine lease for that one call (`moqui_core::vault_hooks::machine_run`). When an item
+under a machine lease for that one call (`moqui_core::vault_hooks::machine_run`). For a value that goes into a
+container the row keeps each Docker host and image repository it went to (`places`), and an instance operation that would
+take it elsewhere asks a lease that a member approves, once ([Run-Deploy](../Run-Deploy.md#provisioning)); the daily
+rotation goes on with the other items meanwhile. When an item
 is written with a new item key (a client's `item_seal` answers `new_item_key`, and the write says
 `newItemKey`), its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
 page shows it, until machine access is given again. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
@@ -401,7 +404,8 @@ What each wrap carries and who signs it:
   however high it goes.
 - **Key checks**: a `VaultKeyCheck` row is signed by the checker over the checked key's id, both its public keys (or
   the lease key) and the time. A check covers one key; nothing is wrapped to a personal key, and no chain is anchored
-  in one, before a check signed by the user's own key covers it.
+  in one, before a check signed by the user's own key covers it. A check of the lease key serves to approve a lease
+  alone: that key is the server's, which signs no member list, so it anchors no chain.
 - **Items**: an item key by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
   deposit key, which is accepted only for the current key version and only with a manager's signature of that version
   on it. A rotation (§3.9, Remove) rewraps every item key, wraps to each remaining member and makes a new deposit key;

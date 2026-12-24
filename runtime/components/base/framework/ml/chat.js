@@ -59,8 +59,9 @@
 // - **Untrusted text.** An added token's text in a message (`<|im_end|>`, or Qwen's `<tool_response>` and `<think>`,
 //   which are added tokens matched anywhere in the text) would otherwise be read as the token: in user, system and
 //   tool messages, in the tools' names, descriptions and schemas and in an assistant's tool call arguments, each has
-//   a zero-width non-joiner put after its first character, so it is ordinary text. An assistant's own text is left as
-//   the model wrote it (Llama 3's `<|python_tag|>` is part of a call), unless the option `neutral_assistant` is true
+//   a zero-width non-joiner put after its first character, so it is ordinary text. So has an assistant's own text, but
+//   for the marks of the model's calls and thought (Llama 3's `<|python_tag|>` is part of a call sent back as written):
+//   they stay unless the message has `tool_calls` or `neutral_assistant` true, or the option `neutral_assistant` is true
 //   (the LLM gateway's, whose callers write the assistant messages too).
 //
 // The script is one function's scope: a library's functions share the runtime's global scope (JS-ML, Libraries).

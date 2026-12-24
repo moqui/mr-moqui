@@ -96,6 +96,12 @@ fn an_archive_round_trips_by_workspace_paths() {
     assert_eq!(std::fs::read_to_string(to.join("target/debug/app")).unwrap(), "binary");
     assert_eq!(std::fs::read_to_string(to.join("target/cache/x.bin")).unwrap(), "x");
     assert_eq!(std::fs::read_to_string(to.join("notes.txt")).unwrap(), "notes");
+    // for one path, that path alone is written: what a cache is restored to
+    let cached = scratch("pack-cached");
+    archive::unpack_within(&archive_file, &cached, Path::new("./target"), 1 << 20, 100).unwrap();
+    assert_eq!(std::fs::read_to_string(cached.join("target/cache/x.bin")).unwrap(), "x");
+    assert!(!cached.join("notes.txt").exists());
+    std::fs::remove_dir_all(&cached).unwrap();
     // a file outside the workspace is not packed; and the archive is a new file, never one that is there
     assert!(archive::pack(&from, &[from.join("notes.txt")], &archive_file).is_err());
     std::fs::remove_file(&archive_file).unwrap();
@@ -188,9 +194,9 @@ fn an_archive_unpacks_within_its_limits_and_only_files_directories_and_inner_lin
     assert!(to.join("hard-out").symlink_metadata().is_err(), "no hard link out");
     std::fs::remove_dir_all(&to).unwrap();
     std::fs::create_dir_all(&to).unwrap();
-    let bytes = archive::unpack_within(&archive_file, &to, 150, 100).unwrap_err();
+    let bytes = archive::unpack_within(&archive_file, &to, Path::new(""), 150, 100).unwrap_err();
     assert!(bytes.contains("more than 150 bytes"), "{bytes}");
-    let entries = archive::unpack_within(&archive_file, &to, 1000, 1).unwrap_err();
+    let entries = archive::unpack_within(&archive_file, &to, Path::new(""), 1000, 1).unwrap_err();
     assert!(entries.contains("more than 1 entries"), "{entries}");
     assert_eq!(
         std::fs::read_dir(&to).unwrap().count(),

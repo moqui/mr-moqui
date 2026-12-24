@@ -329,7 +329,7 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
                 Value::Map(map) => map.into_iter().collect(),
                 _ => BTreeMap::new(),
             };
-            moqui_core::service::call::sync_checked(target.name, &parameters, &crate::tools::lazy::of_the_agent())
+            moqui_core::service::call::sync_checked(target.name, &parameters, &crate::tools::lazy::of_a_tool())
                 .map(|_| ())
                 .map_err(|error| Error::new(error.to_string()))
         }

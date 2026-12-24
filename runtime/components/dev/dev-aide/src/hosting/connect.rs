@@ -538,7 +538,7 @@ fn finish_connect(
             "No group server sign-in of yours is waiting: connect again",
         ));
     };
-    let verifier = field(&row, "pendingVerifier");
+    let verifier = row.secret_text("pendingVerifier")?.unwrap_or_default();
     let redirect = field(&row, "pendingRedirect");
     let started = row
         .get("pendingDate")
@@ -607,9 +607,15 @@ fn finish_connect(
     }
     store_token(&context, &server.id, &server.base, &keys.token, "")?;
     for name in ["tasksKey", "gatewayKey", "appKey"] {
-        let earlier = field(&row, name);
-        if !earlier.is_empty() {
-            revoke_on_server(&server, &earlier, name);
+        match row.secret_text(name) {
+            Ok(Some(earlier)) => {
+                revoke_on_server(&server, &earlier, name);
+            }
+            Ok(None) => {}
+            Err(err) => tracing::error!(
+                "Dev AIDE: the earlier sign-in's {name} was not ended on {}, end it there: {err}",
+                server.base
+            ),
         }
     }
     row.set("tasksKey", keys.tasks.as_deref().map_or(Value::Null, Value::string));
@@ -1006,7 +1012,7 @@ fn apply_server_setup(
             .unwrap_or_else(|| "default".into());
         // a key for the gateway alone: the account's key never goes where a model client reads it. The app sign-in
         // made it; a pasted token makes it now
-        let key = match Some(field(&row, "gatewayKey")).filter(|key| !key.is_empty()) {
+        let key = match row.secret_text("gatewayKey")? {
             Some(key) => key,
             None => {
                 let device = format!("Dev AIDE gateway ({})", own_origin().unwrap_or_default());
@@ -1228,8 +1234,8 @@ fn remove_server(
             let env_file = context.factory.runtime_dir().join(".env");
             let current = moqui_lib::env::parse_dotenv(&std::fs::read_to_string(&env_file).unwrap_or_default());
             // the key Connect wrote: the gateway's own, or (a connection made before it had one) the account's token
-            let key = Some(field(&row, "gatewayKey"))
-                .filter(|key| !key.is_empty())
+            let key = row
+                .secret_text("gatewayKey")?
                 .or_else(|| server.token.clone())
                 .unwrap_or_default();
             let wrote = [
@@ -1237,7 +1243,10 @@ fn remove_server(
                 (ENV_KEY, key),
                 (ENV_MODEL, setup["gateway"]["alias"].as_str().unwrap_or("").to_string()),
             ];
-            let prior: Json = serde_json::from_str(&field(&row, "envPriorJson")).unwrap_or(Json::Null);
+            let prior: Json = row
+                .secret_text("envPriorJson")?
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or(Json::Null);
             let (set, remove) = env_restore(&current, &wrote, &prior);
             if set.is_empty() && remove.is_empty() {
                 return Ok(false);
@@ -1247,18 +1256,20 @@ fn remove_server(
             Ok(true)
         })(),
     );
-    part("the gateway's key on the server", {
-        let key = field(&row, "gatewayKey");
-        Ok(!key.is_empty() && revoke_on_server(&server, &key, "the gateway's key"))
-    });
-    part("the tasks key on the server", {
-        let key = field(&row, "tasksKey");
-        Ok(!key.is_empty() && revoke_on_server(&server, &key, "the tasks key"))
-    });
-    part("the installed app's key on the server", {
-        let key = field(&row, "appKey");
-        Ok(!key.is_empty() && revoke_on_server(&server, &key, "the installed app's key"))
-    });
+    // a key that could not be decrypted is not one the server knows: the part fails, naming it
+    let revoke_key = |name: &str, what: &str| {
+        row.secret_text(name)
+            .map(|key| key.is_some_and(|key| revoke_on_server(&server, &key, what)))
+    };
+    part(
+        "the gateway's key on the server",
+        revoke_key("gatewayKey", "the gateway's key"),
+    );
+    part("the tasks key on the server", revoke_key("tasksKey", "the tasks key"));
+    part(
+        "the installed app's key on the server",
+        revoke_key("appKey", "the installed app's key"),
+    );
     part("the sign-in's key on the server", {
         // a key the app sign-in made is this connection's alone; a token the user pasted may serve elsewhere
         let token = server.token.clone().unwrap_or_default();

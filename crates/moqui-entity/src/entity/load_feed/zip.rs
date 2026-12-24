@@ -24,6 +24,7 @@ use moqui_lib::error::Error;
 use super::csv::load_csv_reader;
 use super::json::load_json_reader;
 use super::loader::extension;
+use super::restore;
 use super::xml::load_xml_reader;
 use super::LoadOptions;
 use crate::entity::facade::EntityFacade;
@@ -94,6 +95,11 @@ pub(super) fn load_zip_reader<R: Read + Seek>(
         let entry = archive
             .by_index_data(index)
             .map_err(|err| Error::new(format!("could not read entry {index} of zip {location}")).with_source(err))?;
+        // the names before any entry is loaded, as a snapshot's load commits as it reads
+        let name = entry.name().map_err(|err| unreadable_name(location, index, err))?;
+        if unsafe_zip_name(&name) {
+            return Err(Error::new(format!("zip entry {name} is not a safe path")));
+        }
         declared = declared.saturating_add(entry.size());
     }
     room.take(location, archive.len() as u64, declared)?;
@@ -107,16 +113,19 @@ pub(super) fn load_zip_reader<R: Read + Seek>(
         }
         let name = entry
             .name()
-            .map_err(|err| {
-                Error::new(format!("could not read the name of entry {index} of zip {location}")).with_source(err)
-            })?
+            .map_err(|err| unreadable_name(location, index, err))?
             .into_owned();
-        if unsafe_zip_name(&name) {
-            return Err(Error::new(format!("zip entry {name} is not a safe path")));
-        }
         let started = std::time::Instant::now();
-        let records = load_entry(facade, location, &name, entry, options, depth, room)?;
-        if !matches!(extension(Path::new(&name)).as_str(), "zip") {
+        let records = match load_entry(facade, location, &name, entry, options, depth, room) {
+            Ok(records) => records,
+            // a snapshot's other entries are other entities
+            Err(err) if restore::restoring() => {
+                restore::entry_not_read(&format!("{location}!{name}"), &err);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        if !matches!(extension(Path::new(&name)).as_str(), "zip") && !restore::restoring() {
             tracing::info!(
                 "Loaded {records} records from {name} in zip file {location} in {:.2}s",
                 started.elapsed().as_secs_f64()
@@ -154,6 +163,10 @@ fn load_entry(
         }
         _ => Ok(0),
     }
+}
+
+fn unreadable_name(location: &str, index: usize, err: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::new(format!("could not read the name of entry {index} of zip {location}")).with_source(err)
 }
 
 fn unsafe_zip_name(name: &str) -> bool {

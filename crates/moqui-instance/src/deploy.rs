@@ -64,7 +64,7 @@ use crate::common::{
     connect_host, fail, field, find, host_needs_key, one, rows, ACTION, ENVIRONMENT, IMAGE, INSTANCE_DEPENDENCY,
     INSTANCE_DETAIL, INSTANCE_SECRET, KIND, SERVICE_PACKAGE,
 };
-use crate::plan::{self, Destination};
+use crate::plan::{self, Destination, RunImage};
 
 const PIPELINE_RUN: &str = "moqui.resource.GitPipelineRun";
 const DEPLOYMENT: &str = "moqui.resource.GitDeployment";
@@ -78,8 +78,6 @@ const ATTESTATION_VERSION: u32 = 2;
 const POLL: Duration = Duration::from_secs(2);
 /// How long a container is given to stop before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(30);
-/// The longest operation a lease names.
-const MAX_OPERATION: usize = 255;
 
 // ----- the link -----
 
@@ -519,15 +517,21 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
                 )));
             }
             let image_before = field(&action, "versionBefore");
+            let row_before = field(&action, "instanceImageIdBefore");
+            if image_before.is_empty()
+                && !row_before.is_empty()
+                && row_before != field(&target.instance, "instanceImageId")
+            {
+                return Err(fail(format!(
+                    "The image AppInstance {} ran before InstanceAction {action_id} is not known, as its Docker host \
+                     did not tell: deploy InstanceImage {row_before} instead (reasonCode imageNotKnown)",
+                    target.id()
+                )));
+            }
             if !image_before.is_empty() && image_before != target.image_before {
                 target.image_after = Some(image_before);
                 // the image it ran before, whose registry login a pull of that digest takes
-                let image_row = one(
-                    facade,
-                    IMAGE,
-                    "instanceImageId",
-                    &field(&action, "instanceImageIdBefore"),
-                )?;
+                let image_row = one(facade, IMAGE, "instanceImageId", &row_before)?;
                 if let Some(image_row) = image_row.as_ref().filter(|image| field(image, "registryLogin") == "Y") {
                     plan::check_registry(image_row)?;
                 }
@@ -578,13 +582,16 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
     }
     let (backups, notes) = backups_of(facade, &targets)?;
     let mut destinations: Vec<Destination> = Vec::new();
-    let mut add = |destination: Destination| {
-        if !destinations.iter().any(|known| known.binding == destination.binding) {
-            destinations.push(destination);
-        }
-    };
-    for target in targets.iter().filter(|target| target.image_after.is_some()) {
+    let mut add = |destination| plan::add_destination(&mut destinations, destination);
+    let mut made: Vec<String> = Vec::new();
+    for target in &targets {
+        let Some(image) = target.image_after.as_deref() else {
+            continue;
+        };
+        let named = target.image_row.as_ref().map(|row| field(row, "imageName"));
+        let image = RunImage::new(image, named.as_deref().unwrap_or_default());
         let host = crate::lifecycle::host_of(facade, &target.instance)?;
+        made.push(plan::container(&target.name(), &host, &image.reference));
         if host_needs_key(&host) {
             add(plan::host_destination(&host));
         }
@@ -593,17 +600,16 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
             .as_ref()
             .filter(|image| field(image, "registryLogin") == "Y")
         {
-            add(Destination {
-                binding: format!("InstanceImage:{}:registry", field(image, "instanceImageId")),
-                to: plan::registry_name(&field(image, "registryLocation")),
-            });
+            add(Destination::registry_login(image, &host));
         }
         for secret in rows(facade, INSTANCE_SECRET, "appInstanceId", &target.id())? {
             if !field(&secret, "fileName").is_empty() {
-                add(Destination {
-                    binding: field(&secret, "bindingKey"),
-                    to: format!("container {}", target.name()),
-                });
+                add(Destination::in_container(
+                    field(&secret, "bindingKey"),
+                    &target.name(),
+                    &host,
+                    &image,
+                ));
             }
         }
     }
@@ -611,28 +617,31 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
         let server = &backup.server;
         let kind = one(facade, KIND, "instanceKindId", &field(server, "instanceKindId"))?
             .ok_or_else(|| fail(format!("AppInstance {} has no kind", field(server, "appInstanceId"))))?;
-        add(Destination {
-            binding: format!("AppInstance:{}:admin", field(server, "appInstanceId")),
-            to: format!("{}:{}", field(server, "instanceName"), field(&kind, "containerPort")),
-        });
+        let image_id = field(server, "instanceImageId");
+        let image = one(facade, IMAGE, "instanceImageId", &image_id)?
+            .ok_or_else(|| fail(format!("No InstanceImage {image_id}")))?;
         let host = crate::lifecycle::host_of(facade, server)?;
+        add(Destination::by_client(
+            format!("AppInstance:{}:admin", field(server, "appInstanceId")),
+            &field(server, "instanceName"),
+            &field(&kind, "containerPort"),
+            &host,
+            &plan::server_image(server, &image),
+        ));
         if host_needs_key(&host) {
             add(plan::host_destination(&host));
         }
     }
-    let operation = operation(request, &destinations)?;
+    let operation = operation(request, &destinations, &made)?;
     Ok(DeployPlan {
         environment_id: request.environment_id.clone(),
         vault_id,
-        machine_access: field(&environment, "machineAccess") == "Y",
+        machine_access: plan::machine_access(facade, &environment, &destinations)?,
         lease_limit: plan::lease_limit(&environment),
         targets,
         backups,
         notes,
-        bindings: destinations
-            .iter()
-            .map(|destination| destination.binding.clone())
-            .collect(),
+        bindings: plan::bindings(&destinations),
         destinations,
         operation,
         rollback_of,
@@ -768,32 +777,16 @@ fn backups_of(facade: &EntityFacade, targets: &[Target]) -> Result<(Vec<Backup>,
     Ok((backups, notes))
 }
 
-/// The operation a deploy's lease names: the verb, what, the environment and where each item goes; refused past what a
-/// lease holds.
-fn operation(request: &Request, destinations: &[Destination]) -> Result<String, LibError> {
-    let mut text = format!(
+/// The operation a deploy's lease names: the verb, what, the environment, where each item goes and the containers it
+/// makes.
+fn operation(request: &Request, destinations: &[Destination], made: &[String]) -> Result<String, LibError> {
+    let head = format!(
         "{} {} to InstanceEnvironment {}",
         request.verb(),
         request.what(),
         request.environment_id
     );
-    if !destinations.is_empty() {
-        let to: Vec<String> = destinations
-            .iter()
-            .map(|destination| format!("{} to {}", destination.binding, destination.to))
-            .collect();
-        text = format!("{text}; {}", to.join(", "));
-    }
-    if text.len() > MAX_OPERATION || text.chars().any(char::is_control) {
-        return Err(fail(format!(
-            "The lease of {} {} would name {} characters, more than a lease holds ({MAX_OPERATION}): deploy to one \
-             cluster or instance at a time",
-            request.verb(),
-            request.what(),
-            text.len()
-        )));
-    }
-    Ok(text)
+    plan::operation_text(&head, destinations, made)
 }
 
 /// The preview of a deploy: its instances with their versions before and after, its backups and notes, and the lease it
@@ -915,6 +908,7 @@ pub fn run(
         &plan.vault_id,
         plan.machine_access,
         &plan.bindings,
+        &plan::places(&plan.destinations),
         &plan.operation,
         lease_id,
     ) {
@@ -1331,7 +1325,7 @@ fn restore_old(
     host.rename(old, name)?;
     host.start(old)?;
     let mut row = plan::instance(facade, instance_id)?;
-    row.set("instanceUuid", Value::string(old));
+    crate::lifecycle::took_container(&mut row, old);
     crate::common::store_detail(facade, &row)?;
     let info = host.inspect(old)?;
     crate::lifecycle::observe(facade, instance_id, info.as_ref())
@@ -1411,7 +1405,7 @@ fn replace(facade: &EntityFacade, target: &Target, image: &str, report: &mut Vec
         }
     };
     let mut row = plan::instance(facade, &id)?;
-    row.set("instanceUuid", Value::string(&made));
+    crate::lifecycle::took_container(&mut row, &made);
     crate::common::store_detail(facade, &row)?;
     let info = host.inspect(&made)?;
     crate::lifecycle::observe(facade, &id, info.as_ref())?;

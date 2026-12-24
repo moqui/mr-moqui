@@ -1,0 +1,293 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md; OWASP ASVS v5.0.0-6.4.4): every service is an
+    operation of FactorRecovery.js, which has the rules and the reasons. None is remote. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- ===== an administrator, who verified the person ===== -->
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="request" noun="StaffRecovery" allow-remote="false">
+        <description>Start the recovery of another account, whose user the caller verified: how (FvmInPerson, FvmVideoCall,
+            FvmPhoneCall) and a note, both kept. For a holder of ADMIN_IDENTITY_MANAGE who holds all that the account
+            holds and signed in within the last minutes. The account keeps its factors. With approvalRequired a second
+            administrator approves before reveal#StaffCode.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="verifyMethodEnumId"/>
+            <parameter name="verifyNote"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+            <parameter name="approvalRequired" type="Boolean"/>
+            <parameter name="operatorApproves" type="Boolean"/>
+            <parameter name="personTold" type="Boolean"><description>False when the server cannot mail the account's owner about
+                it: the administrator tells them</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('requestStaff', {userId, verifyMethodEnumId, verifyNote}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="approve" noun="StaffRecovery" allow-remote="false">
+        <description>The approval of a second administrator, for an account that holds a sealed permission or is in a privileged
+            group: not who asked, and not the account's own user.</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('approveStaff', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="reveal" noun="StaffCode" allow-remote="false">
+        <description>Make the code and answer it, this once, to who asked for the recovery (user-facade/factor-recovery@staff-
+            code-minutes). Only its hash is kept.</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+            <parameter name="recoveryCode"/>
+            <parameter name="codeExpireDate" type="Timestamp"/>
+            <parameter name="username"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('revealStaffCode', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="cancel" noun="Recovery" allow-remote="false">
+        <description>Cancel an open recovery, an administrator's or a customer's, as an administrator of the account.</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('cancelByAdministrator', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="find" noun="Recoveries" allow-remote="false">
+        <description>An account's last ten recoveries with what the caller may do to each, for an administrator's page
+            (ADMIN_IDENTITY_VIEW or ADMIN_IDENTITY_MANAGE). Never a code.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="recoveryList" type="List"/>
+            <parameter name="canRequest" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('findRecoveries', {userId}))</script></actions>
+    </service>
+
+    <!-- ===== moqui operator, on the server ===== -->
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="find" noun="WaitingApprovals" authenticate="anonymous-all" allow-remote="false">
+        <description>The recoveries that wait for an approval, and who could give it: for moqui operator alone
+            (ec.user.operatorUid).</description>
+        <out-parameters>
+            <parameter name="recoveryList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('waitingApprovals', {}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="approve" noun="ByOperator" authenticate="anonymous-all" allow-remote="false">
+        <description>The approval of moqui operator, only where no second administrator could give it. For that command alone
+            (ec.user.operatorUid): a job, a script or a request is refused.</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('approveByOperator', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="start" noun="ByOperator" authenticate="anonymous-all" allow-remote="false">
+        <description>The recovery of an account that no administrator could recover, such as the only administrator's own, by moqui
+            operator alone (ec.user.operatorUid), who verified the person: answers the code, this once.</description>
+        <in-parameters>
+            <parameter name="username" required="true"/>
+            <parameter name="verifyMethodEnumId"/>
+            <parameter name="verifyNote"/>
+            <parameter name="rootUrl"><description>The address the links of the server's mails start with</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+            <parameter name="recoveryCode"/>
+            <parameter name="codeExpireDate" type="Timestamp"/>
+            <parameter name="codeExpireText"/>
+            <parameter name="username"/>
+            <parameter name="personTold" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('startByOperator', {username, verifyMethodEnumId, verifyNote, rootUrl}))</script></actions>
+    </service>
+
+    <!-- ===== a customer on a PASS site ===== -->
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="request" noun="CustomerRecovery" authenticate="anonymous-all" allow-remote="false">
+        <description>Ask for the link that starts a recovery, for the sign-in of this session, whose password was right. Answers
+            nothing, the same whether or not a link goes out.</description>
+        <in-parameters>
+            <parameter name="siteId"/>
+            <parameter name="pageUrl"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('requestCustomer', {siteId, pageUrl}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="send" noun="CustomerLink" authenticate="anonymous-all" allow-remote="false">
+        <description>Mail the link, after the request's commit; the log says why none was mailed.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="siteId" required="true"/>
+            <parameter name="pageUrl" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('sendLink', {userId, siteId, pageUrl}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="start" noun="CustomerRecovery" authenticate="anonymous-all" allow-remote="false">
+        <description>The mailed link followed: the wait begins with the first notice.</description>
+        <in-parameters>
+            <parameter name="token"/>
+            <parameter name="siteId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="started" type="Boolean"/>
+            <parameter name="waitHours" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('startCustomer', {token, siteId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="cancel" noun="ByLink" authenticate="anonymous-all" allow-remote="false">
+        <description>The Cancel link of a notice, without a sign-in.</description>
+        <in-parameters>
+            <parameter name="token"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cancelled" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('cancelByLink', {token}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="advance" noun="Recovery" authenticate="anonymous-all" allow-remote="false">
+        <description>The next step of one recovery when it is due: the first notice, the second, the mail with the code, its end.</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('advance', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="run" noun="FactorRecoveries" authenticate="anonymous-all" allow-remote="false">
+        <description>advance#Recovery for each open recovery, each in a transaction of its own; one that fails is logged and
+            tried again by the next run (ServiceJob factor_recoveries).</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('run', {}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="send" noun="Notice" authenticate="anonymous-all" allow-remote="false">
+        <description>A notice no step waits for: an administrator started a recovery (staff), or one was used (used).</description>
+        <in-parameters>
+            <parameter name="factorRecoveryId" required="true"/>
+            <parameter name="kind" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('sendNotice', {factorRecoveryId, kind}))</script></actions>
+    </service>
+
+    <!-- ===== using it ===== -->
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="compare" noun="RecoveryCode" authenticate="anonymous-all" allow-remote="false">
+        <description>Whether the code is the account's recovery's. Only through ec.user.checkCountedRecoveryCode, which counts a
+            wrong one as a failed sign-in. It changes nothing: use#RecoveryCode does.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="code"/>
+            <parameter name="siteId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="verified" type="Boolean"/>
+            <parameter name="factorId"><description>The recovery's id</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('compareCode', {userId, code, siteId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="cancel" noun="OnFactorUse" authenticate="anonymous-all" transaction="force-new" allow-remote="false">
+        <description>A right code of the account's own factor ends its open recovery (user/login.rs). In a transaction of its
+            own, so what fails here undoes no sign-in.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('cancelOnFactorUse', {userId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="use" noun="RecoveryCode" authenticate="anonymous-all" allow-remote="false">
+        <description>The code beside the password that this session's sign-in proved: opens the setting up of a new
+            authenticator, and nothing else. Until that is done the same code opens it again, and ends the one before.</description>
+        <in-parameters>
+            <parameter name="code"/>
+            <parameter name="siteId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="opened" type="Boolean"/>
+            <parameter name="signInAgain" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('useCode', {code, siteId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="get" noun="Enrolment" authenticate="anonymous-all" allow-remote="false">
+        <description>What the authenticator app is given, for the session that is setting it up; open false for any other.</description>
+        <in-parameters>
+            <parameter name="issuer"/>
+            <parameter name="pageUrl"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="open" type="Boolean"/>
+            <parameter name="customersMay" type="Boolean"><description>Whether the site of pageUrl offers a customer's recovery, the same for
+                every account</description></parameter>
+            <parameter name="username"/>
+            <parameter name="qrIssuer"/>
+            <parameter name="qrSecret"/>
+            <parameter name="qrUri"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('getEnrolment', {issuer, pageUrl}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="confirm" noun="Enrolment" authenticate="anonymous-all" allow-remote="false">
+        <description>The first code of the new authenticator: it becomes the account's only factor, the sessions, keys and app
+            passwords of the account end, and the person is signed in.</description>
+        <in-parameters>
+            <parameter name="code"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="confirmed" type="Boolean"/>
+            <parameter name="signedIn" type="Boolean"/>
+            <parameter name="signInAgain" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('confirmEnrolment', {code}))</script></actions>
+    </service>
+</services>

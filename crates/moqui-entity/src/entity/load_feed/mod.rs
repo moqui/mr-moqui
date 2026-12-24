@@ -21,12 +21,14 @@
 
 mod check;
 mod csv;
+mod demo;
 mod eca;
 mod feed;
 mod json;
 mod loader;
 mod locations;
 mod pull;
+mod restore;
 mod rows;
 mod xml;
 mod zip;
@@ -45,6 +47,7 @@ pub use check::{
     check_entity_data, check_entity_record, check_entity_xml_text, check_info_limited, check_info_with, check_with,
     list_with, CheckResult,
 };
+pub use demo::{demo_data_to_confirm, ConfirmedLoads, DemoData, DemoSurvey};
 #[cfg(any(test, feature = "test-support"))]
 pub use eca::add_eca_rules;
 pub use eca::{
@@ -57,7 +60,7 @@ pub use feed::register_feed_insert;
 pub(crate) use feed::{feed_reads_rows, feed_wants_old, note_creates, note_touch};
 pub use loader::{
     convert_entity_fields, is_restricted_entity, load_entity_data, load_entity_text, load_entity_xml_text,
-    location_in_components, seed_load_running,
+    location_in_components, seed_load_running, take_kept_accounts,
 };
 pub use locations::{component_data_locations, data_directory_locations, data_types_of};
 pub use rows::{data_rows, DataRow};
@@ -90,19 +93,21 @@ pub struct LoadOptions {
     pub timeout: Option<std::time::Duration>,
     /// Java `restrictSensitiveEntities`: refuse every record, root or nested, whose entity is a
     /// restricted entity ([`is_restricted_entity`]). Here service elements are refused too, a hardening beyond the Java, which ran
-    /// them and checked only root and CSV entity names.
+    /// them and checked only root and CSV entity names. So is a `UserAccount` record that sets a password field
+    /// (plans/archive/Security-Review-Low.md SEC-DAT-08), and one that changes an identity field (its username, email
+    /// address, external id, disabled flag and the rest) of an account that is there, which only the account services
+    /// change (plans/archive/Security-Review.md SEC-TLS-81); a record of a new account may set them.
     pub restrict_sensitive_entities: bool,
-    /// With `restrict_sensitive_entities`, also refuse a `UserAccount` record that sets a password field: a sync
-    /// partner's load (`put#EntitySyncData`, plans/archive/Security-Review-Low.md SEC-DAT-08).
-    pub refuse_password_fields: bool,
-    /// With `restrict_sensitive_entities`, also refuse a `UserAccount` record that changes an identity field (its
-    /// username, email address, external id, disabled flag and the rest) of an account that is there: Tools' Data Load,
-    /// whose holder would set another account's email address and take it over by a password reset
-    /// (plans/archive/Security-Review.md SEC-TLS-81). A record of a new account may set them.
-    pub refuse_account_identity: bool,
-    /// With `restrict_sensitive_entities`, also refuse every entity of these packages: a sync partner's load refuses
-    /// `moqui.service.job`, whose jobs run with authorization off (SEC-DAT-08).
-    pub refused_packages: Vec<String>,
+    /// With `restrict_sensitive_entities`, take a changed identity field of an account that is there after all: a
+    /// replica that follows the accounts of its source.
+    pub take_account_identity: bool,
+    /// With `restrict_sensitive_entities`, an account that is there keeps its identity fields and the record's other
+    /// fields are written, rather than the load refused: a sync whose source signs accounts out and counts their failed
+    /// logins goes on. [`take_kept_accounts`] answers which accounts did.
+    pub keep_account_identity: bool,
+    /// With `restrict_sensitive_entities`, also refuse what a sync partner's data does not write
+    /// ([`is_replica_refused`](crate::entity::sensitive::is_replica_refused)), such as a service job (SEC-DAT-08).
+    pub from_sync_partner: bool,
     /// Java `csvEntityName`: the entity or service of a CSV text with no entity line.
     pub csv_entity_name: Option<String>,
     /// Java `csvFieldNames`: the fields of a CSV text with no header line.
@@ -122,6 +127,12 @@ pub struct LoadOptions {
     /// it does not find) fails at that record, which the error names: for a request-sized text (Tools' Data Load),
     /// not a large file (TOOL-UI-005).
     pub wait_each_write: bool,
+    /// What to do with demo data on a production instance.
+    pub demo_data: DemoData,
+    /// The import of a data snapshot (`restore.rs`): it goes on past a record, or a file of the zip, that cannot be
+    /// loaded, naming it in the result; writes in transactions of its own as it reads; and skips the entities a snapshot
+    /// does not bring ([`crate::entity::sensitive::snapshot_left_out`]).
+    pub restore: bool,
 }
 
 /// How many entity records were written. Data-file service calls are not included.
@@ -129,15 +140,30 @@ pub struct LoadOptions {
 pub struct LoadResult {
     pub records: u64,
     /// Files of a directory location that failed, were logged and skipped, each with its reason, so a caller can name
-    /// them to whoever asked for the load (TOOL-UI-006).
+    /// them to whoever asked for the load (TOOL-UI-006). Of a [`LoadOptions::restore`], also the records of each entity
+    /// that could not be loaded.
     pub failures: Vec<LoadFailure>,
+    /// The entities a [`LoadOptions::restore`] did not load by rule.
+    pub skipped: Vec<LoadSkipped>,
 }
 
-/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it.
+/// An entity whose records a [`LoadOptions::restore`] did not load, by a rule and not by a failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadSkipped {
+    pub entity_name: String,
+    pub records: u64,
+    pub reason: String,
+}
+
+/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it. Of a
+/// [`LoadOptions::restore`], also the records of one entity in it that did not load, how many, the first of them named
+/// in the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadFailure {
     pub location: String,
     pub reason: String,
+    /// How many records the reason is about; 0 for a file or location.
+    pub records: u64,
 }
 
 /// The error and its sources, as Java logs `t` and `t.getCause()`.

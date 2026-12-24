@@ -330,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_BOARD_PAGE"><index-field name="wikiPageId"/><index-field name="closedDate"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Call#dpdnf -->
-    <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never">
+    <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never" generic-access="read">
         <description>A link to a meeting, for people with no account (W3): /call/&lt;token&gt;. Only the token's hash is kept
             (the token is shown once, when the link is made). policyEnumId: ClpLobby, a guest waits until someone in the call
             admits them; ClpLink, a guest comes straight in (into a meeting no guest was removed from or turned away from). Opening the link starts its meeting (a CallSession with this
@@ -369,7 +369,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/Call#dmoc8 -->
-    <entity entity-name="CallGuest" package="moqui.call" use="transactional" cache="never">
+    <entity entity-name="CallGuest" package="moqui.call" use="transactional" cache="never" generic-access="read">
         <description>A person in a call with no login, by a call link: their name and a short-lived credential (only its
             hash), which their page sends in the first frame of its own socket (/callws), never in a URL. The credential
             reaches only this call's signaling; it ends at credentialExpireDate, or when the guest or the link is revoked.</description>

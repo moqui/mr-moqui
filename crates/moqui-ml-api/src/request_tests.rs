@@ -47,6 +47,13 @@ fn only_the_allowlisted_fields_pass_and_tools_are_functions() {
     let text = json!({"type": "text", "text": "data:image/png;base64,AAAAAAAA"});
     let chars = |part: &Json| string_chars(&json!([part]));
     assert_eq!((chars(&image), chars(&text)), ("image_url".len(), "text".len() + 30));
+    // a call's arguments count alike as an object and as its text: the prompt has all of them
+    let arguments = json!({"rows": [1, 2.5, true], "image_url": "data:image/png;base64,AAAAAAAA"});
+    let call = |arguments: Json| json!({"function": {"name": "add", "arguments": arguments}});
+    assert_eq!(
+        chars(&call(arguments.clone())),
+        chars(&call(json!(arguments.to_string())))
+    );
 
     let (status, body) = refused(
         Kind::Chat,

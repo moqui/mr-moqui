@@ -33,6 +33,7 @@ const DEFAULT_MAX_DIRECT_ROOMS = 50
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const {blank, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {disabledByAdmin} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
 
 function configOf(bridge) {
@@ -225,6 +226,7 @@ function errorTextOf(lastError) {
     connectFailed: 'GroupMe could not be reached. The bridge tries again on its own.',
     noToken: 'Paste your GroupMe access token to connect.',
     roomLimit: 'The room limit is reached: new groups and conversations are not brought in.',
+    disabled: 'An administrator turned this connection off.',
     disconnected: 'Disconnected by you. Your GroupMe rooms keep their history and no longer sync.',
   }
   return texts[code] ? L(texts[code]) : String(lastError)
@@ -252,7 +254,8 @@ function getMine() {
 /**
  * Connect the current user's own GroupMe (Settings, Chat, GroupMe): their access token makes their GroupMe bridge, or
  * replaces its token and connects it again. An empty token keeps the one kept (to connect again after a failure).
- * Refused when the property chat@groupme-self-service is false (selfServiceOff).
+ * Refused when the property chat@groupme-self-service is false (selfServiceOff), and for a bridge an administrator
+ * disabled (disabledByAdmin).
  */
 function connectMine(p) {
   const me = ec.user.userId
@@ -264,6 +267,7 @@ function connectMine(p) {
   // one GroupMe bridge per user: two first connects at once make one (the user's row lock)
   find('moqui.security.UserAccount').condition('userId', me).selectField('userId').forUpdate(true).one()
   let bridge = bridgesOf(me)[0]
+  if (disabledByAdmin(bridge)) return refuse('disabledByAdmin', 'An administrator turned your GroupMe connection off: ask them')
   if (!bridge) {
     if (!token) return refuse('tokenRequired', 'Paste your GroupMe access token')
     const account = one('moqui.security.UserAccount', { userId: me })
@@ -299,7 +303,8 @@ function disconnectMine() {
   const config = configOf(bridge)
   delete config.accessToken
   bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null,
-    lastError: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with GroupMe' }, true, null, null)
+    lastError: disabledByAdmin(bridge) ? bridge.lastError
+      : 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with GroupMe' }, true, null, null)
   bridge.update()
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
   return { chatBridgeId: bridge.chatBridgeId }

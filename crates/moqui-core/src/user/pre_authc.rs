@@ -13,14 +13,16 @@
  */
 
 //! What a web session proved of an account before the step it waits for: a sign-in waiting for its second factor's code,
-//! or a password change waiting for one. One marker holds the user, what was proved, when, and a digest of the stored
-//! password; each next step takes only the proofs meant for it, for [`WAIT_MILLIS`] and while the password is the same.
+//! or a password change waiting for one. One marker holds the user, what was proved, when, and what the proof stands on
+//! ([`PasswordStanding`]); each next step takes only the proofs meant for it, for [`WAIT_MILLIS`], while the password is the
+//! same and the account's access was not ended.
 //! It also names the attempt, a random value: a code sent for it is taken in it alone ([`super::code_attempt`]).
 
 use serde_json::{json, Value as Json};
 
 use super::login::{self, Address};
-use super::{password, session};
+use super::session;
+use super::standing::{account_now, PasswordStanding};
 use crate::context::Error;
 use crate::entity::EntityValue;
 
@@ -30,11 +32,13 @@ pub(crate) const PRE_AUTHC_USERNAME: &str = "moquiPreAuthcUsername";
 pub(crate) const AUTHC_FACTOR_REQUIRED: &str = "moquiAuthcFactorRequired";
 pub(super) const PASSWORD_CHANGE_REQUIRED: &str = "moquiPasswordChangeRequired";
 pub(super) const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
-/// The marker itself: `{userId, proof, at, password, attempt}`.
+/// The marker itself: `{userId, proof, at, standing, attempt}`.
 pub(super) const PRE_AUTHC: &str = "moquiPreAuthc";
 
 /// How long a proof waits for its next step: time for a mailed or texted code to arrive.
 const WAIT_MILLIS: i64 = 10 * 60 * 1000;
+/// How long a recovery's enrolment waits ([`Proof::FactorRecovery`]): time to install an authenticator app and scan.
+const ENROL_MILLIS: i64 = 30 * 60 * 1000;
 
 /// What the session proved of the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +53,9 @@ pub enum Proof {
     /// A key, an app password or an identity provider, whose account must change its password first. It names the user
     /// for the form; the change asks for the old password.
     Credential,
+    /// The password and the code of a recovery of a lost second factor (`moqui.security.FactorRecovery`): a new factor is
+    /// set up next, and nothing else is open to it: no code finishes a sign-in on it and no password changes.
+    FactorRecovery,
 }
 
 impl Proof {
@@ -58,13 +65,28 @@ impl Proof {
             Self::Password => "password",
             Self::ResetPassword => "resetPassword",
             Self::Credential => "credential",
+            Self::FactorRecovery => "factorRecovery",
+        }
+    }
+
+    /// How long the proof waits for its next step.
+    fn wait_millis(self) -> i64 {
+        match self {
+            Self::FactorRecovery => ENROL_MILLIS,
+            Self::SignIn | Self::Password | Self::ResetPassword | Self::Credential => WAIT_MILLIS,
         }
     }
 
     pub fn of(name: &str) -> Option<Self> {
-        [Self::SignIn, Self::Password, Self::ResetPassword, Self::Credential]
-            .into_iter()
-            .find(|proof| proof.as_str() == name)
+        [
+            Self::SignIn,
+            Self::Password,
+            Self::ResetPassword,
+            Self::Credential,
+            Self::FactorRecovery,
+        ]
+        .into_iter()
+        .find(|proof| proof.as_str() == name)
     }
 }
 
@@ -75,6 +97,8 @@ pub enum Step {
     SignIn,
     /// The code that stands in for the old password of a password change.
     PasswordChange,
+    /// The first code of the new factor that a recovery sets up.
+    Enrol,
 }
 
 impl Step {
@@ -82,6 +106,7 @@ impl Step {
         match name {
             "signIn" => Some(Self::SignIn),
             "passwordChange" => Some(Self::PasswordChange),
+            "enrol" => Some(Self::Enrol),
             _ => None,
         }
     }
@@ -90,6 +115,7 @@ impl Step {
         match self {
             Self::SignIn => proof == Proof::SignIn,
             Self::PasswordChange => matches!(proof, Proof::SignIn | Proof::Password | Proof::ResetPassword),
+            Self::Enrol => proof == Proof::FactorRecovery,
         }
     }
 }
@@ -102,13 +128,13 @@ pub struct PreAuthenticated {
     pub proof: Proof,
 }
 
-/// Keep that the session proved `proof` of `account`, whose stored password is `stored` now.
-pub(super) fn note(account: &EntityValue, stored: &str, proof: Proof) -> Result<(), Error> {
+/// Keep that the session proved `proof` of `account`, its row as it was read before that.
+pub(super) fn note(account: &EntityValue, proof: Proof) -> Result<(), Error> {
     let marker = json!({
         "userId": login::text_field(account, "userId"),
         "proof": proof.as_str(),
         "at": login::now_millis(),
-        "password": password::hash_login_key(stored)?,
+        "standing": PasswordStanding::with_or_without_password(account)?.to_json(),
         "attempt": super::factor::random_string(32)?,
     });
     session::set_session_attribute(PRE_AUTHC_USERNAME, Some(&login::text_field(account, "username")));
@@ -156,8 +182,9 @@ pub(super) fn clear() {
 }
 
 /// The user this session may take `step` for, by what it proved: `None` when it proved nothing the step takes. A
-/// marker past [`WAIT_MILLIS`], or of an account whose password changed since, is forgotten, and the sign-in starts
-/// over. A password change also asks `ipAllowed`, as the check of an old password does.
+/// marker past its proof's wait ([`WAIT_MILLIS`]; [`ENROL_MILLIS`] for a recovery's), or of an account whose password
+/// changed or whose access was ended since, is forgotten, and the sign-in starts over. A password change also asks
+/// `ipAllowed`, as the check of an old password does.
 ///
 /// # Errors
 ///
@@ -196,14 +223,17 @@ fn standing(marker: &Json) -> Result<Option<(EntityValue, Proof)>, Error> {
     let (Some(proof), Some(at)) = (Proof::of(text("proof")), marker.get("at").and_then(Json::as_i64)) else {
         return Ok(None);
     };
-    if !(0..=WAIT_MILLIS).contains(&(login::now_millis() - at)) {
+    if !(0..=proof.wait_millis()).contains(&(login::now_millis() - at)) {
         return Ok(None);
     }
-    let Some(account) = login::find_user_id(&login::entity_facade()?, text("userId"))? else {
+    let Some(proved) = marker.get("standing").and_then(PasswordStanding::from_json) else {
         return Ok(None);
     };
-    let stored = password::hash_login_key(&login::text_field(&account, "currentPassword"))?;
-    Ok((stored == text("password")).then_some((account, proof)))
+    let Some(account) = account_now(&login::entity_facade()?, text("userId"))? else {
+        return Ok(None);
+    };
+    let now = PasswordStanding::with_or_without_password(&account)?;
+    Ok(proved.is_still(&now).then_some((account, proof)))
 }
 
 /// Keep `proof` of the old password of `user_id` for the code `update#Password` asks for next, so the person does not
@@ -222,7 +252,25 @@ pub fn keep_password_proof(user_id: &str, proof: Proof) -> Result<(), Error> {
     let account = login::find_user_id(&login::entity_facade()?, user_id)?
         .ok_or_else(|| Error::new(format!("No account {user_id}")))?;
     session::set_session_attribute(AUTHC_FACTOR_REQUIRED, None);
-    note(&account, &login::text_field(&account, "currentPassword"), proof)
+    note(&account, proof)
+}
+
+/// Turn this session's sign-in, which waits for the second factor's code of `user_id`, into the enrolment of a new factor
+/// (`ec.user.openFactorEnrolment`), once the code of its recovery was taken. It is an attempt of its own, by which the
+/// recovery's row knows it ([`super::code_attempt`]).
+///
+/// # Errors
+///
+/// Returns a storage error, and an error when the session did not prove that account's password.
+pub fn open_enrolment(user_id: &str) -> Result<(), Error> {
+    let _authz = login::without_authz();
+    if pre_authenticated(Step::SignIn)?.is_none_or(|waiting| waiting.user_id != user_id) {
+        return Err(Error::new("No sign-in of that account waits for its second factor"));
+    }
+    let account = login::find_user_id(&login::entity_facade()?, user_id)?
+        .ok_or_else(|| Error::new(format!("No account {user_id}")))?;
+    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, None);
+    note(&account, Proof::FactorRecovery)
 }
 
 #[cfg(test)]

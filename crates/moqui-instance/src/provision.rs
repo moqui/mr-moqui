@@ -125,6 +125,7 @@ pub(crate) fn provision_as(
         &plan.vault_id,
         plan.machine_access,
         &plan.lease_bindings,
+        &crate::plan::places(&plan.destinations),
         &plan.operation,
         lease_id,
     ) {
@@ -661,7 +662,7 @@ pub(crate) fn create_on(
                 &database.user,
                 password,
             )?;
-            let (exit, lines) = run_one_shot(host, network, image, for_instance, shot)?;
+            let (exit, lines) = run_one_shot(host, network, &image.reference, for_instance, shot)?;
             report.extend(lines.iter().cloned());
             if exit == EXIT_EXISTS {
                 return Err(fail(format!(
@@ -722,7 +723,7 @@ pub(crate) fn drop_on(database: &DatabaseUse, admin: &AdminLogin) -> Result<(), 
                 &database.database,
                 &database.user,
             )?;
-            let (exit, lines) = run_one_shot(host, network, image, server, shot)?;
+            let (exit, lines) = run_one_shot(host, network, &image.reference, server, shot)?;
             if exit != 0 {
                 return Err(fail(format!("exit {exit}: {}", lines.join("; "))));
             }
@@ -765,7 +766,7 @@ pub(crate) fn check_on(
                 &database.database,
                 &database.user,
             )?;
-            let (exit, lines) = run_one_shot(host, network, image, for_instance, shot)?;
+            let (exit, lines) = run_one_shot(host, network, &image.reference, for_instance, shot)?;
             let count = |what: &str| {
                 lines
                     .iter()
@@ -1184,7 +1185,7 @@ fn make_container(
         instance_id: id.clone(),
         container: container.clone(),
     });
-    instance.set("instanceUuid", Value::string(&container));
+    crate::lifecycle::took_container(&mut instance, &container);
     instance.set("desiredStateEnumId", Value::string("IdsRunning"));
     crate::common::store_detail(facade, &instance)?;
     report.push(format!(

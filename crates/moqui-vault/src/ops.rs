@@ -163,11 +163,11 @@ impl Session {
         let mine = self.me()?.key.public().verify;
         Ok(key_checks_of(args)?
             .into_iter()
-            .filter(|check| check.checked_verify_key(&mine).is_ok())
+            .filter(|check| check.signed_by(&mine).is_ok())
             .collect())
     }
 
-    /// Trust anchors: this session's own signing key, every key a verified check names, and each recovery key whose
+    /// Trust anchors: this session's own signing key, every person's key a verified check names, and each recovery key whose
     /// maker's key a verified check names (an entry a recovery signed, §3.10).
     fn anchors(&self, args: &Value) -> Result<Vec<VerifyingKey>, Error> {
         let mine = self.me()?.key.public().verify;

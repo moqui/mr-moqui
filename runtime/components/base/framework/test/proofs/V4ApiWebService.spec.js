@@ -235,3 +235,34 @@ feature("v5.0.0-4.1.1: an answer with a body names its type, and a text one its 
         all.filter(({ type }) => type == "none" || !said(type)).map(({ path, status, type }) => `${path} ${status}: ${type}`) == []
     },
 })
+
+// A page takes GET, HEAD and POST (a form or the shell may ask for one with its parameters in the body), a file GET and
+// HEAD, a transition the method it declares, or GET, HEAD and POST when it declares none, and only the REST routes PUT,
+// PATCH and DELETE. An OPTIONS names a route's methods and runs nothing. That a refused method runs nothing, and that a
+// declared GET takes a HEAD, are the Rust test's (screen::tests a_screen_and_an_any_transition_...).
+// Does not prove: the host's own routes (/dav, /git, /notws), nor that each transition names its method, which is
+// TransitionMethods'.
+feature("v5.0.0-4.1.4: a route refuses the methods it does not support, and an OPTIONS names those it does", {
+    when() {
+        const s = session()
+        const ask = (method, path) => {
+            const res = s.request(method, path)
+            return `${method} ${path} ${res.status} ${res.header("Allow")}`
+        }
+        return {
+            // the controls: the methods each takes
+            taken: [["GET", "/Login"], ["HEAD", "/Login"], ["POST", "/Login"], ["GET", "/js/MoquiLib.js"], ["HEAD", "/robots.txt"],
+                ["GET", "/robots.txt"]].map(([method, path]) => s.request(method, path).status),
+            refused: ["/Login", "/Login/login", "/robots.txt", "/menuData", "/js/MoquiLib.js"].flatMap((path) =>
+                ["PUT", "PATCH", "DELETE"].map((method) => ask(method, path))),
+            options: ["/Login", "/Login/login", "/js/MoquiLib.js", "/rest/s1/moqui/basic/enums", "/no/such/page"].map((path) => ask("OPTIONS", path)),
+        }
+    },
+    then({ taken, refused, options }) {
+        taken.every((status) => status == 200)
+        refused.filter((line) => !/ 405 [A-Z, ]+$/.test(line)) == []
+        options == ["OPTIONS /Login 204 GET, HEAD, POST, OPTIONS", "OPTIONS /Login/login 204 POST, OPTIONS",
+            "OPTIONS /js/MoquiLib.js 204 GET, HEAD, OPTIONS",
+            "OPTIONS /rest/s1/moqui/basic/enums 204 GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS", "OPTIONS /no/such/page 204 null"]
+    },
+})

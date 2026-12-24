@@ -126,11 +126,12 @@ feature("Browse's update writes the other fields of an account but not its passw
     },
 })
 
-// Load's Check Data as the screen renders it (runCheck), as the user
-function renderCheck(username, xmlText) {
+// Load's Check Data as the screen renders it for the mark (runCheck) that its POST left in the session, as the user
+function renderCheck(username, xmlText, runCheck = "spec-check") {
     ec.user.internalLoginUser(username)
     ec.message.clearAll()
-    const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load", { runCheck: "true", xmlText }, "get")
+    ec.web.sessionAttributes["DataLoad.check"] = "spec-check"
+    const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load", { runCheck, xmlText }, "get")
     const out = { errors: res.errorMessages.join(" ") + " " + ec.message.errors.join(" "), output: String(res.output || "") }
     ec.message.clearAll()
     ec.user.logoutUser()
@@ -144,9 +145,20 @@ feature("Load's check needs all actions on Tools and answers no password hash or
         const viewer = renderCheck("spec.dls.updater", guess)
         const admin = renderCheck("john.doe", guess)
         const member = renderCheck("john.doe", `<entity-facade-xml><moqui.security.UserGroupMember userGroupId="ADMIN" userId="john.doe" fromDate="2001-01-01 00:00:00.0"/></entity-facade-xml>`)
-        return { viewer, admin, member }
+        // a link that another site made runs no check
+        const linked = renderCheck("john.doe", guess, "true")
+        ec.user.internalLoginUser("john.doe")
+        const asked = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load/load", { xmlText: guess, checkOnly: "Check" }, "post")
+        const mark = String(ec.web.sessionAttributes["DataLoad.check"])
+        ec.message.clearAll()
+        ec.user.logoutUser()
+        return { viewer, admin, member, linked, asked: asked.errorMessages.join(" "), mark }
     },
-    then({ viewer, admin, member }) {
+    then({ viewer, admin, member, linked, asked, mark }) {
+        linked.output.includes("Check Data")
+        !linked.output.includes("Spec DLS")
+        asked == ""
+        mark.length == 24
         viewer.errors.includes("Checking data needs authorization for all actions on this screen")
         !viewer.output.includes("Spec DLS")
         admin.output.includes("Spec DLS")
@@ -244,5 +256,58 @@ feature("Load names a location it could not load as a form error, beside the cou
         errors.includes("Could not load [component://tools/data/NoSuchSpecDataLoad.xml]")
         errors.includes("No such file")
         messages.includes("Loaded 0 records from [component://tools/data/NoSuchSpecDataLoad.xml]")
+    },
+})
+
+// demo data has accounts with published passwords: a production instance says which before it loads any
+feature("demo data on a production instance loads once the warning that names its accounts is confirmed", {
+    when() {
+        const text = `<entity-facade-xml type="demo">
+            <moqui.basic.Enumeration enumId="${ENUMS[0]}" enumTypeId="ComparisonOperator" description="Spec DLS demo"/>
+            <moqui.security.UserAccount userId="${LOADED}" username="spec.dls.demo" userFullName="Spec DLS Demo" currentPassword="spec-demo-hash"
+                passwordHashType="SHA-256"/></entity-facade-xml>`
+        const pageText = `<entity-facade-xml type="demo">
+            <moqui.basic.Enumeration enumId="${ENUMS[1]}" enumTypeId="ComparisonOperator" description="Spec DLS demo"/></entity-facade-xml>`
+        const stored = (enumId) => count("moqui.basic.Enumeration", "enumId", enumId)
+        const loader = () => ec.entity.makeDataLoader().xmlText(text)
+        ec.artifactExecution.disableAuthz()
+        for (const enumId of ENUMS) ec.entity.find("moqui.basic.Enumeration").condition("enumId", enumId).deleteAll()
+        ec.artifactExecution.enableAuthz()
+        return withConf("instance@purpose", "production", () => {
+            const warning = loader().demoDataWarning()
+            const confirmedWarning = loader().confirmDemoData(true).demoDataWarning()
+            ec.artifactExecution.disableAuthz()
+            const records = loader().confirmDemoData(true).load()
+            ec.artifactExecution.enableAuthz()
+            const asked = post("john.doe", "Data/Load/load", { xmlText: pageText })
+            const askedStored = stored(ENUMS[1])
+            const confirmed = post("john.doe", "Data/Load/load", { xmlText: pageText, confirmDemoData: "true" })
+            return { warning, confirmedWarning, records, asked, askedStored, confirmed, confirmedStored: stored(ENUMS[1]) }
+        })
+    },
+    then({ warning, confirmedWarning, records, asked, askedStored, confirmed, confirmedStored }) {
+        warning.includes("spec.dls.demo")
+        confirmedWarning == null
+        records == 2
+        asked.errors.includes("tick the box for demo data")
+        askedStored == 0
+        confirmed.errors == ""
+        confirmedStored == 1
+    },
+})
+
+feature("demo data needs no confirmation on an instance that is not production, nor on one whose conf says it is a demo", {
+    when() {
+        const loader = () => ec.entity.makeDataLoader().xmlText(`<entity-facade-xml type="demo"><moqui.basic.Enumeration enumId="${ENUMS[0]}"
+            enumTypeId="ComparisonOperator" description="Spec DLS demo"/></entity-facade-xml>`)
+        return {
+            test: loader().demoDataWarning(),
+            demoServer: withConf("instance@purpose", "production", () =>
+                withConf("tools@demo-data-confirmed", "true", () => loader().demoDataWarning())),
+        }
+    },
+    then({ test, demoServer }) {
+        test == null
+        demoServer == null
     },
 })

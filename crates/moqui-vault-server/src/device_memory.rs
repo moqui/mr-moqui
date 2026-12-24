@@ -148,7 +148,7 @@ fn check_vault_device_memory(params: &Params, facade: &EntityFacade) -> Out {
         Some(row) if live(facade, &me, &row)? => row,
         _ => return Ok(out([("live", Value::Bool(false))])),
     };
-    let secret = Zeroizing::new(field(&row, "memorySecret"));
+    let secret = Zeroizing::new(row.secret_text("memorySecret")?.unwrap_or_default());
     Ok(out([
         ("live", Value::Bool(true)),
         ("thruStamp", Value::I64(int_field(&row, "thruStamp"))),

@@ -71,7 +71,7 @@ pub(crate) const OPERATOR_PERMISSION: &str = "GIT_CI_ADMIN";
 
 /// Whether the caller runs the pools: authorization disabled (the application), or the `GIT_CI_ADMIN` permission.
 /// The error recorded when not.
-fn operator(what: &str) -> bool {
+pub(crate) fn operator(what: &str) -> bool {
     if authz_disabled() || moqui_core::user::has_permission(OPERATOR_PERMISSION).unwrap_or(false) {
         return true;
     }

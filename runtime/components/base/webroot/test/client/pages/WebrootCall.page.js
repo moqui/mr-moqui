@@ -983,6 +983,33 @@ test("the mobile app's native share: its screen leg's frames go to the app, the 
 });
 
 
+// OWASP ASVS 3.7.5 (docs/security/Browser-Features.md): the media of an encrypted call never goes out in the clear instead
+test("a browser that cannot encrypt call media is told why, and asks for no encrypted call", async () => {
+    const prior = {transform: window.RTCRtpScriptTransform, crypto: moqui.crypto, request: call.request, notify: moqui.notifyMessages};
+    const asked = [], told = [];
+    call.request = async (name, params) => { asked.push(name + " " + (params.cryptoDeviceId || "")); return {}; };
+    moqui.notifyMessages = (_, errors) => told.push(errors);
+    moqui.crypto = {ensureDevice: async () => ({deviceId: "DEV"})};
+    try {
+        window.RTCRtpScriptTransform = undefined;
+        const refused = await call.requestWithDevice("startCall", {}, true, "EK");
+        assert.equal(refused.reasonCode, "unsupportedClient");
+        assert.match(refused.errors, /cannot encrypt call media/);
+        assert.deepEqual(told, [refused.errors]);
+        assert.deepEqual(asked, []);
+        // the control: one that can asks with its device
+        window.RTCRtpScriptTransform = function () {};
+        await call.requestWithDevice("startCall", {}, true, "EK");
+        assert.deepEqual(asked, ["startCall DEV"]);
+    } finally {
+        window.RTCRtpScriptTransform = prior.transform;
+        moqui.crypto = prior.crypto;
+        call.request = prior.request;
+        moqui.notifyMessages = prior.notify;
+        state.e2eeNotice = null;
+    }
+});
+
 test("an encrypted call's native share: the app gets the screen leg's own keys after the others, never this page's device", async () => {
     const keys = moqui.callKeys;
     const prior = {crypto: moqui.crypto, host: window.moquiDesktop};

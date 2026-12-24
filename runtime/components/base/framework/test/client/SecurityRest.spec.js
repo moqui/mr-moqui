@@ -1,7 +1,8 @@
 // A01 Broken Access Control over HTTP for REST, ported from Moqui Java's pytest proofs
 // (framework/test/test_api_rest.py): who may read and write entity and service REST, the session token on a POST,
 // method override, password fields left out of user JSON, and REST_SCHEMA on /rest/entity.json. Passes on any conf; a
-// feature that needs a fixture user skips without it. HMAC, SmatNone, and JSON-RPC are not here.
+// feature that needs a fixture user skips without it. HMAC, SmatNone, and JSON-RPC are not here, and what a grant for
+// one entity or none reads is in test/proofs/V8Authorization.
 
 const USER = params.user ?? "john.doe"
 const PASSWORD = params.password ?? "moqui"
@@ -85,28 +86,6 @@ feature("A01 a method override on entity REST #case", {
     },
 })
 
-// test_api_rest.py: test_entity_rest_narrow_authz_allows_only_its_entity
-feature("A01 a narrow entity VIEW reads only its entity and cannot create", {
-    when() {
-        const s = fixtureSession("sec.ent.view", "Kelp-ridge-61!")
-        return {
-            // Exercise list authorization on one known type instead of fetching every installed app's enumerations.
-            allowed: s.get("/rest/e1/moqui.basic.Enumeration", {params: {enumTypeId: "ArtifactType"}, accept: "json"}),
-            denied: s.get("/rest/e1/moqui.security.UserAccount", { accept: "json" }),
-            created: s.post("/rest/e1/moqui.basic.Enumeration", {
-                json: { enumId: "SEC_ENT_VIEW_NOPE", description: "nope" }, accept: "json",
-            }),
-        }
-    },
-    then({ allowed, denied, created }) {
-        allowed.status == 200
-        allowed.text.includes("AT_XML_SCREEN")
-        denied.status == 403
-        !denied.text.includes("currentPassword")
-        created.status == 403
-    },
-})
-
 // test_api_rest.py: test_entity_rest_catchall_authz_allows_other_entities
 feature("A01 a catch-all entity ALL reads another entity and can create", {
     when() {
@@ -169,11 +148,10 @@ feature("A01 #which omits UserAccount password fields", {
     },
 })
 
-// test_api_rest.py: test_service_rest_moqui_api_view_cannot_update_users, test_service_rest_no_api_authz_cannot_read_users
+// test_api_rest.py: test_service_rest_moqui_api_view_cannot_update_users
 feature("A01 #who is 403", {
     where: [
         { who: "MOQUI_API VIEW patching a user", username: "sec.api.view", password: "Indigo-ridge-59!", method: "PATCH", path: "/rest/s1/moqui/users/SEC_API_VIEW", body: { emailAddress: "sec-should-not-write@example.com" } },
-        { who: "a user with no MOQUI_API authz reading users", username: "sec.none.only", password: "Thistle-ridge-70!", method: "GET", path: "/rest/s1/moqui/users", body: null },
     ],
     when({ username, password, method, path, body }) {
         const opts = { accept: "json" }

@@ -1086,6 +1086,7 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), linkType: at(n, "link-type"), btnType: at(n, "btn-type"),
                     noParam: at(n, "url-noparam") === "true", target: at(n, "target-window"), load: at(n, "dynamic-load-id"),
+                    recentAuth: xn(at(n, "recent-auth")) === "true",
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message")
                 };
                 links.set(n, l);
@@ -1183,7 +1184,8 @@
                 return "<" + tag + A(Object.assign({
                     href, id: formId || null, target: xn(l.target) || null, "load-id": xn(l.load) || null,
                     "data-confirm": confirmation || null, "aria-label": accessibleLabel, class: textLink ? cls("m-link-text", style) : null,
-                    "data-browser-navigation": !screen && parts.url.isTransition()
+                    "data-browser-navigation": !screen && parts.url.isTransition(),
+                    "data-recent-auth": !screen && l.recentAuth ? true : null
                 }, keyAttrs(key))) + ">" + (textLink ? inner : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
                     "aria-label": accessibleLabel }, btnKind(btnType, "m-link", style))) + ">" + inner + "</q-btn>") + "</" + tag + ">";
             }
@@ -1221,7 +1223,8 @@
                 // m-link-form: a link's own hidden form, never the step a wizard submits
                 action: parts.url.path, name: formId || null, id: formId || null, class: isForm ? "m-link-form" : null,
                 method: isForm && parts.url.getTransitionMethod() === "get" ? "GET" : null,
-                "read-only": isForm && parts.url.isReadOnly() ? true : null, target: xn(at(n, "target-window")) || null
+                "read-only": isForm && parts.url.isReadOnly() ? true : null, target: xn(at(n, "target-window")) || null,
+                "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null
             }, linkBackground(n, isForm))) + ">";
             Object.keys(params).forEach((key) => { out += hiddenInput(key, params[key] === null || params[key] === undefined ? "" : params[key]); });
             if (!formId) {
@@ -1465,6 +1468,7 @@
                 "submit-reload-id": isForm ? xn(at(n, "background-reload-id")) || null : null,
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null,
                 ":parent-checkbox-set": st.selectedForm ? "formProps" : null,
                 "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs)),
                 ":validation-errors-initial": isForm ? savedErrors(at(n, "name")) : null
@@ -1720,8 +1724,9 @@
             const headerId = cfg.headerFormId;
             if (!cfg.headerDialog) return;
             const headerFields = cfg.headerFields || [];
-            // a field its hide condition hides is not offered to order by either
-            const orderable = headerFields.filter((f) => f.orderBy && !(f.hide && f.hide()));
+            // a field its hide condition hides is not offered to order by either, nor to find by
+            const shownFields = headerFields.filter((f) => !(f.hide && f.hide()));
+            const orderable = shownFields.filter((f) => f.orderBy);
             const orderOptions = [];
             orderable.forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
@@ -1737,13 +1742,13 @@
             }) + '><div class="m-find-fields">');
             sri.pushSingleFormMapContext("");
             try {
-                headerFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
                 w('</div><div class="m-find-sort"><m-drop-down' + A({
                     name: "orderByField", id: headerId + "_orderByField", label: L("Order By"), multiple: true,
                     "allow-empty": true, ":options": js_(orderOptions), "v-model": "formProps.fields.orderByField"
                 }) + '></m-drop-down></div><div class="m-dialog-actions">');
                 w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm" label="' + e(L("Clear Parameters")) + '"></q-btn>');
-                headerFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
                 // find fields and no header-field submit: a Find submit of its own, styled as a declared one, or the dialog
                 // could not be applied (Java writes none; plans/Parity-Diffs.md)
                 if (!headerFields.some((f) => f.dialogAction) && headerFields.some((f) => f.findField)) {
@@ -2040,7 +2045,7 @@
                         st.rowTexts = new Map();
                         // as A writes name, id, action, v-slot:default and :fields-initial
                         w("<m-form" + a1("name", formId + "_" + i) + a1("id", formId + "_" + i) + a1("action", listUrl.path) +
-                            (i === 0 && focusRow === "r" ? a1("focus-field", focusName) : "") +
+                            (i === 0 && focusRow === "r" ? a1("focus-field", focusName) : "") + (xn(at(n, "recent-auth")) === "true" ? " recent-auth" : "") +
                             ' v-slot:default="formProps" :fields-initial="' + jsAttr(rowValues(n, cfg.valueDescs.r, listUrl, listParams())) + '">');
                     } else if (multi) {
                         st.owner = formId;
