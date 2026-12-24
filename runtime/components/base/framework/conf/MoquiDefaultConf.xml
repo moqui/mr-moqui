@@ -494,7 +494,7 @@
     <tools worker-queue="65535" worker-pool-core="16" worker-pool-max="22" worker-pool-alive="60"
             request-pool-max="16" request-queue="64"
             empty-db-load="seed,seed-initial,install"
-            on-start-load-types="none" on-start-load-components=""
+            demo-data-confirmed="false" on-start-load-types="none" on-start-load-components=""
             database-audit-days="90" external-database-private-network="false">
         <!-- Native components select linked ToolFactory implementations here.
              The cache facade is built in; Java H2/JCR/SMTP factories do not run in MR. -->

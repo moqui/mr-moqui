@@ -1066,6 +1066,7 @@ given `--nobuild`.
 | `timeout=SECONDS` | Transaction timeout of each file (default 600; each file is one transaction) |
 | `raw=true` | For an empty database: no entity ECA rules, audit log, foreign keys or data feed |
 | `disableEntityEca`, `disableAuditLog`, `disableFkCreate`, `disableDataFeed` | Each of those alone (`=true`) |
+| `confirmDemoData=true` | On an instance whose purpose is production: load demo data after all. Without it a load that has demo data (`all` has) names the demo accounts, whose passwords are published, and loads nothing |
 
 ## Data and the first start
 
@@ -1077,6 +1078,12 @@ and the log has:
 Found 0 Enumeration records, loading empty-db-load data types (seed,seed-initial,install)
 Data loaded into empty DB, re-initializing ExecutionContextFactory
 ```
+
+Demo data has accounts whose passwords are published with the program (`john.doe` with `moqui`). On an instance whose
+`instance@purpose` is production it loads only when that is confirmed, after a warning that names those accounts: with the
+box on Tools › Data › Load and on System › Components, `confirmDemoData` of the services and of the scripts' data loader, and
+`confirmDemoData=true` of `moqui load`. A first start has nobody to ask: it leaves the demo data out and says so in the
+log. A server made to be a demo sets `tools@demo-data-confirmed` to `true`, as `conf/MoquiDemoConf.xml` does.
 
 Every start checks the tables. A datasource's `startup-add-missing` (default `true`) creates missing tables and adds
 missing columns and indexes. Columns are never dropped or changed.
@@ -1098,7 +1105,7 @@ Two requests at once make one account: the create takes a row lock and asks agai
 | `seed` | What the code needs: enumerations, status flows, security groups, jobs |
 | `seed-initial` | Starting rows a deployment may change |
 | `install` | Setup for a new instance |
-| `demo` | Demo data and users (`john.doe`); never in production |
+| `demo` | Demo data and users (`john.doe`); not for production, which [asks first](#data-and-the-first-start) |
 | others | Components add their own, such as `test` |
 
 To load more on a server that already has data, stop it and run `moqui load types=...` (or `./moq load-production
@@ -2147,6 +2154,11 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
 ([Constitution](ai/Constitution.md#which-document-applies)).
+
+**Demo data on a production instance** loads only when it is confirmed ([Data and the first
+start](#data-and-the-first-start)). A demo server with a conf of its own sets `tools@demo-data-confirmed="true"`: without it a
+first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
+all types there adds `confirmDemoData=true`. Development and test instances load it as before.
 
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 

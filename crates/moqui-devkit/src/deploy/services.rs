@@ -22,6 +22,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
 use moqui_core::context::{conf_reload, ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::load_feed::ConfirmedLoads;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
@@ -76,6 +77,27 @@ fn may_load_types(data_types: &[String]) -> bool {
     })
     .unwrap_or_default();
     false
+}
+
+/// Whether the demo data of `data_types` of the component `name` may load on this instance: on a production instance
+/// only with `confirmDemoData`, and the error added without it names the demo accounts. What it answers is held while
+/// the component loads.
+fn demo_data_confirmed(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    data_types: &[String],
+    parameters: &BTreeMap<String, Value>,
+) -> Option<Option<ConfirmedLoads>> {
+    if parameter(parameters, "confirmDemoData") == "true" {
+        return Some(Some(ConfirmedLoads::enter()));
+    }
+    let Some(warning) = crate::deploy::load::demo_data_warning(factory, name, data_types) else {
+        return Some(None);
+    };
+    add_error(format!(
+        "{warning} Nothing was loaded: demo data loads here only when that is confirmed."
+    ));
+    None
 }
 
 pub(super) fn add_error(text: String) {
@@ -277,6 +299,9 @@ fn load_component(
     if !may_load_types(&data_types) {
         return Ok(out);
     }
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
     let report = crate::deploy::load::load(&factory, &name, mode, &data_types);
     if report.status == "failed" {
         add_failed(
@@ -304,6 +329,9 @@ fn load_component_data(
     if !may_load_types(&data_types) {
         return Ok(out);
     }
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
     match crate::deploy::load::load_component_data(&factory, &name, &data_types) {
         Ok(report) => {
             out.insert("report".to_string(), json_value(&report));
@@ -392,7 +420,11 @@ fn deploy_component(
     let Some((mode, restart)) = mode_of(parameters, "Deploy") else {
         return Ok(out);
     };
-    let report = crate::deploy::git::deploy(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
+    let data_types = list_parameter(parameters, "dataTypes");
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    let report = crate::deploy::git::deploy(&factory, &name, mode, &data_types);
     if report.status == "failed" {
         add_failed(
             format!("{name} was not deployed: {}", report.problems.join("; ")),
@@ -499,7 +531,11 @@ fn update_component(
     let Some((_, restart)) = mode_of(parameters, "Update") else {
         return Ok(out);
     };
-    let report = crate::deploy::git::update(&factory, &name, &list_parameter(parameters, "dataTypes"));
+    let data_types = list_parameter(parameters, "dataTypes");
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    let report = crate::deploy::git::update(&factory, &name, &data_types);
     if report.status == "failed" {
         add_failed(
             format!("{name} was not updated: {}", report.problems.join("; ")),

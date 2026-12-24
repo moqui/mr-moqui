@@ -102,6 +102,12 @@ along with this software (see the LICENSE.md file). If not, see
                 table for moqui.basic.Enumeration). Empty or 'none' means load nothing, use 'all' to load all found
                 data files regardless of type.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="demo-data-confirmed" type="xs:string" default="false"><xs:annotation><xs:documentation>
+                True for a server made to be a demo, whose instance@purpose is production: demo data, whose accounts have
+                published passwords, loads there without a confirmation, by empty-db-load too. False, the default: a load
+                with demo data on a production instance names those accounts and waits for a confirmation, and
+                empty-db-load leaves the demo data out.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="on-start-load-types" type="xs:string"><xs:annotation><xs:documentation>
                 Comma-separated list of data file types to load on start. Empty or 'none' means load nothing.
                 Does not run if empty-db-load runs.</xs:documentation></xs:annotation>

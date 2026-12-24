@@ -475,8 +475,8 @@ pub(super) fn inherit_pk_fields(
 
 pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record: Record) -> Result<u64, Error> {
     // before a check or a list too: a check answers the stored values of the record the data names
-    // (plans/archive/Security-Review-Medium.md SEC-TLS-84)
-    if options.restrict_sensitive_entities {
+    // (plans/archive/Security-Review-Medium.md SEC-TLS-84); a survey answers no record
+    if options.restrict_sensitive_entities && !super::check::surveying(|_| {}) {
         refuse_restricted(facade, &record, options)?;
     }
     if super::check::checking() {

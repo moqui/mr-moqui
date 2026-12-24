@@ -21,6 +21,7 @@
 
 mod check;
 mod csv;
+mod demo;
 mod eca;
 mod feed;
 mod json;
@@ -45,6 +46,7 @@ pub use check::{
     check_entity_data, check_entity_record, check_entity_xml_text, check_info_limited, check_info_with, check_with,
     list_with, CheckResult,
 };
+pub use demo::{demo_data_to_confirm, ConfirmedLoads, DemoData, DemoSurvey};
 #[cfg(any(test, feature = "test-support"))]
 pub use eca::add_eca_rules;
 pub use eca::{
@@ -120,6 +122,8 @@ pub struct LoadOptions {
     /// it does not find) fails at that record, which the error names: for a request-sized text (Tools' Data Load),
     /// not a large file (TOOL-UI-005).
     pub wait_each_write: bool,
+    /// What to do with demo data on a production instance.
+    pub demo_data: DemoData,
 }
 
 /// How many entity records were written. Data-file service calls are not included.

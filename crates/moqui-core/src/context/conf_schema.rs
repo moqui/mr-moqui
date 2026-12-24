@@ -186,9 +186,11 @@ pub static CATALOG: &[Unit] = &[
         "tools",
         Class::Restart("the tool factories and the worker and request pools start at boot"),
     )
-    // read on each use: the audit's days at its purge, the external databases' address rule at each pool
+    // read on each use: the audit's days at its purge, the external databases' address rule at each pool, the demo
+    // data's confirmation at each load
     .attrs(&[
         ("database-audit-days", Class::Live),
+        ("demo-data-confirmed", Class::Live),
         ("external-database-private-network", Class::Live),
     ])
     .children(&[keyed(

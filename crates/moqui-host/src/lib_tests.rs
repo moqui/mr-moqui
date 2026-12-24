@@ -56,6 +56,15 @@ fn startup_load_reads_the_configured_types() {
 }
 
 #[test]
+fn load_takes_the_confirmation_of_demo_data() {
+    use moqui_core::entity::load_feed::DemoData;
+    let confirmed = parse_load_args(&["types=all", "confirmDemoData=true"]).unwrap();
+    assert_eq!(load_options(&confirmed).demo_data, DemoData::Confirmed);
+    let not_said = parse_load_args(&["types=all"]).unwrap();
+    assert_eq!(load_options(&not_said).demo_data, DemoData::Ask);
+}
+
+#[test]
 fn startup_load_respects_disabled_and_absent_settings() {
     for conf in [
         r#"<moqui-conf><tools empty-db-load="none"/></moqui-conf>"#,

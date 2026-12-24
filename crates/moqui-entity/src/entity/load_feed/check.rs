@@ -28,6 +28,7 @@ use indexmap::IndexMap;
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, compare_obj, to_plain_string, Value};
 
+use super::demo::{note_accounts, note_service, DemoSurvey};
 use super::loader::{
     convert_fields, inherit_pk_fields, load_entity_data, load_entity_xml_text, refuse_account_identity, Record,
 };
@@ -61,6 +62,8 @@ struct CheckState {
     location: String,
     /// The most rows `diff_info` keeps; the rest are counted in `fields_checked` only.
     diff_limit: usize,
+    /// A survey: only demo data is read, and what it holds is noted here instead of checked.
+    survey: Option<DemoSurvey>,
 }
 
 thread_local! {
@@ -87,6 +90,7 @@ impl CheckScope {
                 list,
                 location: String::new(),
                 diff_limit,
+                survey: None,
             });
             Ok(CheckScope)
         })
@@ -136,6 +140,29 @@ pub fn list_with<R>(body: impl FnOnce() -> Result<R, Error>) -> Result<(R, Check
     let scope = CheckScope::enter(false, true)?;
     let out = body()?;
     Ok((out, scope.finish()))
+}
+
+/// Run `body`, a load of any kind, only to see what demo data it has: nothing is compared, written or called.
+pub(super) fn survey_with<R>(body: impl FnOnce() -> Result<R, Error>) -> Result<DemoSurvey, Error> {
+    let scope = CheckScope::enter(false, true)?;
+    CHECKING.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.survey = Some(DemoSurvey::default());
+        }
+    });
+    body()?;
+    let survey = CHECKING.with(|slot| slot.borrow_mut().as_mut().and_then(|state| state.survey.take()));
+    drop(scope);
+    Ok(survey.unwrap_or_default())
+}
+
+/// Whether a survey runs on this thread; `note` adds to what it found.
+pub(super) fn surveying(note: impl FnOnce(&mut DemoSurvey)) -> bool {
+    CHECKING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let survey = slot.as_mut().and_then(|state| state.survey.as_mut());
+        survey.map(note).is_some()
+    })
 }
 
 /// Check entity XML text against the database, as `makeDataLoader().xmlText(text).check()`.
@@ -231,6 +258,9 @@ pub fn check_entity_record(facade: &EntityFacade, entity: &str, fields: FieldMap
 /// returns how many it wrote. A list refuses the account changes the load would ([`refuse_account_identity`]); a check
 /// compares them, as [`check_tree`] says.
 pub(super) fn check_record(facade: &EntityFacade, record: &Record, options: &LoadOptions) -> Result<u64, Error> {
+    if surveying(|survey| note_accounts(record, &mut survey.accounts)) {
+        return Ok(1);
+    }
     let (info, list, location) = CHECKING.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -272,6 +302,9 @@ pub(super) fn comparing() -> bool {
 
 /// A service element is not called by a check or a list, as Java's.
 pub(super) fn skip_service(service: &DataFileService) {
+    if surveying(|survey| note_service(service, &mut survey.accounts)) {
+        return;
+    }
     if CHECKING.with(|slot| slot.borrow().as_ref().is_some_and(|state| state.list)) {
         tracing::warn!(
             "For load to EntityList not calling service [{}] with parameters {:?}",
