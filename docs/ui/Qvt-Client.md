@@ -736,7 +736,7 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   close(key, float)})`. `close` is asked on Close: answering true keeps the window, minimized, instead of ending it (a call
   goes on).
   `home` answers where the content docks, measured when a drag starts: `{rect: {x, y, w, h}, edge}` with an edge of the
-  area (`left`, `right`, `top`, `bottom`: a drag to that edge, outside the corners, docks in place of its snap) or none (a
+  area (`left`, `right`, `top`, `bottom`: a drag to that edge, outside the corners and an open reserved area, docks in place of its snap) or none (a
   drag over the rect docks), or null for no home now. `actions`
   (a list, or a function of the key) are buttons of the kind's own on the title bar before Minimize: `{id, icon, label,
   run(key, float)}` (a terminal's Pop out and End session). `title`, `icon`,
@@ -757,8 +757,14 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   the line to release it. Moving a window or resizing with the keyboard stays independent of these guides.
 - **Reserved space.** Drag the center handle under the header or at the bottom of the window to leave room
   above or below the page. A focused handle responds to the up and down arrows. Double-click it or press
-  Enter or Space to collapse or restore the area. Drag a window's title bar to the open edge for full width
-  or to a corner for half. The outline appears when the window fits.
+  Enter or Space to collapse or restore the area.
+- **Tiling in an open area** (`stripZone`). Drag a window by its title bar and drop it with the pointer around the
+  middle of the area's left or right half to give it that half, or around the area's center for the full width. Each
+  landing zone is an eighth of the area's width and starts 48 pixels from its outer edge and from the page. The outline
+  shows what a drop does, when the window fits. Anywhere else, out to the edge and into the corners, the window keeps
+  its size and stays where it is dropped, and so does one that rests on the outer edge (within 16 pixels). The area at
+  the top and the one at the bottom work alike. While an area is open, the window's left and right edges snap and dock
+  beside the page only; a closed area keeps the snap to a half at its edge and to a quarter in its corners.
 - **Resizing a row.** When you start dragging a handle, it picks up snapped windows and free windows
   whose facing edge is within 16 CSS pixels of the boundary. Their widths and outer edges stay put.
   Move a free window's edge farther away to leave it out of the next drag. The handle holds at the

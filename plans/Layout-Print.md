@@ -123,7 +123,8 @@ The existing title-bar drop targets and keyboard adjustments for individual wind
 **Proposed controls and limits**
 
 - Extend [WebrootFloats.js](../runtime/components/base/webroot/screen/webroot/js/WebrootFloats.js).
-  Preview full width at the center of an open edge and a half at each corner. Drag out to release a snap.
+  Preview full width around the center of an open area and a half around the middle of each side; elsewhere, out to the
+  edge and the corners, the window stays free. Drag out to release a snap.
   Keep the existing half and quarter snaps at closed edges and the right-edge target for docking.
 - Store the edge and position for a snapped window. Recalculate its rectangle as space changes. Preserve a
   usable main area, the handles, title bars and the minimized window strip. Terminal and Assist currently
