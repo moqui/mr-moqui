@@ -6,7 +6,7 @@ const SERVICES = "org.moqui.impl.EntityServices."
 const TYPE = "moqui.basic.StatusType", ITEM = "moqui.basic.StatusItem", GROUP = "moqui.security.ArtifactGroup"
 const KIND = "moqui.basic.EnumerationType", MEMBER = "moqui.security.ArtifactGroupMember", SEQUENCE = "moqui.entity.SequenceValueItem"
 const HISTORY = "moqui.security.AuthzHistory", ACCESS = "moqui.security.SecretAccessLog", SIGN_IN = "moqui.security.UserLoginHistory"
-const CUSTOM = "moqui.test.TestCustom"
+const TERMINAL = "moqui.terminal.TerminalSession", CUSTOM = "moqui.test.TestCustom"
 const NAME = "SpecSnapshotImport"
 const memberKey = { artifactGroupId: "SPEC_SNI", artifactName: "component://spec/SnapshotImport", artifactTypeEnumId: "AT_XML_SCREEN" }
 const historySequence = { seqName: HISTORY }
@@ -28,6 +28,7 @@ const removeRows = () => sys(() => {
     for (const authzHistoryId of ["SPEC_SNI_1", "SPEC_SNI_2", "SPEC_SNI_3"]) find(HISTORY, { authzHistoryId }).deleteAll()
     find(ACCESS, { secretAccessLogId: "SPEC_SNI" }).deleteAll()
     find(SIGN_IN, { userLoginHistoryId: "SPEC_SNI" }).deleteAll()
+    find(TERMINAL, { terminalSessionId: "SPEC_SNI" }).deleteAll()
     for (const testId of customIds) find(CUSTOM, { testId }).deleteAll()
     for (const seqName of ["spec.sni.High", "spec.sni.Low", "spec.sni.Nested"]) find(SEQUENCE, { seqName }).deleteAll()
 })
@@ -105,6 +106,7 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
             make(HISTORY, { authzHistoryId: "SPEC_SNI_2", entityName: "E", pkText: "own", changeKind: "create" })
             make(ACCESS, { secretAccessLogId: "SPEC_SNI", accessKind: "own" })
             make(SIGN_IN, { userLoginHistoryId: "SPEC_SNI", userId: "SPEC_SNI", fromDate: HOUR, successfulLogin: "N" })
+            make(TERMINAL, { terminalSessionId: "SPEC_SNI", username: "own", commandLine: "own", clientIp: "192.0.2.1" })
         })
         // each before the one it names; the last waits for two
         file(".xml").putText(`<entity-facade-xml>
@@ -122,6 +124,7 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
             <${HISTORY} authzHistoryId="SPEC_SNI_3" entityName="E" pkText="new" changeKind="create"/>
             <${ACCESS} secretAccessLogId="SPEC_SNI" accessKind="forged"/>
             <${SIGN_IN} userLoginHistoryId="SPEC_SNI" userId="SPEC_SNI" fromDate="${HOUR}" successfulLogin="Y"/>
+            <${TERMINAL} terminalSessionId="SPEC_SNI" username="forged" commandLine="forged" clientIp="192.0.2.2"/>
             <${GROUP} artifactGroupId="SPEC_SNI" description="With a sequence in it">
                 <${SEQUENCE} seqName="spec.sni.Nested" seqNum="9"/></${GROUP}>
             <${GROUP} artifactGroupId="SPEC_SNI_2" description="With a history in it">
@@ -136,14 +139,16 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
             sequences: ["spec.sni.High", "spec.sni.Low", "spec.sni.Nested"].map(sequence).join(),
             histories: ["SPEC_SNI_1", "SPEC_SNI_2", "SPEC_SNI_3"].map(history).join(),
             access: one(ACCESS, { secretAccessLogId: "SPEC_SNI" })?.accessKind, signIn: one(SIGN_IN, { userLoginHistoryId: "SPEC_SNI" })?.successfulLogin,
+            terminal: one(TERMINAL, { terminalSessionId: "SPEC_SNI" }),
             session: one("moqui.server.HttpSession", { sessionId: "SPEC_SNI" }), connection: one("moqui.database.DatabaseConnection", { connectionId: "SPEC_SNI" }) }
     },
-    then({ loaded, parents, sequences, histories, access, signIn, session, connection }) {
+    then({ loaded, parents, sequences, histories, access, signIn, terminal, session, connection }) {
         parents == "SPEC_SNI_2,SPEC_SNI_3"
         sequences == "200000,300000,200000"
         histories == "own,own,new"
         access == "own"
         signIn == "N"
+        [terminal?.username, terminal?.commandLine, terminal?.clientIp].join() == "own,own,192.0.2.1"
         session == null
         connection == null
         ["update#moqui.entity.SequenceValueItem", "create#moqui.server.HttpSession", "store#moqui.database.DatabaseConnection", "delete#moqui.security.AuthzHistory"]
@@ -152,6 +157,7 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
         loaded.errors.includes("(pkText differ)")
         loaded.errors.includes("1 record of moqui.security.SecretAccessLog not loaded")
         loaded.errors.includes("1 record of moqui.security.UserLoginHistory not loaded")
+        loaded.errors.includes("1 record of moqui.terminal.TerminalSession not loaded")
         loaded.errors.includes("1 record of moqui.security.ArtifactGroup, with the 1 nested in it, not loaded: [artifactGroupId=SPEC_SNI_2]")
         loaded.errors.includes("1 record of moqui.basic.EnumerationType, with the 4 nested in it, not loaded: [enumTypeId=SPEC_SNI]: Could not store moqui.basic.Enumeration [enumId=SPEC_SNI_2]")
         // three types, two sequences, two histories, a group and the sequence in it

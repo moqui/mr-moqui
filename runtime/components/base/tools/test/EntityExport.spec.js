@@ -66,7 +66,7 @@ feature("a record export refuses a restricted entity, and a snapshot name with a
     },
 })
 
-// SEC-DAT-89: a snapshot import restores any record and runs its service elements, so it needs the sealed
+// SEC-DAT-89: a snapshot import restores any record, so it needs the sealed
 // ADMIN_BACKUP_DOWNLOAD (an ADMIN without it is refused before anything is read); john.doe holds it
 feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
     when() {

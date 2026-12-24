@@ -524,6 +524,8 @@ both whatever calls them.
 - **Snapshots** (`Data/Snapshots.xml`) exports and imports whole snapshots as zips in `runtime/db/snapshot`. Upload
   Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one.
 
+A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust.
+
 A snapshot loads into an instance that has its seed data and an account to sign in with. Upload, Import and Download
 need `ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. They also need a sign-in of the last
 five minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks for the password first, and keeps the chosen file.

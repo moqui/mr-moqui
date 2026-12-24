@@ -103,7 +103,20 @@ fn a_person_is_asked_at_the_start_of_the_jobs_that_import_a_snapshot() {
     assert!(!asked(WRAP, "data"));
     assert!(!asked("org.moqui.impl.EntityServices.export#EntityDataSnapshot", ""));
     let _authz = ctx.disable_authz();
-    assert!(!asked(IMPORT, ""));
+    assert!(!asked(IMPORT, ""), "nobody is signed in");
+    let facade = ctx.factory().entity().unwrap();
+    create(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", "u"), ("username", "u")],
+    );
+    crate::user::internal_login_user("u").unwrap();
+    assert!(
+        asked(IMPORT, "") && asked(WRAP, "snapshot"),
+        "a person's script disabled it"
+    );
+    crate::user::note_recent_auth_at("u", crate::user::now_millis());
+    assert!(!asked(IMPORT, ""), "who signed in a moment ago");
 }
 
 /// The sign-in of an upload is as old as it was when the upload was sent, however long its body took to arrive.
@@ -131,7 +144,7 @@ fn an_upload_is_asked_about_as_of_when_it_was_sent() {
         crate::user::session::reset_session();
         crate::user::internal_login_user("u").unwrap();
         crate::user::note_recent_auth_at("u", crate::user::now_millis() - signed_in * MINUTE);
-        recently_confirmed()
+        recently_confirmed(false)
     };
     assert!(confirmed(20, true, 24), "four minutes before it was sent");
     assert!(!confirmed(20, true, 26), "six minutes before it was sent");

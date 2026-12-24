@@ -315,8 +315,8 @@ const SNAPSHOT_AUDIT_ENTITY_KEYS: &[&str] = &[
 
 /// The history and evidence entities not marked so by their definition (`use="logging"`, [`snapshot_keeps_row`]): the
 /// changes of authorization, vault events and earlier revisions, who read whose conversations and wrote which source
-/// files, consents withdrawn and given again, an incident's timeline, what was done to managed instances and deployed
-/// components, earlier passwords, page and file versions; the bytes of stored content, named by their hash; and the
+/// files, who ran what in a terminal and from where, consents withdrawn and given again, an incident's timeline, what was
+/// done to managed instances and deployed components, earlier passwords, page and file versions; the bytes of stored content, named by their hash; and the
 /// counts that hold a limit or a block (backup requests, failed phone sign-ins).
 pub(crate) const SNAPSHOT_KEPT_ENTITY_KEYS: &[&str] = &[
     "authzhistory",
@@ -324,6 +324,7 @@ pub(crate) const SNAPSHOT_KEPT_ENTITY_KEYS: &[&str] = &[
     "vaultitemhistory",
     "agentauditlog",
     "devaideaudit",
+    "terminalsession",
     "callnoticeconsenthistory",
     "monitorincidentevidence",
     "recoveryaction",

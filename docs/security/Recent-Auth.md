@@ -73,15 +73,20 @@ removal now that ends the account's memberships, and before a retry of a step th
 such an operation is refused whole (`REAUTH_REQUIRED`) rather than left half done; a People separation is never
 refused: without a recent sign-in its account steps wait for an identity operator.
 
-The import of a data snapshot (`EntityServices.import#EntityDataSnapshot`) asks in every place a person can start it, before
-a file is stored, a job run is made or a foreign key is dropped:
+The import of a data snapshot (`EntityServices.import#EntityDataSnapshot`) asks where a person starts it, before a file is
+stored, a job run is made or a foreign key is dropped:
 
 - the service itself, so a call from REST, Service Run, an agent or a script; and `run#LoadWrap` when it loads a snapshot;
 - the start of a job of either service (`check_job_start`, in `service/jobs.rs` `start_now`), whatever the job's name and
   the page or service that starts it. A worker has no session to ask of, so a run of these two carries the answer of the
-  person who started it. Any other job a person starts, and a call queued for a worker, is refused when it reaches the
+  person who started it. A script that turns authorization off while somebody is signed in is asked too, as when it calls
+  the service. Any other job a person starts, and a call queued for a worker, is refused when it reaches the
   import;
 - the transitions of Tools › Data › Snapshots, the upload included.
+
+The exception is who may run any code on the server, as `js` of the admin shell does (`SSH_SHELL`): code can load the file
+with `ec.entity.makeDataLoader()` itself, which asks for neither the permission nor a sign-in, and can do whatever else the
+server can.
 
 A run of the schedule has no person to ask and goes on, as do the server's commands and a test or a setup script with
 nobody signed in. Giving the job a cron, in System › Operations as the instance administrator, does not ask either. The

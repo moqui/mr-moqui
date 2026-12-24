@@ -94,6 +94,7 @@ feature("without a recent sign-in no way a person has uploads or imports a snaps
         const before = runs(), databaseBefore = databaseJobs()
         // the terminal, which has no dialog: its form asks
         file(LISTED).putText(LISTED_TEXT)
+        file(LOADS).putText('<entity-facade-xml><moqui.basic.StatusType statusTypeId="SPEC_SRA" description="Spec"/></entity-facade-xml>')
         const terminal = String(ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode("tui").render("Data/Snapshots", {}, null).output)
         ec.message.clearAll()
         const ways = {
@@ -105,20 +106,26 @@ feature("without a recent sign-in no way a person has uploads or imports a snaps
             wrapService: asUser(() => ec.service.sync().name(WRAP).parameters({ dropJobId: "none", restoreJobId: "none", loadKind: "snapshot", zipFilename: NAME }).call()),
             job: asUser(() => ec.service.job("ImportEntityDataSnapshot").parameters({ zipFilename: NAME }).run()),
             jobByAnotherName: asUser(() => ec.service.job(JOB).run()),
+            // a script of theirs that turns authorization off, as `js` of the admin shell can
+            serviceAuthzOff: asUser(() => sys(() => ec.service.sync().name(IMPORT).parameters({ zipFilename: LOADS }).call())),
+            serviceCallAuthzOff: asUser(() => sys(() => ec.service.sync().name(IMPORT).disableAuthz().parameters({ zipFilename: LOADS }).call())),
+            jobAuthzOff: asUser(() => sys(() => ec.service.job("ImportEntityDataSnapshot").parameters({ zipFilename: LOADS }).run())),
+            wrapJobAuthzOff: asUser(() => sys(() => ec.service.job("DatabaseLoadWrap").parameters({ dropJobId: "none", restoreJobId: "none", loadKind: "snapshot", zipFilename: LOADS }).run())),
             wrapJob: asUser(() => ec.service.job("DatabaseLoadWrap").parameters({ dropJobId: "none", restoreJobId: "none", loadKind: "snapshot", zipFilename: NAME }).run()),
         }
         // queued for a worker: the user's call, with no session to have signed in
-        file(LOADS).putText('<entity-facade-xml><moqui.basic.StatusType statusTypeId="SPEC_SRA" description="Spec"/></entity-facade-xml>')
         const queued = asUser(() => ec.service.async().name(IMPORT).parameters({ zipFilename: LOADS }).callFuture().get(5000))
-        return { ways, queued, loadedByQueued: loaded(), terminal, stored: file().getExists(), made: runs() - before, planned: databaseJobs() - databaseBefore }
+        return { ways, queued, loadedByAny: loaded(), terminal, stored: file().getExists(), made: runs() - before, planned: databaseJobs() - databaseBefore }
     },
-    then({ ways, queued, loadedByQueued, terminal, stored, made, planned }) {
+    then({ ways, queued, loadedByAny, terminal, stored, made, planned }) {
         terminal.includes(LISTED) && terminal.includes("Your password") && terminal.includes("Authentication code")
+        // the upload's dialog and each file's import say what a file can write
+        terminal.split("Import only a file you trust").length > 2
         Object.keys(ways).filter((way) => !ways[way].told.includes(REFUSAL)).join() == ""
         // a browser's form asks and sends again on this
         ways.upload.reauth == "required" && ways.page.reauth == "required" && ways.pageWithKeysDropped.reauth == "required"
         ways.serviceRunner.reauth == "required"
-        queued.told == "" && loadedByQueued == 0
+        queued.told == "" && loadedByAny == 0
         stored == false
         made == 0
         planned == 0

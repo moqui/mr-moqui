@@ -72,23 +72,27 @@ pub(in crate::service) fn register(
 /// False when refused: the error asking the user to confirm who they are is added and the response carries
 /// [`REAUTH_HEADER`].
 pub(crate) fn require_recent_auth() -> bool {
-    let confirmed = recently_confirmed();
+    let confirmed = recently_confirmed(authz_off());
     if !confirmed {
         add_error(localized(REAUTH_TEXT));
     }
     confirmed
 }
 
-/// The rule of [`require_recent_auth`], its header set when refused, with the error left to the caller.
-fn recently_confirmed() -> bool {
-    // a command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing by disabling authorization: its
-    // script could
-    let over_mesh = super::mesh_admin::mesh_origin().is_some();
-    let authz_disabled = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
+/// Whether the caller disabled authorization. A command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing
+/// by doing so: its script could.
+fn authz_off() -> bool {
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
+        && super::mesh_admin::mesh_origin().is_none()
+}
+
+/// The rule of [`require_recent_auth`], its header set when refused, with the error left to the caller. `answered`: the
+/// caller answers for the action, and nobody is asked.
+fn recently_confirmed(answered: bool) -> bool {
     // an upload is asked about as of when it was sent: one that takes longer than that to arrive would never pass
     let max_age = DEFAULT_MAX_AGE_SECONDS * 1000 + crate::web::upload_millis();
     let at_start = START_CONFIRMED.with(std::cell::Cell::get);
-    if (authz_disabled && !over_mesh) || at_start || crate::user::recent_auth(max_age) {
+    if answered || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
     crate::web::set_header(REAUTH_HEADER, Some("required"));
@@ -131,8 +135,9 @@ const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
 /// Ask the person who starts a job of `service` (however its row writes the name) with `parameters` for the recent sign-in
 /// the service asks its callers for ([`ASKED_AT_JOB_START`]), whatever the job's name and the page, script or service that
 /// starts it. True when it was asked for and is there, which the run then carries ([`StartConfirmed`]). The schedule starts
-/// its runs another way, with authorization off, and is not asked; a caller with authorization disabled passes as in
-/// [`require_recent_auth`].
+/// its runs another way and is not asked, nor is a caller with authorization disabled and nobody signed in. A signed-in
+/// person's script that disables it is asked all the same, as when it calls the service: the run would carry an answer
+/// nobody gave.
 ///
 /// # Errors
 ///
@@ -142,7 +147,7 @@ pub(super) fn check_job_start(service: &str, parameters: &BTreeMap<String, Value
     let asked = ASKED_AT_JOB_START.iter().any(|(name, only)| {
         *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter) == value)
     });
-    if asked && !recently_confirmed() {
+    if asked && !recently_confirmed(authz_off() && crate::user::current_user_id()?.is_none()) {
         return Err(LibError::new(localized(REAUTH_TEXT)));
     }
     Ok(asked)
