@@ -139,6 +139,9 @@ pub(super) fn poll_server(
     // one message's errors do not stop the services the next one's rules call.
     let mut errors = Vec::new();
     let max_message = max_message();
+    let time = super::scan::Time::of(
+        moqui_core::transaction::thread_time_remaining().unwrap_or(std::time::Duration::from_secs(600)),
+    );
     for id in ids {
         // a message over the largest size is left on the server, as its read would fail the poll each time
         match store.size(&id) {
@@ -169,14 +172,14 @@ pub(super) fn poll_server(
         if settings.skip_seen && message.seen {
             continue;
         }
-        let message = match scanned(message) {
+        let message = match scanned(message, &time) {
             Ok(message) => message,
             // the scanner does not answer: the next poll reads this one and the others again
             Err(NotYet::NoScanner(text)) => {
                 errors.push(text);
                 break;
             }
-            Err(NotYet::Outlasted(text)) => {
+            Err(NotYet::Outlasted(text) | NotYet::NoTime(text)) => {
                 errors.push(text);
                 continue;
             }
@@ -207,8 +210,8 @@ pub(super) fn poll_server(
 }
 
 /// The message without the files the malware scan refuses ([`super::scan::in_counted_session`]).
-fn scanned(message: Inbound) -> Result<Inbound, NotYet> {
-    let clean = match super::scan::in_counted_session(&message.raw, "")? {
+fn scanned(message: Inbound, time: &super::scan::Time) -> Result<Inbound, NotYet> {
+    let clean = match super::scan::in_counted_session(&message.raw, "", time)?.raw {
         std::borrow::Cow::Borrowed(_) => return Ok(message),
         std::borrow::Cow::Owned(raw) => parse_rfc822(&raw),
     };

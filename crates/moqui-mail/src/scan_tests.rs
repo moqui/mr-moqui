@@ -330,7 +330,190 @@ fn a_file_that_outlasts_the_scanner_does_not_stop_a_pop3_sync() {
     }
     session(&account);
     assert_stored_with_a_note_for_the_slow_file(&facade, &account);
-    assert!(pop.uidls().is_empty());
+    // nobody knows whether the file is bad, so the only copy of it is not deleted; and the message is not read again
+    assert_eq!(pop.uidls(), ["u2".to_string()]);
+    assert_eq!(out_number(&sync(&account), "newCount"), 0);
+}
+
+/// The time of a session in the tests below, and the messages they read: [`PIECES`] files, each found bad by a scanner that
+/// takes [`EACH`] over it (as clamd is with one that runs into its MaxScanTime), so together longer than the session.
+const SESSION: Duration = Duration::from_secs(4);
+const EACH: Duration = Duration::from_millis(400);
+const PIECES: usize = 12;
+
+fn many_slow_files(message_id: &str) -> String {
+    let names: Vec<String> = (0..PIECES).map(|at| format!("piece{at:02}.zip")).collect();
+    let bad = eicar();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), bad.as_bytes())).collect();
+    with_files(message_id, &files)
+}
+
+/// With a scanner that takes [`EACH`] over a file.
+fn unhurried() -> (StandIn, String) {
+    let (scanner, conf) = slow();
+    scanner.slow(EACH);
+    (scanner, conf)
+}
+
+/// One session of the account's sync with a lease of [`SESSION`], which comes to its end.
+fn short_session(facade: &EntityFacade, account: &str) -> super::super::sync::SyncReport {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let options = super::super::sync::SyncOptions {
+        lease_millis: Some(i64::try_from(SESSION.as_millis()).unwrap()),
+        ..super::super::sync::SyncOptions::default()
+    };
+    let report = super::super::sync::run_sync(facade, account, &options);
+    assert_eq!(report.outcome, "synced", "{}", report.message);
+    report
+}
+
+/// The message [`many_slow_files`] is kept with a note for each file: those there was time for were found bad, and nobody
+/// has looked at the others.
+fn assert_stored_with_notes_for_all(facade: &EntityFacade, account: &str) {
+    let files = files_of(facade, account, "<slow@example.org>");
+    assert_eq!(files.len(), PIECES);
+    assert!(files[0].1.contains("check for malware found something"), "{files:?}");
+    assert!(
+        files[PIECES - 1].1.contains("could not be read to check it"),
+        "{files:?}"
+    );
+}
+
+fn fail_counts(facade: &EntityFacade, account: &str) -> BTreeMap<String, String> {
+    rows(facade, "moqui.basic.email.EmailFolder", &[("emailAccountId", account)])
+        .iter()
+        .map(|row| (field(row, "folderKindEnumId"), field(row, "storeFailCount")))
+        .collect()
+}
+
+/// IMAP: the files of a message have a time limit together, so one with many slow files is passed over as one with a file
+/// that outlasts the scanner is, before the session's lease is over, and is taken in the third session.
+#[test]
+fn many_slow_files_of_a_message_do_not_stop_an_imap_sync() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (_scanner, conf) = unhurried();
+    let (ctx, facade) = setup_with(&conf);
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let imap = FakeImap::start(&["UIDPLUS"]);
+    imap.add("INBOX", &many_slow_files("<slow@example.org>"), &[]);
+    imap.add("INBOX", &plain("<plain@example.com>"), &[]);
+    let account = imap_account(imap.port, "app-password");
+    for count in ["1", "2"] {
+        let report = short_session(&facade, &account);
+        assert!(report.folder_errors[0].contains("could not be checked for malware"));
+        assert!(by_message_id(&facade, &account, "<slow@example.org>").is_none());
+        assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
+        assert_eq!(fail_counts(&facade, &account)["EfkInbox"], count);
+    }
+    assert!(short_session(&facade, &account).folder_errors.is_empty());
+    assert_stored_with_notes_for_all(&facade, &account);
+}
+
+/// IMAP: several such messages do not take a session past its end either. Once half of it went by in scans a message with a
+/// file is passed over, which is no failure of that message: it is not counted, and read in the next session.
+#[test]
+fn many_slow_messages_do_not_stop_an_imap_sync() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (scanner, conf) = unhurried();
+    let (ctx, facade) = setup_with(&conf);
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let imap = FakeImap::start(&["UIDPLUS"]);
+    for at in 0..6 {
+        imap.add("INBOX", &many_slow_files(&format!("<slow{at}@example.org>")), &[]);
+    }
+    let good = |message_id: &str| with_files(message_id, &[("good.pdf", PDF)]);
+    imap.add("INBOX", &good("<good@example.org>"), &[]);
+    imap.add("INBOX", &plain("<plain@example.com>"), &[]);
+    imap.add("Archive", &good("<archived@example.org>"), &[]);
+    let account = imap_account(imap.port, "app-password");
+    assert_eq!(short_session(&facade, &account).new_count, 1);
+    assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
+    let counts = fail_counts(&facade, &account);
+    assert_eq!((&*counts["EfkInbox"], &*counts["EfkArchive"]), ("1", ""));
+
+    scanner.slow(Duration::ZERO);
+    assert_eq!(short_session(&facade, &account).new_count, 8);
+    for message_id in ["<good@example.org>", "<archived@example.org>"] {
+        let files = files_of(&facade, &account, message_id);
+        assert_eq!(
+            files,
+            [("good.pdf".to_string(), String::from_utf8_lossy(PDF).into_owned())]
+        );
+    }
+    assert_eq!(fail_counts(&facade, &account)["EfkInbox"], "");
+}
+
+/// POP3, as [`many_slow_files_of_a_message_do_not_stop_an_imap_sync`]: the older mail behind it is read.
+#[test]
+fn many_slow_files_of_a_message_do_not_stop_a_pop3_sync() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (_scanner, conf) = unhurried();
+    let (ctx, facade) = setup_with(&conf);
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let pop = FakePop::start();
+    pop.add("u1", &plain("<plain@example.com>"));
+    pop.add("u2", &many_slow_files("<slow@example.org>"));
+    let (account, _) = pop_account(&facade, pop.port);
+    for _ in 0..2 {
+        short_session(&facade, &account);
+        assert!(by_message_id(&facade, &account, "<slow@example.org>").is_none());
+        assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
+    }
+    assert!(short_session(&facade, &account).folder_errors.is_empty());
+    assert_stored_with_notes_for_all(&facade, &account);
+}
+
+/// A mail server's own mailbox read by `poll#EmailServer`, on a server set to delete what is read.
+fn poll_server(facade: &EntityFacade, port: u16) {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let mut server = facade.make_value("moqui.basic.email.EmailServer").unwrap();
+    for (name, value) in [
+        ("emailServerId", "SCAN_POLL"),
+        ("storeHost", "127.0.0.1"),
+        ("storePort", &port.to_string()),
+        ("storeProtocol", "pop3"),
+        ("storeDelete", "Y"),
+        ("mailUsername", "alice"),
+        ("mailPassword", "pop-password"),
+    ] {
+        server.set(name, text(value));
+    }
+    server.create(facade).unwrap();
+}
+
+/// A poll, as the IMAP sync above, in a transaction of [`SESSION`].
+#[test]
+fn many_slow_files_of_a_message_do_not_stop_a_poll() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (_scanner, conf) = unhurried();
+    let (ctx, facade) = setup_with(&conf);
+    let _entered = ctx.enter();
+    install();
+    let pop = FakePop::start();
+    pop.add("u1", &many_slow_files("<slow@example.org>"));
+    pop.add("u2", &plain("<plain@example.com>"));
+    poll_server(&facade, pop.port);
+    let transactions = facade.transactions_for("moqui.basic.email.EmailServer").unwrap();
+    for left in [&["u1"][..], &["u1"], &[]] {
+        let _authz = ctx.disable_authz();
+        let parameters = BTreeMap::from([("emailServerId".to_string(), text("SCAN_POLL"))]);
+        let new = moqui_core::transaction::TransactionAttribute::ForceNew;
+        let polled = transactions.run(new, Some(SESSION), || {
+            Ok(moqui_core::service::sync(
+                "org.moqui.mail.EmailServices.poll#EmailServer",
+                &parameters,
+            )?)
+        });
+        let errors = ctx.message().errors().join("; ");
+        ctx.message().clear();
+        assert_eq!(pop.uidls(), left, "{polled:?} {errors}");
+    }
 }
 
 /// A mail server's own mailbox, read by `poll#EmailServer`: the message with such a file is given to the rules, with the
@@ -345,22 +528,7 @@ fn a_file_that_outlasts_the_scanner_does_not_stop_a_poll() {
     let pop = FakePop::start();
     pop.add("u1", &with_files("<slow@example.org>", &[("slow.zip", b"PK")]));
     pop.add("u2", &plain("<plain@example.com>"));
-    {
-        let _authz = ctx.disable_authz();
-        let mut server = facade.make_value("moqui.basic.email.EmailServer").unwrap();
-        for (name, value) in [
-            ("emailServerId", "SCAN_POLL"),
-            ("storeHost", "127.0.0.1"),
-            ("storePort", &pop.port.to_string()),
-            ("storeProtocol", "pop3"),
-            ("storeDelete", "Y"),
-            ("mailUsername", "alice"),
-            ("mailPassword", "pop-password"),
-        ] {
-            server.set(name, text(value));
-        }
-        server.create(&facade).unwrap();
-    }
+    poll_server(&facade, pop.port);
     for left in [&["u1"][..], &["u1"], &[]] {
         let _authz = ctx.disable_authz();
         let parameters = BTreeMap::from([("emailServerId".to_string(), text("SCAN_POLL"))]);
