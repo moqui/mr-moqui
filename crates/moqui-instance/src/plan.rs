@@ -248,16 +248,34 @@ pub(crate) fn machine_access(
     environment: &EntityValue,
     destinations: &[Destination],
 ) -> Result<bool, LibError> {
-    if field(environment, "machineAccess") != "Y" {
+    if !has_machine_access(environment) {
         return Ok(false);
     }
-    let id = field(environment, "environmentId");
-    let changed =
-        moqui_vault_server::machine::changed_place(facade, &id, &field(environment, "vaultId"), &places(destinations))?;
+    let changed = changed_place(facade, environment, destinations)?;
     if let Some(changed) = &changed {
+        let id = field(environment, "environmentId");
         tracing::warn!("Instances: environment {id} needs an approved lease once: {changed}");
     }
     Ok(changed.is_none())
+}
+
+/// Whether `environment` has machine access at all.
+pub(crate) fn has_machine_access(environment: &EntityValue) -> bool {
+    field(environment, "machineAccess") == "Y"
+}
+
+/// The login of `destinations` that would go to another Docker host or image repository than before, in words, for an
+/// `environment` with machine access; none for one without.
+pub(crate) fn changed_place(
+    facade: &EntityFacade,
+    environment: &EntityValue,
+    destinations: &[Destination],
+) -> Result<Option<String>, LibError> {
+    if !has_machine_access(environment) {
+        return Ok(None);
+    }
+    let (id, vault_id) = (field(environment, "environmentId"), field(environment, "vaultId"));
+    moqui_vault_server::machine::changed_place(facade, &id, &vault_id, &places(destinations))
 }
 
 /// Adds a destination not listed yet: an item that goes to two places is listed with each.

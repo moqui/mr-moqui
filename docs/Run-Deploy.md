@@ -2232,9 +2232,9 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
    without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
    and `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, without either of which every find of a user with entity
-   filters fails). New seed data is not
-   loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
-   again. Leave out `seed-initial`, whose rows the deployment may have changed since.
+   filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`, without which no managed credential
+   is rotated). New seed data is not loaded on its own. To load it, stop the server, run
+   `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
    A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
@@ -3508,9 +3508,10 @@ follow its binding's by-hand steps on the instance page.
    goes to the registry `imageName` names). A row changed after the approval, or an item of another server, is refused
    (`destinationMismatch`, `registryMismatch`) before the login is sent. Under machine access nobody reads the
    operation, so the environment keeps where each such value went: when it would go to another Docker host (row or
-   address; a registry login goes to the one that pulls) or into a container of another image repository, the whole
-   operation asks a lease, once, as in an environment without machine access, and the log names what changed. A new tag
-   or digest of the same repository goes on by itself. Giving machine access again does the same as that lease.
+   address; a registry login goes to the one that pulls) or into a container of another image repository, that operation
+   asks a lease, once, as in an environment without machine access, and the log names what changed. Of the credentials
+   due for a [rotation](#rotation) only those that use that login wait for it. A new tag or digest of the same repository
+   goes on by itself. Giving machine access again does the same as that lease.
 4. Dependencies are made first. For each instance, the credentials its kind makes (a database's admin password, an
    MR Moqui instance's database password and ingest key) are made by the server and deposited into the environment's
    vault, wrapped to its deposit key: the server writes them and cannot read them back, and a member takes them in
@@ -3820,11 +3821,16 @@ their change signs in with the admin login the lease holds.
   item written before rotation ages has none: each start gives such items the time of the start, so after an upgrade
   their age counts from it, and the job does not find every older item due at once. The job
   `rotate_DueInstanceCredentials` (daily, `rotate#DueCredentials`) rotates each environment's due items that the
-  manager rotates and a member has taken in: at once under its machine access, else (or when a Docker host or an image
-  changed since the last use, [above](#provisioning)) it asks one lease of them, and not again while a rotation waits
-  for its lease. An item whose last rotation failed within `manage@rotate-retry-days` (7)
-  is held back and told to the administrators (topic `InstanceRotationFailed`) instead of being tried each night. Run
-  by a person (authorization on), it rotates only the environments whose approver group they are in. The fleet
+  manager rotates and a member has taken in: at once under its machine access, else it asks one lease of them, and not
+  again while a rotation waits for its lease. Under machine access, when the Docker host or image repository of a login
+  changed since the last use ([above](#provisioning)), only the credentials that use that login (a database server's
+  admin login and its users) wait, and the others are rotated: the job asks a lease for them and tells the
+  administrators (topic `InstanceRotationWaiting`), once for a change and not each night. Approve that lease, or, when
+  it has ended by its time limit, press Rotate for one of them on System › Instances › Rotation and approve that one;
+  the login's new place is kept then and the rest go on at the next run. An item whose last rotation failed within
+  `manage@rotate-retry-days` (7) is held back and told to the administrators (topic `InstanceRotationFailed`) instead
+  of being tried each night. Run by a person (authorization on), it rotates only the environments whose approver group
+  they are in. The fleet
   screen's *Items past rotation* column and the gauge `moqui.instance.items_past_rotation` (the shipped alert rule
   `instance-item-past-rotation`) count the due items.
 - **By hand from a page.** An instance's page has Rotate on each secret binding, and System › Instances › Rotation

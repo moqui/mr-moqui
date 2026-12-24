@@ -133,6 +133,9 @@ pub struct Plan {
     pub environment_id: String,
     pub vault_id: String,
     pub machine_access: bool,
+    /// The login that would go to another Docker host or image repository than before, which takes the environment's
+    /// machine access away from this rotation until an approver opened one lease of it ([`plan::changed_place`]).
+    pub changed: Option<String>,
     /// The logins that go into a container, with their places ([`plan::places`]).
     pub places: Vec<(String, String)>,
     pub lease_limit: Option<Duration>,
@@ -185,10 +188,12 @@ pub fn plan(facade: &EntityFacade, environment_id: &str, bindings: &[String]) ->
     // a database's users first: their change signs in with the admin login the lease holds before it is rotated
     credentials.sort_by_key(|credential| credential.method);
     let operation = operation(environment_id, &credentials, &destinations)?;
+    let changed = plan::changed_place(facade, &environment, &destinations)?;
     Ok(Plan {
         environment_id: environment_id.to_string(),
         vault_id,
-        machine_access: plan::machine_access(facade, &environment, &destinations)?,
+        machine_access: plan::has_machine_access(&environment) && changed.is_none(),
+        changed,
         places: plan::places(&destinations),
         lease_limit: plan::lease_limit(&environment),
         credentials,
@@ -196,6 +201,39 @@ pub fn plan(facade: &EntityFacade, environment_id: &str, bindings: &[String]) ->
         bindings: opened,
         operation,
     })
+}
+
+/// Due bindings that wait for an approver because of one login: what `changed` of it, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub changed: String,
+    pub bindings: Vec<String>,
+}
+
+/// The due `bindings` of an environment as they are rotated: those that go where they went before, together, and apart
+/// from them those of each login that would go to another Docker host or image repository, by what changed. Each of these
+/// waits for an approver on its own, and holds back no other. A database's users are with its admin login, which their
+/// change signs in with.
+pub fn split_changed(
+    facade: &EntityFacade,
+    environment_id: &str,
+    bindings: Vec<String>,
+) -> Result<(Vec<String>, Vec<Waiting>), LibError> {
+    let mut unchanged = Vec::new();
+    let mut waiting: Vec<Waiting> = Vec::new();
+    for binding in bindings {
+        match plan(facade, environment_id, std::slice::from_ref(&binding))?.changed {
+            None => unchanged.push(binding),
+            Some(changed) => match waiting.iter_mut().find(|known| known.changed == changed) {
+                Some(known) => known.bindings.push(binding),
+                None => waiting.push(Waiting {
+                    changed,
+                    bindings: vec![binding],
+                }),
+            },
+        }
+    }
+    Ok((unchanged, waiting))
 }
 
 /// The operation a rotation's lease names: the credential, or how many of which environment, and where each leased
@@ -1100,6 +1138,9 @@ pub fn request(
             },
             plan,
         ));
+    }
+    if let Some(changed) = &plan.changed {
+        tracing::warn!("Instances: a rotation of environment {environment_id} needs an approved lease once: {changed}");
     }
     // a binding another rotation holds asks the approvers for nothing
     for credential in &plan.credentials {

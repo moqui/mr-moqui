@@ -212,13 +212,17 @@ pub(crate) fn get_instance_rotations(params: &Params, facade: &EntityFacade) -> 
 
 /// The notification topic of a credential the job does not retry after its rotation failed.
 pub const FAILED_TOPIC: &str = "InstanceRotationFailed";
+/// The notification topic of a rotation under machine access that waits for one approval.
+pub const WAITING_TOPIC: &str = "InstanceRotationWaiting";
 
 /// `rotate#DueCredentials`, the job at the policy age: in each environment, the items past their age that the manager
 /// rotates and a member has taken in are rotated under its machine access, or a lease of them is asked for, once while
-/// one waits. An item whose last rotation failed within `manage@rotate-retry-days` (7) is not tried again: the
-/// administrators are told (topic `InstanceRotationFailed`). Called with authorization on, only the environments whose
-/// approver group the caller is in (or that name none) are rotated. One environment that fails is logged and the rest go
-/// on.
+/// one waits. Under machine access a login that would go to another Docker host or image repository than before waits for
+/// an approver apart from the others, which go on: its lease is asked for and the administrators are told (topic
+/// `InstanceRotationWaiting`) once, not each night. An item whose last rotation failed within
+/// `manage@rotate-retry-days` (7) is not tried again: the administrators are told (topic `InstanceRotationFailed`).
+/// Called with authorization on, only the environments whose approver group the caller is in (or that name none) are
+/// rotated. One environment that fails is logged and the rest go on.
 pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) -> Out {
     require_instance_admin()?;
     let as_job = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
@@ -238,7 +242,8 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
     let retry_days: i64 = moqui_core::context::conf_env::setting("manage@rotate-retry-days")
         .parse()
         .unwrap_or(7);
-    let (mut rotated, mut asked, mut failed, mut held, mut skipped) = (0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
+    let (mut rotated, mut asked, mut waiting) = (0_i64, 0_i64, 0_i64);
+    let (mut failed, mut held, mut skipped) = (0_i64, 0_i64, 0_i64);
     for (environment, allowed) in environments.iter().zip(allowed) {
         let environment_id = field(environment, "environmentId");
         let vault_id = field(environment, "vaultId");
@@ -264,6 +269,21 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
                     None => due.push(age.binding),
                 }
             }
+            let (due, changed) = super::split_changed(facade, &environment_id, due)?;
+            for group in &changed {
+                match ask_changed(&factory, facade, &registry, &environment_id, &vault_id, group) {
+                    Ok(true) => asked += 1,
+                    Ok(false) => waiting += 1,
+                    Err(err) => {
+                        failed += 1;
+                        tracing::error!(
+                            "Instances: no lease was asked for the due rotation of {} in environment {environment_id}: \
+                             {err}",
+                            group.bindings.join(", ")
+                        );
+                    }
+                }
+            }
             if due.is_empty() {
                 return Ok(());
             }
@@ -287,42 +307,97 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
     Ok(out([
         ("rotatedCount", Value::I64(rotated)),
         ("askedCount", Value::I64(asked)),
+        ("waitingCount", Value::I64(waiting)),
         ("failedCount", Value::I64(failed)),
         ("heldBackCount", Value::I64(held)),
         ("skippedCount", Value::I64(skipped)),
     ]))
 }
 
-/// Tells the administrators that a due credential is not rotated again because its last rotation failed; a failure to
-/// tell is logged.
+/// Asks a lease for the due bindings of a login that would go elsewhere than before, and tells the administrators; false
+/// when both were done before, or while one of them is being rotated or waits.
+fn ask_changed(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    registry: &Arc<moqui_vault_server::lease::LeaseRegistry>,
+    environment_id: &str,
+    vault_id: &str,
+    super::Waiting { changed, bindings }: &super::Waiting,
+) -> Result<bool, LibError> {
+    let mut told = true;
+    for binding in bindings {
+        if super::claim::check_free(facade, vault_id, binding).is_err() {
+            return Ok(false);
+        }
+        told &= super::claim::waits_for(facade, vault_id, binding, changed)?;
+    }
+    if told {
+        return Ok(false);
+    }
+    let (requested, _) = super::request(factory, facade, registry, environment_id, bindings)?;
+    if let Some(lease_id) = &requested.lease_id {
+        for binding in bindings {
+            super::claim::note_waits(facade, vault_id, binding, lease_id, changed);
+        }
+        tell_waiting(environment_id, bindings, lease_id, changed);
+    }
+    Ok(true)
+}
+
+/// Tells the administrators that a rotation waits for one approval because of what `changed`.
+fn tell_waiting(environment_id: &str, bindings: &[String], lease_id: &str, changed: &str) {
+    let named = bindings.join(", ");
+    tell(
+        WAITING_TOPIC,
+        &[
+            ("environmentId", environment_id),
+            ("bindingKey", &named),
+            ("leaseId", lease_id),
+        ],
+        &format!(
+            "The rotation of {named} waits for one approval: {changed}. Approve its lease, or once that has ended rotate \
+             it from the Rotation page and approve that one"
+        ),
+        &named,
+    );
+}
+
+/// Tells the administrators that a due credential is not rotated again because its last rotation failed.
 fn tell_failed(environment_id: &str, binding: &str, action_id: &str, retry_days: i64) {
     tracing::warn!(
         "Instances: {binding} of environment {environment_id} is due, and its last rotation failed (action {action_id}): \
          not retried for {retry_days} days"
     );
+    tell(
+        FAILED_TOPIC,
+        &[
+            ("environmentId", environment_id),
+            ("bindingKey", binding),
+            ("instanceActionId", action_id),
+        ],
+        &format!(
+            "{binding} is due and its last rotation failed (action {action_id}): see its report, then rotate it again"
+        ),
+        binding,
+    );
+}
+
+/// Sends the administrators a notification of `topic` about the rotation of `named`; a failure to send is logged.
+fn tell(topic: &str, fields: &[(&str, &str)], title: &str, named: &str) {
     let mut message = ValueMap::default();
-    for (name, value) in [
-        ("environmentId", environment_id),
-        ("bindingKey", binding),
-        ("instanceActionId", action_id),
-    ] {
-        message.insert(name.to_string(), Value::string(value));
+    for (name, value) in fields {
+        message.insert((*name).to_string(), Value::string(*value));
     }
-    let clean = |text: &str| text.replace(['$', '{', '}'], "");
     let sent = moqui_core::notify::NotificationMessage::new()
-        .topic(FAILED_TOPIC)
+        .topic(topic)
         .user_group_id("ADMIN")
         .notification_type("warning")
         .message_map(message)
-        .title(format!(
-            "{} is due and its last rotation failed (action {}): see its report, then rotate it again",
-            clean(binding),
-            clean(action_id)
-        ))
+        .title(title)
         .send();
     if let Err(err) = sent {
         tracing::error!(
-            "Instances: the administrators were not told of {binding}'s failed rotation: {}",
+            "Instances: the administrators were not told of the rotation of {named}: {}",
             err.message()
         );
     }

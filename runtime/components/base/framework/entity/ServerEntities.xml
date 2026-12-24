@@ -716,7 +716,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One operational item's rotation (plans/archive/Vault-Instances.md §4.7): while one runs or waits for its lease,
             its claim (claimToken, the lease's id or the run's own, until claimedUntil), which a second rotation of the
             same binding is refused by, on any cluster member (the row's key is the binding); and how the last one
-            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days).</description>
+            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days). waitsFor is
+            the login that would go elsewhere than before, in words, for which the job asked an approver and told the
+            administrators once; a rotation that ran clears it.</description>
         <field name="vaultId" type="id" is-pk="true"/>
         <field name="bindingKey" type="text-medium" is-pk="true"/>
         <field name="claimToken" type="id"/>
@@ -725,6 +727,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastStatusId" type="id"><description>IasDone or IasFailed</description></field>
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
+        <field name="waitsFor" type="text-long"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.server.instance.InstanceAction"/>
         <relationship type="one-nofk" title="Last" related="moqui.basic.StatusItem">
