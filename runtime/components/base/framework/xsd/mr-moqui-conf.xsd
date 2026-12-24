@@ -1283,6 +1283,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Require password change after this many weeks (0 means don't ever require change)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-require-change" type="boolean" default="false">
                 <xs:annotation><xs:documentation>Require password change after a password reset email?</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="admin-reset-only" type="boolean" default="false">
+                <xs:annotation><xs:documentation>An administrator chooses no password for another account, a new one
+                    included: they have a reset password mailed to its address, which nobody else sees, and the screens
+                    offer that alone. A user's change of their own password, a registration and the first administrator's
+                    setup are as before</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>

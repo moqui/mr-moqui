@@ -361,3 +361,42 @@ feature("a session changes its own email address or provider link only after a r
         restored == before.emailAddress
     }
 })
+
+// OWASP ASVS v5.0.0-6.4.6 (Configuration: user-facade/password@admin-reset-only, off as it ships). The same administrator,
+// after the same recent sign-in, may and may not. Does not prove: that nobody writes the row in the database or by an import.
+feature("with password@admin-reset-only an administrator has a reset mailed and chooses no password, for a new account either", {
+    when() {
+        const stamp = Date.now()
+        const passwordOf = (password) => ({newPassword: password, newPasswordVerify: password})
+        const person = (name) => ({username: name + stamp, emailAddress: name + stamp + "@example.com", userFullName: "Guard " + name})
+        const set = (password) => call("update#Password", {userId: OTHER, oldPassword: "ignored", ...passwordOf(password)})
+        const account = (name) => one("moqui.security.UserAccount", {username: name + stamp})
+        signIn(ADMIN)
+        confirm()
+        const allowed = set("Harbor-cedar-41!")
+        const on = withConf("user-facade/password@admin-reset-only", "true", () => {
+            const refused = set("Harbor-cedar-42!")
+            const created = call("create#UserAccount", {...person("guardchosen"), ...passwordOf("Harbor-cedar-43!")})
+            const forReset = call("create#UserAccountForReset", person("guardreset"))
+            const reset = call("reset#Password", {userId: OTHER})
+            // the administrator's own, with the old one, and a visitor's registration are as before
+            const own = call("update#Password", {oldPassword: PASSWORD, ...passwordOf("Harbor-cedar-44!")})
+            ec.user.logoutUser()
+            const registered = call("create#UserAccount", {...person("guardvisitor"), ...passwordOf("Harbor-cedar-45!")})
+            return {refused, created, forReset, reset, own, registered}
+        })
+        return {allowed, on, stands: passwordIs(OTHER, "Harbor-cedar-41!"), other: one("moqui.security.UserAccount", {userId: OTHER}),
+            chosen: account("guardchosen"), invited: account("guardreset"), visitor: account("guardvisitor")}
+    },
+    then({allowed, on, stands, other, chosen, invited, visitor}) {
+        // the control: off, the administrator sets it
+        allowed.updateSuccessful == true
+        on.refused.errors.includes("Administrators choose no password here") && on.refused.updateSuccessful != true
+        stands
+        on.reset.errors == "" && other.resetPassword != null
+        on.created.errors.includes("Administrators choose no password here") && chosen == null
+        on.forReset.errors == "" && invited.resetPassword != null
+        on.own.updateSuccessful == true
+        on.registered.errors == "" && visitor != null
+    }
+})

@@ -66,7 +66,7 @@ and `create#UserAppPassword`; `MeshServices.create#LinkCode` calls `require#Rece
 (`/qapps/meshLinkCode`) is checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
-account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes or adding
+account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`, unless `password@admin-reset-only` refuses it to all), issuing its codes or adding
 a factor where its sign-in asks for none, starting or approving the recovery of a lost one and showing its code
 ([Factor-Recovery](Factor-Recovery.md)), changing its email address or provider link (`update#UserAccount`), revoking its keys, tokens,
 app passwords, SSH keys, phones, mesh radios, links and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another

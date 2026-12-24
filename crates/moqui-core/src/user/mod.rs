@@ -136,6 +136,8 @@ pub(crate) struct LoginRules {
     pub(crate) email_expire_hours: i64,
     /// `password/email-require-change`
     pub(crate) email_require_change: bool,
+    /// `password/admin-reset-only`
+    pub(crate) admin_reset_only: bool,
     /// `login/sent-code-minutes`
     pub(crate) sent_code_minutes: i64,
     /// `login/sent-codes-per-hour`
@@ -151,6 +153,7 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         history_limit: policy::history_limit(),
         email_expire_hours: policy::email_expire_hours(),
         email_require_change: policy::email_require_change(),
+        admin_reset_only: policy::admin_reset_only(),
         sent_code_minutes: policy::sent_code_minutes(),
         sent_codes_per_hour: policy::sent_codes_per_hour(),
         phone_codes: policy::phone_codes(),
