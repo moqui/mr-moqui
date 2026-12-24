@@ -456,6 +456,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedDate" type="date-time"/>
         <field name="staleDate" type="date-time"><description>When the item was written with a new item key, which this
             sealed key no longer opens: a lease under it is refused until machine access is given again</description></field>
+        <field name="places" type="text-long"><description>Where the environment's operations took the item, for a value
+            that goes into a container: a line for each, with its Docker host and image. An operation that would take it
+            elsewhere needs a lease a member approves, once</description></field>
         <relationship type="one" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
         <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">

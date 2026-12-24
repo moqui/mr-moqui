@@ -267,7 +267,8 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
             if due.is_empty() {
                 return Ok(());
             }
-            if field(environment, "machineAccess") != "Y" && rotation_waits(facade, &environment_id)? {
+            let unattended = super::plan(facade, &environment_id, &due)?.machine_access;
+            if !unattended && rotation_waits(facade, &environment_id)? {
                 return Ok(());
             }
             let (requested, _) = super::request(&factory, facade, &registry, &environment_id, &due)?;

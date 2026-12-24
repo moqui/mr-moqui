@@ -3401,7 +3401,8 @@ follow its binding's by-hand steps on the instance page.
 1. The page previews what will be made: containers, volumes, networks, the databases and users, the items deposited,
    host names, and the lease it needs, with where each login goes: a host's client key (`to docker host
    host:2376`), a registry login (`to registry.example.com`), a database host's admin login (`to db.example.com:5432`),
-   or the admin login of a database instance made before.
+   or the admin login of a database instance made before (with the image and the Docker host of the client container
+   that uses it).
 2. A provision that opens items runs only under a lease of them that an approver opened, or under its environment's
    machine access; without either it is refused, and the refusal is an action row. Provision asks for the lease and the
    page goes to the lease dialog (System › Vaults › Lease); once an approver opens it, the provision runs on the server
@@ -3410,11 +3411,18 @@ follow its binding's by-hand steps on the instance page.
    that opens no item (a local socket, public images, its database made with it) needs no lease. One action runs under
    a lease at a time. An environment that names an approver group takes its actions only from that group's members.
 3. **A login goes only where its item says.** The operation the lease names, which the server signs and the approver
-   reads, lists each item with its destination. At its use the item's own destination is checked against the row: a
+   reads, lists each item with its destination; a value that goes into a container (a one-shot database client, an
+   instance's secret file) with the image and the Docker host too, by the host's row and address, and so is each other
+   container the operation makes. A client container runs the image the server's own container runs. A list longer than a lease's 255 characters ends with `and N more
+   (sha256 …)`, the digest of the whole list. At its use the item's own destination is checked against the row: a
    database host's admin login (`database-credential`) must name the row's host and port, a registry login
    (`registry-login`) the image's `registryLocation`, and the image's own name must pull from that registry (the login
    goes to the registry `imageName` names). A row changed after the approval, or an item of another server, is refused
-   (`destinationMismatch`, `registryMismatch`) before the login is sent.
+   (`destinationMismatch`, `registryMismatch`) before the login is sent. Under machine access nobody reads the
+   operation, so the environment keeps where each such value went: when it would go to another Docker host (row or
+   address) or into a container of another image repository, the operation asks a lease, once, as in an environment
+   without machine access, and the log names what changed. A new tag of the same repository goes on by itself. Giving machine
+   access again does the same as that lease.
 4. Dependencies are made first. For each instance, the credentials its kind makes (a database's admin password, an
    MR Moqui instance's database password and ingest key) are made by the server and deposited into the environment's
    vault, wrapped to its deposit key: the server writes them and cannot read them back, and a member takes them in
@@ -3722,8 +3730,9 @@ their change signs in with the admin login the lease holds.
   item written before rotation ages has none: each start gives such items the time of the start, so after an upgrade
   their age counts from it, and the job does not find every older item due at once. The job
   `rotate_DueInstanceCredentials` (daily, `rotate#DueCredentials`) rotates each environment's due items that the
-  manager rotates and a member has taken in: at once under its machine access, else it asks one lease of them, and not
-  again while a rotation waits for its lease. An item whose last rotation failed within `manage@rotate-retry-days` (7)
+  manager rotates and a member has taken in: at once under its machine access, else (or when a Docker host or an image
+  changed since the last use, [above](#provisioning)) it asks one lease of them, and not again while a rotation waits
+  for its lease. An item whose last rotation failed within `manage@rotate-retry-days` (7)
   is held back and told to the administrators (topic `InstanceRotationFailed`) instead of being tried each night. Run
   by a person (authorization on), it rotates only the environments whose approver group they are in. The fleet
   screen's *Items past rotation* column and the gauge `moqui.instance.items_past_rotation` (the shipped alert rule

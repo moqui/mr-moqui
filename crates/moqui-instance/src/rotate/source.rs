@@ -35,7 +35,7 @@ use zeroize::Zeroizing;
 
 use crate::common::fail;
 use crate::database::{self, AdminLogin, OneShot, Server, Whose};
-use crate::plan::{DatabaseUse, Reach};
+use crate::plan::{DatabaseUse, Destination, Reach};
 use crate::provision::{leased_admin, leased_login, run_one_shot};
 
 /// Where a credential's value is set and checked.
@@ -66,6 +66,13 @@ pub struct Network {
     pub conf_name: String,
     /// The instance the one-shot is for (its name's prefix).
     pub instance_id: String,
+}
+
+impl Network {
+    /// Where the login that signs in to the server goes: a one-shot client of the image the server runs, on its host.
+    pub(super) fn destination(&self, binding: &str) -> Destination {
+        Destination::by_client(binding, &self.server, &self.port, &self.host, &self.image)
+    }
 }
 
 /// The login a rotated item holds: its user name (none for an OpenSearch admin, whose user is `admin`) with `password`.

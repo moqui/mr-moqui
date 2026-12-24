@@ -779,6 +779,120 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
     assert!(sys(|| crate::actions::cancel_waiting(&facade, &registry, &waiting, "test over")).unwrap());
 }
 
+/// The operation names the Docker host and the image of each container a login goes into, and machine access keeps to
+/// them: a rotation on another Docker host waits for one approved lease, and goes on unattended after it.
+#[test]
+fn machine_access_keeps_to_the_docker_hosts_and_images_of_before() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "place", FakeEngine::docker());
+    let registry = lease::registry(ctx.factory());
+    let (pg, app) = provisioned(&facade, &mut fleet, &registry, "place");
+    let binding = format!("AppInstance:{app}:dbPassword");
+    let environment = fleet.environment.clone();
+    let planned = || sys(|| rotate::plan(&facade, &environment, std::slice::from_ref(&binding))).unwrap();
+    let before = planned();
+    assert!(!before.machine_access);
+    let host = fleet.host.clone();
+    assert!(
+        before
+            .operation
+            .contains(&format!("on InstanceHost {host} at 127.0.0.1:")),
+        "{}",
+        before.operation
+    );
+    assert_eq!(before.places.len(), 1, "{:?}", before.places);
+    assert_eq!(before.places[0].0, format!("AppInstance:{pg}:admin"));
+
+    // given and turned on: the first use keeps the place, and the next goes there too
+    login(&fleet.vault.maker.user);
+    let grant = moqui_vault_server::machine::ask_grant(
+        &registry,
+        &facade,
+        &environment,
+        &fleet.vault.vault_id,
+        &before.bindings,
+    )
+    .unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &environment,
+        &[("machineAccess", "Y")],
+    );
+    let vault_id = fleet.vault.vault_id.clone();
+    let open = |plan: &rotate::Plan, lease_id: Option<&str>| {
+        let opened = sys(|| {
+            crate::actions::open_authority(
+                &facade,
+                &registry,
+                &environment,
+                &vault_id,
+                plan.machine_access,
+                &plan.bindings,
+                &plan.places,
+                &plan.operation,
+                lease_id,
+            )
+        })
+        .unwrap();
+        sys(|| crate::actions::end_lease(&facade, &registry, &opened));
+        opened.machine
+    };
+    assert!(open(&planned(), None));
+    assert!(planned().machine_access);
+
+    // the server's Docker host has another address: another operation, which an approver lets through once
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceHost",
+        "instanceHostId",
+        &host,
+        &[("hostAddress", "localhost")],
+    );
+    let moved = planned();
+    assert_ne!(moved.operation, before.operation);
+    assert!(!moved.machine_access);
+    let lease_id = approved(&mut fleet.vault, &facade, &registry, &moved);
+    assert!(!open(&moved, Some(&lease_id)));
+    assert!(planned().machine_access);
+}
+
+/// The operation holds the whole list when it fits a lease; a longer one is cut to whole items, with how many more and
+/// the digest of the full list, and stays one line.
+#[test]
+fn an_operation_names_every_destination_or_the_digest_of_them() {
+    use crate::plan::{operation_text, Destination};
+    let to = |index: usize| {
+        Destination::new(
+            format!("AppInstance:app-{index}:dbPassword"),
+            format!("db-{index}.example.com:5432"),
+        )
+    };
+    let short = operation_text("rotate 2 credentials", &[to(1), to(2)], &[]).unwrap();
+    assert_eq!(
+        short,
+        "rotate 2 credentials; AppInstance:app-1:dbPassword to db-1.example.com:5432, \
+         AppInstance:app-2:dbPassword to db-2.example.com:5432"
+    );
+    let many: Vec<Destination> = (0..40).map(to).collect();
+    let long = operation_text("rotate 40 credentials", &many, &[]).unwrap();
+    assert!(long.len() <= 255, "{long}");
+    assert!(
+        long.starts_with("rotate 40 credentials; AppInstance:app-0:dbPassword to db-0.example.com:5432, "),
+        "{long}"
+    );
+    assert!(long.contains(" more (sha256 ") && !long.contains('\n'), "{long}");
+    assert_eq!(long, operation_text("rotate 40 credentials", &many, &[]).unwrap());
+    let mut last = many;
+    last[39] = to(41);
+    assert_ne!(long, operation_text("rotate 40 credentials", &last, &[]).unwrap());
+}
+
 /// One rotation of an item at a time, and only from the revision it read: a binding another rotation holds is refused
 /// before anything changes; an item written while it ran is not overwritten (the old value goes back and the staged
 /// one is dropped); and when the old value cannot be put back at the source, the new one is kept as a pending revision

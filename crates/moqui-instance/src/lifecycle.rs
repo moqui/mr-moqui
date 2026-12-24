@@ -71,7 +71,7 @@ pub fn needs(facade: &EntityFacade, instance_id: &str, verb: &str) -> Result<(Ve
     } else {
         Vec::new()
     };
-    let operation = crate::plan::operation(verb, instance_id, &destinations)?;
+    let operation = crate::plan::operation(verb, instance_id, &destinations, &[])?;
     Ok((
         destinations
             .into_iter()
@@ -149,6 +149,7 @@ pub fn act(
         &field(&environment, "vaultId"),
         field(&environment, "machineAccess") == "Y",
         &bindings,
+        &[],
         &operation,
         lease_id,
     ) {

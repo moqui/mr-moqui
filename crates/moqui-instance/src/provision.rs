@@ -125,6 +125,7 @@ pub(crate) fn provision_as(
         &plan.vault_id,
         plan.machine_access,
         &plan.lease_bindings,
+        &crate::plan::places(&plan.destinations),
         &plan.operation,
         lease_id,
     ) {

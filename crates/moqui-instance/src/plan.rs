@@ -19,15 +19,19 @@
 //! preview shows this, and the provision runs it.
 //!
 //! **Where each login goes is in the lease.** The operation a lease names, which the server signs and the approver
-//! reads, lists each leased item with its destination (`DatabaseHost:db1:admin to db.example.com:5432`), and each use
-//! checks the item's own destination against the row: a row changed after the approval, or an item whose own host or
-//! registry is not the row's, is refused ([`Destination`]).
+//! reads, lists each leased item with its destination (`DatabaseHost:db1:admin to db.example.com:5432`), with the image
+//! and the Docker host of a container it goes into, and each use checks the item's own destination against the row: a
+//! row changed after the approval, or an item whose own host or registry is not the row's, is refused
+//! ([`Destination`]). A list longer than a lease holds is named by its digest, with as much of it as fits
+//! ([`operation_text`]). Under machine access, with nobody to read it, an item goes into a container only where it
+//! went before, first or by an approver's lease ([`machine_access`]).
 
 use std::time::Duration;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
+use sha2::{Digest as _, Sha256};
 
 use crate::common::{
     fail, field, host_key_binding, host_needs_key, one, rows, APP_INSTANCE, DATABASE_HOST, ENVIRONMENT, HOST, IMAGE,
@@ -91,6 +95,18 @@ pub struct DatabaseUse {
     pub on: String,
 }
 
+impl DatabaseUse {
+    /// Where the server's leased admin login goes: a one-shot client on its network, or the server itself.
+    pub(crate) fn admin_destination(&self, binding: &str) -> Destination {
+        match &self.reach {
+            Reach::Network { host, image, .. } => {
+                Destination::by_client(binding, &self.expect_host, &self.expect_port, host, image)
+            }
+            Reach::Direct { .. } => Destination::new(binding, format!("{}:{}", self.expect_host, self.expect_port)),
+        }
+    }
+}
+
 /// One instance the provision makes.
 #[derive(Debug, Clone)]
 pub struct Step {
@@ -114,6 +130,121 @@ impl Step {
 pub struct Destination {
     pub binding: String,
     pub to: String,
+    /// For a login that goes into a container: the kind of container, and the Docker host and image that a use under
+    /// machine access keeps to ([`machine_access`]).
+    pub place: Option<String>,
+}
+
+impl Destination {
+    /// A login that goes to what `to` names itself: a server, a registry, a Docker host, an instance over its link.
+    pub fn new(binding: impl Into<String>, to: String) -> Self {
+        Self {
+            binding: binding.into(),
+            to,
+            place: None,
+        }
+    }
+
+    /// A server's login, used by a one-shot client container of `image` on `host`: the image the server itself runs
+    /// ([`server_image`]). Its place is that image's repository on the Docker host.
+    pub fn by_client(binding: impl Into<String>, server: &str, port: &str, host: &EntityValue, image: &str) -> Self {
+        let engine = engine(host);
+        Self {
+            binding: binding.into(),
+            to: format!("{server}:{port} by {image} on {engine}"),
+            place: Some(format!("client of {} on {engine}", repository(image))),
+        }
+    }
+
+    /// A secret file of the container `name`, made from `image` on `host`. A new version of the image is a deploy's
+    /// own business (its gate); its place is the image's repository on the Docker host.
+    pub fn in_container(binding: impl Into<String>, name: &str, host: &EntityValue, image: &str) -> Self {
+        let engine = engine(host);
+        Self {
+            binding: binding.into(),
+            to: container(name, host, image),
+            place: Some(format!("container of {} on {engine}", repository(image))),
+        }
+    }
+}
+
+/// The container `name` an operation makes from `image` on `host`, as its lease names it.
+pub(crate) fn container(name: &str, host: &EntityValue, image: &str) -> String {
+    format!("container {name} of {image} on {}", engine(host))
+}
+
+/// A Docker host, by its row and its address.
+fn engine(host: &EntityValue) -> String {
+    format!(
+        "InstanceHost {} at {}:{}",
+        field(host, "instanceHostId"),
+        field(host, "hostAddress"),
+        host_port(host)
+    )
+}
+
+/// An image name without its tag and digest.
+fn repository(image: &str) -> &str {
+    let name = image.split_once('@').map_or(image, |(name, _)| name);
+    match name.rsplit_once(':') {
+        // a port of the registry is not a tag
+        Some((repository, tag)) if !tag.contains('/') => repository,
+        _ => name,
+    }
+}
+
+/// The image a one-shot client of the server instance `row` runs: the one its container runs (`imageHash`, as its host
+/// told), so a change of the image row chooses nothing for a login; the row's name before its host told one.
+pub(crate) fn server_image(row: &EntityValue, image: &EntityValue) -> String {
+    Some(field(row, "imageHash"))
+        .filter(|hash| !hash.is_empty())
+        .unwrap_or_else(|| field(image, "imageName"))
+}
+
+/// Whether an operation of `environment` runs under its machine access: it has it, and each login that goes into a
+/// container goes where one went before. A login for another Docker host or image repository waits for an approver once,
+/// by a lease, as in an environment without machine access; the log names it.
+pub(crate) fn machine_access(
+    facade: &EntityFacade,
+    environment: &EntityValue,
+    destinations: &[Destination],
+) -> Result<bool, LibError> {
+    if field(environment, "machineAccess") != "Y" {
+        return Ok(false);
+    }
+    let id = field(environment, "environmentId");
+    let changed =
+        moqui_vault_server::machine::changed_place(facade, &id, &field(environment, "vaultId"), &places(destinations))?;
+    if let Some(changed) = &changed {
+        tracing::warn!("Instances: environment {id} needs an approved lease once: {changed}");
+    }
+    Ok(changed.is_none())
+}
+
+/// Adds a destination not listed yet: an item that goes to two places is listed with each.
+pub(crate) fn add_destination(destinations: &mut Vec<Destination>, destination: Destination) {
+    if !destinations.contains(&destination) {
+        destinations.push(destination);
+    }
+}
+
+/// The items a lease of `destinations` names, each once.
+pub(crate) fn bindings(destinations: &[Destination]) -> Vec<String> {
+    let mut bindings: Vec<String> = Vec::new();
+    for destination in destinations {
+        if !bindings.contains(&destination.binding) {
+            bindings.push(destination.binding.clone());
+        }
+    }
+    bindings
+}
+
+/// The bindings that go into a container, with their places.
+pub(crate) fn places(destinations: &[Destination]) -> Vec<(String, String)> {
+    destinations
+        .iter()
+        .filter_map(|destination| Some((destination.binding.clone(), destination.place.clone()?)))
+        .collect()
 }
 
 /// A provision's plan.
@@ -135,35 +266,99 @@ pub struct Plan {
 }
 
 /// The operation a lease of an instance action names, which the action checks against the lease it is handed: the
-/// action, the instance and where each leased item goes. Refused past the vault's 255 characters.
-pub fn operation(action: &str, instance_id: &str, destinations: &[Destination]) -> Result<String, LibError> {
-    let mut text = format!("{action} AppInstance {instance_id}");
-    if !destinations.is_empty() {
-        let to: Vec<String> = destinations
-            .iter()
-            .map(|destination| format!("{} to {}", destination.binding, destination.to))
-            .collect();
-        text = format!("{text}; {}", to.join(", "));
+/// action, the instance, where each leased item goes and the containers it makes ([`operation_text`]).
+pub fn operation(
+    action: &str,
+    instance_id: &str,
+    destinations: &[Destination],
+    made: &[String],
+) -> Result<String, LibError> {
+    operation_text(&format!("{action} AppInstance {instance_id}"), destinations, made)
+}
+
+/// `head`, where each leased item goes, and each container of `made` ([`container`]) no item goes into, in the 255
+/// characters a lease holds. A list that does not fit, or that holds a control character, is named by the SHA-256 digest
+/// of the whole text (its first 128 bits), after as much of it as fits with each image's digest cut short: a change of
+/// any part is another operation.
+pub(crate) fn operation_text(head: &str, destinations: &[Destination], made: &[String]) -> Result<String, LibError> {
+    let lines: Vec<String> = destinations
+        .iter()
+        .map(|destination| format!("{} to {}", destination.binding, destination.to))
+        .chain(
+            made.iter()
+                .filter(|made| !destinations.iter().any(|destination| destination.to == **made))
+                .cloned(),
+        )
+        .collect();
+    let full = if lines.is_empty() {
+        head.to_string()
+    } else {
+        format!("{head}; {}", lines.join(", "))
+    };
+    if full.len() <= MAX_OPERATION && !full.chars().any(char::is_control) {
+        return Ok(full);
     }
-    if text.len() > MAX_OPERATION || text.chars().any(char::is_control) {
+    let mut digest = moqui_vault::text::hex(&Sha256::digest(full.as_bytes()));
+    digest.truncate(32);
+    let end = |left: usize| {
+        if left == 0 {
+            format!(" (sha256 {digest})")
+        } else {
+            format!(" and {left} more (sha256 {digest})")
+        }
+    };
+    let mut text = readable(head);
+    let mut left = lines.len();
+    for (index, line) in lines.iter().enumerate() {
+        let next = format!("{text}{} {}", if index == 0 { ";" } else { "," }, readable(line));
+        if next.len() + end(left - 1).len() > MAX_OPERATION {
+            break;
+        }
+        text = next;
+        left -= 1;
+    }
+    text.push_str(&end(left));
+    if text.len() > MAX_OPERATION {
         return Err(fail(format!(
-            "The lease of {action} AppInstance {instance_id} would name {} characters of destinations, more than a lease \
-             holds ({MAX_OPERATION}), or a control character: provision its dependencies first",
+            "The lease of {} would name {} characters, more than a lease holds ({MAX_OPERATION})",
+            readable(head),
             text.len()
         )));
     }
     Ok(text)
 }
 
+/// `text` for a person to read: each SHA-256 digest in it cut to its first 12 digits, and no control character.
+fn readable(text: &str) -> String {
+    const DIGEST: &str = "sha256:";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(DIGEST) {
+        let (before, from) = rest.split_at(at + DIGEST.len());
+        out.push_str(before);
+        let digits = from.bytes().take_while(u8::is_ascii_hexdigit).count();
+        out.push_str(from.get(..digits.min(12)).unwrap_or_default());
+        rest = from.get(digits..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out.chars()
+        .map(|one| if one.is_control() { '?' } else { one })
+        .collect()
+}
+
 /// Where a host's client key goes: the Docker host it signs in to.
 pub fn host_destination(host: &EntityValue) -> Destination {
-    let port = Some(field(host, "adminPort"))
+    Destination::new(
+        host_key_binding(&field(host, "instanceHostId")),
+        format!("docker host {}:{}", field(host, "hostAddress"), host_port(host)),
+    )
+}
+
+/// A Docker host's port, 2375 when its row names none.
+fn host_port(host: &EntityValue) -> String {
+    Some(field(host, "adminPort"))
         .filter(|port| !port.is_empty())
-        .unwrap_or_else(|| "2375".to_string());
-    Destination {
-        binding: host_key_binding(&field(host, "instanceHostId")),
-        to: format!("docker host {}:{port}", field(host, "hostAddress")),
-    }
+        .unwrap_or_else(|| "2375".to_string())
 }
 
 /// An instance's environment row, with its vault: an instance with none is not managed under a vault.
@@ -267,11 +462,8 @@ pub fn build(facade: &EntityFacade, target_id: &str) -> Result<Plan, LibError> {
         .collect();
     let mut steps = Vec::new();
     let mut destinations: Vec<Destination> = Vec::new();
-    let mut add = |destination: Destination| {
-        if !destinations.iter().any(|known| known.binding == destination.binding) {
-            destinations.push(destination);
-        }
-    };
+    let mut add = |destination| add_destination(&mut destinations, destination);
+    let mut made: Vec<String> = Vec::new();
     for row in order.into_iter().filter(|row| !is_made(row)) {
         let id = field(&row, "appInstanceId");
         let kind_id = field(&row, "instanceKindId");
@@ -293,27 +485,31 @@ pub fn build(facade: &EntityFacade, target_id: &str) -> Result<Plan, LibError> {
             )));
         }
         same_vault(&format!("InstanceImage {image_id}"), &image, &vault_id)?;
+        made.push(container(
+            &field(&row, "instanceName"),
+            &host,
+            &field(&image, "imageName"),
+        ));
         if field(&image, "registryLogin") == "Y" {
             check_registry(&image)?;
-            add(Destination {
-                binding: format!("InstanceImage:{image_id}:registry"),
-                to: registry_name(&field(&image, "registryLocation")),
-            });
+            add(Destination::new(
+                format!("InstanceImage:{image_id}:registry"),
+                registry_name(&field(&image, "registryLocation")),
+            ));
         }
         let secrets = rows(facade, INSTANCE_SECRET, "appInstanceId", &id)?;
         for leased in secrets.iter().filter(|secret| field(secret, "generated") != "Y") {
-            add(Destination {
-                binding: field(leased, "bindingKey"),
-                to: format!("container {}", field(&row, "instanceName")),
-            });
+            add(Destination::in_container(
+                field(leased, "bindingKey"),
+                &field(&row, "instanceName"),
+                &host,
+                &field(&image, "imageName"),
+            ));
         }
         let database = database_use(facade, &row, &made_here, &vault_id)?;
         if let Some(database) = &database {
             if let AdminSource::Leased(binding) = &database.admin {
-                add(Destination {
-                    binding: binding.clone(),
-                    to: format!("{}:{}", database.expect_host, database.expect_port),
-                });
+                add(database.admin_destination(binding));
             }
             if let Reach::Network { host, .. } = &database.reach {
                 if host_needs_key(host) {
@@ -330,18 +526,15 @@ pub fn build(facade: &EntityFacade, target_id: &str) -> Result<Plan, LibError> {
             database,
         });
     }
-    let operation = operation("provision", target_id, &destinations)?;
+    let operation = operation("provision", target_id, &destinations, &made)?;
     Ok(Plan {
         target: target_id.to_string(),
         environment_id,
         vault_id,
-        machine_access: field(&environment, "machineAccess") == "Y",
+        machine_access: machine_access(facade, &environment, &destinations)?,
         lease_limit: lease_limit(&environment),
         steps,
-        lease_bindings: destinations
-            .iter()
-            .map(|destination| destination.binding.clone())
-            .collect(),
+        lease_bindings: bindings(&destinations),
         destinations,
         operation,
     })
@@ -448,7 +641,7 @@ fn database_use(
             reach: Reach::Network {
                 host,
                 network: field(&other, "networkName"),
-                image: field(&image, "imageName"),
+                image: server_image(&other, &image),
                 server: server.clone(),
                 port: port.clone(),
             },

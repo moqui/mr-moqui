@@ -35,6 +35,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_vault_server::lease::{Ask, LeaseRegistry};
+use moqui_vault_server::machine;
 
 use crate::common::{fail, field, now, one, ACTION};
 use crate::plan::{environment_of, instance, lease_limit};
@@ -268,7 +269,9 @@ pub fn check_caller(environment: &EntityValue) -> Result<(), LibError> {
 }
 
 /// What an action needs to open `bindings` of `vault_id` for `operation` (see the module doc). A refusal names what
-/// to do, never a value.
+/// to do, never a value. The `places` of the logins that go into a container ([`crate::plan::places`]) are kept with the
+/// environment's machine access once a lease opened them; under machine access a login goes to a kept place, or to its
+/// first.
 #[allow(clippy::too_many_arguments)]
 pub fn open_authority(
     facade: &EntityFacade,
@@ -277,6 +280,7 @@ pub fn open_authority(
     vault_id: &str,
     machine_access: bool,
     bindings: &[String],
+    places: &[(String, String)],
     operation: &str,
     lease_id: Option<&str>,
 ) -> Result<Opened, LibError> {
@@ -300,6 +304,7 @@ pub fn open_authority(
                 "The lease {lease_id} is waiting for approval: an approver opens it in the lease dialog"
             ))
         })?;
+        machine::note_places(facade, environment_id, vault_id, places)?;
         return Ok(Opened {
             lease_id: Some(lease_id.to_string()),
             machine: false,
@@ -307,14 +312,14 @@ pub fn open_authority(
         });
     }
     if machine_access {
-        let lease = moqui_vault_server::machine::machine_lease(
-            registry,
-            facade,
-            environment_id,
-            vault_id,
-            bindings,
-            operation,
-        )?;
+        if let Some(changed) = machine::changed_place(facade, environment_id, vault_id, places)? {
+            return Err(fail(format!(
+                "{changed}: under machine access an item goes only where it went before. Ask for a lease of the \
+                 action and approve it (reasonCode leaseRequired)"
+            )));
+        }
+        machine::note_places(facade, environment_id, vault_id, places)?;
+        let lease = machine::machine_lease(registry, facade, environment_id, vault_id, bindings, operation)?;
         let claimed = claim(&lease.lease_id)?;
         return Ok(Opened {
             lease_id: Some(lease.lease_id),
@@ -348,18 +353,20 @@ pub fn needs(facade: &EntityFacade, instance_id: &str, verb: &str) -> Result<(Ve
         verb,
         verb == "provision" && crate::provision::may_pair(),
     )
+    .map(|(bindings, operation, _)| (bindings, operation))
 }
 
+/// [`needs`], and whether the action runs under the environment's machine access.
 fn needs_as(
     facade: &EntityFacade,
     instance_id: &str,
     verb: &str,
     may_pair: bool,
-) -> Result<(Vec<String>, String), LibError> {
+) -> Result<(Vec<String>, String, bool), LibError> {
     if verb == "provision" {
         let plan = crate::plan::build(facade, instance_id)?;
         crate::provision::check_helpers(&plan, may_pair)?;
-        return Ok((plan.lease_bindings, plan.operation));
+        return Ok((plan.lease_bindings, plan.operation, plan.machine_access));
     }
     if verb == "rollback" {
         let plan = crate::deploy::plan(
@@ -367,9 +374,11 @@ fn needs_as(
             &crate::deploy::ServiceLink,
             &crate::deploy::rollback_request(facade, instance_id)?,
         )?;
-        return Ok((plan.bindings, plan.operation));
+        return Ok((plan.bindings, plan.operation, plan.machine_access));
     }
-    crate::lifecycle::needs(facade, instance_id, verb)
+    let (bindings, operation) = crate::lifecycle::needs(facade, instance_id, verb)?;
+    let environment = environment_of(facade, &instance(facade, instance_id)?)?;
+    Ok((bindings, operation, field(&environment, "machineAccess") == "Y"))
 }
 
 /// Runs an action now: a provision, or start, stop, restart or remove through the host type's services.
@@ -430,8 +439,8 @@ pub fn request(
     // with authorization disabled and cannot infer this from its own execution context.
     let may_pair = verb == "provision" && crate::provision::may_pair();
     let _authz = crate::common::authz_off();
-    let (bindings, operation) = needs_as(facade, instance_id, verb, may_pair)?;
-    if bindings.is_empty() || field(&environment, "machineAccess") == "Y" {
+    let (bindings, operation, machine_access) = needs_as(facade, instance_id, verb, may_pair)?;
+    if bindings.is_empty() || machine_access {
         let outcome = run_as(facade, registry, instance_id, verb, None, remove_volumes, may_pair)?;
         return Ok(Requested {
             action_id: outcome.action_id,
