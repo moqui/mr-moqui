@@ -491,6 +491,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!accountActionOut.allowed"><return/></if>
             <service-call name="update#moqui.security.UserAccount"
                     in-map="{userId: userId, disabled: 'N', disabledDateTime: null, successiveFailedLogins: 0}"/>
+            <!-- by hand: no registration waits for its verification any more, also when it was enabled already -->
+            <service-call name="org.moqui.public.AccountServices.end#OpenRegistration" in-map="{userId: userId}" disable-authz="true"/>
         </actions>
     </service>
     <service verb="disable" noun="UserAccount">
@@ -503,7 +505,32 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- set disabledDateTime to null so that account is permanently disabled (won't auto enable after wait period) -->
             <service-call name="update#moqui.security.UserAccount" in-map="{userId: userId, disabled: 'Y', disabledDateTime: null}"/>
+            <!-- by hand, also when it was disabled already: a registration not verified yet does not enable it later -->
+            <service-call name="org.moqui.public.AccountServices.end#OpenRegistration" in-map="{userId: userId}" disable-authz="true"/>
         </actions>
+    </service>
+    <service verb="end" noun="IssuedAccess" authenticate="false" allow-remote="false">
+        <description>End what was mailed or handed out for an account and lets its holder in later: the reset passwords, the
+            codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
+            UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate) or
+            its email address changes; a service that revokes an account's access calls it too. An application's rule on this
+            service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
+            that fails is logged and named in failedKinds.</description>
+        <in-parameters>
+            <parameter name="userId"><description>The account; needed unless allAccounts.</description></parameter>
+            <parameter name="allAccounts" type="Boolean" default="false"><description>Of every account, as in the containment
+                of an incident.</description></parameter>
+            <parameter name="emailAddress"><description>The address they were mailed to, when it is no longer the
+                account's.</description></parameter>
+            <parameter name="invitations" type="Boolean" default="true"><description>Also the invitations others sent to the
+                address, which an application ends.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCounts" type="Map"/>
+            <parameter name="failedKinds" type="List"><parameter name="kind"/></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .end({userId, allAccounts}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">

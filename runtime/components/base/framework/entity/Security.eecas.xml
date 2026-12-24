@@ -131,6 +131,12 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
     </eeca>
+    <!-- an account closed, or given another email address, takes no reset password, code or link made for it before, and one
+        enabled or disabled is no longer a registration waiting for its first verification (IssuedAccess.js) -->
+    <eeca id="UserAccountIssuedAccess" entity="moqui.security.UserAccount" on-update="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .accountChanged(entityValue, originalValue)</script></actions>
+    </eeca>
     <!-- a DataDocument field expression is script run as whoever reads the document: writing one needs DATABASE_ADMIN -->
     <eeca id="DataDocumentFieldExpression" entity="moqui.entity.document.DataDocumentField"
             on-create="true" on-update="true" run-before="true">
