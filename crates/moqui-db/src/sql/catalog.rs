@@ -53,7 +53,8 @@ pub const POSTGRES_INDEXES: &str = "SELECT t.relname AS table_name, i.relname AS
      CASE WHEN (x.indoption::int2[])[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END END, ',' ORDER BY k.ord) \
      FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) \
      LEFT JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum) \
-     || CASE WHEN (SELECT m.amname FROM pg_am m WHERE m.oid = i.relam) = 'brin' THEN ',<brin>' ELSE '' END \
+     || CASE (SELECT m.amname FROM pg_am m WHERE m.oid = i.relam) WHEN 'brin' THEN ',<brin>' \
+     WHEN 'gin' THEN ',<gin>' ELSE '' END \
      || CASE WHEN to_jsonb(x) ->> 'indnullsnotdistinct' = 'true' THEN ',<nulls equal>' ELSE '' END \
      || CASE WHEN x.indpred IS NULL THEN '' ELSE ',<partial>' END AS column_names \
      FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid \
@@ -218,10 +219,12 @@ pub fn normalize_sql_type(text: &str) -> String {
     format!("{base}{rest}")
 }
 
-/// Whether a column's type is the one a field's type gives, by [`normalize_sql_type`].
+/// Whether a column's type is the one a field's type gives, by [`normalize_sql_type`]. MariaDB keeps a `JSON` column as
+/// a `longtext`.
 #[must_use]
 pub fn same_sql_type(expected: &str, actual: &str) -> bool {
-    normalize_sql_type(expected) == normalize_sql_type(actual)
+    let (expected, actual) = (normalize_sql_type(expected), normalize_sql_type(actual));
+    expected == actual || (expected == "json" && actual == "longtext")
 }
 
 #[cfg(test)]

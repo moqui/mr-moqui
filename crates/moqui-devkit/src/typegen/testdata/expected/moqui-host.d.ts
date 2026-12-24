@@ -107,6 +107,8 @@ type MoquiFields<N extends string> = [MoquiEntityOf<N>] extends [never]
       ? MoquiEntityOf<N>["fields"]
       : MoquiMap;
 type MoquiFieldName<N extends string> = keyof MoquiFields<N> & string;
+/** One key of a `type="json"` field, with the type it is compared as when that is not text: `customFields.weight:number-decimal`. */
+type MoquiJsonKeyName<N extends string> = `${MoquiFieldName<N>}.${string}`;
 type MoquiPk<N extends string> = [MoquiEntityOf<N>] extends [never]
     ? string
     : MoquiEntityOf<N> extends MoquiEntityShape
@@ -144,6 +146,8 @@ type MoquiFieldProperties<N extends string> = {
 };
 interface EntityValueMethods<N extends string = string> {
     get<K extends MoquiFieldName<N>>(field: K): MoquiFields<N>[K] | null;
+    /** A key of a json field the find selected, named without its type. */
+    get(field: MoquiJsonKeyName<N>): unknown;
     /** The setters and writes return the value, so they chain: `makeValue(name).setAll(fields).setSequencedIdPrimary().create()`. */
     set<K extends MoquiFieldName<N>>(field: K, value: MoquiFieldInput<MoquiFields<N>[K]>): this;
     setFields(fields: MoquiMap, setIfEmpty?: boolean, namePrefix?: string | null, pks?: boolean | null): this;
@@ -380,14 +384,14 @@ interface MoquiVectorStatus {
 
 /** A find builder. Each chain method returns the builder; a run (`list()`, `one()`, `count()`) can be repeated. */
 interface EntityFind<N extends string = string> {
-    condition(field: MoquiFieldName<N>, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, value: unknown): EntityFind<N>;
     /** The operator is a name of Java's factory: `equals`, `not-equals`, `less-than`, `greater`, `<=`, `like`, `in`, `between`, `is-null` and the rest. An unknown one is an error. */
-    condition(field: MoquiFieldName<N>, operator: string | null, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, operator: string | null, value: unknown): EntityFind<N>;
     /** Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it. */
     conditionDate(fromField: string, thruField: string, moment?: TimestampInput | null): EntityFind<N>;
     condition(fields: MoquiMap | null): EntityFind<N>;
     condition(condition: EntityCondition | null): EntityFind<N>;
-    havingCondition(condition: EntityCondition | null): EntityFind<N>;
+    havingCondition(condition: EntityCondition | MoquiMap | null): EntityFind<N>;
     searchFormMap(inputs: MoquiMap, defaultParameters?: MoquiMap | null, skipFields?: string | null, ...rest: unknown[]): EntityFind<N>;
     requireSearchFormParameters(require?: boolean): EntityFind<N>;
     useCache(flag?: boolean | null): EntityFind<N>;
@@ -673,6 +677,15 @@ interface MoquiEntityFacade {
     embedPendingVectors(options?: { entityName?: string | null; fieldName?: string | null; limit?: number | null } | null): MoquiMap[];
     /** MR Moqui: how many rows of the framework-filled vector fields wait for the fill job. */
     vectorBacklog(options?: { entityName?: string | null; fieldName?: string | null } | null): MoquiMap[];
+    /**
+     * MR Moqui: make the index that serves ranges and order of one key of a `type="json"` field
+     * (`customFields.weight:number-decimal`), without blocking the table. True when the index is there; false when the
+     * database did not make it, which is logged. Finds work without it. An error with a transaction open: call it from a
+     * service with `transaction="ignore"` registered on commit.
+     */
+    addJsonKeyIndex(entityName: string, fieldName: string): boolean;
+    /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. An error with a transaction open. */
+    dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */
     readonly databaseTimeZone: string;
     /** By the primary key values in the entity's key order; null with fewer values than key fields. */
@@ -694,7 +707,7 @@ interface MoquiEntityFacade {
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
     readonly conditionFactory: {
         /** A condition joined to another: `makeCondition(left, "or", right)`. */
-        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | null): EntityCondition;
+        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | MoquiMap | null): EntityCondition;
         makeConditionToField(field: string, operator: string, toField: string): EntityCondition;
         /** A condition every row meets. */
         getTrueCondition(): EntityCondition;
@@ -706,8 +719,8 @@ interface MoquiEntityFacade {
         makeConditionWhere(sql: string): EntityCondition | null;
         /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
         makeContains(fields: string | string[], text: string | null): EntityCondition | null;
-        /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
-        makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
+        /** A map or a record in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and); null is skipped, and anything else is an error. */
+        makeCondition(conditions: (EntityCondition | MoquiMap | null | undefined)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
         makeCondition(fields: MoquiMap, operator?: string, joinOperator?: string): EntityCondition;
         makeConditionDate(
@@ -1476,6 +1489,8 @@ interface MoquiServiceCallSpecial {
     parameter(name: string, value: unknown): MoquiServiceCallSpecial;
     registerOnCommit(): void;
     registerOnRollback(): void;
+    /** On this thread as soon as the transaction has committed; its messages go to `ec.message`, its errors to the log. */
+    runOnCommit(): void;
 }
 
 /** `ec.service.rest()`, as Java's `RestClient`. */

@@ -93,12 +93,12 @@ fn an_entity_with_an_index_that_cannot_be_made_is_left_out() {
             "not unique",
         ),
         (
-            r#"<index name="I" method="gin"><index-field name="partyId"/></index>"#,
-            "btree or brin",
+            r#"<index name="I" method="hash"><index-field name="partyId"/></index>"#,
+            "btree, brin or gin",
         ),
         (
             r#"<index name="I" method="brin" unique="true"><index-field name="partyId"/></index>"#,
-            "is brin",
+            "is brin or gin",
         ),
         (
             r#"<index name="I"><index-field name="partyId"/><econdition field-name="thruDate" operator="less" value="1"/></index>"#,

@@ -21,6 +21,7 @@
 //! __moquiTestHost.uploadedFile(fileName, text, contentType?, binary?) -> an uploaded file (binary: each character
 //!                                                                     a byte, 0 to 255)
 //! __moquiTestHost.setProperty(name, value | null) -> the property as it was, or null
+//! __moquiTestHost.setWithheld(json | null) -> what the session's user had turned off for agents, or null
 //! __moquiTestHost.agentTools(path) -> '{"location", "title", "skill", "tools": [...]}'
 //! __moquiTestHost.agentTool(path, name, argsJson, preview) -> the tool's answer as JSON
 //! __moquiTestHost.call(name, argsJson) -> the client host's answer (moqui test-client)
@@ -69,6 +70,14 @@ pub(super) static TEST_HOST: HostClass = HostClass {
             None,
             leaf,
             set_conf
+        ),
+        host_method!(
+            "__moquiTestHost",
+            "setWithheld",
+            [OptNullableText],
+            None,
+            leaf,
+            set_withheld
         ),
         host_method!(
             "__moquiTestHost",
@@ -172,6 +181,44 @@ fn set_property(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Some(value) => moqui_lib::env::set_property(&name, value.to_string()),
         None => moqui_lib::env::clear_property(&name),
     }
+    Ok(before.into())
+}
+
+/// `setWithheld(json)`: narrow the session's user as a drawer or terminal run of an agent is, by `{permissions,
+/// artifactGroups, tools}` they turned off for agents (`null` lifts it); what narrowed them before in the same form, or
+/// `null`. Under `withWithheld` (server.js), which puts it back.
+fn set_withheld(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use moqui_core::user::withhold::{self, Withheld};
+    let ids = |json: &serde_json::Value, name: &str| match json.get(name) {
+        None => Ok(std::collections::BTreeSet::new()),
+        Some(list) => serde_json::from_value(list.clone())
+            .map_err(|err| HostError::message(format!("withWithheld {name}: {err}"))),
+    };
+    let withheld = match call.text(0) {
+        None => None,
+        Some(text) => {
+            let json: serde_json::Value =
+                serde_json::from_str(text).map_err(|err| HostError::message(format!("withWithheld: {err}")))?;
+            Some(Arc::new(Withheld {
+                permissions: ids(&json, "permissions")?,
+                artifact_groups: ids(&json, "artifactGroups")?,
+                tools: ids(&json, "tools")?,
+            }))
+        }
+    };
+    let before = withhold::withheld().map(|held| {
+        serde_json::json!({
+            "permissions": held.permissions,
+            "artifactGroups": held.artifact_groups,
+            "tools": held.tools,
+        })
+        .to_string()
+    });
+    if withheld.is_none() {
+        // a spec whose fn ended as another user has nobody narrowed after it either
+        moqui_core::user::session::forget_narrowed_callers();
+    }
+    withhold::set_withheld(withheld);
     Ok(before.into())
 }
 

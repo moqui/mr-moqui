@@ -423,9 +423,21 @@ feature("the document by id, its index and a copy without the signal reach no re
         const kept = sys(() =>
             ec.entity.find("moqui.entity.document.DataDocumentField").condition("dataDocumentId", "BdsRemote").count()
         )
-        return {raw, unbound: unbound.error || "", status, encrypted: encrypted.error || "", kept}
+        // a key of a json field is named by the key, as the document names it
+        sys(() =>
+            make("moqui.entity.document.DataDocumentField", {
+                dataDocumentId: "BdsRemote",
+                fieldSeqId: "02",
+                fieldPath: "customFields.weight:number-decimal"
+            })
+        )
+        const read = asSteward(R + "get#BusinessDataset", {datasetId: "bds-remote"})
+        const key = Array.from(read.out?.fields || []).find(field => field.fieldSeqId === "02")
+        return {raw, unbound: unbound.error || "", status, encrypted: encrypted.error || "", kept, key}
     },
-    then({raw, unbound, status, encrypted, kept}) {
+    then({raw, unbound, status, encrypted, kept, key}) {
+        key.fieldName == "weight"
+        !key.expression
         raw.every(error => error.includes("a business dataset's document"))
         unbound.includes("not admitted")
         status == "review"

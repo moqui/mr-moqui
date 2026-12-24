@@ -195,7 +195,8 @@ along with this software (see the LICENSE.md file). If not, see
             <description>Groovy boolean (if) expression, if specified checked before applying filters in the set</description></field>
         <field name="organizationScope" type="id">
             <description>Active narrows an administrator to a selection. Member restricts to the user's organizations.
-                An Active binding without a Member binding is a protected grant.</description>
+                An Active binding without a Member binding is a protected grant. Other says that the set limits its users in
+                place of an organization filter, as to a client's own projects; it is no organization limit.</description>
         </field>
         <field name="allowMissingAlias" type="text-indicator">
             <description>By default if a filterMap refers to a field not aliased in a view-entity there will be an error, set this to Y to do the query anyway</description></field>
