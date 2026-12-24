@@ -339,6 +339,10 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 .m-watch-bar--over { z-index:6001; }
 .m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px)); z-index:2049; display:flex; gap:8px; }
 .m-watch-conflict { border-bottom:1px solid var(--m-divider); padding-bottom:12px; }
+/* a field someone else is in, of a form filled in together (js/WebrootTogether.js) */
+[data-with] { position:relative; outline:2px solid var(--q-secondary); outline-offset:1px; border-radius:4px; }
+[data-with]::after { content:attr(data-with); position:absolute; right:4px; top:-9px; z-index:1; max-width:60%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+    padding:0 6px; border-radius:4px; font-size:11px; line-height:16px; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--q-secondary); pointer-events:none; }
 /* the strip at the bottom: Arrange and the minimized windows */
 .m-float-strip { position:absolute; left:8px; bottom:calc(8px + var(--m-layout-bottom, 0px)); max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
 .m-float-strip > * { pointer-events:auto; }

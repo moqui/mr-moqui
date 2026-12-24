@@ -3335,7 +3335,9 @@
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
-            refocusField: String },
+            refocusField: String,
+            // the form as others who have it open know it, to fill it in together (WebrootTogether.js): its key, entity and record
+            coEdit: String },
         // submitted: after a background submit whose answer has no errors, with the answer (the JSON, or the text), so a .qvue host can react
         emits: ["submitted"],
         data() {
@@ -3352,6 +3354,7 @@
                         if (this.fields[name] !== this.fieldErrorValues[name]) delete this.fieldErrors[name];
                     });
                     if (moqui.watch) moqui.watch.fieldsSet(this);
+                    if (this.coEdit && moqui.together) moqui.together.changed(this);
                 }
             },
             // a server-static screen took changes made elsewhere (WebrootWatch.js); else its first values stay what they were
@@ -3407,6 +3410,11 @@
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
             submitGo(reauthed, asked) {
                 if (this.disable) return;
+                if (this.coEdit && moqui.together && moqui.together.held(this)) {
+                    notify(Object.assign({}, moqui.notifyOptsInfo, { message: moqui.t("Someone you edit this with is saving it now. Try again in a moment.") }));
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                    return;
+                }
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
                 if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
@@ -3447,6 +3455,8 @@
                     return;
                 }
 
+                // those who fill the form in too are told of the save, and what it saved
+                const shared = this.coEdit && moqui.together ? moqui.together.saving(this) : null;
                 const root_ = this.$root;
                 root_.loading++;
                 if (this.mWizard && this.mWizard.isStepForm(this)) this.mWizard.stepSubmitting(this);
@@ -3488,10 +3498,12 @@
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
+                        if (shared) shared(!moqui.responseHasErrors(answer));
                         this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
                     if (!arrived) root_.loading--;
+                    if (shared) shared(false);
                     // a refused save: the user fixes it and saves again at once (a good one keeps its button off for 3 s)
                     if (button) button.disabled = false;
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
@@ -3575,10 +3587,12 @@
                 if (button) this.buttonClicked = button;
             });
             moqui.registerScreenForm(this);
+            if (this.coEdit && moqui.together) moqui.together.add(this);
         },
         beforeUnmount() {
             if (this.mWizard) this.mWizard.removeForm(this);
             moqui.unregisterScreenForm(this);
+            if (this.coEdit && moqui.together) moqui.together.remove(this);
         }
     });
 
@@ -3983,6 +3997,8 @@
     };
 
     // The values of other fields a widget depends on: the fields object of its form, else the page by element id.
+    // whether a field of a form's fields has the value of another who fills in the form too (WebrootTogether.js)
+    const othersValue = (fields, name) => !!(moqui.together && moqui.together.others(fields, name));
     const dependsValues = (vm, dependsOn, parameters) => {
         const reqData = Object.assign({}, parameters);
         let hasAllParms = true;
@@ -4593,7 +4609,8 @@
                     }
                     this.curOptions = options;
                     this.allOptions = options;
-                    this.checkCurrentValue(this.allOptions);
+                    if (this.othersValue) this.othersValue = false;
+                    else this.checkCurrentValue(this.allOptions);
                 }
             },
             // a value that is not in the new options is cleared, or becomes the first option when an empty value is not allowed;
@@ -4622,8 +4639,10 @@
                 if (this.fields) {
                     Object.keys(this.dependsOn || {}).forEach((doParm) => {
                         this.$watch(() => this.fields[this.dependsOn[doParm]], () => {
-                            // when what the options depend on changes, the value goes and the options are fetched again
-                            this.$emit("update:modelValue", null);
+                            // when what the options depend on changes, the value goes and the options are fetched again; one that
+                            // another who fills in the form changed comes with their value of this one
+                            this.othersValue = othersValue(this.fields, this.dependsOn[doParm]);
+                            if (!this.othersValue) this.$emit("update:modelValue", null);
                             this.populateFromUrl({ term: this.lastSearch });
                         });
                     });
@@ -4678,7 +4697,9 @@
         },
         mounted() {
             if (!this.defaultUrl || !this.defaultUrl.length) return;
-            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
+            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => {
+                this.$watch(() => this.fields[this.dependsOn[doParm]], () => { if (!othersValue(this.fields, this.dependsOn[doParm])) this.populateFromUrl(); });
+            });
             if (this.defaultLoadInit) this.populateFromUrl();
         }
     });

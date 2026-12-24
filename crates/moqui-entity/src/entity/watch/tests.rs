@@ -20,7 +20,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
 use super::read::{self, Seen};
-use super::{Credential, Focus, Live, Part, ScopeNews, Settings, TabKey, TabNews, Watches};
+use super::{Credential, Focus, Form, Live, Part, ScopeNews, Settings, TabKey, TabNews, Watches};
 use crate::entity::{EntityFacade, FieldMap};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
@@ -693,8 +693,6 @@ fn a_tab_may_check_what_it_was_told_of_once() {
     assert!(watches.may_check(&key, "s1") && !watches.may_check(&key, "s1"));
 }
 
-/// Two members of a cluster: what is committed on one is told to the tabs of the other, when it was read before; too many
-/// changes at once become one word that anything may have changed.
 /// The tab `key` shows the record "T1" as what its screen is about, and is in view with `socket`.
 fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editing: bool) {
     let focus = Focus {
@@ -835,6 +833,8 @@ fn the_last_change_has_its_user() {
     assert_eq!(watches.last_change(7), None);
 }
 
+/// Two members of a cluster: what is committed on one is told to the tabs of the other, when it was read before; too many
+/// changes at once become one word that anything may have changed.
 #[test]
 fn a_change_on_another_member_is_told_to_the_tabs_here() {
     let (here, there) = (Watches::default(), Watches::default());
@@ -964,4 +964,54 @@ fn watch_scale() {
         "{:.1} MB resident once all are gone",
         (resident() - before) as f64 / 1e6
     );
+}
+
+/// A form is there for as long as its part of the page is, with the fields its user's own page let them edit; not on a page
+/// that says its viewers are not to be shown, and not for another user or on another socket.
+#[test]
+fn a_form_is_shared_while_its_page_shows_it() {
+    let facade = open();
+    let watches = facade.watches();
+    let (ada, bob) = (tab("ada", "a1"), tab("bob", "b1"));
+    let form = |fields: &[(&str, &str)]| Form {
+        key: 70,
+        record: 7,
+        entity: Arc::from(THING),
+        id: Arc::from("T1"),
+        fields: fields
+            .iter()
+            .map(|(name, kind)| (Arc::from(*name), Arc::from(*kind)))
+            .collect(),
+    };
+    let show = |key: &TabKey, load: u64, socket: u64, viewers: bool, forms: Vec<Form>| {
+        let focus = Focus {
+            entity: Arc::from(THING),
+            id: Arc::from("T1"),
+            key: 7,
+            viewers,
+        };
+        let seen = watches.seen_now(vec![(7, 1)], vec![focus]);
+        assert!(watches.register(
+            part(key, "s1", load),
+            seen.with_forms(forms.into_iter().map(Arc::new).collect())
+        ));
+        watches.show(key.clone(), session("S"), socket, live(&[("s1", load)], load));
+    };
+    show(&ada, 1, 1, true, vec![form(&[("name", "text")])]);
+    show(&bob, 1, 2, true, vec![form(&[("name", "text"), ("pay", "number")])]);
+    let new: Vec<TabKey> = watches.take_new_forms().into_iter().map(|(tab, _)| tab).collect();
+    assert_eq!(new, [ada.clone(), bob.clone()]);
+    assert!(watches.take_new_forms().is_empty());
+    let at = |key: &TabKey, socket: u64| watches.form_of(key, socket, 70).map(|shown| shown.form);
+    assert_eq!(at(&ada, 1).unwrap().kind("pay"), None);
+    assert_eq!(at(&bob, 2).unwrap().kind("pay"), Some("number"));
+    assert!(at(&ada, 2).is_none() && watches.form_of(&ada, 1, 71).is_none());
+    assert_eq!(watches.tabs_with_form(70), [(ada.clone(), 1), (bob.clone(), 2)]);
+
+    show(&ada, 2, 1, false, vec![form(&[("name", "text")])]);
+    assert!(at(&ada, 1).is_none(), "nobody is shown there");
+    show(&bob, 2, 2, true, Vec::new());
+    assert!(at(&bob, 2).is_none() && watches.tabs_with_form(70).is_empty());
+    assert_eq!(watches.mark_of("ada", 7), watches.mark_of("ada", 7));
+    assert_ne!(watches.mark_of("ada", 7), watches.mark_of("ada", 8));
 }

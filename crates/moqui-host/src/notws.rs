@@ -48,12 +48,13 @@ pub(crate) mod calc;
 #[path = "notws/calc_off.rs"]
 pub(crate) mod calc;
 pub(crate) mod collab;
-pub(crate) mod watch;
+mod form;
 #[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
 #[path = "notws/rtc_off.rs"]
 pub(crate) mod rtc;
+pub(crate) mod watch;
 
 type CoreError = moqui_core::context::Error;
 
@@ -667,6 +668,7 @@ async fn run_socket(
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket closed");
     end_socket(&factory, id, &mut rx);
     watch::socket_closed(&factory, id, signed_out);
+    form::socket_closed(&factory, id);
     offline_when_gone(&factory, &slot.user_id);
 }
 
@@ -714,6 +716,10 @@ async fn handle_incoming(
             }
             // what the page of this tab shows (JSON with `watch`)
             if watch::handle(factory, slot, credential, &text) {
+                return true;
+            }
+            // what is typed into a form others fill in too (JSON with `form`)
+            if form::handle(factory, slot, &text) {
                 return true;
             }
             // A topic change is a set update on this socket; it needs no execution context or worker.

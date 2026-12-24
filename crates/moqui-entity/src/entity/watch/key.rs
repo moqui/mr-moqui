@@ -64,6 +64,12 @@ impl HashKey {
     }
 }
 
+impl HashKey {
+    pub(super) fn bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
 impl std::fmt::Debug for HashKey {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str("HashKey")

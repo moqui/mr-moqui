@@ -677,6 +677,7 @@ pub struct EntityModel {
     by_name: HashMap<String, Vec<usize>>,
     by_short_alias: HashMap<String, usize>,
     problems: Vec<String>,
+    encrypted_names: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl EntityModel {
@@ -807,6 +808,7 @@ impl EntityModel {
             by_name,
             by_short_alias,
             problems,
+            encrypted_names: std::sync::OnceLock::new(),
         };
         model.complete_views();
         // A relationship to a view expands against the view's primary key aliases, which exist now.
@@ -860,6 +862,19 @@ impl EntityModel {
 
     pub fn entities(&self) -> &[EntityDefinition] {
         &self.entities
+    }
+
+    /// Whether an entity of the model has an encrypted field called `name`: what a form's field of that name most likely is,
+    /// when it is none of the form's own record.
+    pub fn is_encrypted_name(&self, name: &str) -> bool {
+        let names = self.encrypted_names.get_or_init(|| {
+            let fields = self.entities.iter().flat_map(|entity| entity.fields.iter());
+            fields
+                .filter(|field| field.encrypt)
+                .map(|field| field.name.clone())
+                .collect()
+        });
+        names.contains(name)
     }
 
     pub fn full_names(&self) -> Vec<&str> {
@@ -929,6 +944,7 @@ impl EntityModel {
             }
         }
         (self.by_full, self.by_name, self.by_short_alias) = indexes_of(&self.entities);
+        self.encrypted_names = std::sync::OnceLock::new();
     }
 
     /// Complete the view at `index` (its member views first); whether it completed.

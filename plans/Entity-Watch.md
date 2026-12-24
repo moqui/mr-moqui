@@ -142,7 +142,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Done 2026-12-24 |
 | P4 Notices | `WebrootWatch.js`: parts, check, notice, merge, conflict dialog, preference; what is another at each load is left out of the comparison | Done 2026-12-24 |
 | P5 People | who is at a record, on every member of the cluster; names by organization and the hook in mr-mantle; `viewers` on `<context>`; chat; who made a change | Done 2026-12-24 |
-| P6 Forms together | form keys (`ScreenQvt.js`, `ScreenQvtStatic.js`, `statics.rs`), the room, the client, the declared forms | Open |
+| P6 Forms together | form keys (`ScreenQvt.js`), the room (`notws/form.rs`, `moqui-collab` `form.rs`), the client (`WebrootTogether.js`), the declared forms of mr-boss and mr-marble | Done 2026-12-24 |
 | P7 Documents and text areas | Knowledge, `m-coeditors`, `Y.Text` in text areas | Open |
 | P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen, scale numbers, what is left to `Remaining-Work.md` | Open |
 
@@ -176,7 +176,15 @@ P5, by hand on the BOSS demo data with two signed-in users (an administrator and
 - The app's record rule (`check#RecordVisible`) is asked for the user who asks only. For another user it runs without the grants of any app and refuses all but administrators, and it is not needed: a
   person is listed because their own page showed them the record by their own authorization within the time of a watch.
 - 50 of the 60 record types that screens name in `<context>` are known to that rule. The others (a job offer, financial and GL accounts, gateway and schedule setup, ...) show nobody.
-- `mantle.product.Product` is cached, so it is not watched. P6 gives it `watch="true"`, as its form is one of those edited together.
+- `mantle.product.Product` is cached, so it was not watched. P6 gives it `watch="true"`, as its form is one of those edited together.
+
+P6, by hand with the same two users in the edit dialog of one opportunity: "Edit together" and "Join" in the window over the dialog, each sees the other's text about a quarter of a second after it is typed
+and the name on the field the other is in; one saves, the other's dialog has the saved values, the new title and the new revision with no question asked.
+
+- **Declared:** in mr-boss the main forms of a work item, request, change proposal, quote request, invoice, merge request, facility, project, product, opportunity, work order and campaign; in mr-marble the
+  party forms. The other mr-marble forms have an entity value as their map and need nothing. mr-boss has no one form of an order's or a customer's own fields to declare.
+- **Left out on purpose:** the note, its privacy and the hours of the work item form, and a facility's access code.
+- **Not done:** the forms of server-static screens, as none of the main edit forms is in one. A form's record is the one of its own fields; one of an order's line is offered with the order.
 
 ## Verification
 

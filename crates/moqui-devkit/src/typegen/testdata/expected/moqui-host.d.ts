@@ -717,7 +717,7 @@ interface MoquiEntityFacade {
     /** MR Moqui: tell the tabs that show this record that it changed, after a write with SQL of your own. */
     noteChanged(entityName: string, pk: MoquiMap | string | number, fieldNames?: string[] | null): void;
     /** MR Moqui: the open tabs whose screen is about this record. Their users are not checked: decide who may see them. */
-    getWatchers(entityName: string, pk: MoquiMap | string | number): { userId: string; tabId: string | null; visible: boolean; editing: boolean }[];
+    getWatchers(entityName: string, pk: MoquiMap | string | number): { userId: string; tabId: string | null; visible: boolean; editing: boolean; mark: string | null }[];
     getLastChange(entityName: string, pk: MoquiMap | string | number): { userId: string; millisAgo: number } | null;
     /** MR Moqui: drop the watches of a session, of a user, or of one tab or part of a tab of a user. The tabs dropped. */
     clearWatches(options: { sessionId?: string; userId?: string; tabId?: string; scope?: string }): number;

@@ -43,6 +43,7 @@
 
 mod board;
 mod edit;
+pub mod form;
 pub mod markdown;
 mod meeting;
 mod nesting;

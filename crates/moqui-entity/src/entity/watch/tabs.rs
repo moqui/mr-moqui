@@ -17,6 +17,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
+use super::forms::{Form, Forms};
 use super::index::{ByKey, Index};
 use super::news::{Focus, ScopeNews};
 use super::people::Presence;
@@ -93,6 +94,9 @@ pub(super) struct WatchSet {
     /// Sorted, each once.
     pub(super) keys: Box<[u64]>,
     pub(super) focus: Box<[Focus]>,
+    pub(super) forms: Box<[Arc<Form>]>,
+    /// When what it holds was read, in milliseconds of [`super::now`].
+    pub(super) made: u64,
 }
 
 /// Values in numbered places, a freed one used again.
@@ -182,6 +186,9 @@ pub(super) struct NewSet {
     /// Each record's key and its entity's number.
     pub(super) records: Vec<(u64, u32)>,
     pub(super) focus: Vec<Focus>,
+    pub(super) forms: Vec<Arc<Form>>,
+    /// When what it holds was read.
+    pub(super) made: u64,
 }
 
 #[derive(Default)]
@@ -199,6 +206,7 @@ pub(super) struct Tabs {
     serial: u64,
     pub(super) counters: Counters,
     pub(super) presence: Presence,
+    pub(super) forms: Forms,
 }
 
 impl Tabs {
@@ -328,7 +336,10 @@ impl Tabs {
             load: new.load,
             keys: records.iter().map(|(key, _)| *key).collect(),
             focus: new.focus.into_boxed_slice(),
+            forms: new.forms.into_boxed_slice(),
+            made: new.made,
         });
+        self.add_forms(set);
         for (key, entity) in &records {
             index.insert(*key, set, *entity);
         }
@@ -420,6 +431,7 @@ impl Tabs {
                 self.presence.moved.insert(focus.key);
             }
         }
+        self.remove_forms(place, &set.forms);
         self.watches -= set.keys.len();
         if let Some(tab) = self.tabs.get_mut(set.tab) {
             tab.sets.retain(|held| *held != place);
@@ -546,5 +558,6 @@ impl Tabs {
             + self.by_key.capacity() * (std::mem::size_of::<TabKey>() + 5)
             + self.ends.capacity() * 24
             + self.presence.bytes()
+            + self.forms.bytes()
     }
 }

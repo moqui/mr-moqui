@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
+use super::forms::Form;
 use super::index::ByKey;
 use super::news::Focus;
 use super::ring::Mark;
@@ -30,6 +31,7 @@ struct Reading {
     mark: Mark,
     records: ByKey<u32>,
     focus: Vec<Focus>,
+    forms: Vec<Form>,
     replica: bool,
     /// The most records noted, and the most of one find.
     most: usize,
@@ -50,6 +52,7 @@ thread_local! {
 pub struct Seen {
     pub(super) records: Vec<(u64, u32)>,
     pub(super) focus: Vec<Focus>,
+    pub(super) forms: Vec<Arc<Form>>,
     pub(super) mark: Mark,
     pub(super) replica: bool,
 }
@@ -76,6 +79,17 @@ impl Seen {
     pub fn focus(&self) -> &[Focus] {
         &self.focus
     }
+
+    #[must_use]
+    pub fn forms(&self) -> &[Arc<Form>] {
+        &self.forms
+    }
+
+    #[must_use]
+    pub fn with_forms(mut self, forms: Vec<Arc<Form>>) -> Self {
+        self.forms = forms;
+        self
+    }
 }
 
 /// A collector on this thread, until it is finished or dropped.
@@ -101,6 +115,7 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
         mark: watches.mark(),
         records: ByKey::default(),
         focus: Vec::new(),
+        forms: Vec::new(),
         replica: false,
         most: settings.max_tab_records,
         find_rows: settings.max_find_rows,
@@ -124,6 +139,13 @@ impl Reader {
             Some(reading) => Seen {
                 records: reading.records.into_iter().collect(),
                 focus: reading.focus,
+                // one whose fields nobody named is edited by its own user alone
+                forms: reading
+                    .forms
+                    .into_iter()
+                    .filter(|form| !form.fields.is_empty())
+                    .map(Arc::new)
+                    .collect(),
                 mark: reading.mark,
                 replica: reading.replica,
             },
@@ -131,6 +153,7 @@ impl Reader {
             None => Seen {
                 records: Vec::new(),
                 focus: Vec::new(),
+                forms: Vec::new(),
                 mark: Mark { number: 0, at: 0 },
                 replica: false,
             },
@@ -270,4 +293,48 @@ pub fn record(facade: &EntityFacade, entity_name: &str, values: &FieldMap, viewe
         }
         true
     })
+}
+
+/// The most forms of one part of a page that are edited together.
+const MAX_FORMS: usize = 40;
+/// The fields of one form.
+const MAX_FIELDS: usize = 200;
+
+/// Note that the screen draws the form `form`, its fields still to be named ([`form_fields`]). False when nothing is
+/// noted on this thread.
+pub fn form(form: Form) -> bool {
+    with_reading(|reading| {
+        let room = reading.forms.len() < MAX_FORMS && !reading.forms.iter().any(|held| held.key == form.key);
+        if room {
+            reading.forms.push(form);
+        }
+        room
+    })
+}
+
+/// The fields of the form `key` the user may edit, as `fields` answers them for the form's entity.
+pub fn form_fields(key: u64, fields: impl FnOnce(&str) -> Vec<(Arc<str>, Arc<str>)>) {
+    // not looked up while the collector is held: a look-up may read
+    let entity = READING.with(|slot| {
+        let reading = slot.borrow();
+        let forms = &reading.as_ref()?.forms;
+        forms
+            .iter()
+            .find(|form| form.key == key)
+            .map(|form| Arc::clone(&form.entity))
+    });
+    let Some(mut fields) = entity.map(|entity| fields(&entity)) else {
+        return;
+    };
+    fields.truncate(MAX_FIELDS);
+    with_reading(|reading| {
+        if let Some(form) = reading.forms.iter_mut().find(|form| form.key == key) {
+            form.fields = fields;
+        }
+        true
+    });
+}
+
+fn with_reading(body: impl FnOnce(&mut Reading) -> bool) -> bool {
+    on() && READING.with(|slot| slot.borrow_mut().as_mut().is_some_and(body))
 }

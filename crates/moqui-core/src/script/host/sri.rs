@@ -121,7 +121,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "htmlText", "write", "stamp", "renderSection", "renderSectionValue", "renderSectionInclude", "checkCondition", "renderSubscreen", "renderIncludeScreen",
         "renderDynamicForm", "renderFormForUser", "renderText", "renderTextValue", "renderInlineText",
         "writeInlineText", "takeTemplateWrite",
-        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "watchRecord", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
+        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "watchRecord", "coEditForm", "coEditFields", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
         "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
@@ -196,6 +196,8 @@ static SRI: &[Method] = &[
     method!("sri", "isAgentRender", [], Keep, leaf, is_agent_render),
     method!("sri", "isOverlaid", [], Keep, leaf, is_overlaid),
     method!("sri", "watchRecord", [Text, Text, Bool], None, watch_record),
+    method!("sri", "coEditForm", [Text, Text], None, co_edit_form),
+    method!("sri", "coEditFields", [Text, Bool, Value], None, co_edit_fields),
     method!("sri", "encodeHtml", [OptValue], None, leaf, encode_html),
     method!("sri", "getActiveScreenDef", [], Keep, leaf, get_active_screen_def),
     method!("sri", "getScreenUrlInfo", [], Keep, leaf, get_screen_url_info),
@@ -622,6 +624,37 @@ fn watch_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Undefined)
 }
 
+/// `sri.coEditForm(name, declared)`: what the form-single being opened is known by to those who may fill it in together
+/// ([`crate::watch::form`]), or null. `declared` is its `co-edit`.
+fn co_edit_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if !crate::watch::read::on() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    let (location, entity) = read_render(|state| {
+        (
+            logic::active_def(state).location.clone(),
+            state.form_map_entity.borrow_mut().take(),
+        )
+    })?;
+    let form = crate::watch::form(&location, &call.text_or_empty(0), &call.text_or_empty(1), entity);
+    Ok(Ret::Value(form.map_or(Value::Null, Value::string)))
+}
+
+/// `sri.coEditFields(form, own, [[name, kind], ..])`: the fields of the form [`co_edit_form`] answered with that the user
+/// may edit ([`crate::watch::form_fields`]).
+fn co_edit_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = |value: &Value| Arc::from(moqui_lib::object::to_plain_string(value).as_str());
+    let Value::List(fields) = call.value_or_null(2) else {
+        return Ok(Ret::Undefined);
+    };
+    let fields = fields.iter().filter_map(|field| match field {
+        Value::List(pair) => Some((text(pair.first()?), text(pair.get(1)?))),
+        _ => None,
+    });
+    crate::watch::form_fields(&call.text_or_empty(0), call.bool(1) != Some(false), fields.collect());
+    Ok(Ret::Undefined)
+}
+
 /// `sri.encodeHtml(text)`: null-safe as Java's `WebUtilities.encodeHtml`, so a null or undefined argument is empty
 /// text and a number or a boolean is its text.
 fn encode_html(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -739,6 +772,10 @@ fn form_map(call: &Call<'_>) -> Result<Value, HostError> {
 
 fn push_single_form_map_context(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let host = form_map(call)?;
+    if crate::watch::read::on() {
+        let entity = crate::script::value_entity_name(&host);
+        read_render(|state| *state.form_map_entity.borrow_mut() = entity)?;
+    }
     logic::push_single_form_map_context(&host);
     Ok(done())
 }

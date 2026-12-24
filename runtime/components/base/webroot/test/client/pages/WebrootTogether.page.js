@@ -1,0 +1,264 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+// A form filled in together: two pages of it come to the same values whatever order they type and hear in, what one types is
+// never the other's own, and a save is everyone's.
+"use strict";
+const { watch, together, floats } = moqui;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const settle = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await sleep(0); } };
+const until = async (what, fn) => {
+    for (let i = 0; i < 300; i++) { const found = fn(); if (found) return found; await sleep(10); }
+    throw new Error("waited for " + what);
+};
+const $ = (selector) => document.querySelector(selector);
+
+const KEY = "00000000000000aa";
+const RECORD = "moqui.Order O1";
+const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", at: "instant YYYY-MM-DD HH:mm" };
+
+// The server's room: one value a field, the last one set, in the order they came (notws/form.rs).
+const room = {
+    clock: 0, draft: {}, members: new Map(), log: [],
+    reset() { this.clock = 0; this.draft = {}; this.members.clear(); this.log = []; },
+    tell(except, message) { this.members.forEach((tell, mark) => { if (mark !== except) tell(message); }); },
+    peers() { this.members.forEach((tell, mark) => tell({ form: "peers", peers: Array.from(this.members.keys()).filter((one) => one !== mark).map((one) => [one, this.focus && this.focus[one] || ""]) })); },
+    take(mark, tell, message) {
+        this.log.push([mark, message]);
+        const { form, field, value, no } = message;
+        if (form === "join") {
+            this.members.set(mark, tell);
+            tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), peers: [], saving: null });
+            this.peers();
+        } else if (!this.members.has(mark)) tell({ form: "left", why: "gone" });
+        else if (form === "set") {
+            const version = ++this.clock + "-0";
+            this.draft[field] = [value, version];
+            tell({ form: "ack", field, no, version });
+            this.tell(mark, { form: "set", field, value, version, by: mark });
+        } else if (form === "saving") this.tell(mark, { form: "saving", by: mark });
+        else if (form === "saved") {
+            Object.entries(message.fields).forEach(([name, version]) => { if (this.draft[name] && parseInt(this.draft[name][1], 10) <= parseInt(version, 10)) delete this.draft[name]; });
+            this.tell(mark, { form: "saved", ok: message.ok, by: mark, fields: message.fields });
+        } else if (form === "leave") { this.members.delete(mark); this.peers(); }
+        else if (form === "focus") { this.focus = Object.assign({}, this.focus, { [mark]: field }); this.peers(); }
+    }
+};
+
+// the test's own, before the page gets a stand-in
+const script = fetch("/js/WebrootTogether.js").then((found) => found.text());
+
+test("two pages come to the same values, whatever order they type and hear in", async () => {
+    const source = await script;
+    // a number in sequence that looks like chance, the same each run
+    let seed = 7;
+    const chance = (below) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % below; };
+    const pages = ["a", "b", "c"].map((mark) => {
+        const page = { mark, out: [], in: [], listeners: [] };
+        const stub = { on: true, tab: "tab-" + mark, now: () => 0, visible: () => true, partOf: () => null, control: () => null, state: { people: [] }, textOf: () => "", drawPeople() {}, offered() {},
+            typedNames: (form) => Object.keys(form.fields).filter((name) => form.fields[name] !== form.fieldsOriginal[name] && !(form.watchAuto_ && form.watchAuto_[name] === form.fields[name])),
+            saved(form, values) { Object.assign(form.fieldsOriginal, values); }, conflict(form, name) { page.asked = name; },
+            client: { isOpen: () => true, registerListener(topic, fn) { page.listeners.push(fn); }, onState() {}, send(message) { page.out.push(JSON.parse(JSON.stringify(message))); } } };
+        const root = { moqui: { watch: stub, t: (text) => text, thousandSeparator: ",", decimalSeparator: "." }, Vue };
+        new Function("globalThis", source)(root);
+        page.together = root.moqui.together;
+        page.form = { coEdit: KEY + " " + RECORD, fields: { name: "", kind: null }, fieldsOriginal: { name: "", kind: null } };
+        page.together.start();
+        page.together.add(page.form);
+        page.together.begin(RECORD);
+        page.set = (name, value) => { page.form.fields[name] = value; page.together.changed(page.form); };
+        page.flush = () => page.together.shares.forEach((share) => page.together.flush(share));
+        // one frame to the server, or one from it
+        page.step = (way) => {
+            if (way && page.out.length) room.take(mark, (message) => page.in.push(message), page.out.shift());
+            else if (!way && page.in.length) { const message = page.in.shift(); page.listeners.forEach((fn) => fn(Object.assign({ tab: stub.tab, key: KEY }, message))); page.together.changed(page.form); }
+        };
+        return page;
+    });
+    for (let round = 0; round < 1500; round++) {
+        const page = pages[chance(3)];
+        const act = chance(10);
+        if (act < 3) page.set("name", "text" + chance(5));
+        else if (act === 3) page.set("kind", ["x", "y", null][chance(3)]);
+        else if (act < 6) page.flush();
+        else page.step(act < 8);
+    }
+    for (let round = 0; round < 5000 && pages.some((page) => page.in.length || page.out.length || round < 3); round++) pages.forEach((page) => { page.flush(); page.step(true); page.step(false); });
+    pages.forEach((page) => page.together.leave(Array.from(page.together.shares.values())[0]));
+    const [a, b, c] = pages.map((page) => page.form.fields);
+    assert.deepEqual(b, a);
+    assert.deepEqual(c, a);
+    assert.equal(a.name, room.draft.name[0]);
+    assert.ok(room.log.length > 100, "they did type: " + room.log.length);
+    assert.ok(pages.every((page) => !page.asked), "nobody is asked about what they typed together");
+    room.reset();
+});
+
+// ---- the page ----
+
+const saves = [];
+let answer = null;
+const options = { chair: ["oak", "ash"], table: ["pine"] };
+globalThis.fetch = async (url, init) => {
+    const path = new URL(url, location.href).pathname;
+    const json = (body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    if (path === "/watchPeople") return json({ recordList: [{ entity: "moqui.Order", id: "O1", more: 0, people: [{ key: 1, mark: "bob", name: "Bob B", username: "bob", editing: true, chat: false }] }] });
+    if (path === "/parts") return json(options[new URLSearchParams(String(init.body)).get("kind")].map((value) => ({ value, label: value })));
+    if (path === "/save") {
+        saves.push(Object.fromEntries(init.body));
+        return new Promise((resolve) => { answer = (body) => resolve(json(body || {})); });
+    }
+    return json({});
+};
+const client = {
+    listeners: [], states: [], open: true,
+    send(message) { if (message.form) { const sent = JSON.parse(JSON.stringify(message)); room.take("me", (told) => this.listeners.forEach((fn) => fn(Object.assign({ tab: watch.tab, key: KEY }, JSON.parse(JSON.stringify(told))))), sent); } return true; },
+    registerListener(topic, fn) { this.listeners.push(fn); },
+    onState(fn) { this.states.push(fn); },
+    isOpen() { return this.open; },
+    hear(message) { this.listeners.forEach((fn) => fn(Object.assign({ tab: watch.tab, key: KEY }, message))); }
+};
+watch.random = () => 0;
+const host = document.createElement("div");
+document.body.appendChild(host);
+const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
+const app = Vue.createApp({
+    data: () => ({ screenContexts: [], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, shown: true, first: { orderId: "O1", name: "First", count: "1,200.5", kind: "chair", part: "oak", at: "2026-12-24 09:00", own: "" } }),
+    methods: { getCsrfToken() {}, addNotify() {}, addContainer() {}, removeContainer() {}, hideContainer() {}, reloadContainer() {}, setUrl() {} },
+    template: `<m-form v-if="shown" name="Edit" action="/save" co-edit="${KEY} ${RECORD}" :fields-initial="first" v-slot="formProps">` +
+        line("name", "Name") + line("count", "Count") + line("own", "Own note") + line("at", "At") +
+        `<m-drop-down name="kind" label="Kind" v-model="formProps.fields.kind" :fields="formProps.fields" :options="[{value:'chair',label:'Chair'},{value:'table',label:'Table'}]"></m-drop-down>
+        <m-drop-down name="part" label="Part" v-model="formProps.fields.part" :fields="formProps.fields" options-url="/parts" :depends-on="{kind:'kind'}" options-load-init :options="[]"></m-drop-down>
+        <q-btn type="submit" id="save">Save</q-btn></m-form><m-float-layer></m-float-layer><m-watch-layer></m-watch-layer>`
+});
+app.use(Quasar, { plugins: moqui.qvt.quasarPlugins(Quasar) });
+app.config.globalProperties.moqui = moqui;
+["m-form", "m-text-line", "m-drop-down", "m-dialog"].concat(Object.keys(floats.components), Object.keys(watch.components)).forEach((name) => app.component(name, moqui.qvt.components[name]));
+moqui.setNumberSeparators("en-US");
+watch.begin({ userId: "me", notificationEndpoint: "/notws", timeZone: "America/New_York" });
+const vm = moqui.webrootVue = app.mount(host);
+watch.start(vm);
+const form = () => moqui.screenForms.find((one) => one.coEdit);
+const button = (name) => $(`[data-watch=${name}]`);
+const press = async (name) => { (await until("the button " + name, () => button(name))).click(); await settle(); };
+const type = async (name, value) => {
+    const el = $(`input[name=${name}]`);
+    el.focus();
+    form().$el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+};
+// the other one in the room, whose frames the test makes
+const heard = [];
+const bob = (message) => room.take("bob", (told) => heard.push(told), message);
+const sets = () => room.log.filter(([mark, message]) => mark === "me" && message.form === "set").map(([, message]) => message);
+
+test("a form others share is offered, and what was typed before is taken along or asked about", async () => {
+    await until("the form", () => form() && together.shares.size);
+    assert.equal(button("together"), null, "nobody else is there");
+    bob({ form: "join" });
+    bob({ form: "set", field: "name", value: "Bob's", no: 1 });
+    bob({ form: "set", field: "count", value: "7.25", no: 2 });
+    await type("name", "Mine");
+    await type("own", "for me alone");
+    client.hear({ watch: "people", records: [["moqui.Order", "O1"]] });
+    client.hear({ form: "open", peers: ["bob"] });
+    await until("who is there", () => $(".m-watch-person"));
+    assert.match(button("together-told").textContent, /Editing together: Bob B/);
+    assert.equal(form().fields.count, "1,200.5", "nothing before the user joins");
+    await press("together");
+    assert.equal(form().fields.count, "7.25");
+    const asked = await until("the question", () => $("[data-conflict=name]"));
+    assert.match(asked.textContent, /Mine: Mine.*Theirs: Bob's/);
+    asked.querySelectorAll(".q-radio")[0].click();
+    await settle();
+    await press("resolve");
+    await until("mine is sent", () => sets().some((one) => one.field === "name" && one.value === "Mine"));
+    assert.ok(!room.log.some(([, message]) => message.field === "own"), "a field the server does not name stays here");
+    assert.equal(room.members.size, 2);
+    await until("the dialog closed", () => !$("[data-conflict=name]"));
+});
+
+test("a value goes as it is the same for all, and what another typed is not the user's own", async () => {
+    await type("count", "1,234.5");
+    await type("at", "2026-12-24 18:30");
+    await until("both", () => sets().filter((one) => ["count", "at"].includes(one.field)).length === 2);
+    const last = (name) => sets().filter((one) => one.field === name).pop().value;
+    assert.equal(last("count"), "1234.5");
+    assert.equal(last("at"), Date.parse("2026-12-24T23:30:00Z"), "the time in New York");
+    await type("at", "2026-12-2_ __:__");
+    await sleep(260);
+    assert.equal(last("at"), Date.parse("2026-12-24T23:30:00Z"), "half a date is not sent");
+    bob({ form: "set", field: "at", value: Date.parse("2026-07-01T12:00:00Z"), no: 3 });
+    bob({ form: "set", field: "count", value: "8.5", no: 4 });
+    await settle();
+    assert.equal(form().fields.at, "2026-07-01 08:00");
+    assert.equal(form().fields.count, "8.5");
+    assert.ok(!watch.typedNames(form()).includes("count"));
+    const before = sets().length;
+    await sleep(260);
+    assert.equal(sets().length, before, "what came from them is not sent back");
+});
+
+test("a control that depends on another's value waits for theirs", async () => {
+    bob({ form: "set", field: "kind", value: "table", no: 5 });
+    bob({ form: "set", field: "part", value: "pine", no: 6 });
+    await sleep(300);
+    assert.deepEqual([form().fields.kind, form().fields.part], ["table", "pine"]);
+    assert.ok(!sets().some((one) => one.field === "part"), "it was not cleared here");
+    form().fields.kind = "chair";
+    await until("cleared for all", () => sets().some((one) => one.field === "part" && one.value !== "pine"));
+});
+
+test("the field another is in shows their name, in the form and in the window", async () => {
+    bob({ form: "focus", field: "count" });
+    const box = await until("the mark", () => $("[data-with]"));
+    assert.equal(box.getAttribute("data-with"), "Bob B");
+    assert.ok(box.querySelector("input[name=count]"));
+    assert.match($(".m-watch-person").textContent, /in Count/);
+    bob({ form: "focus", field: "" });
+    await until("no mark", () => !$("[data-with]"));
+    $("input[name=name]").focus();
+    await until("where the user is", () => room.log.some(([mark, message]) => mark === "me" && message.form === "focus" && message.field === "name"));
+});
+
+test("a save is everyone's, one at a time, and keeps what was typed after it", async () => {
+    bob({ form: "saving" });
+    await until("told", () => /Bob B is saving/.test(button("together-told").textContent));
+    $("#save").click();
+    await sleep(50);
+    assert.equal(saves.length, 0, "it waits for the other's save");
+    bob({ form: "saved", ok: true, fields: Object.fromEntries(Object.entries(room.draft).map(([name, at]) => [name, at[1]])) });
+    await settle();
+    assert.equal(watch.typedNames(form()).join(), "own", "what they saved is saved here too");
+
+    bob({ form: "set", field: "name", value: "From Bob", no: 7 });
+    $("#save").click();
+    await until("the save", () => saves.length === 1 && answer);
+    assert.equal(saves[0].name, "From Bob");
+    bob({ form: "set", field: "name", value: "Later", no: 8 });
+    bob({ form: "set", field: "count", value: "9", no: 9 });
+    answer({});
+    const saved = await until("what was saved", () => room.log.find(([mark, message]) => mark === "me" && message.form === "saved"));
+    assert.equal(saved[1].ok, true);
+    assert.ok(!("name" in saved[1].fields) && !("count" in saved[1].fields), "not what came after the form was sent");
+    assert.deepEqual(Object.keys(room.draft).sort(), ["count", "name"]);
+    assert.equal(form().fields.name, "Later");
+});
+
+test("a form made again is still in the room, and one the user leaves keeps what it shows", async () => {
+    const joins = () => room.log.filter(([mark, message]) => mark === "me" && message.form === "join").length;
+    const before = joins();
+    vm.shown = false;
+    await settle();
+    vm.first = Object.assign({}, vm.first, { name: "Saved" });
+    vm.shown = true;
+    await until("joined again", () => joins() > before && form() && form().fields.name === "Later");
+    assert.equal(form().hasFieldsChanged, true);
+    assert.equal(watch.typedNames(form()).length, 0);
+    await press("together-stop");
+    assert.equal(room.members.has("me"), false);
+    bob({ form: "set", field: "name", value: "Without me", no: 10 });
+    await settle();
+    assert.equal(form().fields.name, "Later");
+    assert.ok(watch.typedNames(form()).includes("name"), "it is the user's own now");
+});

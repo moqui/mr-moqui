@@ -2275,7 +2275,8 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     // what a render on the peer read for the tab here, a second before the change above
     let rendered = |target: &str, load: u64| {
         serde_json::json!({ "target": target, "user": "ada", "tab": "t1", "session": "S1", "scope": "s1", "load": load,
-            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true]] })
+            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true]],
+            "forms": [[77, record("W1"), JOB, "W1", [["jobName", "text"]]]] })
     };
     hear(rendered("inst-other", 2));
     assert!(watches.watchers_of(record("W1")).is_empty(), "for another member");
@@ -2287,6 +2288,13 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         "changed since it was read"
     );
     assert!(watches.show(key.clone(), session(), 1, live(3)).is_empty());
+    // with the form it drew, as this member would say it of its own render
+    let shown = watches.form_of(&key, 1, 77).unwrap();
+    assert!(shown.form.kind("jobName") == Some("text") && shown.age >= 1_000);
+    assert_eq!(
+        watch::cluster::form_json(&shown.form),
+        serde_json::json!([77, record("W1"), JOB, "W1", [["jobName", "text"]]])
+    );
 
     // who has the record open is told both ways
     let people = || {

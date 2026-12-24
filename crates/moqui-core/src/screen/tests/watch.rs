@@ -23,7 +23,7 @@ use moqui_lib::object::Value;
 use super::{header_value, request, webroot, World};
 use crate::screen::serve_at;
 use crate::watch::check::CHECK_HEADER;
-use crate::watch::{record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
+use crate::watch::{form_text, record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
 use crate::web::{WebRequest, WebResponse};
 
 const JOB: &str = "moqui.basic.print.PrintJob";
@@ -339,4 +339,92 @@ fn only_a_check_the_server_asked_for_is_no_tarpit_hit() {
     assert_eq!(hits(), 2, "told to look");
     page.check("/Point/read", "tab1;;row;4");
     assert_eq!(hits(), 3, "told once, and looked");
+}
+
+/// A form of a record is known by the same key to all who have it open, and says which fields its user may edit there: not
+/// what is only shown, hidden, disabled, a password, encrypted in some entity, or said to be the user's own. A form that adds a record, one
+/// of a script's map that names no entity, and one turned off are their user's alone.
+#[test]
+fn a_form_of_a_record_says_what_its_user_may_edit() {
+    let page = Page::open("forms");
+    let form = |name: &str, more: &str, fields: &str| {
+        format!("<form-single name=\"{name}\" transition=\"save\" {more}>{fields}</form-single>")
+    };
+    let field = |name: &str, more: &str, widget: &str| {
+        format!("<field name=\"{name}\" {more}><default-field>{widget}</default-field></field>")
+    };
+    let line = "<text-line/>";
+    let own = [
+        field("printJobId", "", "<hidden/>"),
+        field("jobName", "", line),
+        field("copies", "", line),
+        field("jobId", "", "<text-line input-type=\"number\"/>"),
+        field("statusId", "", "<display/>"),
+        field("username", "co-edit=\"false\"", line),
+        field("contentType", "", "<text-line disabled=\"true\"/>"),
+        field("createdDate", "", "<date-time type=\"date-time\"/>"),
+        field("comments", "", line),
+    ]
+    .concat();
+    let made = [
+        field("jobName", "", line),
+        field("comments", "", "<text-area/>"),
+        field("secret", "", "<password/>"),
+        field("apiKey", "", line),
+    ]
+    .concat();
+    let entity = format!("co-edit=\"{JOB}\"");
+    let widgets = [
+        form("Own", "map=\"point\"", &own),
+        form("Made", &format!("map=\"made\" {entity}"), &made),
+        form("Adds", &format!("map=\"adds\" {entity}"), &made),
+        form("Plain", "map=\"made\"", &made),
+        form("Off", "map=\"point\" co-edit=\"false\"", &own),
+    ]
+    .concat();
+    let screen = format!(
+        "<screen require-authentication=\"false\"><transition name=\"save\"><default-response type=\"none\"/></transition>\
+         <actions><script>context.point = ec.entity.find(\"{JOB}\").condition(\"printJobId\", ec.web.parameters.id).disableAuthz().one();\
+         context.made = {{ printJobId: \"P1\", jobName: \"x\" }}; context.adds = {{ printJobId: \"\" }};</script></actions>\
+         <widgets>{widgets}</widgets></screen>"
+    );
+    std::fs::write(
+        std::path::Path::new(&page.root)
+            .with_file_name("Root")
+            .join("Forms.xml"),
+        screen,
+    )
+    .unwrap();
+    let answer = page.get("/Forms.qvt", "t1;;s1;1");
+    assert_eq!(answer.status, 200, "{}", answer.body_text());
+    let body = answer.body_text();
+    let forms = page.world.facade.watches().take_new_forms();
+    let fields = |at: usize| {
+        let form = &forms[at].1;
+        let fields = form.fields.iter().map(|(name, kind)| format!("{name}:{kind}"));
+        fields.collect::<Vec<String>>().join(" ")
+    };
+    assert_eq!(forms.len(), 2, "{body}");
+    assert_eq!(
+        fields(0),
+        "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm"
+    );
+    assert_eq!(fields(1), "jobName:text comments:text");
+    for (_, form) in &forms {
+        let known = format!("co-edit=\"{} {JOB} P1\"", form_text(form.key));
+        assert!(body.contains(&known), "{known}: {body}");
+    }
+    assert_eq!(body.matches("co-edit=").count(), 2);
+    let _ = page.get("/Forms.qvt", "t2;;s1;1");
+    let again: Vec<u64> = page
+        .world
+        .facade
+        .watches()
+        .take_new_forms()
+        .iter()
+        .map(|(_, form)| form.key)
+        .collect();
+    assert_eq!(again, [forms[0].1.key, forms[1].1.key]);
+    // a request that is no tab's draws the form as it always was
+    assert!(!page.get("/Forms.qvt", "").body_text().contains("co-edit="));
 }

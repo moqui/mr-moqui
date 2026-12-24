@@ -1581,6 +1581,11 @@ created() {
 The callback runs when the user applies the changes, with the paths whose answers are others now. It loads them again and
 keeps what the user is writing. A screen that asks nothing is left alone, as one with live updates of its own (Chat) should be.
 
+A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
+`co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when
+another field changes asks `moqui.together.others(fields, name)` first: true when another person set that field, whose value
+of this one comes too.
+
 Who else has the record of the page's `<context>` open is shown by `moqui.watch` too, asked of `/watchPeople` as the user.
 Its chat opens in the tray: `moqui.chat.showRoom(chatRoomId)` shows a room there from any code of the page, for a user who has
 the chat tab (`moqui.chat.canShowRoom()`).

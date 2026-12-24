@@ -96,11 +96,13 @@
             ["pointerdown", "keydown"].forEach((name) => doc.addEventListener(name, watch.used, { capture: true, passive: true }));
             watch.renewTimer = setInterval(watch.renew, MINUTE / 2);
             watch.registerNotice();
+            if (moqui.together) moqui.together.start();
             watch.say(true);
         },
         // The preference turned off or on. On takes a page made anew, as what is shown was not registered.
         stop() {
             if (!watch.on) return;
+            if (moqui.together) moqui.together.stop();
             watch.parts.clear();
             watch.sendLive();
             watch.on = false;
@@ -302,17 +304,34 @@
             const now = list.filter((record) => record.people.length);
             const came = now.some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
             state.people = now;
-            if (!now.length) state.peopleOpen = false;
-            else if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
+            if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
+            // the fields others are in show their names
+            if (moqui.together) moqui.together.shares.forEach(moqui.together.mark);
             watch.drawPeople();
+        },
+        // The records the window is about: those others have open, and those they edit together with nobody the user may see there.
+        shownRecords() {
+            const { people } = watch.state;
+            const rooms = moqui.together ? Object.values(moqui.together.state.rooms) : [];
+            return people.concat(rooms.filter((room) => (room.offers.length || room.peers.length) && !people.some((record) => record.entity === room.entity && record.id === room.id))
+                .map((room) => ({ entity: room.entity, id: room.id, people: [], more: 0 })));
+        },
+        // Others edit a form of the page together: the window says so, also when it was folded to its chip.
+        offered() {
+            const state = watch.state;
+            if (watch.floating() && watch.shownRecords().length) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
         },
         showPeople(open) {
             const state = watch.state;
-            state.peopleOpen = open && state.people.length > 0;
+            state.peopleOpen = open;
             if (!open) state.people.forEach((record) => watch.peopleClosed.add(record.entity + " " + record.id));
             watch.drawPeople();
         },
-        drawPeople() { watch.draw(PEOPLE, watch.state.peopleOpen); },
+        drawPeople() {
+            const state = watch.state;
+            if (state.peopleOpen && !watch.shownRecords().length) state.peopleOpen = false;
+            watch.draw(PEOPLE, state.peopleOpen);
+        },
         // How a person is called: by a name this user may see, or not at all.
         personName: (person) => person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
         // The record as the page calls it (m-screen-context), else by its id.
@@ -364,10 +383,17 @@
         // What is shown by a page in use is registered again before the server lets it go.
         renew() {
             const now = watch.now();
+            // a form that is shared is followed by who only looks on too
+            if (moqui.together && watch.visible() && now - watch.usedAt < 30 * MINUTE) moqui.together.due(now).forEach(watch.look);
             if (!watch.visible() || now - watch.usedAt > 5 * MINUTE) return;
             watch.parts.forEach((part) => {
                 if (part.live && !part.due && now - part.at > watch.expireMs - 2 * MINUTE) part.due = now;
             });
+            watch.pump();
+        },
+        // A part is looked at again now.
+        look(part) {
+            if (!part.due) part.due = watch.now();
             watch.pump();
         },
         // One check at a time, of a page that is looked at.
@@ -435,7 +461,14 @@
             // the user's own save in this tab: what it answered with is what they saw
             if (told.own && !told.changed && !part.pending) { Object.assign(part, { text: result.text, textAt: madeAt }); return; }
             const before = part.pending;
-            watch.pend(part, { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result });
+            const change = { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result };
+            // what one of those who edit the form together saved: they all saw it as it was typed
+            if (moqui.together && moqui.together.takes(part)) {
+                part.pending = change;
+                if (watch.apply({ part })) return;
+                part.pending = before;
+            }
+            watch.pend(part, change);
         },
 
         // ---- what a page says ----
@@ -644,6 +677,11 @@
             for (let at = vm; at; at = at.$parent) if (at === outer) return true;
             return false;
         },
+        // The part a component is in, the nearest one.
+        partOf(vm) {
+            for (let at = vm; at; at = at.$parent) if (at.watchPart_ && at.watchPart_.live) return at.watchPart_;
+            return null;
+        },
         formsIn(part) {
             const owner = watch.ownerOf(part);
             return watch.forms().filter((form) => watch.within(form, owner));
@@ -741,16 +779,18 @@
             return out;
         },
 
-        // Put the changes in. anyway: also what cannot be kept is given up. lists: the lists alone.
+        // Put the changes in. anyway: also what cannot be kept is given up. lists: the lists alone. part: that one alone, when
+        // nothing has to be asked for it.
         apply(options) {
             const opts = options || {};
-            let parts = watch.applicable().filter((part) => !opts.lists || part.pending.what === "list");
+            let parts = watch.applicable().filter((part) => (opts.part ? part === opts.part : !opts.lists || part.pending.what === "list"));
             if (!parts.length) return false;
             // what is inside a screen made anew loads by itself
             const anew = parts.filter((part) => part.kind === "screen");
             parts = parts.filter((part) => !watch.inside(part, anew));
             const kept = parts.reduce((all, part) => all.concat(watch.keepOf(part)), []);
             const blocked = opts.anyway ? [] : watch.cannotKeep(parts, kept);
+            if (blocked.length && opts.part) return false;
             if (blocked.length) {
                 if (watch.state.notice) watch.state.notice.blocked = blocked.map((text) => (text.length > 80 ? text.slice(0, 80) + "…" : text));
                 else { watch.state.notice = { by: "", typed: true, blocked, lists: true }; watch.state.postponed = false; watch.drawNotice(); }
@@ -806,14 +846,20 @@
                 form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
                 const theirs = copy(values[at]);
                 if (same(theirs, item.base) || same(theirs, item.mine)) form.fields[at] = item.mine;
-                else watch.state.conflicts.push({ form: raw({ vm: form }), name: at, label: item.label, mine: raw({ value: item.mine }), theirs: raw({ value: theirs }),
-                    mineText: item.mineText, theirsText: "", text: item.text, choice: "", edited: item.text ? String(item.mine === null || item.mine === undefined ? "" : item.mine) : "" });
+                else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
                 return false;
             });
-            if (watch.state.conflicts.length) {
-                clearTimeout(watch.conflictTimer);
-                watch.conflictTimer = setTimeout(watch.ask, 150);
-            }
+        },
+        // The user and another gave a field two values: it shows the other's now, and is asked about soon, with any others.
+        // mine: {value, text (as it was shown), label, typed (it is a text)}.
+        conflict(form, name, mine) {
+            const typed = mine.typed === undefined ? watch.isText(form, name) : mine.typed;
+            // one is asked about once: what it showed last is theirs
+            watch.state.conflicts = watch.state.conflicts.filter((item) => item.form.vm !== form || item.name !== name);
+            watch.state.conflicts.push({ form: raw({ vm: form }), name, label: mine.label || watch.labelOf(form, name), mine: raw({ value: mine.value }), theirs: raw({ value: copy(form.fields[name]) }),
+                mineText: mine.text, theirsText: "", text: typed, choice: "", edited: typed ? String(mine.value === null || mine.value === undefined ? "" : mine.value) : "" });
+            clearTimeout(watch.conflictTimer);
+            watch.conflictTimer = setTimeout(watch.ask, 150);
         },
         // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
         merge(form, now) {
@@ -932,26 +978,48 @@
         data() { return { s: watch.state, busy: false }; },
         template:
             '<div class="m-watch-notice">' +
-                '<div v-for="record in s.people" :key="record.entity + record.id" :data-record="record.id">' +
+                '<div v-for="record in records" :key="record.entity + record.id" :data-record="record.id">' +
                     '<div role="status" v-text="headline(record)"></div>' +
                     '<div v-for="person in record.people" :key="person.key" class="row items-center no-wrap q-gutter-x-sm m-watch-person">' +
                         '<q-icon name="sym_o_person" size="sm" aria-hidden="true"></q-icon>' +
                         '<div class="col ellipsis"><span v-text="nameOf(person)"></span>' +
                             '<span v-if="person.name && person.username && person.username !== person.name" class="text-caption m-muted q-ml-xs" v-text="person.username"></span></div>' +
-                        '<span v-if="person.editing" class="text-caption m-muted" v-text="t(\'editing\')"></span>' +
+                        '<span v-if="doing(record, person)" class="text-caption m-muted ellipsis" v-text="doing(record, person)"></span>' +
                         '<q-btn v-if="mayChat && person.chat" dense flat round size="sm" icon="sym_o_chat" :disable="busy" data-watch="chat" :aria-label="chatLabel(person)" :title="chatLabel(person)" @click="chat(record, person)"></q-btn></div>' +
                     '<div v-if="record.more" class="text-caption m-muted" v-text="t(\'and ${n} more\').replace(\'${n}\', record.more)"></div>' +
                     '<q-btn v-if="mayChat && record.people.filter((person) => person.chat).length > 1" dense flat no-caps color="primary" icon="sym_o_forum" :disable="busy" data-watch="chat-all" :label="t(\'Chat with all\')" @click="chat(record, null)"></q-btn>' +
+                    '<div v-if="told(record)" class="text-caption" role="status" data-watch="together-told" v-text="told(record)"></div>' +
+                    '<q-btn v-if="roomOf(record).can && !roomOf(record).on" dense no-caps color="primary" icon="sym_o_edit_note" :flat="!roomOf(record).offers.length" :unelevated="roomOf(record).offers.length > 0" class="q-px-sm" data-watch="together"' +
+                        ' :label="roomOf(record).offers.length ? t(\'Join\') : t(\'Edit together\')" @click="together(record, true)"></q-btn>' +
+                    '<q-btn v-if="roomOf(record).on" dense flat no-caps icon="sym_o_edit_off" class="q-px-sm" data-watch="together-stop" :label="t(\'Stop editing together\')" @click="together(record, false)"></q-btn>' +
                 '</div>' +
                 '<div v-if="bar" class="row m-watch-buttons"><q-btn dense flat no-caps data-watch="people-close" :label="t(\'Close\')" @click="close"></q-btn></div>' +
             '</div>',
         props: { bar: Boolean },
-        computed: { mayChat() { return !!(moqui.chat && moqui.chat.canShowRoom && moqui.chat.canShowRoom()); } },
+        computed: {
+            records() { return watch.shownRecords(); },
+            mayChat() { return !!(moqui.chat && moqui.chat.canShowRoom && moqui.chat.canShowRoom()); }
+        },
         methods: {
             t(text) { return moqui.t(text); },
             nameOf(person) { return watch.personName(person); },
+            // how the record's forms on this page are edited together (WebrootTogether.js)
+            roomOf(record) { return (moqui.together && moqui.together.state.rooms[record.entity + " " + record.id]) || { can: false, on: false, peers: [], offers: [], saving: "" }; },
+            together(record, on) { const key = record.entity + " " + record.id; if (on) moqui.together.begin(key); else moqui.together.end(key); },
+            doing(record, person) {
+                const peer = this.roomOf(record).on && this.roomOf(record).peers.find((one) => one.mark === person.mark);
+                return peer ? (peer.label ? this.t("in ${field}").replace("${field}", () => peer.label) : this.t("editing with you")) : person.editing ? this.t("editing") : "";
+            },
+            told(record) {
+                const room = this.roomOf(record);
+                if (room.saving) return this.t("${name} is saving.").replace("${name}", () => moqui.together.nameOf(room.saving));
+                if (room.on) return room.peers.length ? this.t("What you each type is seen by all, and the first to save saves all of it.") : this.t("Nobody else is editing it with you now.");
+                if (!room.offers.length) return "";
+                const names = Array.from(new Set(room.offers.map((mark) => moqui.together.nameOf(mark)))).join(", ");
+                return this.t("Editing together: ${names}").replace("${names}", () => names);
+            },
             headline(record) {
-                const count = record.people.length + (record.more || 0);
+                const count = Math.max(1, record.people.length + (record.more || 0));
                 const text = count === 1 ? this.t("Someone else has \"${name}\" open") : this.t("${n} others have \"${name}\" open");
                 return text.replace("${n}", String(count)).replace("${name}", () => watch.titleOf(record));
             },
@@ -974,8 +1042,8 @@
             // in its window once that is there; a bar where nothing floats
             bar() { return !watch.floating(); },
             peopleTarget() { return moqui.floats && moqui.floats.target ? moqui.floats.target(PEOPLE, "") : null; },
-            peopleShown() { return this.s.peopleOpen && this.s.people.length > 0 && (!!this.peopleTarget || this.bar); },
-            peopleCount() { return this.s.people.reduce((most, record) => Math.max(most, record.people.length + (record.more || 0)), 0); },
+            peopleShown() { return this.s.peopleOpen && watch.shownRecords().length > 0 && (!!this.peopleTarget || this.bar); },
+            peopleCount() { return watch.shownRecords().reduce((most, record) => Math.max(most, 1, record.people.length + (record.more || 0)), 0); },
             shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
             decided() { return this.s.conflicts.every((item) => item.choice); }
         },

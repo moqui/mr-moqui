@@ -153,6 +153,7 @@ impl Watches {
         Seen {
             records,
             focus,
+            forms: Vec::new(),
             mark: Mark {
                 number: mark.number,
                 at: mark.at.saturating_sub(age),

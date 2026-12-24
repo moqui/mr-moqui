@@ -24,12 +24,12 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Change, Credential, Focus, Interest, Origin, Part, PeopleNews, Present, Shared, SharedChange, TabKey, Watches,
+    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Present, Shared, SharedChange, TabKey, Watches,
 };
 use crate::cluster;
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
-use crate::notify::{self, TopicMessage, ENTITY_WATCH};
+use crate::notify::{self, TopicMessage, ENTITY_WATCH, FORM_DRAFT};
 
 /// A member with tabs says so again this often,
 const SAY_EVERY: Duration = Duration::from_secs(30);
@@ -214,6 +214,7 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
         "focus": seen.focus().iter()
             .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers]))
             .collect::<Vec<Json>>(),
+        "forms": seen.forms().iter().map(|form| form_json(form)).collect::<Vec<Json>>(),
     });
     let message = TopicMessage {
         origin_id: notify::origin_id().to_string(),
@@ -228,6 +229,63 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
         );
     }
     true
+}
+
+pub(crate) fn form_json(form: &Form) -> Json {
+    let fields: Vec<Json> = form
+        .fields
+        .iter()
+        .map(|(name, kind)| json!([&**name, &**kind]))
+        .collect();
+    json!([form.key, form.record, &*form.entity, &*form.id, fields])
+}
+
+fn form_of(form: &Json) -> Option<Form> {
+    let text = |value: &Json| value.as_str().map(Arc::from);
+    let fields = form.get(4)?.as_array()?.iter();
+    Some(Form {
+        key: form.get(0)?.as_u64()?,
+        record: form.get(1)?.as_u64()?,
+        entity: text(form.get(2)?)?,
+        id: text(form.get(3)?)?,
+        fields: fields
+            .filter_map(|field| Some((text(field.get(0)?)?, text(field.get(1)?)?)))
+            .collect(),
+    })
+}
+
+/// Whether another member of the cluster has tabs open that may share a form's draft with those here: none over the notify
+/// transport ([`notify::FORM_DRAFT`]).
+#[must_use]
+pub fn drafts_are_shared(factory: &ExecutionContextFactory) -> bool {
+    let with_tabs = sharing(factory).is_some_and(|sharing| !lock(&sharing.others).with_tabs.is_empty());
+    with_tabs && crate::context::conf_env::setting("cluster-member@transport") != "notify"
+}
+
+/// Take it that another member has tabs, as after its word, for a test of what is sent to it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_tabs_for_test(factory: &Arc<ExecutionContextFactory>) {
+    if sharing(factory).is_none() {
+        install(factory);
+    }
+    if let (Some(facade), Some(sharing)) = (factory.entity(), sharing(factory)) {
+        let interest = facade.watches().take_interest();
+        lock(&sharing.others)
+            .with_tabs
+            .insert("another".to_string(), (Instant::now(), interest));
+    }
+}
+
+/// Send `body` of a form's draft to the other members.
+pub fn publish_draft(facade: &EntityFacade, body: Json) {
+    let message = TopicMessage {
+        origin_id: notify::origin_id().to_string(),
+        message_id: String::new(),
+        body,
+    };
+    if let Err(err) = cluster::publish(facade, FORM_DRAFT, &message) {
+        tracing::warn!("A form's draft was not told to the cluster: {}", err.message());
+    }
 }
 
 fn shared_body(own: &str, shared: &Shared) -> Json {
@@ -343,7 +401,10 @@ fn take_part(watches: &Watches, body: &Json) {
             viewers: one.get(3)?.as_bool()?,
         })
     });
-    let seen = watches.seen_elsewhere(records, focus.collect(), number("age").unwrap_or_default());
+    let forms = list(body, "forms").iter().filter_map(form_of).map(Arc::new).collect();
+    let seen = watches
+        .seen_elsewhere(records, focus.collect(), number("age").unwrap_or_default())
+        .with_forms(forms);
     let part = Part {
         key: TabKey { user, tab },
         credential,

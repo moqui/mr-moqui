@@ -21,7 +21,8 @@ pub mod cluster;
 
 use std::sync::Arc;
 
-use moqui_lib::object::Value;
+use moqui_db::model::EntityDefinition;
+use moqui_lib::object::{to_plain_string, Value};
 
 pub use moqui_entity::entity::watch::*;
 
@@ -230,6 +231,87 @@ pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
         let values = FieldMap::from([(field, Value::string(id))]);
         read::record(&facade, entity_name, &values, Some(viewers));
     }
+}
+
+/// The form `name` of the screen at `location`, which the screen on this thread draws now, for others who have it open to
+/// fill it in with this user: its key, its entity and its record's id with a space between; none for one that is its
+/// user's alone. Its record is of the entity `declared` (the form's `co-edit`), or of `map_entity` when the form's map is
+/// an entity value; its key values are those in the context, where the map's are first. [`form_fields`] says which fields
+/// the user may edit.
+pub(crate) fn form(location: &str, name: &str, declared: &str, map_entity: Option<String>) -> Option<String> {
+    if !read::on() || declared == "false" || name.is_empty() {
+        return None;
+    }
+    let entity = match declared {
+        "" | "true" => map_entity?,
+        declared => declared.to_string(),
+    };
+    let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()?;
+    let watches = facade.watches();
+    if !watches.settings().co_edit || !shows_people() {
+        return None;
+    }
+    let names = |entity: &EntityDefinition| entity.pk_field_names().iter().map(|name| Arc::from(&**name)).collect();
+    let fields: Vec<Arc<str>> = facade.with_entity(&entity, |entity, _, _| Ok(names(entity))).ok()?;
+    let mut values = FieldMap::new();
+    for field in fields {
+        let value = crate::script::context_value(&field).filter(|value| !to_plain_string(value).is_empty())?;
+        values.insert(field, value);
+    }
+    // of an entity whose records are watched and whose viewers may be shown
+    let record = shown_record(&facade, &entity, &values)?;
+    let key = watches.form_key(location, name, record.key)?;
+    let text = format!("{} {} {}", form_text(key), record.entity, record.id);
+    let form = Form {
+        key,
+        record: record.key,
+        entity: record.entity,
+        id: record.id,
+        fields: Vec::new(),
+    };
+    read::form(form).then_some(text)
+}
+
+/// The fields of the form [`form`] answered with `text` that were drawn for the user to edit, each with how its value is
+/// written. An encrypted field, one with the name of an encrypted field, and one no AI may read are not shared; of a form that does not say it is edited together
+/// (`own`), only the record's own fields are.
+pub(crate) fn form_fields(text: &str, own: bool, fields: Vec<(Arc<str>, Arc<str>)>) {
+    let Some(key) = text.split(' ').next().and_then(form_number) else {
+        return;
+    };
+    let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
+        return;
+    };
+    read::form_fields(key, |entity| {
+        let shared = facade.with_entity(entity, |entity, _, model| {
+            let shared = fields.into_iter().filter_map(|(name, kind)| match entity.field(&name) {
+                Some(field) if field.encrypt || field.ai_opt_out => None,
+                // a number that nothing says is one but its field
+                Some(field) if &*kind == "text" && is_number(&field.field_type) => Some((name, Arc::from("number"))),
+                Some(_) => Some((name, kind)),
+                None if own || model.is_encrypted_name(&name) => None,
+                None => Some((name, kind)),
+            });
+            Ok(shared.collect())
+        });
+        // of an entity that cannot be looked up nothing is shared
+        shared.unwrap_or_default()
+    });
+}
+
+fn is_number(field_type: &str) -> bool {
+    field_type.starts_with("number-") || field_type.starts_with("currency-")
+}
+
+/// A form's key as a page has it.
+#[must_use]
+pub fn form_text(key: u64) -> String {
+    format!("{key:016x}")
+}
+
+#[must_use]
+pub fn form_number(text: &str) -> Option<u64> {
+    (text.len() == 16).then(|| u64::from_str_radix(text, 16).ok()).flatten()
 }
 
 /// Whether the signed-in user is shown to others at a record, and they to them: nobody from outside is (`EXTERNAL_USER`).

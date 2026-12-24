@@ -137,6 +137,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, shutdown: tokio::syn
     let waiting = Arc::new(tokio::sync::Notify::new());
     let waker = Arc::clone(&waiting);
     facade.watches().set_waker(Some(Arc::new(move || waker.notify_one())));
+    super::form::start(factory);
     tokio::spawn(run(Arc::downgrade(factory), waiting, shutdown));
 }
 
@@ -191,6 +192,7 @@ fn turn(factory: &ExecutionContextFactory, sweep: bool) {
             watches.people_not_told(&news);
         }
     }
+    super::form::turn(factory, sweep);
 }
 
 fn people_text(news: &PeopleNews) -> String {

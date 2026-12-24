@@ -387,6 +387,14 @@
         const bind = (name, value) => (st.inForm ? { "v-model": fieldRef(name), ":fields": "formProps.fields" } : { "model-value": value });
         const bindOnly = (name, value) => (st.inForm ? { "v-model": fieldRef(name) } : { "model-value": value });
 
+        // A field the user may edit in a form others may fill in with them (sri.coEditForm): its name, and how its value is written,
+        // which their browsers read it by (WebrootTogether.js). Not a hidden, password, file or find field, nor one that says so.
+        const together = (n, kind, disabled) => {
+            const field = fieldOf(n);
+            if (!st.coEdit || disabled || st.disabled || at(field, "co-edit") === "false" || at(field, "ai-opt-out") === "true") return;
+            st.coEdit.push([fnm(n), kind]);
+        };
+
         const validation = (sub) => (at(sub, "validate-service") || at(sub, "validate-entity") ? sri.getFieldValidation(sub) : { classes: "" });
         const validate = (sub) => {
             const v = validation(sub);
@@ -646,6 +654,7 @@
                     "depends-optional": at(n, "depends-optional") === "true" ? true : null, tooltip: tip(n),
                     ":options": value ? js_([{ value, label: initialText || value }]) : "[]", "options-load-init": value ? true : null
                 }, bind(name, value))) + "></m-drop-down>");
+                together(n, "choice");
                 return;
             }
             const align = at(fieldOf(n), "align");
@@ -667,6 +676,8 @@
                 });
             }
             w("<m-text-line" + A(Object.assign(attrs, bind(name, value))) + "></m-text-line>");
+            // the browser's own number input has one form for all
+            if (attrs.type !== "password") together(n, attrs.type === "number" ? "plain" : check.number ? "number" : "text", disabled);
         };
 
         // A scan field (scan-input): m-scan-input posts the text to the scanResolve transition of this screen, which runs the
@@ -703,6 +714,7 @@
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
             }, bindOnly(name, sri.getFieldValueString(n)))) + "></m-text-area>");
+            together(n, "text", at(n, "read-only") === "true");
         };
 
         const password = (n) => {
@@ -773,6 +785,8 @@
                 format: maskFormat(format), ...requiredAttrs(n, check), ":rules": at(n, "rules") ? "[" + at(n, "rules") + "]" : null,
                 "auto-year": at(n, "auto-year") || "true", ":minute-step": at(n, "minute-stepping") || "5", form: owner(), tooltip: tip(n)
             }, bindOnly(name, value))) + "></m-date-time>");
+            // a date and time is another text in another time zone; a date or a time alone is the same for all
+            together(n, /^(date|time)$/.test(at(n, "type")) ? "text" : "instant " + maskFormat(format));
         };
 
         const timeRangeNames = (n) => [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
@@ -919,6 +933,7 @@
                 }, st.inForm ? { "v-model": fieldRef(name + "_not") } : { "model-value": param(name + "_not") === "Y" ? "Y" : "N" })) + "></m-check></template>";
             }
             w(out + "</m-drop-down>");
+            together(n, multiple ? "choices" : "choice");
         };
 
         const checkOrRadio = (n, kind) => {
@@ -939,6 +954,7 @@
             };
             const model = st.inForm ? { "v-model": fieldRef(name) } : kind === "checkbox" ? { ":model-value": js_(value) } : { "model-value": value };
             w("<" + tag + A(Object.assign(attrs, model)) + "></" + tag + ">");
+            together(n, kind === "checkbox" ? "choices" : "choice");
         };
 
         // ---- display ----
@@ -1459,6 +1475,9 @@
             st.disabled = url.getDisableLink();
             const isForm = !url.isScreenUrl() || url.isTransition();
             const tag = isForm ? "m-form" : "m-form-link";
+            // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+            const shared = isForm && !skipStart && !st.disabled ? sri.coEditForm(at(n, "name"), at(n, "co-edit")) : null;
+            st.coEdit = shared ? [] : null;
             const bodyParameters = at(n, "body-parameters") ? at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item) : null;
             const attrs = {
                 name: formId, id: formId, action: url.path,
@@ -1469,18 +1488,20 @@
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null,
-                ":parent-checkbox-set": st.selectedForm ? "formProps" : null,
+                ":parent-checkbox-set": st.selectedForm ? "formProps" : null, "co-edit": shared || null,
                 "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs)),
                 ":validation-errors-initial": isForm ? savedErrors(at(n, "name")) : null
             };
             w((skipStart ? "" : '<div class="q-my-md"><' + tag + A(attrs) + ">"));
             // A form the user may not submit says why its fields are disabled, rather than open with nothing to do.
             if (isForm && st.disabled && !skipStart) w('<p class="m-muted" role="note">' + t(L("You do not have permission to submit this form, so its fields are read-only.")) + "</p>");
-            return { skipStart, tag };
+            return { skipStart, tag, shared };
         };
 
         const formClose = (n, opened) => {
             if (!opened.skipStart) w("</" + opened.tag + "></div>\n");
+            // a form that names no record of its own shares the fields of the record its map is
+            if (opened.shared) sri.coEditFields(opened.shared, !at(n, "co-edit") || at(n, "co-edit") === "true", st.coEdit);
             pop();
         };
 

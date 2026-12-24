@@ -18629,7 +18629,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-watch-people": { hash: "99124214", make: function (Vue) {
+        "m-watch-people": { hash: "440a82ce", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createCommentVNode: _createCommentVNode, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -18637,7 +18637,7 @@
               const _component_q_btn = _resolveComponent("q-btn")
 
               return (_openBlock(), _createElementBlock("div", { class: "m-watch-notice" }, [
-                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.people, (record) => {
+                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.records, (record) => {
                   return (_openBlock(), _createElementBlock("div", {
                     key: record.entity + record.id,
                     "data-record": record.id
@@ -18668,11 +18668,11 @@
                               }, null, 8, ["textContent"]))
                             : _createCommentVNode("", true)
                         ]),
-                        (person.editing)
+                        (_ctx.doing(record, person))
                           ? (_openBlock(), _createElementBlock("span", {
                               key: 0,
-                              class: "text-caption m-muted",
-                              textContent: _toDisplayString(_ctx.t('editing'))
+                              class: "text-caption m-muted ellipsis",
+                              textContent: _toDisplayString(_ctx.doing(record, person))
                             }, null, 8, ["textContent"]))
                           : _createCommentVNode("", true),
                         (_ctx.mayChat && person.chat)
@@ -18712,6 +18712,43 @@
                           label: _ctx.t('Chat with all'),
                           onClick: $event => (_ctx.chat(record, null))
                         }, null, 8, ["disable", "label", "onClick"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.told(record))
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 2,
+                          class: "text-caption",
+                          role: "status",
+                          "data-watch": "together-told",
+                          textContent: _toDisplayString(_ctx.told(record))
+                        }, null, 8, ["textContent"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.roomOf(record).can && !_ctx.roomOf(record).on)
+                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                          key: 3,
+                          dense: "",
+                          "no-caps": "",
+                          color: "primary",
+                          icon: "sym_o_edit_note",
+                          flat: !_ctx.roomOf(record).offers.length,
+                          unelevated: _ctx.roomOf(record).offers.length > 0,
+                          class: "q-px-sm",
+                          "data-watch": "together",
+                          label: _ctx.roomOf(record).offers.length ? _ctx.t('Join') : _ctx.t('Edit together'),
+                          onClick: $event => (_ctx.together(record, true))
+                        }, null, 8, ["flat", "unelevated", "label", "onClick"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.roomOf(record).on)
+                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                          key: 4,
+                          dense: "",
+                          flat: "",
+                          "no-caps": "",
+                          icon: "sym_o_edit_off",
+                          class: "q-px-sm",
+                          "data-watch": "together-stop",
+                          label: _ctx.t('Stop editing together'),
+                          onClick: $event => (_ctx.together(record, false))
+                        }, null, 8, ["label", "onClick"]))
                       : _createCommentVNode("", true)
                   ], 8, ["data-record"]))
                 }), 128)),

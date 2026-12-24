@@ -20,7 +20,7 @@
 //!     made now shows the record. `focus`: it is what the screen is about, so those who have it open see each other,
 //!     unless `viewers` is false.
 //! ec.entity.noteChanged(entityName, pk, fieldNames) -> the record was changed by code with its own SQL
-//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing}] of the tabs whose screen is about it;
+//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing, mark}] of the tabs whose screen is about it;
 //!     tabId is null for a user at another member of the cluster
 //! ec.entity.getLastChange(entityName, pk) -> {userId, millisAgo} of the last change those tabs were told of; null when
 //!     there was none, or no user made it
@@ -82,10 +82,9 @@ fn get_watchers(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let entity = call.text_or_empty(0);
     let facade = entity_facade()?;
     let key = record(&facade, &entity, call)?;
-    let watchers = match record_key(&facade, &entity, &key).map_err(lib)? {
-        Some(key) => facade.watches().watchers_of(key),
-        None => Vec::new(),
-    };
+    let record = record_key(&facade, &entity, &key).map_err(lib)?;
+    let watchers = record.map_or_else(Vec::new, |key| facade.watches().watchers_of(key));
+    let mark = |user: &str| record.and_then(|record| facade.watches().mark_of(user, record));
     let rows = watchers.into_iter().filter(|watcher| watcher.shown).map(|watcher| {
         let mut row = ValueMap::default();
         row.insert("userId".to_string(), Value::string(&*watcher.key.user));
@@ -93,6 +92,8 @@ fn get_watchers(call: &mut Call<'_>) -> Result<Ret, HostError> {
         row.insert("tabId".to_string(), tab.map_or(Value::Null, Value::string));
         row.insert("visible".to_string(), Value::Bool(watcher.visible));
         row.insert("editing".to_string(), Value::Bool(watcher.editing));
+        let mark = mark(&watcher.key.user).map(crate::watch::form_text);
+        row.insert("mark".to_string(), mark.map_or(Value::Null, Value::string));
         Value::Map(row)
     });
     Ok(Ret::Value(Value::List(rows.collect())))

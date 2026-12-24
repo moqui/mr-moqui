@@ -148,3 +148,25 @@ fn owners_of(entity: &EntityDefinition, model: &EntityModel) -> Vec<(String, Own
 pub fn record_key(facade: &EntityFacade, entity_name: &str, values: &FieldMap) -> Result<Option<u64>, Error> {
     Ok(super::super::cache::watch_plan(facade, entity_name)?.and_then(|plan| plan.maker.key(values)))
 }
+
+/// A record whose viewers may be shown to each other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownRecord {
+    pub key: u64,
+    /// The entity's full name.
+    pub entity: Arc<str>,
+    pub id: Arc<str>,
+}
+
+/// The record of `entity_name` with the key values in `values`; none for one that is not watched, or whose entity shows
+/// nobody (`watch="changes"`).
+#[must_use]
+pub fn shown_record(facade: &EntityFacade, entity_name: &str, values: &FieldMap) -> Option<ShownRecord> {
+    let plan = super::super::cache::watch_plan(facade, entity_name).ok().flatten()?;
+    let key = plan.maker.key(values)?;
+    plan.full.then(|| ShownRecord {
+        key,
+        entity: facade.watches().name(plan.entity),
+        id: Arc::from(plan.maker.id_text(values).as_str()),
+    })
+}

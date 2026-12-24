@@ -24,6 +24,7 @@
 //!
 //! With no tab open and no collector running, a write costs one atomic load ([`Watches::noting`]).
 
+mod forms;
 mod index;
 mod key;
 mod news;
@@ -45,11 +46,12 @@ use std::time::Instant;
 use moqui_lib::node::MNode;
 use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
 
+pub use forms::{Form, Shown};
 pub use key::HashKey;
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
 pub use people::{People, PeopleNews, Present};
-pub use plan::record_key;
+pub use plan::{record_key, shown_record, ShownRecord};
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
 pub use share::{Shared, SharedChange};
@@ -244,10 +246,11 @@ impl Watches {
     fn with_tabs<R>(&self, body: impl FnOnce(&mut Tabs) -> R) -> R {
         let mut tabs = lock(&self.tabs);
         let before = tabs.tabs.len();
-        let moved = !tabs.presence.moved.is_empty();
+        let waits = |tabs: &Tabs| !tabs.presence.moved.is_empty() || tabs.forms.any_new();
+        let waited = waits(&tabs);
         let out = body(&mut tabs);
         let after = tabs.tabs.len();
-        let moved = !moved && !tabs.presence.moved.is_empty();
+        let moved = !waited && waits(&tabs);
         if after > before {
             self.interest.fetch_add(after - before, Ordering::SeqCst);
         } else {
@@ -302,6 +305,7 @@ impl Watches {
         read::Seen {
             records,
             focus,
+            forms: Vec::new(),
             mark: self.mark(),
             replica: false,
         }
@@ -326,6 +330,8 @@ impl Watches {
                     load: part.load,
                     records: seen.records,
                     focus: seen.focus,
+                    forms: seen.forms,
+                    made: seen.mark.at,
                 },
                 now(),
                 &in_force.limits,

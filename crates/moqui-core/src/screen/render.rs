@@ -419,6 +419,8 @@ pub struct RenderState {
     /// `ScreenRenderImpl.baseLinkUrl`. A markdown template rendered while it is set resolves its relative link and
     /// image destinations against it (the wiki screens set it to the wiki space); `None` leaves them as written.
     pub base_link_url: RefCell<Option<String>>,
+    /// The entity of the map of the form-single being rendered, when that is an entity value (`sri.coEditForm`).
+    pub form_map_entity: RefCell<Option<String>>,
     /// The first form focus id of this render (`form.field`). Empty until a form macro sets it.
     pub focus: RefCell<String>,
     /// Node ids `sri.uniqueId` has given out in this document, and the next suffix to try for each id asked for.
@@ -506,6 +508,7 @@ impl RenderState {
             form_lists: RefCell::new(Vec::new()),
             dynamic_forms: RefCell::new(std::collections::HashMap::new()),
             base_link_url: RefCell::new(None),
+            form_map_entity: RefCell::new(None),
             focus: RefCell::new(String::new()),
             node_ids: RefCell::default(),
             once: RefCell::new(std::collections::HashSet::new()),

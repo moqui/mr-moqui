@@ -86,16 +86,16 @@ function describe(ids) {
     return found
 }
 
-/** The other people at a record: {userId, editing} each once. Null when no screen of the current user's own is about it. */
+/** The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together). Null when no screen of the current user's own is about it. */
 function others(watchers) {
     const me = ec.user.userId
     const here = new Map()
     let mine = false
     for (const one of Array.from(watchers || [])) {
         if (one.userId === me) mine = true
-        else if (one.visible) here.set(one.userId, !!here.get(one.userId) || !!one.editing)
+        else if (one.visible) here.set(one.userId, {userId: one.userId, editing: !!here.get(one.userId)?.editing || !!one.editing, mark: one.mark ?? null})
     }
-    return mine ? Array.from(here, ([userId, editing]) => ({userId, editing})) : null
+    return mine ? Array.from(here.values()) : null
 }
 
 function peopleAt(entity, id, options) {
@@ -109,11 +109,11 @@ function peopleAt(entity, id, options) {
     const known = describe(Array.from(new Set(looked.map(one => one.userId).concat(changer ? [changer] : []))))
     const people = []
     let someone = false
-    for (const {userId, editing} of looked) {
+    for (const {userId, editing, mark} of looked) {
         const person = known.get(userId)
         if (!person) continue
         if (person.hidden) someone = someone || editing
-        else people.push(Object.assign({}, person, {editing}))
+        else people.push(Object.assign({}, person, {editing, mark}))
     }
     people.sort((a, b) => String(a.name || "~").localeCompare(String(b.name || "~")))
     out.people = people.slice(0, PEOPLE)

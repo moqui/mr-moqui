@@ -118,6 +118,10 @@ pub const INSTANCE_LINK: &str = "instance-link";
 /// those that have, and to the one member with a tab's socket (`target`) the records another member's render read for
 /// the tab. Keys are hashes, and no values are sent.
 pub const ENTITY_WATCH: &str = "entity-watch";
+/// What people type into one form together, between the members of a cluster that have them (moqui-host
+/// `notws/form.rs`): values nobody saved yet, so this topic is not sent over the notify transport, which may keep a message
+/// in the database.
+pub const FORM_DRAFT: &str = "form-draft";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -141,6 +145,7 @@ pub const TOPICS: &[&str] = &[
     CALL_ASSIST,
     INSTANCE_LINK,
     ENTITY_WATCH,
+    FORM_DRAFT,
 ];
 
 const RECENT_IDS: usize = 1024;

@@ -60,6 +60,39 @@ Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServi
   is their direct room, with several the record's own room, for its members only, or a private room where the record has
   none. Who is in it comes from the server's list of who is there.
 
+### Editing a form together
+
+While someone else is at the record, the window offers **Edit together** when the page has a form of it. The others are told
+who edits together, and may **Join**. From then on each sees what the others type as they type it, with their name on the
+field they are in, until they choose **Stop editing together** or leave the page.
+
+- **One draft.** Each field has one value, the last one set, whoever set it. A name on a field is a word to the others and no
+  lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
+- **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
+  changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
+  way (20 seconds at the most) the others' wait.
+- **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
+  is not saved is kept nowhere else.
+- A date and time shows in each user's own time zone, a number with their own separators.
+
+Which forms:
+
+- A `form-single` whose `map` is an entity value, with a full key, is known by that record, and shares the fields that are
+  the record's own.
+- One whose map a script makes names its entity, `co-edit="mantle.request.Request"`: its key fields are taken from the map or
+  the context, and all its fields are shared. While a key field has no value (a form that adds a record) it is its user's
+  alone.
+- `co-edit="false"` on a form turns it off, and on a field leaves the field out: what is about this user alone, such as a
+  private note or their hours.
+- Not in a server-static screen, for a user from outside, nor where the record hides who has it open.
+
+**What the server lets through.** It keeps for each tab which fields the user's own page let them edit, as it was drawn with
+their authorization, takes a value from a tab for no other field, and passes it on only to those whose page lets them edit
+that field too. A field that is only shown, hidden or disabled is no part of it, nor a password, a file, an `ai-opt-out`
+field or one with the name of an encrypted field. A page that shares a form reads itself again every two minutes; one that
+was not read for a little over three, or is not allowed any more, is out. The draft is in memory, never in the database.
+The save itself is the form's own request, with all of its checks.
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
@@ -86,6 +119,11 @@ Each server holds the watches of the tabs whose sockets it has. While it has any
 tab open on any other server nothing is sent. A request that another server answers sends what it read to the one with the
 tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
 users at each record, and forget those of a server they have not heard for a minute and a half.
+
+A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
+own, `form-draft`, and of two values set at once all servers take the same one. Where the servers talk through the
+database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
+together by those on one server.
 
 ## What is watched
 
