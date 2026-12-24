@@ -1511,7 +1511,7 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `cargo test -p moqui-client --lib lan::tests::discovery -- --ignored`), `mesh_outbox` (an app's outbox by its mesh
   radio to a real server's, on fake radios, and one message once IP returns, Chat-Mesh CM9) and `monitor_tui` (its sweep of every monitoring and report
   screen in the terminal); a new module of them is added there
-  and here; moqui-core's sweep of screen generation on both script engines; and moqui-host's voice agent on `local:`
+  and here; and moqui-host's voice agent on `local:`
   and the assistant's name heard through the real speech models, `rtc::agent::tests::acceptance_*`, each run in a
   process of its own since the engine is registered once a process, and skipped without the models; and the import
   evidence of [the data model review's §9](../plans/archive/Data-Model-Review.md#9-next-steps), `clean_import_restart` (step 3)
