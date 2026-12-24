@@ -277,6 +277,8 @@ impl Keeper {
             .file
             .clone()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        // the new root key goes under the method this file names, so the file is one the keeper wrote
+        super::check_mac(&old, &old_root)?;
         let kind = MethodKind::parse(old.method_kind())?;
         let root = RootKey::random()?;
         let (method, issued) =

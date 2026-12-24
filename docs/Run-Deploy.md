@@ -1903,7 +1903,9 @@ passphrase's Argon2 cost among them), its generation, zone, `v2_only` list and k
 server makes sets `mac`, an HMAC-SHA256 of the rest of the file under a key derived from the root key, and each unseal
 checks it once the root key is unwrapped: a file edited by anything but the server is refused ("changed outside the
 keeper"), by the method and by the recovery shares alike; put back the file the server wrote, or restore the recovery
-bundle. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
+bundle. A running server checks it too each time it reads the file again before a write, so an edit made while it runs
+is refused then, with an alert in the log, and the server goes on with the keys it holds; `rotate-root` refuses such a
+file, and one with no MAC. A change of the method is `moqui operator rekey`, never an edit of the file. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
 only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
 has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
 MAC is valid, so an older file undoes a `rekey` or lowers the keyring generations), nor a whole file replaced by one

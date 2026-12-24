@@ -1459,6 +1459,40 @@ fn a_seal_written_before_its_mac_gets_one_as_dev_or_by_its_recovery_shares() {
     assert!(next.is_unsealed());
 }
 
+/// What another process that holds the root key wrote (an operator command beside the server) is taken before the next
+/// write here, and every write leaves a file whose MAC matches, so the seal opens by its method after each.
+#[test]
+fn a_write_takes_what_another_holder_of_the_root_key_wrote_and_signs_the_file_again() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let first = keeper(&scratch, "test");
+    let issued = init(&first, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let open = || {
+        let keeper = reopen(&scratch, "test");
+        keeper
+            .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+            .unwrap();
+        keeper
+    };
+    let second = open();
+    second.set_bootstrap_secret("a", b"first").unwrap();
+    second.mark_v2_only("moqui.test.One").unwrap();
+    first.set_bootstrap_secret("b", b"second").unwrap();
+    assert!(first.is_v2_only("moqui.test.One"));
+    let third = open();
+    assert_eq!(third.bootstrap_secret("a").unwrap().unwrap().as_slice(), b"first");
+    assert_eq!(third.bootstrap_secret("b").unwrap().unwrap().as_slice(), b"second");
+    // a new root key goes under the method the seal had
+    first
+        .rotate_root(rotate::RotateRoot {
+            shares: texts(&issued.recovery_shares[..3]),
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(first.seal_file().unwrap().method_kind(), MethodKind::Passphrase.name());
+    assert_eq!(open().bootstrap_secret("b").unwrap().unwrap().as_slice(), b"second");
+}
+
 /// A recovery bundle carries the seal's MAC, and the seal it restores opens by its method.
 #[test]
 fn a_bundle_carries_the_seal_files_mac() {

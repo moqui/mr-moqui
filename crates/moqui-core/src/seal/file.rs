@@ -23,7 +23,8 @@
 //! Every field outside the wrapped values is plain text, so the file carries a MAC under a key from the root key
 //! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and keyring
 //! generations are not changed by a writer of the file who has not the root key. Each write the keeper makes sets it
-//! ([`stage`]); each unseal checks it (`super::check_root`).
+//! ([`stage`]); each unseal checks it (`super::check_root`), and so does each read before a write while the server is
+//! unsealed (`Keeper::refresh`).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;

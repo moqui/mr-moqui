@@ -1121,9 +1121,6 @@ impl Keeper {
         kind: MethodKind,
         passphrase: Option<Zeroizing<String>>,
     ) -> Result<Issued, Error> {
-        if kind == MethodKind::Dev && conf.production() {
-            return Err(dev_refused());
-        }
         let root = RootKey::random()?;
         let (method, mut issued) = self.wrap_method(&root, kind, passphrase.as_deref().map(String::as_str), conf)?;
         // recovery shares for every method (§3.3); the dev seal keeps its key in the file, so has nothing to recover
@@ -1181,7 +1178,9 @@ impl Keeper {
     }
 
     /// Under the seal file's lock: take the file on disk as this keeper's, refusing one whose root key or generation
-    /// another process changed (a rekey or rotate-root there), so no write here undoes one there.
+    /// another process changed (a rekey or rotate-root there), so no write here undoes one there. While the root key is
+    /// open the file's MAC is checked too, as at an unseal: a write here signs what was read, and must not sign another
+    /// writer's change. A write by another process that holds the root key (an operator command) carries its MAC.
     fn refresh(&self, inner: &mut Inner, _held: &file::FileLock) -> Result<(), Error> {
         let disk = file::load(&self.path)?.ok_or_else(|| Error::new("this runtime has no seal yet"))?;
         if let Some(held) = inner.file.as_ref() {
@@ -1191,11 +1190,15 @@ impl Keeper {
                 ));
             }
         }
+        if let Some(root) = inner.root.as_ref() {
+            check_mac(&disk, root)?;
+        }
         inner.file = Some(disk);
         Ok(())
     }
 
-    /// The method's metadata for `root`, with `kind` in it, and the shares a method issues.
+    /// The method's metadata for `root`, with `kind` in it, and the shares a method issues. Every seal is wrapped here,
+    /// so this is where a production instance refuses the `dev` seal.
     fn wrap_method(
         &self,
         root: &RootKey,
@@ -1204,6 +1207,7 @@ impl Keeper {
         conf: &SealConf,
     ) -> Result<(Map<String, Value>, Issued), Error> {
         let (mut metadata, issued) = match kind {
+            MethodKind::Dev if conf.production() => return Err(dev_refused()),
             MethodKind::Passphrase => {
                 let passphrase = passphrase
                     .filter(|text| text.chars().count() >= 12)
@@ -1698,6 +1702,14 @@ fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error
     if !bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
         return Err(Error::new("the unwrapped key is not this seal's root key"));
     }
+    if file.mac.is_none() && by == OpenedBy::Recovery {
+        return Ok(());
+    }
+    check_mac(file, root)
+}
+
+/// Check that `file`'s MAC matches under the open `root`. Only the dev seal may have none.
+fn check_mac(file: &SealFile, root: &RootKey) -> Result<(), Error> {
     match &file.mac {
         Some(mac) if file.mac_matches(mac, root)? => Ok(()),
         Some(_) => {
@@ -1709,7 +1721,7 @@ fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error
                  wrote, or restore the recovery bundle",
             ))
         }
-        None if by == OpenedBy::Recovery || file.method_kind() == MethodKind::Dev.name() => Ok(()),
+        None if file.method_kind() == MethodKind::Dev.name() => Ok(()),
         None => Err(Error::new(
             "seal.json has no MAC, written before it: open it once with its recovery shares (`moqui operator unseal \
              --recovery`), which writes it",
