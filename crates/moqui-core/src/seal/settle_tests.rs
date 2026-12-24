@@ -381,7 +381,7 @@ fn a_server_with_the_seal_from_before_makes_no_key_of_its_own() {
     let used = keyring::signing_keys_of(&earlier, &server.facade, SESSION, label, none).err();
     let first = keyring::signing_keys_of(&earlier, &server.facade, keyring::PASS_HANDLE, label, none).err();
     let rotated = keyring::rotate(&earlier, &server.facade, FIELD, true).err();
-    let reset = keyring::accept_reset(&earlier, &server.facade, FIELD, false).err();
+    let reset = keyring::accept_reset(&earlier, &server.facade, FIELD).err();
     let written = secrets::write_to(&earlier, Some(&server.facade), "spec-token", "other").err();
     for refused in [used, first, rotated, reset, written] {
         let refused = refused.expect("refused");
@@ -395,37 +395,6 @@ fn a_server_with_the_seal_from_before_makes_no_key_of_its_own() {
     member.restore(&server.keeper.export_bundle().unwrap()).unwrap();
     unseal(&member, &server.shares);
     server.reads_all(&member, &["before"]);
-}
-
-/// When no seal of the root key the rows are under is left, an operator makes the database this seal's: a new key above
-/// every one it knows, and every purpose works on.
-#[test]
-fn a_reset_with_the_newer_seal_lost_makes_the_database_this_seals() {
-    let server = Server::new();
-    let (_place, earlier) = server.copied();
-    server.new_root();
-    server.settle(&[], 1_000);
-
-    assert_eq!(
-        keyring::accept_reset(&earlier, &server.facade, FIELD, true).unwrap(),
-        "field.2"
-    );
-    keyring::install(&server.facade, Arc::clone(&earlier));
-    server.facade.clear_field_keys();
-    server.put("after");
-    session_key(&earlier, &server.facade);
-    secrets::write_to(&earlier, Some(&server.facade), "spec-token", "kept").unwrap();
-    server.facade.clear_field_keys();
-    let row = server
-        .facade
-        .find("moqui.test.TestSecret")
-        .unwrap()
-        .eq("fooId", Value::string("after"))
-        .use_cache(false)
-        .one()
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get("secretText").map(to_plain_string).as_deref(), Some("after"));
 }
 
 /// After a new root key too, a cleaned database under the kept seal has its keys made again.

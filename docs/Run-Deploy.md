@@ -2130,8 +2130,9 @@ refused until the `SecretKeyring` rows come back from a backup (with the databas
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_` and a random part. That too is refused where the rows are
 under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
-recovery bundle. Only when no seal and no bundle of that root key is left anywhere, `--seal-lost` with `--accept` makes
-the database this seal's, and every value under the other root key's keys is lost. A secret that reads so is not used: the
+recovery bundle, so make the bundle again after each `rotate-root`. With no seal and no bundle of that root key left, no
+command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the
+seal from before opens. A secret that reads so is not used: the
 message, connection, mail server or payment file that needs it stops with an error naming the record, until the secret
 is set again.
 

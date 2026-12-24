@@ -886,10 +886,10 @@ fn refused(message: String) -> Error {
 fn refused_for(root: &str) -> Error {
     refused(format!(
         "this server's seal is not of the root key the database's keys and stored secrets are under ({root}): a \
-         seal.json from before a new root key, or a database put back from another time. Restore this server's seal \
-         from a recovery bundle of that root key (moqui operator init --from, on a clean runtime). Only when no seal \
-         and no bundle of it is left anywhere: moqui operator keyring-reset <purpose> --accept --seal-lost, which \
-         gives up every value written under its keys"
+         seal.json from before a new root key, or a database copied from another server or put back from another time. \
+         Restore this server's seal from a recovery bundle of that root key (moqui operator init --from, on a clean \
+         runtime). With no seal and no bundle of it left anywhere, restore the database's backup from before that root \
+         key, which this seal opens"
     ))
 }
 
@@ -1095,20 +1095,12 @@ fn versions(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Vec<Ve
 /// encryption key) or verify nothing (a signing key), and values under the lost keys stay unreadable
 /// (`_DECRYPT_FAILED_`). Returns the new key id.
 ///
-/// With `seal_lost` it goes on where the rows are under a root key this seal does not have too: the operator says no
-/// seal of that root key is left, and the database is this seal's from now on.
-///
 /// # Errors
 ///
 /// Sealed, the rows are under a root key this seal does not have, or the keyring cannot be read or written.
-pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str, seal_lost: bool) -> Result<String, Error> {
+pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<String, Error> {
     let def = purpose(name)?;
     let keyring = keeper.keyring()?;
-    if seal_lost {
-        if let Some(root) = keyring.roots.first() {
-            mark_rows(facade, root)?;
-        }
-    }
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
     let read = read_versions(&keyring.key, facade, name)?;
     // above every generation recorded and every version that opens, so the new key's id names no value written under a

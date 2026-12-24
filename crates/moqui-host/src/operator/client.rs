@@ -302,15 +302,10 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
         }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");
-            let seal_lost = options.contains(&"--seal-lost");
-            if options
-                .iter()
-                .any(|option| !matches!(*option, "--accept" | "--seal-lost"))
-            {
+            if options.iter().any(|option| *option != "--accept") {
                 return Err(crate::usage::command_usage("operator"));
             }
-            let request = json!({"command": "keyring-reset", "name": purpose, "force": accept, "seal_lost": seal_lost});
-            let answer = to.call(request)?;
+            let answer = to.call(json!({"command": "keyring-reset", "name": purpose, "force": accept}))?;
             println!(
                 "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable.",
                 answer["keyId"].as_str().unwrap_or_default()
