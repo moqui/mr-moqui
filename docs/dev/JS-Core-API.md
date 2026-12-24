@@ -950,7 +950,7 @@ An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `t
 `deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists. `filterParents` lists the records
 that hold this one for the entity filters (`relationship@filter-through`), each `{entityName, through, empty}`, or is
 null when a mark does not lead to one record. `memberEntities` lists a view's members, each `{entityAlias, entityName,
-optional, aggregated}`, or is null.
+optional, aggregated, fieldNames}` with the member's own fields that the view has an alias of, or is null.
 
 | Member | |
 |---|---|

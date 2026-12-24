@@ -281,21 +281,25 @@ fn filter_parents(entity: &EntityDefinition) -> Value {
     Value::List(parents.iter().map(row).collect())
 }
 
-/// A member of a view: whether a row of the view may have none of it, and whether an alias is computed over several.
+/// A member of a view: whether a row of the view may have none of it, whether an alias is computed over several, and
+/// which of its fields the view has an alias of.
 fn member_info(view: &EntityDefinition, member: &MemberEntity) -> Value {
     let alias = member.entity_alias.as_str();
     let mut row = IndexMap::default();
     row.insert("entityAlias".to_string(), text(alias));
     row.insert("entityName".to_string(), text(&member.entity_name));
     row.insert("optional".to_string(), Value::Bool(view.may_be_missing(member)));
-    let mut of_member = view
-        .aliases
-        .iter()
-        .filter(|field| field.entity_alias.as_deref() == Some(alias));
+    let of_member = || {
+        view.aliases
+            .iter()
+            .filter(|field| field.entity_alias.as_deref() == Some(alias))
+    };
     row.insert(
         "aggregated".to_string(),
-        Value::Bool(of_member.any(|field| field.aggregates())),
+        Value::Bool(of_member().any(|field| field.aggregates())),
     );
+    let names = of_member().map(|field| text(field.field.as_deref().unwrap_or(&field.name)));
+    row.insert("fieldNames".to_string(), Value::List(names.collect()));
     Value::Map(row)
 }
 
