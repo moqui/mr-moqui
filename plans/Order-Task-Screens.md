@@ -53,6 +53,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   Who wrote the change decides it only where the rule allows self-approval, as for the order itself; the rules judge the order's real total after the change (2026-12-24).
 - O18. Money that a payment gateway has taken is refunded, not cancelled: no void or cancel of such a payment by anyone, nor by cancelling its
   invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
+- O19. Cancelling an order releases the card authorizations it leaves (the user, 2026-12-24), as does cancelling a part whose
+  authorization nothing else on the order needs. The cancel never waits for the gateway or fails by it; what is not released stays an alert
+  for Accounting. This is the one exception to O2.
 
 **Custom fields**
 
