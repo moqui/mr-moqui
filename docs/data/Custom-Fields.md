@@ -298,8 +298,8 @@ leaves out for everyone it leaves out for them too. **A new way for records to l
 | A form or a list with `auto-fields-custom`, `custom-fields` | Has no such field | `moqui-core/src/screen/tests/custom_fields.rs::a_records_form_has_the_custom_fields_of_its_user`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices`, `moqui-core/src/screen/tests/custom_fields.rs::the_widget_shows_a_records_fields_and_a_dialog_that_changes_them` |
 | Entity REST, an entity resource of Service REST, a record in the Tools app | Leaves it out; refuses a write of it as of a name that is no field | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most` |
 | An entity-auto service that a request calls or queues, that a generic tool calls (`generic()`), that a `ServiceJob` names | Refuses a write of it, in a nested record too, and a delete that picks its records by it | `moqui-core/src/service/call_tests.rs::a_write_from_outside_takes_the_custom_fields_the_user_may_change` |
-| The answer of a service by REST | Has no `customFields` map in any record, for everyone | `moqui-core/src/service/rest_tests.rs::service_results_lose_user_account_secrets_and_nulls` |
-| `sendJsonResponse` | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests.rs::script_send_json_response_writes_the_web_slot` |
+| The answer of a service by REST | Has no `customFields` map in any record, for everyone; leaves it out where a find selected it by its key or a view has an alias of it | `moqui-core/src/service/rest_tests.rs::service_results_lose_user_account_secrets_and_nulls` |
+| `sendJsonResponse` | As the answer of a service by REST | `moqui-core/src/screen/tests.rs::script_send_json_response_writes_the_web_slot` |
 | The data of a static screen | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests/statics.rs::actions_answers_the_package_without_the_lists_and_with_plain_values` |
 | The input of a search form | Takes no condition or order on it, nor an order on `customFields`; refuses a bulk change that names it | `moqui-entity/src/entity/custom_fields_tests.rs::a_search_takes_no_condition_or_order_on_a_limited_field` |
 | The data grid | Leaves it out; refuses a sort, a filter and a change of it | `moqui-tools/src/grid_tests.rs::a_row_has_the_custom_fields_the_user_sees` |
@@ -309,11 +309,14 @@ leaves out for everyone it leaves out for them too. **A new way for records to l
 | A report's lookup | Is not resolved | `moqui-report/src/lookup_tests.rs::a_lookup_refuses_secret_fields_other_keys_and_restricted_entities` |
 | The audit log | Leaves the changes of it out of a search, a list with `customFieldAuditCondition` and a lookup, their values out of a single row, and the old and new values out of a data document, unless its relationship names a field that is no custom one, as an order's `statusLogs` does | `moqui-entity/src/entity/custom_fields_tests.rs::the_audit_log_shows_no_change_of_a_limited_field` |
 | An agent's `data` on an entity | Leaves it out; refuses a filter and an order on it, or on `customFields` | `moqui-llm/src/tools/core_tests.rs::data_reads_basic_entities_directly_and_refuses_the_rest` |
-| A service an agent calls, its approval card and what is kept of it | The result has no `customFields` map in any record, for everyone; the card and its snapshot not this field; a write of it is refused before it is asked for, and when it runs | `moqui-llm/src/tools/lazy_tests.rs::a_tool_keeps_the_custom_fields_the_user_does_not_see` |
+| A service an agent calls, its approval card and what is kept of it | The result is as the answer of a service by REST; the card and its snapshot not this field; a write of it is refused before it is asked for, and when it runs | `moqui-llm/src/tools/lazy_tests.rs::a_tool_keeps_the_custom_fields_the_user_does_not_see` |
 | The preview of an agent's change, the steps of its plan | Say that it changes and neither value | `moqui-llm/src/approval/preview.rs::a_previewed_custom_field_limited_to_others_is_shown_without_its_values` |
+| The read of a sim run of steps (`run#Steps`), whose result a script gets | Leaves it out of the record's `customFields` | `moqui-llm/src/approval/steps_tests.rs::a_read_result_keeps_plain_values_only` |
 | Any of these by an app password, an access token or a key for one service | Shows a general administrator what a user outside the field's groups sees, and a member what they see | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices` |
 | Update with AI | Takes no custom field, for everyone | `moqui-llm/src/members_tests.rs::an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write` |
 <!-- end of the ways out -->
+
+The framework spec `SecretAnswers` has a field that a find selected by its key, or a view has an alias of, in a JSON answer.
 
 Where a map is left out whole, the records are plain maps that no longer say their entity, so there is nothing to limit by.
 A service that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a

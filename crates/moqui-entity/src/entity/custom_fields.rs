@@ -284,6 +284,10 @@ fn definitions(facade: &EntityFacade) -> Result<Arc<ByEntity>, Error> {
         return Ok(kept);
     }
     let by_entity = Arc::new(load(facade)?);
+    // what a sim changed is its own
+    if super::cache::sim_entered() {
+        return Ok(by_entity);
+    }
     facade.with_slot(Kept::default, |kept| {
         kept.generation = Some(generation);
         kept.by_entity = Arc::clone(&by_entity);
@@ -909,6 +913,13 @@ pub struct CustomFieldLimits {
     hidden: Vec<String>,
     /// Of the audit log, whose rows have the values of custom fields too.
     audit: Option<(EntityFacade, AuditNames)>,
+}
+
+/// Whether [`CustomFieldLimits`] of `entity_name` can hide a field of a record from some user, other than a key of the
+/// `customFields` map itself, which an answer leaves out whole ([`strip_custom_fields`]).
+pub(crate) fn limits_other_fields(facade: &EntityFacade, entity_name: &str) -> bool {
+    let whole = |(name, origin): &(String, Origin)| name == CUSTOM_FIELDS && matches!(origin, Origin::Document(_));
+    !origins(facade, entity_name, 0).iter().all(whole) || audit_names(facade, entity_name, 0).is_some()
 }
 
 impl CustomFieldLimits {

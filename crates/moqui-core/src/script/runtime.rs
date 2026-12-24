@@ -60,7 +60,7 @@ pub use values::script_list_values;
 pub(crate) use values::{
     context_combined, host_parts, pop_context_frame, put_context_all, value_entity_name, value_field, HostParts,
 };
-pub use values::{value_items, value_map};
+pub use values::{value_items, value_map, AnswerReader};
 
 use crate::context::{Error, ErrorKind};
 use crate::script::engine::EntryKind;
