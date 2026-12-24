@@ -133,8 +133,12 @@ fn target(registry: &Registry, caller: &Caller, id: &str, write: bool) -> Result
             // another's session shared to read needs the place's rules alone; typing needs the kind's permission (D3)
             let watching = !write && session.username != *username;
             let allowed = |permission: &str| watching || permitted(permission);
-            if let Err(refusal) = access::check(access::Switches::of(&factory), session.kind, facts, &allowed, &recent)
-            {
+            let checked = access::check(access::Switches::of(&factory), session.kind, facts, &allowed, &recent);
+            let checked = match watching {
+                true => checked,
+                false => checked.and_then(|()| access::check_opened(session.kind, facts, &recent)),
+            };
+            if let Err(refusal) = checked {
                 tracing::info!("terminal session {id}: driving refused for {username}: {refusal:?}");
                 return Err(refuse(refusal.code(), refusal.message()));
             }

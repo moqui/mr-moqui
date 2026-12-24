@@ -878,6 +878,8 @@
 
         // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
+        // reauth (options): an answer refused for want of a recent sign-in (X-Moqui-Reauth, docs/security/Recent-Auth.md) asks the
+        // user to confirm who they are and the request is sent once more, as a form is; a cancel gives the refusal.
         request: (url, options) => {
             const opts = options || {};
             const method = (opts.method || "GET").toUpperCase();
@@ -930,8 +932,11 @@
                 if (preferences && moqui.onPreferences) {
                     try { moqui.onPreferences(JSON.parse(decodeURIComponent(preferences))); } catch (err) { console.info("X-Moqui-Preferences not read", err); }
                 }
-                if (!response.ok) throw result;
-                return result;
+                const settle = () => { if (!response.ok) throw result; return result; };
+                if (opts.reauth && moqui.reauth && response.headers.get("X-Moqui-Reauth") === "required")
+                    return moqui.reauth.confirm().then(() => true, () => false)
+                        .then((confirmed) => (confirmed ? moqui.request(url, Object.assign({}, opts, { reauth: false })) : settle()));
+                return settle();
             }), (error) => {
                 if (error && error.name === "AbortError") throw { aborted: true, status: 0, error };
                 moqui.noteAnswer(0, null);

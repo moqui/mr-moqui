@@ -15,10 +15,12 @@
 //! Who may open a command or host session, and from where (plans/archive/Terminal-Fancy.md §8). They are for a dev
 //! instance (`instance@purpose` dev) and a user with the kind's permission: `SSH_SHELL` for the command line,
 //! `TERMINAL_HOST` for a program on the server's operating system (D6). From the server's own machine (a loopback peer,
-//! no forwarding header, the server's own loopback origin; or the Desktop app's node in process) nothing more is asked.
-//! From anywhere else `terminal` `remote` must be on, the request secure, and the user's sign-in recent (D7). Both are
-//! asked when a session is opened and when one is attached. A command or host session takes only the server's own
-//! origin, whatever `allow-origins` says. A refusal tells nothing of why but a sign-in that is not recent.
+//! no forwarding header, the server's own loopback origin; or the Desktop app's node in process) nothing more is asked
+//! of a host session. From anywhere else `terminal` `remote` must be on, the request secure, and the user's sign-in recent
+//! (D7). Both are asked when a session is opened and when one is attached. The command line also asks a browser for a
+//! sign-in in the last five minutes when it is opened, on this machine too ([`check_opened`]). A command or host session
+//! takes only the server's own origin, whatever `allow-origins` says. A refusal tells nothing of why but a sign-in that is
+//! not recent.
 
 use std::net::IpAddr;
 
@@ -34,6 +36,8 @@ pub(crate) const COMMAND_PERMISSION: &str = "SSH_SHELL";
 /// The permission of host sessions.
 pub(crate) const HOST_PERMISSION: &str = "TERMINAL_HOST";
 const REMOTE_REAUTH_MINUTES: usize = 60;
+/// How recent the sign-in is that opens the command line, as `require#RecentAuth`'s.
+const OPENING_MILLIS: i64 = 5 * 60_000;
 
 /// Where a request came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +418,23 @@ pub(crate) fn check(
             Ok(())
         }
     }
+}
+
+/// The command line's own rule, after [`check`]: it runs code on the server (`js`, Moqui Java's Groovy shell), so the web
+/// session that opens it, attaches to it, types into it or sends it a line by chat has opened it after a recent sign-in,
+/// or its sign-in is recent, which opens it (docs/security/Recent-Auth.md). It stays open while it is used, so a person at
+/// work is not asked again. An SSH connection's own sign-in opened its command line, and the Desktop app's node in
+/// process is its user's own program: neither is asked. `recent` is [`check`]'s.
+pub(crate) fn check_opened(kind: Kind, facts: &Facts, recent: &dyn Fn(i64) -> bool) -> Result<(), Refusal> {
+    let shell = moqui_core::service::OpenedTool::Shell;
+    if kind != Kind::Command || facts.ssh || facts.via == RequestVia::InProcess || shell.is_open() {
+        return Ok(());
+    }
+    if !recent(OPENING_MILLIS) {
+        return Err(Refusal::ReauthRequired);
+    }
+    shell.open();
+    Ok(())
 }
 
 #[cfg(test)]

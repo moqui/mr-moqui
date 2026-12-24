@@ -60,7 +60,7 @@ pub(crate) const ALERT_WEBHOOK_PROPERTY: &str = "database-backup@alert-webhook";
 const MESSAGE_TYPE: &str = "moqui.service.message.SystemMessageType";
 const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 /// This service, as a `ServiceJob` names it.
-const SERVICE_NAME: &str = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase";
+pub(super) const SERVICE_NAME: &str = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase";
 /// The parameters that say where the archives go: their directory and their mirror. Choosing them takes a copy of the
 /// whole database (password hashes, every organization's records) off the server, the download the sealed
 /// `ADMIN_BACKUP_DOWNLOAD` gates (plans/archive/Security-Review-Medium.md SEC-TLS-83).
@@ -91,6 +91,11 @@ pub(super) fn backup_embedded_database(
     crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, "backup#EmbeddedDatabase")?;
     if let Some(refusal) = destination_refusal(facade, parameters)? {
         add_error(refusal);
+        return Ok(BTreeMap::new());
+    }
+    // the whole database in a file: a person who calls it confirms who they are, as whoever starts its job does; the
+    // schedule's run has nobody to ask (docs/security/Recent-Auth.md)
+    if !super::recent_auth::require_recent_auth() {
         return Ok(BTreeMap::new());
     }
     let Some(runner) = crate::backup::runner(facade) else {

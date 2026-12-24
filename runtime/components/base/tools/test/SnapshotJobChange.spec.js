@@ -1,7 +1,7 @@
 // A person who writes a job that imports a snapshot, its schedule, service or a parameter, is asked for a sign-in of the last
 // five minutes (docs/security/Recent-Auth.md), whatever way they write it: the schedule then runs it with nobody to ask.
 // The generic tools write no job for anyone. Another job is changed as before, and a load with nobody signed in is not
-// asked. The rule is Security.eecas.xml's SnapshotImportJob*; that the schedule's own run is not asked: crates/moqui-core
+// asked. The rule is Security.eecas.xml's RecentAuthJob*; that the schedule's own run is not asked: crates/moqui-core
 // service/recent_auth_tests.rs.
 // Run: ./moq test tools --spec SnapshotJobChange
 const IMPORT = "org.moqui.impl.EntityServices.import#EntityDataSnapshot", WRAP = "moqui.tools.DatabaseLoadServices.run#LoadWrap"
@@ -187,11 +187,11 @@ feature("the job's page asks in place, in a terminal by a form of its own", {
         return { terminal, wrong, still, right, saved, html }
     },
     then({ terminal, wrong, still, right, saved, html }) {
-        terminal.includes("This job imports a data snapshot") && terminal.includes("Your password")
+        terminal.includes("needs a sign-in of the last five minutes") && terminal.includes("Your password")
         wrong.includes("not valid") && still.includes(REFUSAL)
         right == "" && saved == ""
-        // the registered schedule, the settings, Run directly now and the new parameter; each parameter's two rows and its Delete
-        html.split("data-recent-auth").length - 1 == 4 + 2 * 3
-        !html.includes("This job imports a data snapshot")
+        // the registered schedule and run, the settings, Run directly now and the new parameter; each parameter's two rows and its Delete
+        html.split("data-recent-auth").length - 1 == 5 + 2 * 3
+        !html.includes("needs a sign-in of the last five minutes")
     },
 })

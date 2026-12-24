@@ -38,7 +38,7 @@ const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 /// What each use of a device's key writes, kept off the key's row (D4).
 const USER_LOGIN_KEY_USE: &str = "moqui.security.UserLoginKeyUse";
 /// The fields of a device key's use, on [`USER_LOGIN_KEY_USE`].
-const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate"];
+const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate", "sqlRunnerDate"];
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
@@ -101,14 +101,10 @@ fn leave_other_user(renew: Renew) -> bool {
         .flatten()
         .is_some_and(|id| !id.is_empty());
     if renew == Renew::Whole && held {
-        for name in [
-            HEADER_LOGIN,
-            KEY_LOGIN,
-            session::BROWSER_OF,
-            LAST_AUTH,
-            LAST_STRONG_AUTH,
-            REAUTH_PASSWORD,
-        ] {
+        for name in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF]
+            .into_iter()
+            .chain(SIGN_IN_STAMPS)
+        {
             session::set_session_attribute(name, None);
         }
         session::clear_login();
@@ -1618,8 +1614,10 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
 /// re-authentication kept only in the session never counted there, and every action behind `require#RecentAuth` failed
 /// in the apps (plans/archive/Security-Review.md SEC-CLI-107). The session's own later stamp stays.
 fn restore_key_stamps(row: &EntityValue, used: Option<&EntityValue>, user_id: &str) {
-    if let Some(at) = used.and_then(|used| field_millis(used, "lastAuthDate")) {
-        keep_later_stamp(LAST_AUTH, at, user_id);
+    for (name, field) in [(LAST_AUTH, "lastAuthDate"), (OPENED_SQL, "sqlRunnerDate")] {
+        if let Some(at) = used.and_then(|used| field_millis(used, field)) {
+            keep_later_stamp(name, at, user_id);
+        }
     }
     // the strong sign-in that made the key, or the last strong re-authentication in a request it signed in
     if let Some(at) = field_millis(row, "strongAuthDate") {
@@ -2740,9 +2738,9 @@ pub fn logout_anonymous_only() {
 ///
 /// Returns an error when the bound session cannot be flushed. The login is cleared either way.
 pub fn logout_local() -> Result<(), Error> {
-    session::set_session_attribute(LAST_AUTH, None);
-    session::set_session_attribute(LAST_STRONG_AUTH, None);
-    session::set_session_attribute(REAUTH_PASSWORD, None);
+    for name in SIGN_IN_STAMPS {
+        session::set_session_attribute(name, None);
+    }
     session::clear_login();
     forget_shell_providers();
     session::flush_after_logout()
@@ -2787,9 +2785,9 @@ pub fn logout() -> Result<(), Error> {
     } else {
         Ok(())
     };
-    session::set_session_attribute(LAST_AUTH, None);
-    session::set_session_attribute(LAST_STRONG_AUTH, None);
-    session::set_session_attribute(REAUTH_PASSWORD, None);
+    for name in SIGN_IN_STAMPS {
+        session::set_session_attribute(name, None);
+    }
     session::clear_login();
     forget_shell_providers();
     // the bound web session ends with its attributes, and a new empty one goes on (SEC-WEB-06)
@@ -2802,7 +2800,7 @@ pub fn logout() -> Result<(), Error> {
 /// login and a re-authentication ([`super::reauthenticate`]) set it. A login key, an API key, an app password and an
 /// internal login (jobs, `internalLoginUser`) do not: they are not a person signing in. A re-authentication in a
 /// request a device's key signed in is kept on the key too, which its next requests take ([`restore_key_stamps`]).
-pub(crate) const LAST_AUTH: &str = "moquiLastAuth";
+pub const LAST_AUTH: &str = "moquiLastAuth";
 /// The session attribute of the session's last strong sign-in, `<millis> <userId>`: a password and a second factor (the
 /// code that finishes the sign-in, or a re-authentication with both), or an SSO login. A password alone, a login key,
 /// an API key, an app password and an internal login are not; a paired device's key is, by its kind
@@ -2814,6 +2812,45 @@ pub(crate) const REAUTH_PASSWORD: &str = "moquiReauthPassword";
 const REAUTH_PASSWORD_MILLIS: i64 = 5 * 60 * 1000;
 /// How long after a strong sign-in a device's key made in the same session is a strong one.
 const STRONG_KEY_MILLIS: i64 = 10 * 60 * 1000;
+/// The session attribute of a tool that asks for the recent sign-in when it is opened and not at each run
+/// (`service::OpenedTool`): when the session's user last used it since, `<millis> <userId>`. It goes where [`LAST_AUTH`]
+/// goes: with a logout and with another user's login. The SQL Runner's is kept on a device's key too ([`note_on_device_key`]).
+pub(crate) const OPENED_SQL: &str = "moquiOpenedSqlRunner";
+/// As [`OPENED_SQL`], of the command line.
+pub(crate) const OPENED_SHELL: &str = "moquiOpenedShell";
+/// The stamps a logout drops, and a login those of another user.
+pub(super) const SIGN_IN_STAMPS: [&str; 5] = [LAST_AUTH, LAST_STRONG_AUTH, REAUTH_PASSWORD, OPENED_SQL, OPENED_SHELL];
+/// How long an opened tool stays open with no use: a web session's own idle time (`session-config` `timeout`) by default.
+const OPENED_MILLIS: i64 = 60 * 60 * 1000;
+/// A use of an opened tool is noted at most this often.
+const OPENED_NOTE_MILLIS: i64 = 60 * 1000;
+
+/// Whether the session's user opened the tool of `stamp` ([`OPENED_SQL`], [`OPENED_SHELL`]) and used it in the last hour;
+/// this is a use of it.
+pub(crate) fn tool_opened(stamp: &str) -> bool {
+    let Some(age) = stamp_of(stamp).map(|at| now_millis() - at) else {
+        return false;
+    };
+    if !(0..=OPENED_MILLIS).contains(&age) {
+        return false;
+    }
+    if age > OPENED_NOTE_MILLIS {
+        note_tool_opened(stamp);
+    }
+    true
+}
+
+/// The session's user opened the tool of `stamp`, or used it, now. The caller asked for the recent sign-in.
+pub(crate) fn note_tool_opened(stamp: &str) {
+    let Some(user_id) = session::current_user_id().ok().flatten().filter(|id| !id.is_empty()) else {
+        return;
+    };
+    let at = now_millis();
+    session::set_session_attribute(stamp, Some(&format!("{at} {user_id}")));
+    if stamp == OPENED_SQL {
+        note_on_device_key(&[("sqlRunnerDate", stamp_value(at))]);
+    }
+}
 
 /// The session's user signed in (or confirmed who they are) now.
 pub(crate) fn note_recent_auth(user_id: &str) {
@@ -2873,7 +2910,7 @@ fn note_strong_auth_at(user_id: &str, at: i64) {
 /// A login of `user_id` drops the sign-in stamps of another user, so an account switch in one session (a key, an
 /// internal login, "login as") never finds an earlier user's sign-in when that user comes back without signing in.
 fn drop_stamps_of_others(user_id: &str) {
-    for name in [LAST_AUTH, LAST_STRONG_AUTH, REAUTH_PASSWORD] {
+    for name in SIGN_IN_STAMPS {
         let owner =
             session::session_attribute(name).and_then(|text| text.split_once(' ').map(|(_, owner)| owner.to_string()));
         if owner.is_some_and(|owner| owner != user_id) {

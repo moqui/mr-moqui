@@ -114,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
 
     <transition name="topicSubscriptions" method="post"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <default-response url="."/></transition>
 
     <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
@@ -175,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="yearOutStamp" from="String(Number(ec.user.nowTimestamp) + 365 * 86400000)"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-row>
             <row-col lg="5">
                 <link url="visitList" text="Visits" parameter-map="{userId:userId}"/>
@@ -287,7 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Groups"/><box-toolbar>
                     <container-dialog id="AddGroupMemberDialog" button-text="Add Group">
                         <!-- hemp: tools:outline/UserAccounts#epgls -->
-                        <form-single name="CreateUserGroupMember" transition="createUserGroupMember">
+                        <form-single name="CreateUserGroupMember" transition="createUserGroupMember" recent-auth="true">
                             <field name="userId"><default-field><hidden/></default-field></field>
                             <field name="userGroupId"><default-field title="Group">
                                 <drop-down>

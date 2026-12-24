@@ -81,7 +81,8 @@ comes back ([below](#admin-over-a-mesh)).
 
 - **The prompt's gates:** a build with the dev tools, `terminal@command-line` on (`dev` by default: a dev instance),
   `SSH_SHELL`, and the place rule of a command line session ([Terminal](../ui/Terminal.md#who-may-open-what-and-from-where):
-  this machine, or `terminal@remote` with HTTPS and a sign-in within the hour, and the server's own origin), asked of the
+  this machine, or `terminal@remote` with HTTPS and a sign-in within the hour, the server's own origin, and a command line
+  this session opened after a sign-in in the last five minutes or such a sign-in now), asked of the
   request the message was sent in (the host's `Extension::chat_command_place`). A message sent with no HTTP request (an
   XMPP client's app password, an API key, a scheduled send through `run#AsSender`) never meets it, nor does a request
   whose user is not the message's sender: from those, registered commands and `assist` only. From a bridge an unlocked

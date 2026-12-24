@@ -111,6 +111,12 @@ const GLOBALS_JS: &str = concat!(
         assertCanonicalForm: hidden.assertCanonicalForm,
         assertJobChange: hidden.assertJobChange,
         jobAsksRecentAuth: hidden.jobAsksRecentAuth,
+        assertRecentAuth: hidden.assertRecentAuth,
+        recentAuthAnswered: (body) => {
+            let result;
+            hidden.recentAuthAnswered(body, () => { result = body(); });
+            return result;
+        },
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -648,6 +654,15 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             job_asks_recent_auth
         ),
+        method!("UserSecurityChecks", "assertRecentAuth", [], None, assert_recent_auth),
+        method!(
+            "UserSecurityChecks",
+            "recentAuthAnswered",
+            [Callback, Callback],
+            None,
+            leaf,
+            recent_auth_answered
+        ),
     ]],
 };
 
@@ -734,9 +749,10 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
     Ok(Ret::Undefined)
 }
 
-/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `SnapshotImportJob*` rules'
+/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `RecentAuthJob*` rules'
 /// check (`Security.eecas.xml`) of a write of a service job, or with a parameter's name of that parameter: a person is asked
-/// for a recent sign-in when the job imports a data snapshot, before the write or with it.
+/// for a recent sign-in when the job imports or exports a data snapshot or backs up the database, before the write or with
+/// it.
 fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (name, value) = (id_text(call, 2), id_text(call, 3));
     let parameter = (!name.is_empty()).then_some((name.as_str(), value.as_str()));
@@ -755,6 +771,26 @@ fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let asks = crate::service::job_asks(&super::entity_facade()?, &id_text(call, 0), "", None).map_err(lib)?;
     Ok(Ret::from(asks))
+}
+
+/// `UserSecurityChecks.assertRecentAuth()`: the recent sign-in of a write a person makes (a grant of access, where a backup
+/// goes), from the rule of the entity's write (`Security.eecas.xml` `RecentAuth*`): throws when the caller is asked for one
+/// and has none (`service::assert_recent_auth`).
+fn assert_recent_auth(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::service::assert_recent_auth().map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.recentAuthAnswered(body)`: `body()`, in which [`assert_recent_auth`] asks nobody: a rule gives what it
+/// writes and no person chose it now (a hire's groups, an accepted invitation's), or its person was asked as it began (an
+/// import's rows). Everything else is checked as ever. Only a service's own code may call it, or code whose authorization is
+/// disabled, which nobody is asked for in any case. The shim passes `body`, as `ec.artifactExecution.runAsSystem`.
+fn recent_auth_answered(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if !crate::context::ExecutionContext::with_current(|ctx| ctx.authz_disabled()).unwrap_or(false) {
+        crate::user::system_scope_allowed("recentAuthAnswered").map_err(|err| HostError::message(err.message()))?;
+    }
+    let _rule = crate::service::Answered::enter();
+    call.ops.call_back(1, Vec::new()).map(|_| Ret::Undefined)
 }
 
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.
