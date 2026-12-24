@@ -404,6 +404,27 @@ fn the_dev_conf_datasource_overrides_keep_the_default_jdbc_child() {
     assert_eq!(crate::entity::datasource::datasource_nodes(&base).len(), before);
 }
 
+/// A component names its site service (Mantle's, for the notices of a site's customers) and keeps the other settings.
+#[test]
+fn a_component_sets_one_attribute_of_the_account_notices() {
+    let parse = |text: &str| MNode::parse_text("moqui-conf", text).unwrap();
+    let base = parse(
+        r#"<moqui-conf><user-facade><account-notices enabled="true" attempt-hours="24" site-service=""/></user-facade></moqui-conf>"#,
+    );
+    let over = parse(
+        r#"<moqui-conf><user-facade><account-notices site-service="app.Sites.get#AccountSite"/></user-facade></moqui-conf>"#,
+    );
+    super::merge_conf(&base, &over);
+    let facade = base.first_named("user-facade").unwrap();
+    assert_eq!(facade.children_named("account-notices").len(), 1);
+    let notices = facade.first_named("account-notices").unwrap();
+    assert_eq!(
+        notices.attribute("site-service").as_deref(),
+        Some("app.Sites.get#AccountSite")
+    );
+    assert_eq!(notices.attribute("attempt-hours").as_deref(), Some("24"));
+}
+
 #[test]
 fn each_component_adds_authz_elements_and_keeps_the_defaults() {
     let base = MNode::parse_text(

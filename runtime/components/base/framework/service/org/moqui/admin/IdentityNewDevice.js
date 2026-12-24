@@ -1,6 +1,6 @@
 // The new-device sign-in notice of org.moqui.admin.IdentityServices (mr-boss plan/design-admin.md §4 Sessions, §16, §19 Q6;
 // impl-admin P10, F15): notify#NewDeviceSignIn, called once a successful sign-in's UserLoginHistory row is written (the EECA
-// UserLoginHistoryNewDevice, after the sign-in itself has committed), tells the account's owner of a sign-in from a client
+// UserLoginHistoryNotice, after the sign-in itself has committed), tells the account's owner of a sign-in from a client
 // the account was not seen from within the window.
 //
 // A client is a browser family and system with a network: the summary Sessions shows (never the user agent) and the
@@ -110,6 +110,8 @@ function notifyNewDeviceSignIn(p) {
         if (!before) return none("FIRST_SIGN_IN")
     }
     const clientSummary = identity.clientSummary(visit.initialUserAgent)
+    // the site a customer uses, whose page the link opens in place of the topic's
+    const site = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js").siteOf(userId)
     const message = {
         userId,
         sessionKey: visitId,
@@ -118,9 +120,12 @@ function notifyNewDeviceSignIn(p) {
         place: [visit.clientIpCity, visit.clientIpCountryGeoId].filter(Boolean).join(", "),
         signInDate: new Date(at).toISOString(),
         // the time as the account's owner reads it; the sender is a worker with no user and no zone of its own
-        signInText: ec.l10n.format(new Date(at), "yyyy-MM-dd HH:mm z")
+        signInText: ec.l10n.format(new Date(at), "yyyy-MM-dd HH:mm z"),
+        siteName: site.siteName
     }
-    ec.makeNotificationMessage().topic(TOPIC).userIds([userId]).message(message).record("moqui.server.Visit", visitId).send()
+    const notification = ec.makeNotificationMessage().topic(TOPIC).userIds([userId]).message(message).record("moqui.server.Visit", visitId)
+    if (site.siteName) notification.link(site.accountUrl)
+    notification.send()
     return {notified: true, reasonCode: null, clientSummary, network: message.network}
 }
 

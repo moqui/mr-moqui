@@ -330,12 +330,14 @@ fn check_password_login(username: &str, password: &str) -> Result<Renew, Error> 
         Renew::Whole
     };
     // Once the account passes the gate every outcome is kept in the login history, a pending second factor as one
-    // that did not log in.
+    // that did not log in and waits for its code.
     let outcome = authenticate(&facade, &account, password, now);
-    save_history(
-        &text_field(&account, "userId"),
-        matches!(outcome, Ok(Checked::LoggedIn)),
-    );
+    let attempt = match &outcome {
+        Ok(Checked::LoggedIn) => Attempt::signed_in(field_i64(&account, "successiveFailedLogins")),
+        Ok(Checked::SecondFactor) => Attempt::of_result(CODE_ASKED),
+        Err(_) => Attempt::default(),
+    };
+    save_attempt(&text_field(&account, "userId"), &attempt);
     outcome.map(|_| renew)
 }
 
@@ -767,18 +769,56 @@ fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, no
 }
 
 /// Record the login in `UserLoginHistory` (`login/@history-store`): the time and visit are taken now, and a worker then
-/// creates the row unless the user has one of its kind from the last minute: failures one a minute, successes one a
-/// minute for each visit ([`HistoryKind`]). The minute is claimed on this node first ([`HistoryWritten`]), so logins at
-/// once write one row; the worker's count covers other nodes and a restart. A failure there is only logged. Password,
-/// second factor, login key, app password, SSH key and external (SSO) logins are recorded; the password tried is never
-/// stored. The one row a minute also bounds what automation logging in with a key on every request writes; if those
-/// volumes grow, key logins may be recorded differently.
+/// creates the row unless the user has one of its kind from the last minute: failures one a minute, a right password
+/// that waits for its code and a success one a minute for each visit ([`HistoryKind`]). The minute is claimed on this
+/// node first ([`HistoryWritten`]), so logins at once write one row; the worker's count covers other nodes and a
+/// restart. A failure there is only logged. Password, second factor, login key, app password, SSH key and external
+/// (SSO) logins are recorded; the password tried is never stored. The one row a minute also bounds what automation
+/// logging in with a key on every request writes; if those volumes grow, key logins may be recorded differently.
 fn save_history(user_id: &str, successful: bool) {
-    save_history_as(user_id, successful, None);
+    let attempt = Attempt {
+        successful,
+        ..Attempt::default()
+    };
+    save_attempt(user_id, &attempt);
 }
 
-/// [`save_history`] of a sign-in that was not the person's own: `made_for` (a `LoginMadeFor` enumId) says what for.
-fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
+/// `UserLoginHistory.resultEnumId` of an attempt whose password was right and whose second factor's code is asked for,
+/// and of the one that locked the account: the owner is told of both (`AccountNotice.js`, ASVS 6.3.5).
+const CODE_ASKED: &str = "UlrCodeAsked";
+const LOCKED: &str = "UlrLocked";
+
+/// What a row of the login history says of an attempt.
+#[derive(Default)]
+struct Attempt<'a> {
+    successful: bool,
+    /// Of one that did not sign in, when there is more to say: [`CODE_ASKED`] or [`LOCKED`].
+    result: Option<&'static str>,
+    /// Of a sign-in with the password: the failed logins counted since the one before it, when there are any.
+    failed_before: Option<i64>,
+    /// Of a sign-in that was not the person's own: what the server made it for (a `LoginMadeFor` enumId).
+    made_for: Option<&'a str>,
+}
+
+impl Attempt<'_> {
+    fn signed_in(failed_before: Option<i64>) -> Self {
+        Self {
+            successful: true,
+            failed_before: failed_before.filter(|failed| *failed > 0),
+            ..Self::default()
+        }
+    }
+
+    fn of_result(result: &'static str) -> Self {
+        Self {
+            result: Some(result),
+            ..Self::default()
+        }
+    }
+}
+
+/// [`save_history`] of `attempt`.
+fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
     if user_id.is_empty() || !policy::login_history_store() {
         return;
     }
@@ -786,7 +826,7 @@ fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
         ("userId".to_string(), Value::string(user_id)),
         (
             "successfulLogin".to_string(),
-            Value::string(if successful { "Y" } else { "N" }),
+            Value::string(if attempt.successful { "Y" } else { "N" }),
         ),
     ]);
     // a scoped key's login is its request's alone, of no Visit, which a declined request may take back
@@ -797,8 +837,14 @@ fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     if let Some(visit_id) = &visit_id {
         fields.insert("visitId".to_string(), Value::string(visit_id));
     }
-    if let Some(made_for) = made_for {
+    if let Some(made_for) = attempt.made_for {
         fields.insert("madeForEnumId".to_string(), Value::string(made_for));
+    }
+    if let Some(result) = attempt.result {
+        fields.insert("resultEnumId".to_string(), Value::string(result));
+    }
+    if let Some(failed) = attempt.failed_before {
+        fields.insert("failedBefore".to_string(), Value::I64(failed));
     }
     let Some(factory) = ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory())) else {
         tracing::warn!("UserLoginHistory create failed: no execution context");
@@ -806,18 +852,23 @@ fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     };
     // a failure and a success claim minutes of their own, and a success one for each visit, so a wrong password first,
     // or a key's login every minute, does not keep a sign-in from another visit out of the history, nor from the
-    // new-device notice its row starts (SEC-WEB-85); failures stay one a minute, whatever visits they come by
-    let kind = if successful {
-        HistoryKind::Success(visit_id)
-    } else {
-        HistoryKind::Failure
+    // new-device notice its row starts (SEC-WEB-85); failures stay one a minute, whatever visits they come by, but the
+    // one that locks the account and a right password that waits for its code are not lost behind them
+    let kind = match attempt.result {
+        _ if attempt.successful => HistoryKind::Success(visit_id),
+        Some(CODE_ASKED) => HistoryKind::CodeAsked(visit_id),
+        Some(_) => HistoryKind::Locked,
+        None => HistoryKind::Failure,
     };
-    let Some(claim) = HistoryClaim::take(
-        factory.extension(|_| HistoryWritten::default()),
-        user_id,
-        &kind,
-        now_effective_millis(),
-    ) else {
+    let written = factory.extension(|_| HistoryWritten::default());
+    let now = now_effective_millis();
+    if kind == HistoryKind::Locked {
+        // its row is the attempt's, so the failure saved for it next writes no other
+        if let Some(failure) = HistoryClaim::take(Arc::clone(&written), user_id, &HistoryKind::Failure, now) {
+            failure.keep(true);
+        }
+    }
+    let Some(claim) = HistoryClaim::take(written, user_id, &kind, now) else {
         return;
     };
     let pools = Arc::clone(&factory);
@@ -855,11 +906,14 @@ fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
 /// Above this many users the claims older than a minute are pruned.
 const HISTORY_CLAIMS_KEPT: usize = 1024;
 
-/// Which minute of a user's login history a login claims: a failure's, or a success's of its visit (none for a login
-/// with no visit, such as a key's).
+/// Which minute of a user's login history a login claims: a failure's, that of a failure which locked the account, or
+/// that of its visit for a right password that waits for its code and for a success (none for a login with no visit,
+/// such as a key's).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum HistoryKind {
     Failure,
+    Locked,
+    CodeAsked(Option<String>),
     Success(Option<String>),
 }
 
@@ -945,13 +999,19 @@ fn store_history(
         .eq("userId", Value::string(user_id))
         .condition(Condition::greater("fromDate", stamp_value(from_date - 60_000)));
     find = match kind {
-        HistoryKind::Failure => find.eq("successfulLogin", Value::string("N")),
-        HistoryKind::Success(Some(visit_id)) => find
-            .eq("successfulLogin", Value::string("Y"))
-            .eq("visitId", Value::string(visit_id)),
-        HistoryKind::Success(None) => find
-            .eq("successfulLogin", Value::string("Y"))
-            .condition(Condition::is_null("visitId")),
+        HistoryKind::Failure => find
+            .eq("successfulLogin", Value::string("N"))
+            .condition(Condition::is_null("resultEnumId")),
+        HistoryKind::Locked => find.eq("resultEnumId", Value::string(LOCKED)),
+        HistoryKind::CodeAsked(_) => find.eq("resultEnumId", Value::string(CODE_ASKED)),
+        HistoryKind::Success(_) => find.eq("successfulLogin", Value::string("Y")),
+    };
+    find = match kind {
+        HistoryKind::CodeAsked(Some(visit_id)) | HistoryKind::Success(Some(visit_id)) => {
+            find.eq("visitId", Value::string(visit_id))
+        }
+        HistoryKind::CodeAsked(None) | HistoryKind::Success(None) => find.condition(Condition::is_null("visitId")),
+        HistoryKind::Failure | HistoryKind::Locked => find,
     };
     let recent = find.count()?;
     if recent > 0 {
@@ -1089,11 +1149,18 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
     } else {
         Credential::Internal
     };
+    // read before the sign-in ends the count
+    let failed_before = finishes_factor.then(|| failures_counted(username)).flatten();
     let (user_id, result) = internal_login(username, false, finishes_factor, Address::IfGiven, credential);
     // the password step of such a sign-in was recorded as not logged in; this is where it logs in (SEC-WEB-85)
     if finishes_factor {
         if let Some(user_id) = &user_id {
-            save_history(user_id, result.is_ok());
+            let attempt = if result.is_ok() {
+                Attempt::signed_in(failed_before)
+            } else {
+                Attempt::default()
+            };
+            save_attempt(user_id, &attempt);
         }
         let factor = if second_factor_verified { "code" } else { "asked" };
         log_sign_in_result(&result, credential, factor, username, "");
@@ -1117,6 +1184,14 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
         }
     }
     Ok(())
+}
+
+/// The failed logins counted of the account since its last sign-in, for the history row of the one that ends the count;
+/// `None` when they cannot be read, which stops no sign-in.
+fn failures_counted(username: &str) -> Option<i64> {
+    let _authz = without_authz();
+    let account = find_username(&entity_facade().ok()?, username).ok().flatten()?;
+    field_i64(&account, "successiveFailedLogins")
 }
 
 /// [`internal_login_user`] for work a request of the user queued and a worker now runs as them (an async service call, a
@@ -2647,7 +2722,12 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let username = text_field(&account, "username");
     let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
     if let Some(user_id) = known {
-        save_history_as(&user_id, result.is_ok(), Some(made_for));
+        let attempt = Attempt {
+            successful: result.is_ok(),
+            made_for: Some(made_for),
+            ..Attempt::default()
+        };
+        save_attempt(&user_id, &attempt);
     }
     log_sign_in_result(&result, Credential::Key, "none", &username, &user_id);
     result?;
@@ -3780,7 +3860,8 @@ fn not_in_sim(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
 /// Failed-login count commits on a reserve connection, so the caller's rollback does not drop it.
 ///
 /// The update only applies to the count that was read, and a lost race reads again, so parallel
-/// guesses cannot count as one.
+/// guesses cannot count as one. The one that starts a lock is kept in the login history as that, whatever was tried (a
+/// password, a second factor's code, an old password), and the account's owner is told by its row.
 fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     not_in_sim(facade, user_id)?;
     let statements = facade.with_entity(USER_ACCOUNT, |entity, dialect, _| {
@@ -3806,10 +3887,13 @@ fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     let user_id = user_id.to_string();
     let started = std::time::Instant::now();
-    tx.with_reserve(|conn| apply_failed_increment(conn, &statements, &user_id))?;
+    let locks = tx.with_reserve(|conn| apply_failed_increment(conn, &statements, &user_id))?;
     LoginCheck::checking().unknown.note_count_time(started.elapsed());
     // failed sign-ins of one account, across every path that counts one, for an alert outside the server (§3.12)
     crate::security_events::note_signin_failure(&user_id);
+    if locks {
+        save_attempt(&user_id, &Attempt::of_result(LOCKED));
+    }
     Ok(())
 }
 
@@ -3821,15 +3905,16 @@ struct IncrementSql {
 
 const INCREMENT_ATTEMPTS: usize = 8;
 
+/// Whether the failure counted starts a lock of the account.
 fn apply_failed_increment(
     conn: &mut dyn DbConnection,
     statements: &IncrementSql,
     user_id: &str,
-) -> Result<(), moqui_lib::error::Error> {
+) -> Result<bool, moqui_lib::error::Error> {
     conn.begin()?;
     let outcome = write_failed_increment(conn, statements, user_id);
     match outcome {
-        Ok(()) => conn.commit(),
+        Ok(locks) => conn.commit().map(|()| locks),
         Err(err) => {
             let _ = conn.rollback();
             Err(err)
@@ -3841,7 +3926,7 @@ fn write_failed_increment(
     conn: &mut dyn DbConnection,
     statements: &IncrementSql,
     user_id: &str,
-) -> Result<(), moqui_lib::error::Error> {
+) -> Result<bool, moqui_lib::error::Error> {
     let key = [Value::string(user_id)];
     for _ in 0..INCREMENT_ATTEMPTS {
         let rows = conn.query(&statements.select, &key)?;
@@ -3880,7 +3965,7 @@ fn write_failed_increment(
             None => &statements.update_uncounted,
         };
         if conn.execute(sql, &params)? > 0 {
-            return Ok(());
+            return Ok(disable);
         }
     }
     Err(moqui_lib::error::Error::new(format!(

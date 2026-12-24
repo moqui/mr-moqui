@@ -1037,6 +1037,19 @@
             approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
             (userId), where it limits them to organizations. -->
         <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
+        <!-- What an account's owner is told about its sign-in, in the application and by mail (docs/security/
+            Account-Notices.md). enabled: false tells nothing of it, and leaves the notice of a new device. attempt-hours: a
+            mail of a kind of suspicious attempt (a lock, a right password without its second factor, a sign-in after failed
+            attempts) goes to an account at most once in so many hours; what follows is counted and told together after them.
+            failures-before: so many failed attempts before a sign-in are told of. change-minutes: a second change of the
+            same kind (the password, the address, a factor) waits so long. lock-mails-per-hour: the most mails of locked
+            accounts the server sends in an hour, so whoever guesses at many accounts does not fill the relay; the notices
+            in the application go on. reminder-days: how many days before a password, printed code, access token or SSH key
+            ends its owner is reminded, comma separated, 1 to 150; empty for never. site-service: a component's service that
+            answers the site of a customer's account (in userId; out siteName, accountUrl, resetUrl; nothing for an account
+            of this server's own applications). The attempts need login@history-store. -->
+        <account-notices enabled="true" attempt-hours="24" failures-before="3" change-minutes="15" lock-mails-per-hour="500"
+                         reminder-days="30,7,1" site-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call

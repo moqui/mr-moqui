@@ -1058,6 +1058,85 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
     session::reset_session();
 }
 
+/// ASVS 6.3.5: what the owner of an account is told of an attempt is in its history row, whatever failures are in the
+/// same minute: the one that locks the account, once for each lock; a right password that waits for its code; and how
+/// many failures came before a sign-in, by a password and by the code that finishes one.
+#[test]
+fn an_attempt_the_owner_is_told_of_says_what_it_was() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let history = |user: &str| {
+        let rows = facade
+            .find(USER_LOGIN_HISTORY)
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap();
+        let mut kinds: Vec<(String, String, i64)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    text(row, "successfulLogin"),
+                    text(row, "resultEnumId"),
+                    i64_field(row, "failedBefore"),
+                )
+            })
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let row = |successful: &str, result: &str, failed: i64| (successful.to_string(), result.to_string(), failed);
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    for _ in 0..3 {
+        assert!(login_user("ada", "wrong").is_err());
+    }
+    assert_eq!(history("ada"), [row("N", "", 0)]);
+    // the fourth locks the account, and the fifth finds it locked
+    assert!(login_user("ada", "wrong").is_err());
+    assert!(login_user("ada", "wrong").is_err());
+    assert_eq!(history("ada"), [row("N", "", 0), row("N", LOCKED, 0)]);
+    let mut account = load_user(&facade, "ada");
+    account.set("disabledDateTime", stamp(now_millis() - 6 * 60_000));
+    account.update(&facade).unwrap();
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(history("ada"), [row("N", "", 0), row("N", LOCKED, 0), row("Y", "", 5)]);
+    logout().unwrap();
+
+    // a lock in an account's first minute is one row: the attempt that locks it writes no failure beside it
+    create_user(&facade, "eve", "Secret1!", |value| {
+        value.set("successiveFailedLogins", Value::I64(policy::max_failures()));
+    });
+    assert!(login_user("eve", "wrong").is_err());
+    assert_eq!(history("eve"), [row("N", LOCKED, 0)]);
+
+    // a second factor: the wrong password first keeps neither the wait for the code nor the finish out
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("FACTOR"));
+    group.set("requireAuthcFactor", Value::string("Y"));
+    group.create(&facade).unwrap();
+    create_user(&facade, "fay", "Secret1!", |_| {});
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("FACTOR"));
+    member.set("userId", Value::string("fay"));
+    member.set("fromDate", stamp(1));
+    member.create(&facade).unwrap();
+    assert!(login_user("fay", "wrong").is_err());
+    login_user("fay", "Secret1!").unwrap();
+    assert_eq!(history("fay"), [row("N", "", 0), row("N", CODE_ASKED, 0)]);
+    internal_login_user("fay").unwrap();
+    assert_eq!(
+        history("fay"),
+        [row("N", "", 0), row("N", CODE_ASKED, 0), row("Y", "", 1)]
+    );
+    // the control: a sign-in with nothing before it says nothing of failures
+    logout().unwrap();
+    create_user(&facade, "gil", "Secret1!", |_| {});
+    login_user("gil", "Secret1!").unwrap();
+    assert_eq!(history("gil"), [row("Y", "", 0)]);
+    logout().unwrap();
+    session::reset_session();
+}
+
 /// SEC-WEB-85: a failure and a success of one user in the same millisecond are both kept (the success's starts the
 /// new-device notice): each row has an id of its own (plans/archive/Data-Model-Review.md, fault B10).
 #[test]
