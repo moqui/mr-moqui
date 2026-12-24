@@ -181,6 +181,16 @@ sessions on the folder (`EmailFolder.storeFailCount`, where the lowest such mess
 `poll#EmailServer` count in memory, so a restart, or another member of a cluster, begins again. The listener answers `451`
 for such a file each time, and the gateway gives up as for any mail it cannot deliver.
 
+The files of one message have a time limit together too: 3 minutes in a sync, at the listener and in an import, 2 in
+`poll#EmailServer` (a fifth of the sync's lock and of the poll's transaction). A message past it is treated as one with such a
+file, and in the third session the files not scanned by then have the text without a scan. Once half of the session (7.5
+minutes, 5 in the poll) went by in scans, the messages with a file still to scan wait for the next session, not counted, and
+the others are taken.
+
+A message taken with the text for a file that was not scanned stays on its POP3 server, though the server is set to delete
+what is read: only there is the file. The sync does not read it again. `poll#EmailServer`, which keeps no list of what it read,
+does delete it.
+
 ### Mailbox quota
 
 An account keeps at most its `EmailAccount.quotaBytes` of mail, else the conf's `email-client` `mailbox-quota` (10 GiB):
