@@ -88,7 +88,7 @@ listed under both.
 
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
-| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
+| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition of a component that names no method for it (3.5.3). |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
@@ -97,7 +97,7 @@ listed under both.
 |  | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend`; `TransitionMethods` |  |
 |  | [v5.0.0-3.7.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-4.4.2](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
 |  | [v5.0.0-5.3.2](V5-File-Handling.md) | Framework | `a_name_that_climbs_out_of_its_folder_is_refused` (`context/resource/tests.rs`) |  |
@@ -416,9 +416,9 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
-| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
+| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition of a component that names no method for it (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend`; `TransitionMethods` |  |  |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-7.6.2](V7-Session-Management.md) | Framework | `moqui-host/tests/it/sso.rs` |  |  |
 | 4. [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | none | Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |

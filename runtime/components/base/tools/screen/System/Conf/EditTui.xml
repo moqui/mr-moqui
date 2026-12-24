@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Edit as a form" default-menu-include="false">
     <parameter name="fileIndex"/>
 
-    <transition name="saveFile">
+    <transition name="saveFile" method="post">
         <actions>
             <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saved"
                     in-map="{fileIndex:fileIndex, text:fileText, expectedHash:expectedHash}"/>

@@ -28,8 +28,8 @@ is encrypted by the server, or its name says that it is a hash, a wrap or an id,
 
 - A hash: `UserLoginKey.loginKey`, and what names a device by it: `UserLoginKeyUse.loginKey`, `AgentMcpOAuthGrant.loginKey`,
   `LlmApiClient.loginKey`, `WebPushSubscription.loginKey`, `MapPackageDownload.userLoginKey`, `ChatBridge.deviceLoginKey`,
-  `ClientPairingCode.usedByLoginKey`, `UserAppPassword.deviceLoginKey`; `UserAccount.currentPassword`, `UserAccount.resetPassword`,
-  `UserPasswordHistory.password`, `UserResetPassword.resetPassword`.
+  `ChatAddress.commandLoginKey`, `ClientPairingCode.usedByLoginKey`, `UserAppPassword.deviceLoginKey`; `UserAccount.currentPassword`,
+  `UserAccount.resetPassword`, `UserPasswordHistory.password`, `UserResetPassword.resetPassword`.
 - What tells one holder of a lock from another, and opens nothing: `NamedLock.leaseToken`, `AlertRuleLock.leaseToken`,
   `ScreenScheduledLock.leaseToken`, `RecoveryAction.leaseToken`, `ResourceLock.lockToken`.
 - A name, an address or a hint: `SecretValue.secretName`, `InstanceKindSecret.secretName`, `AppInstanceSecret.secretName`,

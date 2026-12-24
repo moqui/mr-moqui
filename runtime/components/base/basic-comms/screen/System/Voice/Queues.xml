@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
     <transition-include name="searchTargets" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="storeQueue">
+    <transition name="storeQueue" method="post">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueue" in-map="{callQueueId:callQueueId || null, name:name || '',
                 description:description || '', strategyEnumId:strategyEnumId || null, ringSeconds:ringSeconds || null, maxWaitSeconds:maxWaitSeconds || null,
                 maxLength:maxLength || null, wrapUpSeconds:wrapUpSeconds, announceSeconds:announceSeconds, commsScheduleId:commsScheduleId || '',
@@ -33,20 +33,20 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Queue saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteQueue">
+    <transition name="deleteQueue" method="post">
         <service-call name="org.moqui.call.CallQueueServices.delete#CallQueue" in-map="{callQueueId:callQueueId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Queue removed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="storeAgent">
+    <transition name="storeAgent" method="post">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAgent" in-map="{callQueueId:callQueueId, userId:userId, sequenceNum:sequenceNum || null}"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteAgent">
+    <transition name="deleteAgent" method="post">
         <service-call name="org.moqui.call.CallQueueServices.delete#CallQueueAgent" in-map="{callQueueId:callQueueId, userId:userId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="uploadAudio">
+    <transition name="uploadAudio" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallQueueServices.store#CallQueueAudio').parameters({callQueueId: ec.web.parameters.callQueueId,
                 kind: ec.web.parameters.kind || 'music', file: ec.web.multiPartParameters.audioFile || null}).call()
@@ -55,11 +55,11 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- the position prompt as text, spoken by the model bound to speak when there is no upload (plans/archive/Machine-Learning.md §2.6) -->
-    <transition name="speakPositionPrompt">
+    <transition name="speakPositionPrompt" method="post">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAudio" in-map="{callQueueId:callQueueId, kind:'position', promptText:promptText || ''}"/>
         <default-response url="."/>
     </transition>
-    <transition name="removeAudio">
+    <transition name="removeAudio" method="post">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAudio" in-map="{callQueueId:callQueueId, kind:kind, remove:true}"/>
         <default-response url="."/>
     </transition>

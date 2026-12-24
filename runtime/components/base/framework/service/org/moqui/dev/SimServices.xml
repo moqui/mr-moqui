@@ -37,7 +37,9 @@ along with this software (see the LICENSE.md file). If not, see
                 before the step), moreRows (when it changed more than 50), createdKeys ([{entity, key}] of the rows it
                 created), and with readAfterEachStep readResult (the read's out-parameters after this step) and readError
                 (when the read failed).</description></parameter>
-            <parameter name="readResult" type="Map"><description>The read's out-parameters after all steps.</description></parameter>
+            <parameter name="readResult" type="Map"><description>The read's out-parameters after all steps: entity values as Maps,
+                each encrypted field as [field]IsSet (true or false), without password fields, and with only the custom fields
+                the user sees.</description></parameter>
             <parameter name="readError"><description>Why the read after all steps failed.</description></parameter>
         </out-parameters>
     </service>

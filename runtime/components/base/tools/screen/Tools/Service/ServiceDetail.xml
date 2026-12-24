@@ -19,10 +19,10 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="serviceName" required="true"/>
 
-    <transition name="serviceReference">
+    <transition name="serviceReference" method="get">
         <default-response url="../ServiceReference"/>
     </transition>
-    <transition name="serviceRun">
+    <transition name="serviceRun" method="get">
         <default-response url="../ServiceRun"/>
     </transition>
 

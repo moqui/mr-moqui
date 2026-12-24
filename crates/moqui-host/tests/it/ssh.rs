@@ -1127,11 +1127,11 @@ fn apps_runs_the_terminal_client_over_ssh() {
         send(&channel, b"apps\r").await;
         read_until(&mut channel, &mut seen, "\x1b[?1049h", true).await.unwrap();
         read_until(&mut channel, &mut seen, "shell.only", false).await.unwrap();
+        // the prompt after the client, not the one it was started at: what is typed before it goes to the client
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        let mark = seen.len();
-        let mut prompt = seen.split_off(mark);
-        read_until(&mut channel, &mut prompt, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 
@@ -1156,9 +1156,10 @@ fn apps_runs_the_terminal_client_over_ssh() {
         read_until(&mut channel, &mut seen, "Log · Alt+L closes", false)
             .await
             .unwrap();
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        read_until(&mut channel, &mut seen, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 

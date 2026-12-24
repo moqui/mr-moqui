@@ -311,6 +311,8 @@ const SRI_READS: &[&str] = &[
     "getFieldValueTexts",
     "getNamedValuePlain",
     "getFieldEntityValue",
+    "customFieldText",
+    "hasCustomFields",
     "getFieldOptions",
     "getFormHiddenParameters",
     "getSavedFindFullLocation",

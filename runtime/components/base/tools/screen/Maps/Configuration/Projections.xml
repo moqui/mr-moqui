@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Projections" default-menu-index="4" menu-image="sym_o_public" menu-image-type="icon">
 
-    <transition name="storeProjection">
+    <transition name="storeProjection" method="post">
         <service-call name="org.moqui.maps.MapServices.store#Projection" out-map="stored"
                 in-map="{projectionId:projectionId, label:(label || null), proj4Definition:(proj4Definition || null),
                     axisOrder:(axisOrder || null), bounds:(bounds || null), projectedExtent:(projectedExtent || null),

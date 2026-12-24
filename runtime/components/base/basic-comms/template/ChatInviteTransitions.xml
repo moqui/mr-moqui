@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="createInviteLink">
+    <transition name="createInviteLink" method="post">
         <actions><script><![CDATA[
             const number = (value) => value == null || value === '' ? null : Number(value)
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.create#InviteLink').parameters({chatRoomId: chatRoomId || '', label: label || null,
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="revokeInviteLink">
+    <transition name="revokeInviteLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.revoke#InviteLink').parameter('chatInviteLinkId', chatInviteLinkId || '').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null}
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setRoomListed">
+    <transition name="setRoomListed" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.set#RoomListed').parameters({chatRoomId: chatRoomId || '', listed: String(listed) === 'true' ? 'Y' : 'N'}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {listed: !!out.listed})
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="decideJoinRequest">
+    <transition name="decideJoinRequest" method="post">
         <actions><script><![CDATA[
             const ids = chatJoinRequestIds ? String(chatJoinRequestIds).split(',').map((id) => id.trim()).filter((id) => id) : []
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.decide#JoinRequest').parameters(ids.length ? {chatJoinRequestIdList: ids, decision: decision || ''}
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelJoinRequest">
+    <transition name="cancelJoinRequest" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.cancel#JoinRequest').parameter('chatJoinRequestId', chatJoinRequestId || '').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {cancelled: !!out.cancelled})
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="requestJoin">
+    <transition name="requestJoin" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.request#Join').parameters({chatRoomId: chatRoomId || '', note: note || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null}

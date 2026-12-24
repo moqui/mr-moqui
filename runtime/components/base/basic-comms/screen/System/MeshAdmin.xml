@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Mesh Admin" default-menu-index="24" menu-image="sym_o_admin_panel_settings" menu-image-type="icon">
 
-    <transition name="grantTrust">
+    <transition name="grantTrust" method="post">
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="account" disable-authz="true">
                 <field-map field-name="username"/></entity-find-one>
@@ -33,17 +33,17 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="endTrust">
+    <transition name="endTrust" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.end#AdminTrust" in-map="{userId:userId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disableAddress">
+    <transition name="disableAddress" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="lockAllOf">
+    <transition name="lockAllOf" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses" in-map="{userId:userId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all of that user's radios</message></if></actions>
         <default-response url="."/>

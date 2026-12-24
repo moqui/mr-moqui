@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="selectDatabase" location="component://tools/template/DatabaseParts.xml"/>
     <!-- the options of the two jump drop-downs: the entity names (kind entity) or the known service names (kind
         service) that hold the term, fifty at most, those whose own name (after the package) begins with it first -->
-    <transition name="searchNames" read-only="true" begin-transaction="false">
+    <transition name="searchNames" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const term = String(ec.web.parameters.term || '').trim().toLowerCase()
             const selected = String(ec.web.parameters.value || '').trim()
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the entity chosen in the jump row: its records in the grid, or its definition (the conditions exclude each
         other: of two that hold, the first response is taken) -->
-    <transition name="openEntity">
+    <transition name="openEntity" method="post">
         <actions><set field="openDefinition" from="jumpTo == 'definition'"/></actions>
         <conditional-response url="../Schema/Entity"><condition><expression>entityName &amp;&amp; openDefinition</expression></condition>
             <parameter name="selectedEntity" from="entityName"/></conditional-response>
@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- the service chosen in the jump row: its detail, which has Run -->
-    <transition name="openService">
+    <transition name="openService" method="post">
         <actions><set field="serviceName" from="String(serviceName || '').trim()"/></actions>
         <conditional-response url="../Service/ServiceDetail"><condition><expression>serviceName</expression></condition>
             <parameter name="serviceName"/></conditional-response>

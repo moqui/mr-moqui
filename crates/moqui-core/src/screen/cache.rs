@@ -187,6 +187,8 @@ pub struct ScreenConf {
     pub stream_threshold: usize,
     /// The providers of the conf-answerable hooks registered in `shell-providers` (super::shell::conf_providers_of).
     pub providers: Vec<super::shell::ProviderDecl>,
+    /// What the custom fields of a user or a party are records of.
+    pub custom_field_records: Vec<super::custom_fields::RecordType>,
 }
 
 /// The default `stream-threshold`, 64 KiB.
@@ -290,6 +292,7 @@ impl ScreenConf {
             );
         }
         conf.providers = super::shell::conf_providers_of(&facade);
+        conf.custom_field_records = super::custom_fields::record_types_of(&facade);
         for screen in facade.named_iter("screen") {
             let Some(location) = screen.attribute("location").filter(|text| !text.is_empty()) else {
                 continue;

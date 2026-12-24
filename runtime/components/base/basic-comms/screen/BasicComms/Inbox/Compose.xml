@@ -46,8 +46,9 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the recipient chips' search: addresses for email, users and mailboxes for an internal message -->
-    <transition name="recipients" read-only="true">
+    <!-- the recipient chips' search: addresses for email, users and mailboxes for an internal message; a POST, as the chips send
+        it, also in the installed apps' copy of Compose.qvue -->
+    <transition name="recipients" method="post" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'search#Recipients', parameters: {term: term || '', mode: mode || 'email'}}).call()?.result || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? [] : (out.optionList || []))
@@ -61,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveDraft">
+    <transition name="saveDraft" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'save#ComposeDraft', parameters: {emailMessageId: emailMessageId || null,
                 fromValue: fromValue || '', toJson: toJson || '[]', ccJson: ccJson || '[]', bccJson: bccJson || '[]', subject: subject ?? '', body: body ?? '',
@@ -73,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="upload">
+    <transition name="upload" method="post">
         <actions><script><![CDATA[
             // the same for every app: a draft's files, or the user's own uploads for an app's message (send#Compose takes them)
             const out = ec.service.sync().name('org.moqui.comms.ComposeServices.upload#ComposeAttachment').parameters({emailMessageId: emailMessageId || null,
@@ -90,7 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="pickerFolder" location="component://basic-comms/template/FilePickerTransitions.xml"/>
     <transition-include name="pickerSearch" location="component://basic-comms/template/FilePickerTransitions.xml"/>
     <!-- Attach from Files: copies of the picked drive files on the draft (or for an internal message), links for what is too large -->
-    <transition name="attachFromFiles">
+    <transition name="attachFromFiles" method="post">
         <actions><script><![CDATA[
             let items = []
             try { items = JSON.parse(itemsJson || '[]') } catch (err) { items = [] }
@@ -103,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="removeAttachment">
+    <transition name="removeAttachment" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'remove#ComposeAttachment', parameters: {emailMessageId: emailMessageId || '',
                 emailMessageAttachmentId: emailMessageAttachmentId || ''}}).call()?.result || {}
@@ -112,7 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the send: the user's own party and accounts only, whatever the request carries (no fromPartyId is read) -->
-    <transition name="send">
+    <transition name="send" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'send#Compose', parameters: {fromValue: fromValue || '', emailMessageId: emailMessageId || null,
                 toJson: toJson || '[]', ccJson: ccJson || '[]', bccJson: bccJson || '[]', subject: subject ?? '', body: body ?? '', bodyText: bodyText || null,
@@ -128,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelSend">
+    <transition name="cancelSend" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'cancel#ComposeSend', parameters: {emailMessageId: emailMessageId || null,
                 communicationEventIdsJson: communicationEventIdsJson || null}}).call()?.result || {}
@@ -138,14 +139,14 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the held message goes as soon as its undo hold ends (the job sends it otherwise, within the minute); no transaction,
         so none is held during the SMTP session (deliver#DraftMessage) -->
-    <transition name="sendDue" begin-transaction="false">
+    <transition name="sendDue" method="post" begin-transaction="false">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.send#DueDrafts').parameter('emailMessageId', emailMessageId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {sentCount: out.sentCount, failedCount: out.failedCount})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="discard">
+    <transition name="discard" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'discard#ComposeDraft', parameters: {emailMessageId: emailMessageId || ''}}).call()?.result || {}
             ec.web.sendJsonResponse({})

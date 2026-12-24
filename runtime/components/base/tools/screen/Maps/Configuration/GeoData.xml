@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Geo data" default-menu-index="2" menu-image="sym_o_public" menu-image-type="icon">
 
-    <transition name="acknowledgeLicense">
+    <transition name="acknowledgeLicense" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.acknowledge#GeoDataLicense" in-map="{dataSetId: dataSetId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('License acknowledged: the data set may be imported.'), 'success')</script></if>
@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a scope imported again: an operator's file is the one its last run read (start#GeoDataImport again) -->
-    <transition name="refreshScope">
+    <transition name="refreshScope" method="post">
         <actions><script><![CDATA[
             const started = ec.service.sync().name('org.moqui.maps.GeoDataServices.start#GeoDataImport').parameters({dataSetId: dataSetId || null,
                 countryGeoId: context.countryGeoId || null, again: true}).call() || {}
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="cancelImport">
+    <transition name="cancelImport" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.cancel#GeoDataImport" in-map="{geoDataImportId: geoDataImportId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Cancel requested: the run stops at its next step, retiring nothing.'), 'success')</script></if>
@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="cancelQueue">
+    <transition name="cancelQueue" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.cancel#GeoDataImport" in-map="{queueId: queueId}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Cancel requested: the countries waiting will not run, and the one running stops at its next step.'), 'success')</script></if>
@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeData">
+    <transition name="removeData" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.remove#GeoData" in-map="{dataSetId: dataSetId, countryGeoId: context.countryGeoId || null}" out-map="removed"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.resource.expand(ec.l10n.localize('Removed: ${deleted} rows deleted, ${retired} in use elsewhere end-dated.'), '',
@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="refreshAll">
+    <transition name="refreshAll" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.request#GeoDataRefresh" in-map="{reason: 'Maps › Configuration › Geo data'}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Refresh started in the background: each imported data set is read again, and an unchanged source changes nothing.'), 'success')</script></if>
@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="scheduleRefresh">
+    <transition name="scheduleRefresh" method="post">
         <service-call name="org.moqui.maps.GeoDataServices.schedule#GeoDataRefresh" in-map="{scheduleKey: scheduleKey || 'none'}"/>
         <actions>
             <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize('Refresh schedule saved.'), 'success')</script></if>

@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="My devices" default-menu-include="false">
 
-    <transition name="rename">
+    <transition name="rename" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatKeyServices.update#ChatDevice').parameters({deviceId: deviceId || '',
                 displayName: displayName || ''}).requireNewTransaction(true).disableAuthz().call()
@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="revoke">
+    <transition name="revoke" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatKeyServices.revoke#ChatDevice').parameter('deviceId', deviceId || '')
                 .requireNewTransaction(true).disableAuthz().call()
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- removing a device with keys needs a sign-in in the last five minutes: the password (and the code of a second factor) -->
-    <transition name="reauth">
+    <transition name="reauth" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.sso.RecentAuthServices.reauthenticate#User').parameters({password: password || '',
                 code: code || ''}).requireNewTransaction(true).disableAuthz().call() || {}

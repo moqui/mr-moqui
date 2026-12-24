@@ -542,9 +542,12 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   | Only reads, and both a link and a form call it | `method="any" read-only="true"`, with a comment that says so | The one use of `any` |
   | Has no actions | `method="get"` | It is a link |
 
-  A page's own actions write nothing either, whatever its parameters: what a page shows once (a new link, a code) is made by
-  the POST and kept in the session until the page reads it (mr-boss's `template/ShownOnce.js`). In a spec, `render(path, parameters, null)` is a GET: give
-  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be.
+  A page's own actions write nothing either, whatever its parameters, and start no work that a link on another site must not
+  (a test that signs in to a server, a run of many calls): the button's POST, or the step before, does it. What a page shows once
+  (a new link, a code, a test's result) is made by the POST and kept in the session until the page reads it (mr-boss's
+  `template/ShownOnce.js`, basic-comms' `template/MailTest.js`). In a spec, `render(path, parameters, null)` is a GET: give
+  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
@@ -632,7 +635,8 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Record header** on detail and 360 screens (style-guide §3.3, §3.4), as in `Projects/Projects/ProjectDetail.xml`:
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
-  see the same header with fewer actions, not a separate label stack.
+  see the same header with fewer actions, not a separate label stack. Actions with no facts beside them stand in the
+  status-bar's column (`m-record-status m-status-with-actions`), not in a foot of their own.
 - **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
   `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
   the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an

@@ -20,6 +20,7 @@ use moqui_lib::object::Value;
 use super::{DataFileType, EntityDataWriter};
 use crate::entity::load_feed::{load_entity_data, LoadOptions};
 use crate::entity::EntityFacade;
+use crate::hooks::viewer::as_user;
 
 struct DirGuard(PathBuf);
 
@@ -407,4 +408,33 @@ fn every_entity_is_exported_after_the_ones_its_foreign_keys_name() {
     });
     assert!(keys > 500, "{keys}");
     assert!(late.is_empty(), "{late:?}");
+}
+
+/// Of a record's custom fields an export has the ones the user sees, in each file type; a full backup has all, whoever
+/// makes it.
+#[test]
+fn an_export_has_the_custom_fields_the_user_sees() {
+    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+    let facade = crate::testing::open();
+    limited_record(&facade);
+    let export = |file_type: DataFileType, full: bool| {
+        let mut writer = EntityDataWriter::new(&facade);
+        writer
+            .entity_name("moqui.test.TestCustom")
+            .file_type(file_type)
+            .full(full);
+        writer.text().unwrap()
+    };
+    for file_type in [DataFileType::Xml, DataFileType::Json, DataFileType::Csv] {
+        for full in [false, true] {
+            let nobody = export(file_type, full);
+            let mut exports = vec![("nobody", false, nobody)];
+            exports.extend(VIEWERS.map(|(user, sees, _)| (user, sees, as_user(user, || export(file_type, full)))));
+            for (user, sees, (text, written)) in exports {
+                assert_eq!(written, 1, "{text}");
+                assert!(text.contains(OPEN_VALUE), "{text}");
+                assert_eq!(text.contains(SHUT_VALUE), full || sees, "{user} full {full}: {text}");
+            }
+        }
+    }
 }

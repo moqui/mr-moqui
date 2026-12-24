@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveCallPreferences">
+    <transition name="saveCallPreferences" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.set#CallPreferences')
                 .parameters({alwaysRelay: alwaysRelay}).disableAuthz().call() || {}

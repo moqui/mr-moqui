@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Fraud" default-menu-index="5">
 
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="updatePolicy">
+    <transition name="updatePolicy" method="post">
         <service-call name="org.moqui.call.VoiceServices.update#VoicePolicy" in-map="{internationalEnabled:internationalEnabled || 'N',
                 premiumEnabled:premiumEnabled || 'N', maxConcurrentCalls:maxConcurrentCalls, maxConcurrentPerUser:maxConcurrentPerUser,
                 maxCallsPerUserPerDay:maxCallsPerUserPerDay, maxCallsPerDay:maxCallsPerDay, authFailureLimit:authFailureLimit,
@@ -35,14 +35,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Limits saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="storeUserSetting">
+    <transition name="storeUserSetting" method="post">
         <service-call name="org.moqui.call.VoiceServices.store#VoiceUserSetting" in-map="{userId:userId, outboundEnabled:outboundEnabled || 'N',
                 internationalEnabled:internationalEnabled || 'N', premiumEnabled:premiumEnabled || 'N', forwardEnabled:forwardEnabled || 'N', emergencyLocationId:emergencyLocationId || '',
                 maxConcurrent:maxConcurrent || '', maxPerDay:maxPerDay || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Phone permissions saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="clearBlock">
+    <transition name="clearBlock" method="post">
         <service-call name="org.moqui.call.VoiceServices.clear#AuthBlock" in-map="{sourceAddress:sourceAddress}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Source cleared</message></if></actions>
         <default-response url="."/>

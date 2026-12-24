@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="oauthProvider"/>
     <parameter name="delivery"/>
 
-    <transition name="saveConnection">
+    <transition name="saveConnection" method="post" begin-transaction="false">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" out-map="saveOut" in-map="{emailAccountId:emailAccountId,
                 emailAddress:emailAddress, displayName:displayName, accountKindEnumId:accountKindEnumId, storeKind:storeKind, storeSecurity:storeSecurity,
                 storeHost:storeHost, storePort:storePort, smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername,
@@ -51,6 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="emailAccountId" from="saveOut?.emailAccountId || emailAccountId"/>
             <set field="source" value="saved"/>
             <set field="delivery" from="(gatewayDelivery == 'Y' || gatewayDelivery == true) ? 'gateway' : 'server'"/>
+            <!-- the next step shows what the servers answered -->
+            <if condition="!ec.message.hasError() &amp;&amp; delivery == 'server'"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.WIZARD, emailAccountId)</script></if>
         </actions>
         <default-response url=".">
             <parameter name="emailAccountId"/><parameter name="emailAddress"/><parameter name="displayName"/><parameter name="accountKindEnumId"/>

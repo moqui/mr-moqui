@@ -242,6 +242,10 @@ pub fn rest(
             ErrorKind::Unauthorized,
             "This mail server belongs to a mail account: it is changed in the account's own settings",
         ));
+    } else if verb != Verb::Delete {
+        if let Some(refusal) = super::custom_fields::write_refusal(facade, &full_name, &parameters) {
+            return Err(kinded(ErrorKind::Validation, refusal));
+        }
     }
     // Java's generic entity REST never reads without a limit: with `pageNoLimit` it still takes 100.
     parameters.remove("pageNoLimit");
@@ -466,13 +470,41 @@ pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) 
     unopened_fields(facade, value, true, &mut |_| {})
 }
 
+/// `value`'s fields as a script reads them, the localized ones in the user's locale, for an answer that leaves the
+/// server with no more than entity REST answers of a record ([`sensitive::GenericAccess::conceal`]): `access` is the
+/// [`sensitive::generic_access`] of its entity. Nothing is decrypted to build it. An encrypted field that the caller's
+/// code emptied in its copy, so as not to answer it, is left out, whether it had a value or not: the copy does not say
+/// whether the record has one.
+#[must_use]
+pub fn concealed_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    access: &sensitive::GenericAccess,
+) -> Vec<(String, Value)> {
+    let mut fields = answer_fields(facade, value);
+    fields.retain(|name, field| {
+        let encrypted = || access.encrypted.iter().any(|encrypted| **encrypted == **name);
+        !(moqui_lib::object::is_empty(field) && encrypted() && value.is_field_given(name))
+    });
+    for (name, key) in value.custom_field_keys() {
+        fields.insert(std::sync::Arc::clone(name), key.clone());
+    }
+    let fields = value.localize(facade, fields, &|name| access.hidden(name));
+    access.conceal(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
+}
+
 fn unopened_fields(
     facade: &EntityFacade,
     value: &crate::entity::EntityValue,
     keep_opened: bool,
     left_out: &mut dyn FnMut(&str),
 ) -> crate::entity::FieldMap {
-    let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
+    let encrypted = sensitive::encrypted_fields(facade, value.entity_name());
     if encrypted.is_empty() {
         return value.fields().clone();
     }

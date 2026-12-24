@@ -21,10 +21,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- gridFilters (not a declared parameter, so links to another record do not take it): the Grid's header filters as
         JSON, from its Record cell, kept through Update and the levels form and handed back by Back to Find -->
 
-    <transition name="list"><default-response url="../../Schema/Entities"/></transition>
-    <transition name="find"><default-response url="../Grid"/></transition>
-    <transition name="edit"><default-response url="."/></transition>
-    <transition name="update">
+    <transition name="list" method="get"><default-response url="../../Schema/Entities"/></transition>
+    <transition name="find" method="get"><default-response url="../Grid"/></transition>
+    <transition name="edit" method="get"><default-response url="."/></transition>
+    <transition name="update" method="post">
         <actions>
             <set field="entityName" from="selectedEntity"/><if condition="WebUtilities.isGenericWriteRefused(selectedEntity)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
             <script><![CDATA[
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="relationshipInfoList" from="ec.entity.getEntityDefinition(selectedEntity).getRelationshipsInfo(false)"/>
         <script>
             if (entityValue) {
-                const plainMap = entityValue.getPlainValueMap(dependentLevels)
+                const plainMap = WebUtilities.genericRecord(entityValue.getPlainValueMap(dependentLevels))
                 plainJsonStr = JSON.stringify(plainMap, null, 2)
             }
         </script>

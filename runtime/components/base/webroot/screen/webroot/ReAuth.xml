@@ -11,7 +11,7 @@
 <!-- hemp: webroot:outline/ConfirmAgain -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" standalone="true" default-menu-include="false">
-    <transition name="check" read-only="true" begin-transaction="false">
+    <transition name="check" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))

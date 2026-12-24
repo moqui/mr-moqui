@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="voicemailId"/>
 
-    <transition name="mark">
+    <transition name="mark" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.mark#VoicemailHeard').parameters({voicemailId: voicemailId || '',
                 heard: String(heard) !== 'false'}).requireNewTransaction(true).disableAuthz().call()
@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="voicemailId"/></default-response>
         <error-response url="."><parameter name="voicemailId"/></error-response>
     </transition>
-    <transition name="delete">
+    <transition name="delete" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.delete#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../History"><parameter name="outcome" value="voicemail"/></default-response>
         <error-response url="."><parameter name="voicemailId"/></error-response>
     </transition>
-    <transition name="restore">
+    <transition name="restore" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.restore#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call()
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="voicemailId"/></default-response>
         <error-response url="."><parameter name="voicemailId"/></error-response>
     </transition>
-    <transition name="retry">
+    <transition name="retry" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.retry#VoicemailTranscript').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call()

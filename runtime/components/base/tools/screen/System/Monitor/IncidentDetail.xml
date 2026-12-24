@@ -7,19 +7,19 @@
 <!-- hemp: tools:outline/Incidents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Incident" default-menu-include="false">
     <parameter name="incidentId" required="true"/>
-    <transition name="updateIncident">
+    <transition name="updateIncident" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident"/>
         <default-response url="."/>
     </transition>
-    <transition name="confirmCause">
+    <transition name="confirmCause" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident" in-map="{incidentId:incidentId, confirmCauseSeqId:causeSeqId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="rejectCause">
+    <transition name="rejectCause" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident" in-map="{incidentId:incidentId, rejectCauseSeqId:causeSeqId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="addNote">
+    <transition name="addNote" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.add#IncidentNote"/>
         <default-response url="."/>
     </transition>
@@ -27,7 +27,7 @@
         (plans/archive/Vault-Instances.md §4.8): an approver of the lease's vault goes on in the same click to the lease dialog,
         which approves it in the browser through the vault worker (the signed lease shown, the module loaded with its
         integrity hashes); anyone else is told who approves it. -->
-    <transition name="approveDecision">
+    <transition name="approveDecision" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.approve#RecoveryDecision" in-map="{decisionId:decisionId}"/>
         <actions><script><![CDATA[
             approveLeaseId = null
@@ -54,25 +54,25 @@
     </transition>
     <!-- an instance adapter's action that waits for its vault lease: the lease dialog, where an approver opens it
         (plans/archive/Vault-Instances.md §4.8) -->
-    <transition name="vaultLease"><default-response url="../../Vaults/Lease"/></transition>
-    <transition name="refuseDecision">
+    <transition name="vaultLease" method="get"><default-response url="../../Vaults/Lease"/></transition>
+    <transition name="refuseDecision" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.refuse#RecoveryDecision" in-map="{decisionId:decisionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="completeAction">
+    <transition name="completeAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.complete#RecoveryAction" in-map="{actionId:actionId, outcome:outcome}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="cancelAction">
+    <transition name="cancelAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.cancel#RecoveryAction" in-map="{actionId:actionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="revertAction">
+    <transition name="revertAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.revert#RecoveryAction" in-map="{actionId:actionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="releaseDetail"><default-response url="../ReleaseDetail"/></transition>
-    <transition name="traces"><default-response url="../Traces"/></transition>
+    <transition name="releaseDetail" method="get"><default-response url="../ReleaseDetail"/></transition>
+    <transition name="traces" method="get"><default-response url="../Traces"/></transition>
     <actions><script><![CDATA[
         // Incident/recovery JSON exposes entity timestamps as epoch-millisecond strings. Keep the raw values for actions.
         const displayTime = value => {

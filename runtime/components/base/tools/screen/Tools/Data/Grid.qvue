@@ -332,7 +332,7 @@ module.exports = {
             return filters.length ? { filters } : null;
         },
         async columnsForLayout(source, layout) {
-            const current = await this.call('gridColumns', this.sourceParams());
+            const current = await this.call('gridColumns', this.sourceParams(), 'POST');
             if (!current || source.type !== 'entity' || !layout) return current;
             // A saved layout can still name a retired column, even if only as a filter or sort.
             const saved = new Set([...layout.columns || [], ...layout.filters || [], ...layout.sort || []]
@@ -348,7 +348,7 @@ module.exports = {
             // Fetch the same fields on initial load and conflict reload, including saved columns.
             const entity = this.source.type === 'entity';
             const names = entity ? this.columnMeta.map((column) => column.name) : [];
-            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), entity ? 'POST' : undefined);
+            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), 'POST');
         },
         open(source, layout) {
             // a workbook of another source is closed; in Calc the new source opens as one once its columns are known
@@ -918,7 +918,7 @@ module.exports = {
         currentSort() { return this.grid ? this.grid.getSorters().map((item) => ({ field: item.field, dir: item.dir })) : []; },
         countRows() {
             this.counting = true;
-            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) })).then((out) => {
+            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) }), 'POST').then((out) => {
                 if (out) this.countText = this.rowsText(out.count);
             }).finally(() => { this.counting = false; });
         },

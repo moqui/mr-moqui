@@ -25,29 +25,29 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Ring groups" default-menu-index="8">
 
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="storeGroup">
+    <transition name="storeGroup" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.store#RingGroup" in-map="{ringGroupId:ringGroupId || null, name:name || '',
                 strategyEnumId:strategyEnumId || null, ringSeconds:ringSeconds || null, fallbackTypeEnumId:fallbackTypeEnumId || null,
                 fallbackId:(fallbackTypeEnumId == 'RgfGroup' ? fallbackGroupId : fallbackNumber) || '', commsScheduleId:commsScheduleId || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Ring group saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteGroup">
+    <transition name="deleteGroup" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.delete#RingGroup" in-map="{ringGroupId:ringGroupId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Ring group removed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="storeMember">
+    <transition name="storeMember" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.store#RingGroupMember" in-map="{ringGroupId:ringGroupId, userId:userId, sequenceNum:sequenceNum || null}"/>
         <default-response url="."/>
     </transition>
-    <transition name="storeVoicemail">
+    <transition name="storeVoicemail" method="post">
         <service-call name="org.moqui.call.VoicemailServices.update#VoicemailSettings" in-map="{ringGroupId:ringGroupId,
                 notifyEmail:notifyEmail || '', attachAudio:attachAudio || 'N', attachTranscript:attachTranscript || 'N'}" out-map="vmOut"/>
         <actions><if condition="!ec.message.hasError()"><script>ec.message.addMessage(vmOut?.warning || ec.l10n.localize('Voicemail saved'), vmOut?.warning ? 'warning' : 'success')</script></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="uploadGreeting">
+    <transition name="uploadGreeting" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.store#VoicemailGreeting').parameters({ringGroupId: ec.web.parameters.ringGroupId,
                 file: ec.web.multiPartParameters.greetingFile || null}).call() || {}
@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="removeGreeting">
+    <transition name="removeGreeting" method="post">
         <service-call name="org.moqui.call.VoicemailServices.delete#VoicemailGreeting" in-map="{ringGroupId:ringGroupId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Greeting removed: callers hear the default one</message></if></actions>
         <default-response url="."/>
@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="deleteMember">
+    <transition name="deleteMember" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.delete#RingGroupMember" in-map="{ringGroupId:ringGroupId, userId:userId}"/>
         <default-response url="."/>
     </transition>

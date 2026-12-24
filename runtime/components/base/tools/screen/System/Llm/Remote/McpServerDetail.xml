@@ -19,16 +19,22 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="MCP Server" default-menu-index="4" default-menu-include="false">
 
     <parameter name="mcpServerId" required="true"/>
-    <parameter name="listNow"/>
 
-    <transition name="storeServer"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
+    <transition name="storeServer" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="setCredential"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"
+    <transition name="setCredential" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"
             in-map="{mcpServerId:mcpServerId, authKind:authKind, authSecret:authSecret, authUsername:authUsername, authHeader:authHeader}"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="storeTool"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServerTool"/>
+    <transition name="storeTool" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServerTool"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="listTools"><default-response url="." parameter-map="{mcpServerId:mcpServerId, listNow:'Y'}"/></transition>
+    <!-- asks the server, with its credential, so by a POST; the page shows the list once -->
+    <transition name="listTools" method="post" begin-transaction="false">
+        <service-call name="org.moqui.agent.RemoteAgentServices.test#AgentMcpServer" in-map="{mcpServerId:mcpServerId}" out-map="listed"/>
+        <actions><if condition="!ec.message.hasError()">
+            <script>ec.web.sessionAttributes.mcpToolsListed = JSON.stringify({mcpServerId, toolList: listed?.toolList ?? []})</script>
+            <message>${listed?.ok == 'Y' ? 'Listed: ' + listed.message + ' (' + listed.protocol + ')' : 'Not listed: ' + listed?.message}</message>
+        </if></actions>
+        <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentMcpServer" value-field="server"/>
@@ -37,16 +43,15 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="remoteToolList" from="[]"/>
         <entity-find entity-name="moqui.agent.AgentMcpServerTool" list="toolList">
             <econdition field-name="mcpServerId"/><order-by field-name="toolName"/></entity-find>
-        <if condition="listNow == 'Y'">
-            <service-call name="org.moqui.agent.RemoteAgentServices.test#AgentMcpServer" in-map="{mcpServerId:mcpServerId}"
-                out-map="listed"/>
-            <message>${listed?.ok == 'Y' ? 'Listed: ' + listed.message + ' (' + listed.protocol + ')' : 'Not listed: ' + listed?.message}</message>
-            <set field="remoteToolList" from="listed?.toolList ?? []"/>
-        </if>
+        <script><![CDATA[
+            const kept = JSON.parse(ec.web?.sessionAttributes.mcpToolsListed || 'null')
+            if (kept) ec.web.sessionAttributes.remove('mcpToolsListed')
+            if (kept?.mcpServerId === mcpServerId) remoteToolList = kept.toolList
+        ]]></script>
     </actions>
     <widgets>
         <container-box><box-header title="MCP Server ${mcpServerId}"/><box-toolbar>
-            <link url="listTools" text="List Tools Now"/></box-toolbar><box-body>
+            <link url="listTools" link-type="hidden-form" text="List Tools Now" parameter-map="{mcpServerId:mcpServerId}"/></box-toolbar><box-body>
             <!-- hemp: tools:outline/RemoteAgents#eg67i -->
             <form-single name="EditServer" map="server" transition="storeServer">
                 <field name="mcpServerId"><default-field><display/></default-field></field>

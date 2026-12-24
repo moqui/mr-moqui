@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Snapshots" default-menu-index="7">
 
-    <transition name="exportSnapshot" begin-transaction="false" authz-action="update">
+    <transition name="exportSnapshot" method="post" begin-transaction="false" authz-action="update">
         <actions>
             <script><![CDATA[
                 if (!entitiesToInclude) entitiesToInclude = null
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a snapshot holds any record, a holder's with every password hash and encrypted value: whoever takes one is asked what
         whoever brings one is (uploadSnapshot) -->
-    <transition name="downloadSnapshot" begin-transaction="false" read-only="true" authz-action="update">
+    <transition name="downloadSnapshot" method="get" begin-transaction="false" read-only="true" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
             if (!WebUtilities.isSafeSinglePathSegment(filename)) { ec.web.sendJsonError(404, "Snapshot not found"); return }
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         <conditional-response type="none"><condition><expression>reauthOut?.reauthenticated</expression></condition></conditional-response>
         <default-response url="."/>
     </transition>
-    <transition name="deleteSnapshot" begin-transaction="false" authz-action="update">
+    <transition name="deleteSnapshot" method="post" begin-transaction="false" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
             if (!WebUtilities.isSafeSinglePathSegment(filename)) {
@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="uploadSnapshot" begin-transaction="false" authz-action="update">
+    <transition name="uploadSnapshot" method="post" begin-transaction="false" authz-action="update">
         <actions><script><![CDATA[
             // what an import restores is a holder of ADMIN_BACKUP_DOWNLOAD's to bring (SEC-DAT-89)
             if (!ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')) { ec.message.addError('Uploading a snapshot needs ADMIN_BACKUP_DOWNLOAD'); return }

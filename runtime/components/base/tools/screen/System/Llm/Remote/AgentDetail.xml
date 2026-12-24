@@ -20,12 +20,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="remoteId" required="true"/>
 
-    <transition name="storeAgent"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
+    <transition name="storeAgent" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>
-    <transition name="setCredential"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"
+    <transition name="setCredential" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"
             in-map="{remoteId:remoteId, authKind:authKind, authSecret:authSecret, authUsername:authUsername, authHeader:authHeader}"/>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>
-    <transition name="testAgent"><actions>
+    <transition name="testAgent" method="post"><actions>
             <service-call name="org.moqui.agent.RemoteAgentServices.test#AgentRemoteA2a" in-map="{remoteId:remoteId}" out-map="tested"/>
             <message>${tested?.ok == 'Y' ? 'Card read: ' + tested.message + ' (' + tested.binding + ' ' + tested.interfaceUrl + ')' : 'Card not read: ' + tested?.message}</message></actions>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>

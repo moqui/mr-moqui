@@ -25,14 +25,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="emailAccountId"/>
 
-    <transition name="saveOptions">
+    <transition name="saveOptions" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountOptions" in-map="{emailAccountId:emailAccountId, accountName:accountName,
                 syncWindowDays:(syncWindowDays == 'all' ? '' : (syncWindowDays ?? null)), recordFilingEnumId:recordFilingEnumId, memberUserIds:(memberUserIds ?? null),
                 memberPermissionEnumId:memberPermissionEnumId, accountKindEnumId:(accountKindEnumId || null)}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term}" out-map="found"/>
             <script>ec.web.sendJsonResponse(Array.from(found.userList || []).filter((user) =&gt; user.value !== ec.user.userId).map((user) =&gt; ({value: user.value, label: user.label})))</script>

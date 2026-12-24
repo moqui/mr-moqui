@@ -633,7 +633,7 @@ feature("out of office retains user-zone date strings and supplies instants to t
             checkFormDates(cleared)
             // TUI can edit dates and subject, but deliberately omits the read-only HTML fields. Exercise the actual
             // transition's preparation with real services; the one QVT template/actions render above remains enough.
-            const prepare = /<transition name="storeReply">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
+            const prepare = /<transition name="storeReply" method="post">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
             const parameters = {emailAccountId, enabled:"N", fromDate:"2026-11-08 09:00", thruDate:"2026-11-09 09:00",
                 subject:"Read-only body fixture", replyOncePerDays:"4"}
             assert.equal(settings("store#OutOfOffice", Object.assign({}, parameters, {

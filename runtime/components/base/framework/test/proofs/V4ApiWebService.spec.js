@@ -240,7 +240,8 @@ feature("v5.0.0-4.1.1: an answer with a body names its type, and a text one its 
 // HEAD, a transition the method it declares, or GET, HEAD and POST when it declares none, and only the REST routes PUT,
 // PATCH and DELETE. An OPTIONS names a route's methods and runs nothing. That a refused method runs nothing, and that a
 // declared GET takes a HEAD, are the Rust test's (screen::tests a_screen_and_an_any_transition_...).
-// Does not prove: the host's own routes (/dav, /git, /notws), nor what an application's transitions declare.
+// Does not prove: the host's own routes (/dav, /git, /notws), nor that each transition names its method, which is
+// TransitionMethods'.
 feature("v5.0.0-4.1.4: a route refuses the methods it does not support, and an OPTIONS names those it does", {
     when() {
         const s = session()
@@ -252,7 +253,7 @@ feature("v5.0.0-4.1.4: a route refuses the methods it does not support, and an O
             // the controls: the methods each takes
             taken: [["GET", "/Login"], ["HEAD", "/Login"], ["POST", "/Login"], ["GET", "/js/MoquiLib.js"], ["HEAD", "/robots.txt"],
                 ["GET", "/robots.txt"]].map(([method, path]) => s.request(method, path).status),
-            refused: ["/Login", "/Login/login", "/Login/logout", "/robots.txt", "/menuData", "/js/MoquiLib.js"].flatMap((path) =>
+            refused: ["/Login", "/Login/login", "/robots.txt", "/menuData", "/js/MoquiLib.js"].flatMap((path) =>
                 ["PUT", "PATCH", "DELETE"].map((method) => ask(method, path))),
             options: ["/Login", "/Login/login", "/js/MoquiLib.js", "/rest/s1/moqui/basic/enums", "/no/such/page"].map((path) => ask("OPTIONS", path)),
         }

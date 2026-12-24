@@ -8,9 +8,9 @@
     <always-actions client-context="alwaysTag"><set field="alwaysTag" value="always-ran"/></always-actions>
     <actions>
         <set field="greeting" value="ZEBRA greeting for Ada Lovelace"/>
-        <set field="item" from="{itemId: 'ZEBRA-I1', name: 'ZEBRA Widget', status: 'ACTIVE', price: 1234.5, currentPassword: 'ZEBRA-HASH', note: 'ZEBRA note', enabled: 'N', enabledOn: 'Y', selectedFlags: 'A,N,B'}"/>
+        <set field="item" from="{itemId: 'ZEBRA-I1', name: 'ZEBRA Widget', status: 'ACTIVE', price: 1234.5, currentPassword: 'ZEBRA-HASH', note: 'ZEBRA note', customFields: {shut: 'value-for-few'}, enabled: 'N', enabledOn: 'Y', selectedFlags: 'A,N,B'}"/>
         <set field="tags" from="['ZEBRA-t1', 'ZEBRA-t2']"/>
-        <set field="itemList" from="[{itemId: 'ZEBRA-R1', name: 'ZEBRA row one', price: 12.5, owner: 'ada.lovelace'}, {itemId: 'ZEBRA-R2', name: 'ZEBRA row two', price: 3, owner: 'ada.lovelace'}]"/>
+        <set field="itemList" from="[{itemId: 'ZEBRA-R1', customFields: {shut: 'value-for-few'}, name: 'ZEBRA row one', price: 12.5, owner: 'ada.lovelace'}, {itemId: 'ZEBRA-R2', name: 'ZEBRA row two', price: 3, owner: 'ada.lovelace'}]"/>
         <set field="amount" value="1234.50" type="BigDecimal"/>
         <set field="showExtra" from="true"/>
     </actions>

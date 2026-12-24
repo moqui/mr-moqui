@@ -17,9 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Calls" default-menu-index="1">
 
-    <transition name="callDetail"><default-response url="../CallDetail"/></transition>
-    <transition name="modelDetail"><default-response url="../../Models/ModelDetail"/></transition>
-    <transition name="userAccountDetail"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../CallDetail"/></transition>
+    <transition name="modelDetail" method="get"><default-response url="../../Models/ModelDetail"/></transition>
+    <transition name="userAccountDetail" method="get"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
 
     <actions>
     </actions>

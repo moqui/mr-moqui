@@ -19,8 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Operational vaults" default-menu-index="1">
 
-    <transition name="vaultDetail"><default-response url="../VaultDetail"/></transition>
-    <transition name="lease"><default-response url="../Lease"/></transition>
+    <transition name="vaultDetail" method="get"><default-response url="../VaultDetail"/></transition>
+    <transition name="lease" method="get"><default-response url="../Lease"/></transition>
 
     <actions>
         <script><![CDATA[

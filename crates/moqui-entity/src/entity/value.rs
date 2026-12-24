@@ -696,11 +696,21 @@ impl EntityValue {
 
     /// Java's `getMap`: every field held, the localized ones in the user's locale, and a view's `pq-expression` aliases.
     pub fn localized_fields(&self, facade: &EntityFacade) -> FieldMap {
-        let mut out = self.fields().clone();
+        self.localize(facade, self.fields().clone(), &|_| false)
+    }
+
+    /// `out`, fields of this value, with its localized fields and `pq-expression` aliases as [`Self::localized_fields`]
+    /// has them, but those `without` names.
+    pub(crate) fn localize(
+        &self,
+        facade: &EntityFacade,
+        mut out: FieldMap,
+        without: &dyn Fn(&str) -> bool,
+    ) -> FieldMap {
         let Some(l10n) = self.l10n.as_deref() else {
             return out;
         };
-        for column in l10n.columns().chain(l10n.pq_names()) {
+        for column in l10n.columns().chain(l10n.pq_names()).filter(|name| !without(name)) {
             if let Some(value) = self.get_localized(facade, column) {
                 out.insert(Arc::from(column), value);
             }
@@ -787,6 +797,14 @@ impl EntityValue {
             Some(None) => true,
             Some(Some(old)) => is_changed(old, value),
         }
+    }
+
+    /// The keys of `customFields` a find selected by name (`customFields.weight`), each a field of its own.
+    pub fn custom_field_keys(&self) -> impl Iterator<Item = (&Arc<str>, &Value)> {
+        const KEYS: &str = "customFields.";
+        self.fields
+            .range::<str, _>((std::ops::Bound::Included(KEYS), std::ops::Bound::Unbounded))
+            .take_while(|(name, _)| name.starts_with(KEYS))
     }
 
     /// Whether the code that holds the value set `field`, to what it held or to something else: on a value not read from
@@ -2577,8 +2595,12 @@ fn pk_key(entity: &EntityDefinition, values: &FieldMap) -> u64 {
     hasher.finish()
 }
 
+/// The key's values as [`pk_condition`]'s statement binds them.
 fn pk_params(entity: &EntityDefinition, values: &FieldMap) -> Result<Vec<Value>, Error> {
-    Ok(pk_values(entity, values)?.into_values().collect())
+    Ok(pk_values(entity, values)?
+        .into_iter()
+        .map(|(field, value)| moqui_db::sql::typed_value(entity.java_type_of(&field), value))
+        .collect())
 }
 
 fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Condition, Error> {

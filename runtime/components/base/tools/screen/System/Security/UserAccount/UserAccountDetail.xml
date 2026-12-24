@@ -19,18 +19,18 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="userId" required="true" from="userId || userId_0"/>
 
-    <transition name="updateUserAccount"><service-call name="org.moqui.impl.UserServices.update#UserAccount"/>
+    <transition name="updateUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.update#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="updatePassword"><service-call name="org.moqui.impl.UserServices.update#Password"/>
+    <transition name="updatePassword" method="post"><service-call name="org.moqui.impl.UserServices.update#Password"/>
         <default-response url="."/></transition>
-    <transition name="enableUserAccount"><service-call name="org.moqui.impl.UserServices.enable#UserAccount"/>
+    <transition name="enableUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.enable#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="disableUserAccount"><service-call name="org.moqui.impl.UserServices.disable#UserAccount"/>
+    <transition name="disableUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.disable#UserAccount"/>
         <default-response url="."/></transition>
-    <transition name="resetPassword"><service-call name="org.moqui.impl.UserServices.reset#Password"/>
+    <transition name="resetPassword" method="post"><service-call name="org.moqui.impl.UserServices.reset#Password"/>
         <default-response url="."/></transition>
 
-    <transition name="loginAs">
+    <transition name="loginAs" method="post">
         <parameter name="loginAsUsername"/>
         <actions>
             <if condition="!ec.user.hasPermission('ADMIN_LOGIN_AS')">
@@ -60,26 +60,26 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
-    <transition name="visitList"><default-response url="../../../Visit/VisitList"/></transition>
-    <transition name="visitDetail"><default-response url="../../../Visit/VisitDetail"/></transition>
+    <transition name="visitList" method="get"><default-response url="../../../Visit/VisitList"/></transition>
+    <transition name="visitDetail" method="get"><default-response url="../../../Visit/VisitDetail"/></transition>
 
-    <transition name="userGroupDetail"><default-response url="../../../Access/GroupDetail"/></transition>
-    <transition name="createUserGroupMember"><service-call name="create#moqui.security.UserGroupMember"/>
+    <transition name="userGroupDetail" method="get"><default-response url="../../../Access/GroupDetail"/></transition>
+    <transition name="createUserGroupMember" method="post"><service-call name="create#moqui.security.UserGroupMember"/>
         <default-response url="."/></transition>
-    <transition name="updateUserGroupMember"><service-call name="update#moqui.security.UserGroupMember"/>
+    <transition name="updateUserGroupMember" method="post"><service-call name="update#moqui.security.UserGroupMember"/>
         <default-response url="."/></transition>
 
-    <transition name="createUserAuthcFactorTotp"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"/>
+    <transition name="createUserAuthcFactorTotp" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"/>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorSingleUse">
+    <transition name="createUserAuthcFactorSingleUse" method="post">
         <service-call name="org.moqui.impl.UserServices.create#SingleUseAuthcCodes" />
         <actions><script>ec.web.sessionAttributes.put("singleUseCodes", singleUseCodes)</script></actions>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorEmail"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorEmail"/>
+    <transition name="createUserAuthcFactorEmail" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorEmail"/>
         <default-response url="."/></transition>
-    <transition name="createUserAuthcFactorSms"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorSms"/>
+    <transition name="createUserAuthcFactorSms" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorSms"/>
         <default-response url="."/></transition>
-    <transition name="factorSubmit"><service-call name="org.moqui.impl.UserServices.invalidate#UserAuthcFactorEntry"/>
+    <transition name="factorSubmit" method="post"><service-call name="org.moqui.impl.UserServices.invalidate#UserAuthcFactorEntry"/>
         <default-response url="."/></transition>
     <!-- A lost second factor of another user (docs/security/Factor-Recovery.md): the user's own factors are not ended or added
         for them. step: request, approve, reveal or cancel; the code shows once, on the page after the redirect -->
@@ -106,25 +106,25 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
-    <transition name="createUserPreference"><service-call name="create#moqui.security.UserPreference"/>
+    <transition name="createUserPreference" method="post"><service-call name="create#moqui.security.UserPreference"/>
         <default-response url="."/></transition>
-    <transition name="updateUserPreference"><service-call name="update#moqui.security.UserPreference"/>
+    <transition name="updateUserPreference" method="post"><service-call name="update#moqui.security.UserPreference"/>
         <default-response url="."/></transition>
-    <transition name="deleteUserPreference"><service-call name="delete#moqui.security.UserPreference"/>
+    <transition name="deleteUserPreference" method="post"><service-call name="delete#moqui.security.UserPreference"/>
         <default-response url="."/></transition>
 
-    <transition name="topicSubscriptions"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
+    <transition name="topicSubscriptions" method="post"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
         <default-response url="."/></transition>
 
     <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
-    <transition name="endFileLinks">
+    <transition name="endFileLinks" method="post">
         <parameter name="shareId"/>
         <parameter name="allLinks"/>
         <actions><service-call name="org.moqui.admin.IdentityServices.end#AccountFileLinks"
                 in-map="{userId:userId, shareIdList:(shareId ? [shareId] : []), allLinks:allLinks == 'Y'}"/></actions>
         <default-response url="."/></transition>
 
-    <transition name="releaseTarpitNow">
+    <transition name="releaseTarpitNow" method="post">
         <service-call name="update#moqui.security.ArtifactTarpitLock"
                 in-map="{artifactTarpitLockId:artifactTarpitLockId, releaseDateTime:ec.user.nowTimestamp}"/>
         <default-response url="."/></transition>
