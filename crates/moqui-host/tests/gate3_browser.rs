@@ -6167,14 +6167,19 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
         WAIT,
     );
     browser.eval("moqui.assist.openDrawer(true), moqui.assist.loadPrompts(true), true");
-    // Customize this screen: Dev Assist on this page
+    // Customize this screen: Dev Assist on this page. With the screen builder's beside it, it is in the drawer's menu, which
+    // has both once their agents are read.
     browser.wait_for(
-        "Customize this screen",
-        // with the screen builder's beside it: the header is right aligned, so the second moves the first
-        "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Implementation/Screens/Design\"]')",
+        "the drawer with its page actions read",
+        "!!document.getElementById('m-assist-menu') && (moqui.assist.state.prompts.pageActions || []).length > 1",
         WAIT,
     );
-    // the element's own click: the header settles as its buttons come, so a click by position may land beside it
+    browser.eval("document.getElementById('m-assist-menu').click(); true");
+    browser.wait_for(
+        "Customize this screen",
+        "!!document.querySelector('.q-menu [data-assist-page-action=dev]') && !!document.querySelector('.q-menu [data-assist-page-action=\"dev/Implementation/Screens/Design\"]')",
+        WAIT,
+    );
     browser.eval("document.querySelector('[data-assist-page-action=dev]').click(); true");
     browser.wait_for("the dev agent", "moqui.assist.state.agentId === 'dev'", WAIT);
 
