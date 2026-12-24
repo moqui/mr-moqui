@@ -930,6 +930,13 @@ fn a_drives_repository_runs_pipelines_once_an_operator_turns_them_on() {
     ok(&fixture, DEVELOPER, update, &switch("N"));
     let (_, errors) = call(&fixture, WRITER, &format!("{SERVICES}.run#Pipeline"), &run);
     assert!(errors.contains("pipelines are off"), "{errors}");
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.approve#PipelineRun"),
+        &[("pipelineRunId", manual["pipelineRunId"].clone())],
+    );
+    assert!(errors.contains("pipelines are off"), "{errors}");
 }
 
 #[test]
