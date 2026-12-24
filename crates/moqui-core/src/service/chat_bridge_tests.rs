@@ -1838,10 +1838,23 @@ fn a_bridge_file_that_the_malware_scan_refuses_is_not_kept() {
     let bed = bed("scanned", false);
     let _entered = bed.ctx.enter();
     let scanner = crate::resource::malware::stand_in::StandIn::start().unwrap();
-    current_factory()
-        .unwrap()
-        .set_conf_value("resource-facade/malware-scan@address", Some(&scanner.address()), false)
-        .unwrap();
+    // set for the whole process: put back before the lock goes to the next test of the scan
+    struct Address(std::sync::Arc<ExecutionContextFactory>);
+    impl Address {
+        fn set(&self, value: Option<&str>) {
+            let set = self
+                .0
+                .set_conf_value("resource-facade/malware-scan@address", value, false);
+            assert!(set.is_ok() || std::thread::panicking(), "{set:?}");
+        }
+    }
+    impl Drop for Address {
+        fn drop(&mut self) {
+            self.set(None);
+        }
+    }
+    let address = Address(current_factory().unwrap());
+    address.set(Some(&scanner.address()));
     let message = json!([{"itemId": "s1", "type": "message", "externalRoomId": "+1555000A", "externalEventId": "s1",
         "externalUserId": "dora@files.example.test", "displayName": "Dora", "text": "See these",
         "media": [{"url": "https://files.example.test/notes.txt", "contentType": "text/plain"},

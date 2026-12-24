@@ -394,6 +394,34 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="title" type="name-upper"/>
+            <xs:attribute name="filter-through">
+                <xs:annotation><xs:documentation>
+                    The entity filters of the related record hold this one too, in each filter set (EntityFilterSet) with no
+                    filter of its own on this entity: a line is found and written by those who find its header. The
+                    relationship must lead to one record by its whole primary key, in the same datasource, and not back to
+                    this entity.
+                    - all: the record this names must be held by the filters, beside those of every other relationship
+                      marked all
+                    - any: one of the records the relationships marked any name must be held by them
+                    See filter-empty for a record that names none.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="all"/>
+                    <xs:enumeration value="any"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="filter-empty" default="nobody">
+                <xs:annotation><xs:documentation>
+                    With filter-through, a record whose key fields of the relationship are empty:
+                    - nobody: found by nobody a filter set holds
+                    - shared: found by all, and written by those no filter set holds
+                    With filter-through any, a record that names none is shared when each relationship marked any says so.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="nobody"/>
+                    <xs:enumeration value="shared"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="related" type="name-full" use="required"/>
             <xs:attribute name="related-entity-name" type="name-full" use="prohibited"><xs:annotation><xs:documentation>
                 Deprecated, use the related attribute</xs:documentation></xs:annotation></xs:attribute>
@@ -688,6 +716,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>False for an alias only compared, in a find's conditions or an entity
                     filter: a find that names no fields does not select it, so on a view with an aggregate alias it does
                     not split the groups. A find that names it selects it.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="is-pk" type="boolean">
+                <xs:annotation><xs:documentation>False for the key of a joined member that is no key of the view's rows,
+                    such as one aliased for an entity filter: a find of one row by the key fields does not ask for it. By
+                    default an alias of a member's key field is a key field of the view.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="is-aggregate" type="boolean">

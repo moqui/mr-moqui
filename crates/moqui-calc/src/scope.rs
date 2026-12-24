@@ -53,6 +53,11 @@ fn canonical(condition: &Condition) -> String {
         Condition::IgnoreCase(inner) => format!("ic[{}]", canonical(inner)),
         Condition::In(field, list) => format!("in[{field:?}:{}]", values(list)),
         Condition::NotIn(field, list) => format!("notin[{field:?}:{}]", values(list)),
+        Condition::Exists(exists) => {
+            let (entity, keys) = (&exists.entity_name, &exists.keys);
+            format!("exists[{entity}:{keys:?}:{}]", canonical(&exists.condition))
+        }
+        Condition::OfMember(alias, inner) => format!("of[{alias}:{}]", canonical(inner)),
         other => format!("{other:?}"),
     }
 }
