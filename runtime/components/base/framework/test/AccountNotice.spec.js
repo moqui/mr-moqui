@@ -1187,6 +1187,51 @@ feature("ten accounts together send one stranger no more mails than the day's mo
     }
 })
 
+feature("other accounts take nothing from an owner whose address nobody proved: the one the account has long had, and that after it was moved away from", {
+    when() {
+        clean()
+        const wasOff = ec.artifactExecution.disableEntityEca()
+        for (const userId of TEN.slice(0, 3))
+            make(ACCOUNT, {userId, username: userId.toLowerCase(), emailAddress: userId.toLowerCase() + "@example.org", currentPassword: "not-a-hash", passwordSetDate: Date.now() - 20 * DAY, timeZone: "UTC"})
+        if (!wasOff) ec.artifactExecution.enableEntityEca()
+        const address = ec.entity.find(ACCOUNT).condition({userId: ANN}).disableAuthz().one().emailAddress
+        const isAnns = mail => mail.to.toLowerCase() === address.toLowerCase()
+        const isTagged = mail => mail.to.startsWith(address.split("@")[0] + "+")
+        // the same mailbox to the limit, by the accounts of others
+        const others = tag => {
+            TEN.slice(0, 3).forEach((userId, n) => {
+                update(ACCOUNT, {userId}, {emailAddress: address.replace("@", "+" + tag + n + "@")})
+                keyAdded(tag + "KEY" + n, "from " + n, userId)
+                update(ACCOUNT, {userId}, {username: userId.toLowerCase() + "." + tag})
+            })
+            return mailed().filter(isTagged).length
+        }
+        const used = others("x")
+        keyAdded("ANNS", "work laptop")
+        update(ACCOUNT, {userId: ANN}, {passwordSetDate: Date.now()})
+        stranger(24)
+        locked(ANN, 24)
+        const own = subjects(mailed().filter(isAnns))
+        pass(DAY)
+        mailed()
+        // an intruder moves the account and has the others use up the address before
+        update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory@example.org"})
+        mailed()
+        const usedAgain = others("y")
+        keyAdded("MALLORYS", "theirs")
+        const former = subjects(mailed().filter(isAnns))
+        return {used, own, usedAgain, former}
+    },
+    then({used, own, usedAgain, former}) {
+        // the control: nothing is left of the day's most for one more account
+        used == 8
+        usedAgain == 8
+        own.length == 3
+        own.includes("A new key to your account was made") == true
+        former == ["A new key to your account was made"]
+    }
+})
+
 feature("sign-ins from new devices mail an address nobody has proved so often in a day, all in the application, and leave the notices theirs", {
     when() {
         clean()

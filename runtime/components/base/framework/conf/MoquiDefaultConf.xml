@@ -1045,8 +1045,9 @@
             same kind (the password, the address, a factor) waits so long. prior-address-days: so long after the email address
             changed, the one before it is told of other changes too, so whoever moves an account to their own mailbox does
             not go on unseen; 0 to 179, 0 for the change of the address alone. address-mails-per-day: the most mails in a day
-            to one address over all accounts, so many accounts do not write to one stranger; an address its owner verified, or
-            proved as a second factor, has no such limit, and one that is moved away from hears of that. lock-mails-per-hour: the most mails of locked
+            to one address: over all accounts for one an account was given in the last 30 days, so many accounts do not write to
+            one stranger, and from the account itself for one it has had. An address its owner verified, or proved as a second
+            factor, has no such limit, and one that is moved away from hears of that. lock-mails-per-hour: the most mails of locked
             accounts the server sends in an hour, so whoever guesses at many accounts does not fill the relay; more wait for
             the next hour and are told in the application at once, and with 0 there alone. reminder-days: how many days before a password, printed code, access token or SSH key
             ends its owner is reminded, comma separated, 1 to 150; empty for never. site-service: a component's service that

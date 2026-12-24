@@ -1245,8 +1245,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Days after a changed email address in which the one before it is told of other
                     changes too, at most 179; 0 tells it of the change of the address alone</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="address-mails-per-day" type="xs:positiveInteger" default="8">
-                <xs:annotation><xs:documentation>The most mails in a day to one address over all accounts, but to one its owner
-                    verified or proved as a second factor</xs:documentation></xs:annotation></xs:attribute>
+                <xs:annotation><xs:documentation>The most mails in a day to one address, but to one its owner verified or proved
+                    as a second factor: over all accounts for one given to an account in the last 30 days, else from the account</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lock-mails-per-hour" type="xs:nonNegativeInteger" default="500">
                 <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; more
                     wait for the next hour, told in the application meanwhile; 0 sends none</xs:documentation></xs:annotation></xs:attribute>

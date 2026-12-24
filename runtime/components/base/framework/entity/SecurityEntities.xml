@@ -924,8 +924,8 @@ along with this software (see the LICENSE.md file). If not, see
             counted here</description></field>
         <field name="userId" type="id" not-null="true"/>
         <field name="emailAddress" type="text-medium" not-null="true"/>
-        <field name="addressHash" type="text-medium"><description>By which the mails to one mailbox are counted over all
-            accounts</description></field>
+        <field name="addressHash" type="text-medium"><description>By which the mails to one mailbox are counted, over all
+            accounts for an address given to one lately</description></field>
         <field name="addressKind" type="text-short" not-null="true"><description>What the address is to the account: proven (no limit),
             own (unchanged for some time), former (the one before the changes since) or new; only the first two get the names
             the user gave</description></field>

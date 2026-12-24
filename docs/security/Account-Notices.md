@@ -33,17 +33,19 @@ depends on what the address is to the account:
 | The address | Is told of | Names | Most in a day |
 | --- | --- | --- | --- |
 | Proven: verified, or a second factor's mailbox once a code sent to it was given back (one ended within the days below too) | Every change | Yes | None |
-| The account's, not changed for 30 days | Every change | Yes | 8 for the address |
-| The one before the changes of the last 30 days | Every change for 30 days (`prior-address-days`), so whoever moves an account to their own mailbox does not go on unseen | No | 8 for the address |
-| One the account was given in the last 30 days: the present one, the last two it had for a day, and of a move the one it left | The same | No | 5 for the account, 8 for the address |
+| The account's, not changed for 30 days | Every change | Yes | 8 from the account |
+| The one before the changes of the last 30 days | Every change for 30 days (`prior-address-days`), so whoever moves an account to their own mailbox does not go on unseen | No | 8 from the account |
+| One the account was given in the last 30 days: the present one, the last two it had for a day, and of a move the one it left | The same | No | 5 from the account, 8 from all accounts |
 
 - **The move itself.** The address an account moves away from is always told of that move, whatever else it got that day, when it
   was the account's for a day.
 - **Names** are the username and the names of keys, devices and assistants. The browser and network of a change are no names:
   every mail has them.
-- **8 for the address** (`address-mails-per-day`) counts all accounts together, by a hash of the address without its case and
-  without a tag after a plus. What is told to a proven address is neither limited nor counted. A mail that these
-  two limits keep back is not sent later: the notice is in the application, and the log says so.
+- **8 in a day** (`address-mails-per-day`) is by a hash of the address without its case and without a tag after a plus. An address
+  that an account was given lately has them over all accounts, so many do not write to one stranger. One the account has had
+  has them from that account, so nobody uses up its owner's mails with other accounts. What is told to a proven address is
+  neither limited nor counted. A mail that these two limits keep back is not sent later: the notice is in the application, and
+  the log says so.
 - Each address has its mail and its tries for itself: one that fails holds up no other, and none gets it twice.
 
 No request says that an address is proven: the services that add a second factor always store it as one to prove.
@@ -52,8 +54,8 @@ No request says that an address is proven: the services that add a second factor
 
 They can set the account's address to a stranger's. What the stranger gets:
 
-- **How often.** Eight notices a day at most, however many accounts are used, and one more from each account that had the address
-  for a day and moves away from it. Of several addresses tried in a row only the one before the first change of a mail and the
+- **How often.** Eight notices a day at most for the 30 days after they set it, however many accounts are used, and one more from
+  each account that had the address for a day and moves away from it. Of several addresses tried in a row only the one before the first change of a mail and the
   present one get it, not those in between.
 - **What it says.** This server's own sentences, the time, a masked address (the first letter of its name and domain, and what
   the domain ends with), and the browser and network of the change. No name that somebody gave.
@@ -61,8 +63,8 @@ They can set the account's address to a stranger's. What the stranger gets:
 
 After 30 days with no change the address counts as the account's own, as does the one an account was made with. Its mail has
 the names, on one line, at most 40 characters, without links, addresses, or the dots of a host's name; a username that is an
-address is masked. So a stranger whose address an account keeps can get such a name in up to eight mails a day whose other
-words are fixed, until an administrator ends the account.
+address is masked. So a stranger whose address an account keeps, or was made with, can get such a name in up to eight mails a
+day from each such account, whose other words are fixed, until an administrator ends the account.
 
 Two mails go the way of any notification, to the account's address alone:
 
@@ -127,7 +129,10 @@ attempt or a change (topic `AccountSecurity`): whoever got into the account woul
   address itself was told to the one before it.
 - The address before a change hears of the owner's own changes for those 30 days, whoever has it now.
 - An address that was never verified has its limits. An intruder can use up the day's mails with changes that are told, and go on
-  with others that are in the application alone; of an address the account moved away from they can do so with other accounts
-  too. The move itself is told all the same, and a verified address has no limit.
+  with others, the password's among them, that are in the application alone. For an address the account was given in the last 30
+  days they can do so with other accounts too, and with the mails of locks as with those of changes. The move to another
+  address is told all the same. A verified address, or one that is a second factor of the account, has no limit: where people
+  must hear of every change, have them verify their address, or require an emailed second factor. A higher
+  `address-mails-per-day` helps less: the five from the account to an address given lately stay.
 - With `user-facade/login@history-store` off, attempts and new devices are not told; changes and reminders are.
 - A row written by SQL or an import is told to nobody.

@@ -470,9 +470,10 @@ function addressesOf(account, group, notices) {
 }
 // One mailbox by one hash, whatever its case and the tag after a plus, to count by.
 const addressHash = address => ec.user.singleUseCodeHash("notice:" + address.toLowerCase().replace(/\+[^@]*(?=@)/, ""))
-// Whether one more mail may go to an address: any to a proven one. The others have a most in a day over all accounts, so that
-// many accounts do not write to one stranger, and those the account was given lately one for the account. isSignIn: the mail
-// of a new device's sign-in, which takes what the notices leave and leaves them all of theirs.
+// Whether one more mail may go to an address: any to a proven one. The others have a most in a day: one the account was given
+// lately over all accounts, so that many do not write to one stranger, and one more for the account; one the account has had
+// (own, former) by what this account sent it, so that nobody uses up an owner's mails with other accounts. isSignIn: the
+// mail of a new device's sign-in, which takes what the notices leave and leaves them all of theirs.
 function hasRoom(userId, address, kind, isSignIn = false) {
     if (kind === PROVEN) return true
     // held until this transaction ends, so that what another account's worker sends at the same time is counted
@@ -482,7 +483,8 @@ function hasRoom(userId, address, kind, isSignIn = false) {
         return Number((all ? found : found.condition("toldWithId", "is-not-null", null)).count())
     }
     if (kind === "new" && !isSignIn && sent({userId, addressKind: "new"}) >= NEW_ADDRESS_MAILS) return false
-    return sent({addressHash: addressHash(address)}, isSignIn) < atLeast("address-mails-per-day", 8, 1)
+    const by = kind === "new" ? {} : {userId}
+    return sent({...by, addressHash: addressHash(address)}, isSignIn) < atLeast("address-mails-per-day", 8, 1)
 }
 const addMail = (userId, address, addressKind, fields) =>
     add(MAIL, {userId, emailAddress: address, addressHash: addressHash(address), addressKind, mailDate: nowMillis(), mailTries: 1, ...fields})
