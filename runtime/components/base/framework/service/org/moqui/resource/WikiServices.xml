@@ -2572,8 +2572,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (room) {
                     const call = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
                         .parameters({chatRoomId:room.chatRoomId,userId})
-                    const internal = authzOff && current && ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
-                    const rights = userId && (internal ? call.disableAuthz() : call).call()
+                    // a caller that asks this with authorization off has made its own check (a call's board: that the user is in the
+                    // call and the room, CallBoards.js, MeetingBoardAccess.js; the co-editing socket's save), and asks here
+                    // only what the user named may do, which the room answers for that user
+                    const rights = userId && (authzOff ? call.disableAuthz() : call).call()
                     // a room's boards are seen by whoever may read the room (a public or record room's readers too) and
                     // changed by its members who may post; a page's own restriction holds there as in any space
                     const member = !!rights?.isMember && !rights.member?.leftDate

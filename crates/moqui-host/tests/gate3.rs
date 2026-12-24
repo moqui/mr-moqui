@@ -617,7 +617,11 @@ fn the_login_page_and_the_root_render_as_html_and_a_failed_login_comes_back_with
     assert!(apps.contains("<ul id=\"header-menus\"></ul>"), "{apps}");
     assert!(apps.contains("data-theme-toggle"), "{apps}");
     assert!(apps.contains("<a href=\"/apps/System\" data-app-tile>"), "{apps}");
-    assert!(apps.contains("<div id=\"apps-footer-content\">"), "{apps}");
+    // the attribution is in the account menu: a page has no footer
+    assert!(
+        apps.contains("<li class=\"built-on\"><a href=\"https://www.moqui.org/\""),
+        "{apps}"
+    );
 }
 
 #[test]

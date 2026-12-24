@@ -342,6 +342,12 @@ fn drive_tools(link: &HostLink) {
         view.session().path(),
         view.session().message()
     );
+    // Giving access asks for a recent sign-in (docs/security/Recent-Auth.md), which the terminal's user gives here.
+    focus(&mut view, "ConfirmSignInDialog");
+    view.on_key(&press(Key::Enter));
+    type_text(&mut view, "moqui");
+    view.on_key(&KeyPress::with_ctrl(Key::Char('s')));
+    assert!(!view.session().message_is_error(), "{}", view.session().message());
     let groups = |view: &AppView<HostLink>| view.session().list("UserGroupList").map_or(0, |list| list.rows.len());
     let before = groups(&view);
     focus(&mut view, "AddGroupMemberDialog");

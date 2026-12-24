@@ -40,10 +40,12 @@ function write(page, subject) {
     page.locator(".m-compose input[name=subject]").click()
     page.keyboard.type(subject)
     page.locator(".m-compose [contenteditable=true]").click()
+    // the editor's bold key is Command's on a Mac
+    const bold = page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta+b" : "Control+b"))
     page.keyboard.type("Keep ")
-    page.keyboard.press("Control+b")
+    page.keyboard.press(bold)
     page.keyboard.type("bold")
-    page.keyboard.press("Control+b")
+    page.keyboard.press(bold)
     page.keyboard.type(" here.")
 }
 function back(page) {

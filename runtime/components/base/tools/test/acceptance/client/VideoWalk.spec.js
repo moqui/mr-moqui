@@ -20,7 +20,7 @@ spec({
     setupSpec() {
         login("john.doe", "moqui")
         post("createModel", { modelId: MODEL, llmEndpointId: "local", providerModel: "fake:video" })
-        post("createModel", { modelId: SLOW, llmEndpointId: "local", providerModel: "fake:video", apiConfig: '{"step_ms": 1500}' })
+        post("createModel", { modelId: SLOW, llmEndpointId: "local", providerModel: "fake:video", apiConfigJson: '{"step_ms": 1500}' })
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 60 })
         page.allowProblems(/userPhoto\?userId=/)
     },

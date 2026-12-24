@@ -47,11 +47,17 @@
         <in-parameters><parameter name="chatRoomId" required="true"/><parameter name="wikiPageId" required="true"/></in-parameters>
         <out-parameters><parameter name="eventSeq" type="Integer"/></out-parameters>
         <actions>
-            <service-call name="org.moqui.chat.ChatServices.get#RoomAccess" in-map="{chatRoomId}" out-map="access"/>
+            <!-- Internal, also from a call's socket, whose user has no screen's grant (CallBoards.js, after the call's own check): the
+                calls below ask what this user may do in the room and with the page, and the event is written after both. -->
+            <service-call disable-authz="true" name="org.moqui.chat.ChatServices.get#RoomAccess" in-map="{chatRoomId}" out-map="access"/>
             <if condition="!access.isMember || !access.canPost || access.member?.leftDate"><return error="true" message="You may not post here"/></if>
-            <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" in-map="{wikiPageId}" out-map="page"/>
+            <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageAccess" in-map="{wikiPageId}" out-map="pageAccess"/>
+            <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="page"/>
+            <if condition="!page || !pageAccess.canView"><return error="true" message="Board not found"/></if>
+            <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="file"
+                in-map="{wikiSpaceId:page.wikiSpaceId,pagePath:page.pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
-            <if condition="page.wikiType !== 'excalidraw'"><return error="true" message="Board not found"/></if>
+            <if condition="!file.exists || !String(file.pageLocation).endsWith('.excalidraw')"><return error="true" message="Board not found"/></if>
             <!-- Creating a meeting board and putting it on stage immediately describe the same board. -->
             <entity-find-one entity-name="moqui.chat.ChatRoom" value-field="lockedRoom" for-update="true"/>
             <script><![CDATA[
@@ -60,8 +66,8 @@
                         JSON.parse(latest.contentJson || '{}').wikiPageId === wikiPageId) eventSeq = latest.eventSeq
             ]]></script>
             <if condition="eventSeq"><return/></if>
-            <service-call name="org.moqui.chat.ChatServices.append#Event" in-map="{chatRoomId,eventTypeEnumId:'CetBoard',
-                senderUserId:ec.user.userId,content:{wikiPageId,title:page.pageName}}" out-map="eventOut"/>
+            <service-call disable-authz="true" name="org.moqui.chat.ChatServices.append#Event" in-map="{chatRoomId,eventTypeEnumId:'CetBoard',
+                senderUserId:ec.user.userId,content:{wikiPageId,title:String(page.pagePath).split('/').pop()}}" out-map="eventOut"/>
             <set field="eventSeq" from="eventOut.eventSeq"/>
         </actions>
     </service>
