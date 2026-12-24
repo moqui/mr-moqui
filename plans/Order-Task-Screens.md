@@ -351,21 +351,21 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | Batch | Lane | State |
 |---|---|---|
 | 1 | Framework | merged 2026-12-23 |
-| 2 | Framework | last review done; two faults on saving a new record are being fixed |
+| 2 | Framework | fixed; a short last review and the framework suite are running |
 | 3 | Orders | merged 2026-12-23 |
 | 4 | Orders | the page built for Customer Service, Sales and Commerce; in review |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
-| 7 | Tasks | first half merged 2026-12-23; the page fixed, in its last review |
+| 7 | Tasks | first half merged 2026-12-23; the page reviewed, in the full test runs before its merge |
 | 8 | Tasks | |
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
-| 13 | Quantity: billing a line sold by the box; three older billing faults | review 3 done; two refused return credits and a plain line billed twice at the same moment are being fixed |
+| 13 | Quantity: billing a line sold by the box; three older billing faults | fixed, in review 4 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
 | 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
-| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part building, the framework part after 2 |
+| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part reviewed, merges with 7; the framework part after 2 |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
