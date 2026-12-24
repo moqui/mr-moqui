@@ -1,7 +1,8 @@
 // The operations that ask a person for a sign-in of the last five minutes (docs/security/Recent-Auth.md; ASVS 7.5.3), each
 // refused where it is done, whatever calls it, without one, and done or let past the question with one: a data export, a
-// backup, the SQL Runner as it is opened, a component deploy and a grant of access. john.doe may do each of them. What
-// asks nobody is here too: work with authorization off, a grant a rule gives, and the end of one. It does not show the
+// backup, the SQL Runner as it is opened, a component deploy, a grant of access, a row filter that ends or lets more through,
+// and a setting of the instance. john.doe may do each of them. What asks nobody is here too: work with authorization off, a
+// grant a rule gives, the end of one, one more filter, and a person's own preferences. It does not show the
 // browser's question before a form is sent (webroot's moqui-html client spec) nor a schedule's run
 // (crates/moqui-core service/recent_auth_tests.rs, with the command line's opening in crates/moqui-host term/access_tests.rs
 // and a conf edit in crates/moqui-devkit deploy/conf_edit_tests.rs). The last feature reads the screens of every component
@@ -9,9 +10,10 @@
 // Run: ./moq test framework --spec RecentAuthOperations
 const REFUSAL = "Confirm it is you"
 const ADMIN = "org.moqui.admin."
-const GROUP = "SPEC_RA", USER = "SPEC_RA_USER", PERMISSION = "SPEC_RA_VIEW", JOB = "backup_EmbeddedDatabase_daily"
+const GROUP = "SPEC_RA", USER = "SPEC_RA_USER", PERMISSION = "SPEC_RA_VIEW", SETTING = "spec.ra.name", JOB = "backup_EmbeddedDatabase_daily"
 const MEMBER = "moqui.security.UserGroupMember"
 const GRANT = "moqui.security.UserGroupPermission"
+const FILTER = "moqui.security.EntityFilter", FILTER_SET = "moqui.security.EntityFilterSet", BINDING = "moqui.security.ArtifactAuthzFilter"
 
 const sys = work => {
     const was = ec.artifactExecution.disableAuthz()
@@ -65,10 +67,16 @@ spec({
         make("moqui.security.UserAccount", {userId: USER, username: "spec.ra", userFullName: "Spec recent sign-in"})
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Spec recent sign-in", groupTypeEnumId: "UgtCustomTeam"})
         make("moqui.security.UserPermission", {userPermissionId: PERMISSION, description: "Spec recent sign-in"})
+        make("moqui.server.InstanceSetting", {settingKey: SETTING, title: "Spec recent sign-in", valueTypeEnumId: "IsvText", editable: "Y"})
     },
     cleanupSpec() {
         signIn(0)
         sys(() => {
+            for (const entity of [BINDING, FILTER, FILTER_SET])
+                ec.entity.find(entity).condition("entityFilterSetId", "in", [GROUP, GROUP + "_ORG"]).deleteAll()
+            for (const entity of ["moqui.server.InstancePreference", "moqui.server.InstanceSetting"])
+                ec.entity.find(entity).condition({settingKey: SETTING}).deleteAll()
+            ec.user.setPreference(SETTING, null)
             for (const entity of ["moqui.security.ArtifactAuthz", GRANT, MEMBER, "moqui.security.UserGroup"])
                 ec.entity.find(entity).condition({userGroupId: GROUP}).deleteAll()
             ec.entity.find("moqui.security.UserPermission").condition({userPermissionId: PERMISSION}).deleteAll()
@@ -232,6 +240,121 @@ feature("who gives access is asked, whatever writes it, and who ends it is not",
         assert(reopened.asked, "an ended membership was given again: " + reopened.told)
         assert(later.told === "" && sooner.asked, "a later start: " + later.told + "; a sooner one: " + sooner.told)
         assert(byRule && given === 2)
+    }
+})
+
+// ==== row filters
+// A grant whose rows a set filters: each write that ends the filter or may let more through asks, by the entity's own
+// services as entity REST and AutoEdit call them, and one that narrows does not.
+feature("ending or widening a row filter asks, and one more filter or a narrower one does not", {
+    when() {
+        const set = {entityFilterSetId: GROUP}, organized = {entityFilterSetId: GROUP + "_ORG"}
+        const filter = {entityFilterId: GROUP}, bound = {artifactAuthzId: GROUP + "_F", ...set}
+        sys(() => {
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP + "_F", userGroupId: GROUP, artifactGroupId: "TOOLS_APP",
+                authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
+            make(FILTER_SET, {...organized, description: "Spec recent sign-in", organizationScope: "Member"})
+        })
+        signIn(6)
+        const row = (verb, entity, fields) => service(verb + "#" + entity, fields)
+        // each write that narrows, or gives nothing by itself, with no recent sign-in
+        const narrowed = {
+            set: row("create", FILTER_SET, {...set, description: "Spec recent sign-in", applyCond: "true", allowMissingAlias: "Y"}),
+            filter: row("create", FILTER, {...filter, ...set, entityName: "moqui.basic.Uom", filterMap: "[uomId:'USD']",
+                writeMap: "[uomId:'EUR']", joinOr: "Y"}),
+            binding: row("create", BINDING, {...bound, applyCond: "true"}),
+            always: row("update", BINDING, {...bound, applyCond: null}),
+            setAlways: row("update", FILTER_SET, {...set, applyCond: null, allowMissingAlias: "N"}),
+            described: row("update", FILTER_SET, {...set, description: "Spec"}),
+            unchanged: row("update", FILTER, {...filter, filterMap: "[uomId:'USD']"}),
+            writesLess: row("update", FILTER, {...filter, writeMap: null, joinOr: "N"})
+        }
+        const wider = [
+            ["update", BINDING, {...bound, applyCond: "false"}],
+            ["update", FILTER_SET, {...set, applyCond: "false"}],
+            ["update", FILTER_SET, {...set, allowMissingAlias: "Y"}],
+            ["update", FILTER_SET, {...organized, organizationScope: "Other"}],
+            ["update", FILTER, {...filter, filterMap: "[:]"}],
+            ["update", FILTER, {...filter, entityName: "moqui.basic.Enumeration"}],
+            ["update", FILTER, {...filter, comparisonEnumId: "ENTCO_NOT_EQUALS"}],
+            ["update", FILTER, {...filter, writeMap: "[:]"}],
+            ["update", FILTER, {...filter, joinOr: "Y"}],
+            // a filter by organization opens the data documents of its entity
+            ["create", FILTER, {entityFilterId: GROUP + "_ORG", ...organized, entityName: "moqui.basic.Uom", filterMap: "[:]"}],
+            ["delete", BINDING, bound],
+            ["delete", FILTER, filter],
+            ["delete", FILTER_SET, set]
+        ].map(call => [call.slice(0, 2).join(" ") + " " + JSON.stringify(call[2]), () => row(...call)])
+        const found = both(Object.fromEntries(wider))
+        return Object.assign(found, {narrowed, left: rows(FILTER, set) + rows(FILTER_SET, set) + rows(BINDING, set)})
+    },
+    then({stale, recent, narrowed, left}) {
+        assert(Object.values(narrowed).every(found => found.told === ""), JSON.stringify(narrowed))
+        assert(named(stale, true) === "", named(stale, true))
+        assert(Object.values(recent).every(found => found.told === ""), JSON.stringify(recent))
+        left === 0
+    }
+})
+feature("a grant that ends takes its row filters with it and asks nothing", {
+    when() {
+        const A = ADMIN + "AccessServices.", BUNDLE = GROUP + "_B"
+        const grant = {artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"}
+        const clean = () => {
+            for (const entity of ["CapabilityBundleArtifact", "CapabilityBundle", "UserGroup"])
+                ec.entity.find("moqui.security." + entity).condition({userGroupId: BUNDLE}).deleteAll()
+            ec.entity.find(BINDING).condition({artifactAuthzId: GROUP + "_F"}).deleteAll()
+        }
+        sys(() => {
+            clean()
+            make("moqui.security.UserGroup", {userGroupId: BUNDLE, description: "Spec recent sign-in", groupTypeEnumId: "UgtCustomTeam"})
+            make("moqui.security.CapabilityBundle", {userGroupId: BUNDLE, appName: "Spec", description: "Spec recent sign-in"})
+            make("moqui.security.CapabilityBundleArtifact", {userGroupId: BUNDLE, ...grant})
+            make(FILTER_SET, {entityFilterSetId: GROUP, description: "Spec recent sign-in"})
+            make(BINDING, {artifactAuthzId: GROUP + "_F", entityFilterSetId: GROUP})
+        })
+        signIn(6)
+        const change = {userGroupId: GROUP, grantList: [{action: "end", artifactGroupId: "TOOLS_APP"}]}
+        const preview = service(A + "preview#Grants", change)
+        const ended = service(A + "apply#Grants", {...change, expectedRevision: preview.out?.revision, reason: "Spec"})
+        const left = rows(BINDING, {artifactAuthzId: GROUP + "_F"})
+        sys(clean)
+        return {preview, ended, left}
+    },
+    then({preview, ended, left}) {
+        assert(ended.told === "" && ended.out?.applied === true && left === 0, JSON.stringify([preview, ended, left]))
+    }
+})
+
+// ==== settings
+feature("a setting of the instance asks, whatever stores or removes it, and a person's own preference does not", {
+    when() {
+        const stored = () => sys(() => ec.entity.find("moqui.server.InstancePreference").condition({settingKey: SETTING}).useCache(false).one())
+        const store = value => service(ADMIN + "ConfigurationServices.store#InstancePreference",
+            {settingKey: SETTING, value, expectedRevision: String(stored()?.lastUpdatedStamp ?? ""), reason: "Spec"})
+        const row = (verb, fields) => service(verb + "#moqui.server.InstancePreference", {settingKey: SETTING, ...fields})
+        const found = both({
+            store: () => store("One"),
+            changed: () => row("store", {preferenceValue: "Two"}),
+            removed: () => row("delete", {}),
+            again: () => row("create", {preferenceValue: "Three"}),
+            emptied: () => store("")
+        })
+        signIn(6)
+        // who may not store it, and what is no setting, are told that and not asked
+        const unregistered = service(ADMIN + "ConfigurationServices.store#InstancePreference", {settingKey: "spec.ra.none", value: "x"})
+        const own = tried(() => ec.user.setPreference(SETTING, "mine"))
+        const byServer = sys(() => ec.entity.makeValue("moqui.server.InstancePreference")
+            .setFields({settingKey: SETTING, preferenceValue: "Four"}, true, null, null).create())
+        return Object.assign(found, {unregistered, own, kept: ec.user.getPreference(SETTING), byServer: !!byServer, value: stored()?.preferenceValue})
+    },
+    then({stale, recent, unregistered, own, kept, byServer, value}) {
+        // nothing was stored without a recent sign-in, so there was nothing to remove
+        assert(named({...stale, removed: {asked: true}, emptied: {asked: true}}, true) === "", named(stale, true))
+        assert(Object.values(recent).every(found => found.told === ""), JSON.stringify(recent))
+        assert(recent.store.out?.applied === true && recent.emptied.out?.applied === true, JSON.stringify(recent))
+        assert(unregistered.told === "" && unregistered.out?.reasonCode === "NOT_REGISTERED", JSON.stringify(unregistered))
+        assert(own.told === "" && kept === "mine", own.told)
+        assert(byServer && value === "Four", value)
     }
 })
 

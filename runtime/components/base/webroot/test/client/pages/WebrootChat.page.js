@@ -699,7 +699,7 @@ test("a card's button posts to chatAssistCard; an agent's typing carries its sta
     const answer = await chat.decideCard("R1", 9, { decision: "approve" });
     assert.deepEqual(answer, { status: "approved" });
     assert.equal(sent[0].url, "/qapps/chatAssistCard");
-    assert.deepEqual(sent[0].options, { method: "POST", params: { chatRoomId: "R1", eventSeq: 9, decision: "approve" } });
+    assert.deepEqual(sent[0].options, { method: "POST", reauth: true, params: { chatRoomId: "R1", eventSeq: 9, decision: "approve" } });
     moqui.request = () => Promise.reject({ status: 409, json: { errors: "this approval was decided already" } });
     assert.deepEqual(await chat.decideCard("R1", 9, { decision: "reject" }), { error: "this approval was decided already" });
     moqui.request = original;

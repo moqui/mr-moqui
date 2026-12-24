@@ -172,6 +172,8 @@ feature("a preference is a registered key, typed and within its allowed values, 
                 value: "${ec.user.userId}",
                 expectedRevision: ""
             })
+            // a change asks for a recent sign-in (RecentAuthOperations): the refusals above are told first
+            signedInAgo(1)
             const before = setting(numberKey)
             const stored = invoke("store#InstancePreference", {
                 settingKey: numberKey,

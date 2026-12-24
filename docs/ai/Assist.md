@@ -1315,7 +1315,9 @@ A client signed in by its key (the terminal pane over `moqui tui --server`) conf
 sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (600 seconds), or `{"codeNeeded": true,
 "codeText"}`. The ticket is bound to the user and the hash of that key and held in the node's memory; `decide`,
 `submitted` and `returnHandoff` carry it as `deciderTicket`, and a key login without a valid one is refused with 403
-`decider_ticket`. A browser session gets 400: it decides as it is.
+`decider_ticket`. A terminal with a session of its own (the Terminal app, SSH) confirms here too when an approval asks for a
+[recent sign-in](../security/Recent-Auth.md#an-agents-action), and gets `{"confirmed": true}`: its session keeps it. A browser
+session gets 400: it decides as it is, and is asked on its page.
 
 ### `POST decide`
 
@@ -1331,7 +1333,9 @@ events are stamped with, which the tab takes as its own.
 
 Only from a **browser session by its cookie with the session token** (`approval::Decider::from_request`): a header
 login (Basic, `api_key`, `login_key`) and a session a header login made are 403, so a program can never approve; another
-user's approval is 404; a second decision, an expired approval and one whose run no longer waits are 409. The run
+user's approval is 404; a second decision, an expired approval and one whose run no longer waits are 409. Approving a change set
+with conf in it, or the use of a terminal, asks for a [recent sign-in](../security/Recent-Auth.md#an-agents-action): 403
+`reauth_required` with the header `X-Moqui-Reauth`, on which the page asks and sends it again. The run
 resumes with the decision (`approval.decided`, then the call's events).
 
 ### `POST taskAnswer`

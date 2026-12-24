@@ -992,7 +992,8 @@
         // server's answer ({status}) or {error}; the card itself changes through the room's update push.
         decideCard(roomId, eventSeq, params) {
             const base = (chat.vm && chat.vm.appRootPath) || "";
-            return moqui.request(base + "/chatAssistCard", { method: "POST", params: Object.assign({ chatRoomId: roomId, eventSeq }, params) })
+            // reauth: approving some acts asks for a recent sign-in (docs/security/Recent-Auth.md)
+            return moqui.request(base + "/chatAssistCard", { method: "POST", reauth: true, params: Object.assign({ chatRoomId: roomId, eventSeq }, params) })
                 .then((result) => (result && result.json) || {}, (err) => ({ error: (err && err.json && err.json.errors) || L(chat.labels.assistNoDecide) }));
         },
 

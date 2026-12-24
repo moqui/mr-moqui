@@ -19,9 +19,10 @@ use std::path::PathBuf;
 
 use serde_json::Value as Json;
 
-use super::{change_card, FileChange, Prepared};
+use super::{change_card, writes_conf, FileChange, Prepared};
 use crate::agent::NamedFile;
 use crate::roots::{Root, RootComponent, RootKind};
+use crate::workspace::Context;
 
 fn root(components: &Json) -> Root {
     Root {
@@ -147,4 +148,41 @@ fn a_deleted_file_that_is_no_text_is_not_new() {
         (&Json::Bool(false), &Json::Bool(true))
     );
     assert_eq!(card["rows"][0]["change"], "deleted (not a text file)");
+}
+
+/// A change set with a file of conf, written or deleted, asks who approves it for a recent sign-in; another does not, nor one
+/// of a worktree, which is not loaded.
+#[test]
+fn a_change_set_with_conf_asks_for_a_recent_sign_in() {
+    let dir = std::env::temp_dir().join(format!("dev-aide-propose-conf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut root = Context::root_at("r", &dir);
+    let (ec, context) = Context::of_roots(vec![root.clone()]);
+    let _entered = ec.enter();
+    let asked = |root: &Root, relative: &str, deleted: bool| {
+        let prepared = |relative: &str| Prepared {
+            named: NamedFile {
+                root,
+                path: root.path.join(relative),
+                relative: relative.to_string(),
+                shown: relative.to_string(),
+            },
+            current: None,
+            stale: None,
+            new_text: String::new(),
+            by_edits: false,
+            deleted,
+            deleted_hash: String::new(),
+            drawn: None,
+            kind: moqui_devkit::ArtifactKind::Other,
+            location: String::new(),
+        };
+        writes_conf(&context, &[prepared("shop/screen/Shop.xml"), prepared(relative)])
+    };
+    assert!(asked(&root, "shop/MoquiConf.xml", false));
+    assert!(asked(&root, "shop/MoquiConf.xml", true));
+    assert!(!asked(&root, "shop/component.xml", false));
+    root.worktree_of = Some("main".into());
+    assert!(!asked(&root, "shop/MoquiConf.xml", false));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

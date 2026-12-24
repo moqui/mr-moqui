@@ -361,7 +361,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="set" noun="Setting" type="rust" location="dev_aide::workspace::set_setting" allow-remote="false">
         <description>An instance-wide setting of Settings over the conf: siteComponents (a comma list), or networkGit (Y,
-            an admin's, on a shared dev server). The full tier.</description>
+            an admin's, on a shared dev server). The full tier, with a recent sign-in.</description>
         <in-parameters><parameter name="settingName" required="true"/><parameter name="settingValue"/></in-parameters>
     </service>
     <service verb="store" noun="Root" type="rust" location="dev_aide::workspace::store_root" allow-remote="false">

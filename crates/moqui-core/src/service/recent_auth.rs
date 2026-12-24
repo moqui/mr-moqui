@@ -118,7 +118,8 @@ fn refusal() -> LibError {
 pub enum OpenedTool {
     /// The SQL Runner, and whatever else runs a person's SQL (`moqui_tools::sql_service::may_run_sql`).
     SqlRunner,
-    /// The command line, whose `js` runs code on the server (Moqui Java's Groovy shell), and code a mapping holds.
+    /// What runs code on the server: the command line, whose `js` does (Moqui Java's Groovy shell), a program of the
+    /// server's machine in the Terminal (a host session, a thread terminal), and code a mapping holds.
     Shell,
 }
 
@@ -204,8 +205,14 @@ fn recently_confirmed(answered: bool) -> bool {
     if answered || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
-    crate::web::set_header(REAUTH_HEADER, Some("required"));
+    ask_for_sign_in();
     false
+}
+
+/// Says in the answer that a recent sign-in would do ([`REAUTH_HEADER`]): for a refusal of a rule that takes more than the
+/// session's sign-in (a terminal's, which takes a ticket too).
+pub fn ask_for_sign_in() {
+    crate::web::set_header(REAUTH_HEADER, Some("required"));
 }
 
 /// Whether the caller has a recent sign-in, for a call it waits for on another thread.
@@ -278,7 +285,8 @@ impl Drop for StartConfirmed {
 /// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
 /// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
 /// entity, by itself and between dropping the foreign keys and making them; its export and a database backup, which take
-/// every record. Another job whose service calls one of these is refused there when a person started it.
+/// every record. A component names its own in the conf (`user-facade` `authz` `recent-auth-job`). Another job whose service
+/// calls one of these is refused there when a person started it.
 const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
     (
@@ -289,12 +297,22 @@ const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     (super::backup::SERVICE_NAME, None),
 ];
 
-/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
+/// Whether `service`, by its whole name, is one a component names in the conf.
+fn is_asked_by_conf(service: &str) -> bool {
+    ExecutionContext::with_current(|ec| ec.factory().authz_names("recent-auth-job"))
+        .unwrap_or_default()
+        .iter()
+        .any(|name| super::call::whole_name(name) == service)
+}
+
+/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`] or of a
+/// component's ([`is_asked_by_conf`]).
 fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {
     let service = super::call::whole_name(service);
-    ASKED_AT_JOB_START.iter().any(|(name, only)| {
-        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
-    })
+    is_asked_by_conf(&service)
+        || ASKED_AT_JOB_START.iter().any(|(name, only)| {
+            *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
+        })
 }
 
 /// Whether the job `job_name` runs a service of [`ASKED_AT_JOB_START`], as it is stored or as a write leaves it: with
@@ -326,7 +344,7 @@ pub(crate) fn job_asks(
         .into_iter()
         .filter(|service| {
             let service = super::call::whole_name(service);
-            ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
+            is_asked_by_conf(&service) || ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
         })
         .collect();
     if services.is_empty() {

@@ -714,9 +714,9 @@ fn merge_user_facade(base: &MNode, over: &MNode) {
     merge_authz(&base_node, &over_node);
 }
 
-/// `authz`'s attributes replace the base's, as other settings elements do, but its `sealed-permission` and
-/// `privileged-group` children are added to the base's by `name`, never replacing them: each component adds its own
-/// to the lists and keeps the framework's.
+/// `authz`'s attributes replace the base's, as other settings elements do, but its `sealed-permission`,
+/// `privileged-group` and `recent-auth-job` children are added to the base's by `name`, never replacing them: each
+/// component adds its own to the lists and keeps the framework's.
 fn merge_authz(base: &MNode, over: &MNode) {
     let Some(over_authz) = over.first_named("authz") else {
         return;
@@ -726,7 +726,7 @@ fn merge_authz(base: &MNode, over: &MNode) {
         return;
     };
     base_authz.copy_attributes_from(&over_authz);
-    for child in ["sealed-permission", "privileged-group"] {
+    for child in ["sealed-permission", "privileged-group", "recent-auth-job"] {
         base_authz.merge_children_by_keys(&over_authz, child, keys(&["user-facade", "authz", child]), None);
     }
 }

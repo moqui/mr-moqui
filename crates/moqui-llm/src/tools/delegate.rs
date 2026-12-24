@@ -555,6 +555,7 @@ pub(crate) fn request_approval(
         outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
+        sign_in: approval::SignIn::None,
         plan_allows: None,
         asks: None,
         facts: Json::Null,
