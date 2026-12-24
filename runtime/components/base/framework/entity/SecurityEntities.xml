@@ -842,8 +842,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"/>
         <field name="authzTypeEnumId" type="id"/>
         <field name="authzActionEnumId" type="id"/>
+        <field name="capabilityKindEnumId" type="id"><description>CpkSensitive for a binding that opens sensitive records, as
+            CapabilityBundlePermission's: an access administrator does not give its bundle to their own account.</description></field>
         <relationship type="one" related="moqui.security.CapabilityBundle"/>
         <relationship type="one" related="moqui.security.ArtifactGroup"/>
+        <relationship type="one" title="CapabilityKind" related="moqui.basic.Enumeration">
+            <key-map field-name="capabilityKindEnumId"/></relationship>
         <relationship type="one" title="AuthzType" related="moqui.basic.Enumeration">
             <key-map field-name="authzTypeEnumId"/></relationship>
         <relationship type="one" title="AuthzAction" related="moqui.basic.Enumeration">
