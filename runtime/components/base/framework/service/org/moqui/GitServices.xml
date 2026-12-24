@@ -22,6 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="source"><description>push, fetch, import or write</description></parameter>
             <parameter name="transport"><description>http, ssh or internal</description></parameter>
             <parameter name="userId"><description>Who pushed or wrote; empty for a fetch by a job</description></parameter>
+            <parameter name="agentId"><description>Of a post event: the agent that made the change in the user's name, _NA_ for one not
+                named; empty for a person's own</description></parameter>
             <parameter name="updateId"><description>The moqui.resource.GitUpdate of a post event</description></parameter>
             <parameter name="packBytes" type="Long"><description>The pre events of a push: the bytes of the pack it
                 sent, as kept in quarantine (a thin pack completed); 0 for a push of deletes only and for a write

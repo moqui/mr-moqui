@@ -217,6 +217,28 @@ pub fn withheld() -> Option<Arc<Withheld>> {
     with_session(|session| session.authz.withheld.clone())
 }
 
+/// Whose agent's work this context does: the id of the agent of its run ([`ExecutionContext::agent_origin`]), or `_NA_`
+/// where the user's session is narrowed by what they turned off for agents and no run is named (work that carries only
+/// the narrowing, [`crate::context::AgentOrigin::narrowing_only`]). None for a person's own work, which a narrow credential
+/// (an access token) alone does not change.
+#[must_use]
+pub fn agent_at_work() -> Option<String> {
+    if let Some(origin) = ExecutionContext::with_current(ExecutionContext::agent_origin).flatten() {
+        return Some(origin.agent_id);
+    }
+    let withheld = withheld()?;
+    let floor = with_session(|session| session.authz.floor.clone());
+    let by_credential = |permission: &String| {
+        floor
+            .as_ref()
+            .is_some_and(|floor| floor.permissions.contains(permission))
+    };
+    let turned_off = !withheld.artifact_groups.is_empty()
+        || !withheld.tools.is_empty()
+        || !withheld.permissions.iter().all(by_credential);
+    turned_off.then(|| "_NA_".to_string())
+}
+
 /// [`set_withheld`] until the guard drops, which puts back the narrowing the session had (on the same context, even
 /// when another is current then). `None` lifts the narrowing for the scope.
 pub fn scoped_withheld(withheld: Option<Arc<Withheld>>) -> WithheldGuard {

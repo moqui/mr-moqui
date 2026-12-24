@@ -1214,6 +1214,9 @@ interface MoquiUserFacade {
     /** The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. */
     readonly agentId: string | null;
     getAgentId(): string | null;
+    /** Whose agent's work this is: `agentId`, or `_NA_` where the session is narrowed by what the user turned off for agents and no agent is named; null for a person's own work, by an access token too. */
+    readonly agentAtWork: string | null;
+    getAgentAtWork(): string | null;
     /** The `moqui.server.Visit` id of this session, null outside one. */
     readonly visitId: string | null;
     getVisitId(): string | null;

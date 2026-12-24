@@ -2264,27 +2264,37 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
-        let labels = |job: &str| {
+        let labels = |job: &str, runtime: &str| {
             let mut map = moqui_lib::object::ValueMap::default();
             map.insert("moqui.ci.job".to_string(), s(job));
             map.insert("moqui.ci.server".to_string(), s(&crate::ci::driver::server_id()));
+            map.insert("moqui.ci.runtime".to_string(), s(runtime));
             Value::Map(map)
         };
-        let parameters: BTreeMap<String, Value> = [
-            ("instanceHostId".to_string(), s("FAKE")),
-            ("name".to_string(), s("moqui-ci-leftover")),
-            ("image".to_string(), s("moqui-build:1")),
-            ("labels".to_string(), labels("GONE-JOB")),
-        ]
-        .into_iter()
-        .collect();
-        moqui_core::service::sync("org.moqui.dev.InstanceServices.start#RunFake", &parameters).unwrap();
+        // and one of another runtime, whose server has the same id
+        for (job, runtime) in [
+            ("GONE-JOB", crate::ci::driver::this_runtime()),
+            ("OTHERS-JOB", "0123456789abcdef".to_string()),
+        ] {
+            let parameters: BTreeMap<String, Value> = [
+                ("instanceHostId".to_string(), s("FAKE")),
+                ("name".to_string(), s(&format!("moqui-ci-{job}"))),
+                ("image".to_string(), s("moqui-build:1")),
+                ("labels".to_string(), labels(job, &runtime)),
+            ]
+            .into_iter()
+            .collect();
+            moqui_core::service::sync("org.moqui.dev.InstanceServices.start#RunFake", &parameters).unwrap();
+        }
     }
-    assert_eq!(hosts.containers().len(), 2);
+    assert_eq!(hosts.containers().len(), 3);
     assert_eq!(end(crate::ci::now_millis()).removed, 1);
     let left = hosts.containers();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left.values().next().unwrap().labels["moqui.ci.job"], kept);
+    let mut jobs: Vec<String> = left.values().map(|one| one.labels["moqui.ci.job"].clone()).collect();
+    jobs.sort();
+    let mut expected = vec![kept, "OTHERS-JOB".to_string()];
+    expected.sort();
+    assert_eq!(jobs, expected);
 
     // a host that starts nothing: the job is an error with the host's words
     set(

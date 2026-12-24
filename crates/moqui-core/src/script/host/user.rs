@@ -166,6 +166,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
         method!("ec.user", "loginKeyId", [], None, leaf, login_key_id),
         method!("ec.user", "agentId", [], None, leaf, agent_id),
+        method!("ec.user", "agentAtWork", [], None, leaf, agent_at_work),
         method!("ec.user", "loginRules", [], login_rules),
         method!("ec.user", "initialAdminLocal", [], None, leaf, initial_admin_local),
     ],
@@ -565,6 +566,12 @@ fn agent_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
         .map(|origin| origin.agent_id)
         .filter(|agent_id| !agent_id.is_empty());
     Ok(agent.into())
+}
+
+/// `agentAtWork`: [`crate::user::withhold::agent_at_work`], `agentId` and, as `_NA_`, a session narrowed for an agent that
+/// is not named.
+fn agent_at_work(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::user::withhold::agent_at_work().into())
 }
 
 fn has_permission(call: &mut Call<'_>) -> Result<Ret, HostError> {

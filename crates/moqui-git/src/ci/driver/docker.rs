@@ -1102,7 +1102,7 @@ fn remove_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(BTreeMap::new())
 }
 
-/// `cleanup#RunsDocker`: remove the containers with every label of `filterLabels` whose `labelName` label is not one
+/// `cleanup#RunsDocker`: remove the containers of this server and its runtime with every label of `filterLabels` whose `labelName` label is not one
 /// of `keepValues`. Out: `removedCount`.
 fn cleanup_runs_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(host) = connect(parameters, facade) else {
@@ -1117,6 +1117,11 @@ fn cleanup_runs_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
         _ => Vec::new(),
     };
     let mut filters = own_filters(parameters);
+    // and of this runtime: nothing names one container here, so another server with the same id would lose its own
+    let runtime = format!("{}={}", super::LABEL_RUNTIME, super::this_runtime());
+    if !filters.contains(&runtime) {
+        filters.push(runtime);
+    }
     filters.push(label.clone());
     let listed = match host.list(&filters) {
         Ok(listed) => listed,
