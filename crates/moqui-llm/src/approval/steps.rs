@@ -284,7 +284,7 @@ fn run_read(facade: &EntityFacade, call: &SimCall, label: &str) -> Result<BTreeM
     if let Err(error) = savepoint.rollback() {
         tracing::error!("the read of {label} was not rolled back: {error}");
     }
-    let mut reader = AnswerReader::default();
+    let mut reader = AnswerReader::with_custom_fields();
     ran.map(|out| {
         out.into_iter()
             .map(|(name, value)| (name, plain(value, &mut reader)))
@@ -295,7 +295,7 @@ fn run_read(facade: &EntityFacade, call: &SimCall, label: &str) -> Result<BTreeM
 /// A value without host objects, read while still in the sim: an entity value becomes a map of its fields and an
 /// entity list a list of them; any other object (a find, a handle) would read production once the sim is left, so it
 /// is dropped. Without the fields `reader` leaves out, as a map no longer says of which entity it is when the caller answers
-/// it; a `customFields` map is the caller's to read, and every answer leaves it out.
+/// it; a `customFields` map has the ones the user sees, with no user those limited to nobody.
 fn plain(value: Value, reader: &mut AnswerReader) -> Value {
     match value {
         Value::Object(_) => {

@@ -68,9 +68,20 @@ pub fn value_map(value: &Value) -> Option<moqui_lib::object::ValueMap> {
 pub struct AnswerReader {
     /// By entity, of those that hide a field.
     access: std::collections::HashMap<String, crate::entity::sensitive::GenericAccess>,
+    limits_custom_fields: bool,
 }
 
 impl AnswerReader {
+    /// A reader for a caller that keeps the `customFields` map of a record, which has only the ones the current user sees.
+    /// An answer needs no such limit, as it leaves every map out.
+    #[must_use]
+    pub fn with_custom_fields() -> Self {
+        Self {
+            limits_custom_fields: true,
+            ..Self::default()
+        }
+    }
+
     /// The fields of a map or an entity value, for the answer.
     pub fn map(&mut self, value: &Value) -> Option<moqui_lib::object::ValueMap> {
         self.concealed(value).or_else(|| value_map(value))
@@ -85,7 +96,10 @@ impl AnswerReader {
         let cell = object.downcast::<EntityCell>()?;
         let facade = entity_facade()?;
         let guard = lock(&cell);
-        if !sensitive::hides_fields(&facade, guard.entity_name()) && guard.custom_field_keys().next().is_none() {
+        if !self.limits_custom_fields
+            && !sensitive::hides_fields(&facade, guard.entity_name())
+            && guard.custom_field_keys().next().is_none()
+        {
             return None;
         }
         // read with the value unlocked, as in `value_map`
