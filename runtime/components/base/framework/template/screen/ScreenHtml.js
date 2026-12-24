@@ -2575,7 +2575,7 @@
         "range-find": widget("rangeFind", false),
         "reset": resetMacro,
         "submit": submitMacro,
-        "text-area": widget("textArea", false),
+        "text-area": widget("textArea", true),
         "text-find": widget("textFind", false),
         "text-line": widget("textLine", true),
         "scan-input": widget("scanInput", true)

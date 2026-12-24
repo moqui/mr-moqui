@@ -919,6 +919,12 @@ fn row_selection_multi_forms_find_dialogs_and_the_options_of_a_drop_down() {
         assert!(out.contains(wrapper), "{wrapper} in {out}");
     }
     assert!(out.contains("editor-type=\"md\""), "{out}");
+    // a text line and a text area ask for their default text with the field it depends on
+    assert_eq!(
+        out.matches(r#"/treeItems" default-load-init :depends-on="{'pick':'pick'}""#).count(),
+        2,
+        "{out}"
+    );
     // the checkbox of each row points at the state of the set
     assert!(out.contains(":model-value=\"formProps.checkboxStates[0]\""), "{out}");
     assert!(out.contains(":checkbox-values=\"['I1','I2']\""), "{out}");

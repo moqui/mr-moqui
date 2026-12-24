@@ -355,7 +355,7 @@ try {
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
-            $v.textArea({"name":"text-area","attrs":{"editor-type":"md","rows":"5","default-transition":"treeItems"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"note"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});
+            $v.textArea({"name":"text-area","attrs":{"editor-type":"md","rows":"5","default-transition":"treeItems"},"children":[{"name":"depends-on","attrs":{"field":"pick"}}],"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"note"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});
         } finally {
             sri.popContext();
         }
