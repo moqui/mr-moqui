@@ -22,6 +22,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:enumeration value="never"><xs:annotation><xs:documentation>Do not use cache during queries ever(code may NOT override this).</xs:documentation></xs:annotation></xs:enumeration>
         </xs:restriction>
     </xs:simpleType>
+    <xs:simpleType name="watch-options">
+        <xs:restriction base="xs:token">
+            <xs:enumeration value="true"/>
+            <xs:enumeration value="changes"/>
+            <xs:enumeration value="false"/>
+        </xs:restriction>
+    </xs:simpleType>
     <xs:simpleType name="authorize-skip-options">
         <xs:restriction base="xs:token">
             <xs:enumeration value="true"/>
@@ -188,6 +195,14 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="cache" type="cache-options" default="false"/>
+            <xs:attribute name="watch" type="watch-options">
+                <xs:annotation><xs:documentation>
+                    What the open screens that show the entity's records are told of them (docs/logic/Entity-Watch.md).
+                    true: that a record changed, and who else has it open. changes: only that it changed, for records
+                    whose readers are nobody else's business. false: nothing. An entity that does not say is true,
+                    and false when it is cached (cache="true") or its use is configuration or logging. No Java counterpart.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
             <xs:attribute name="generic-access" type="generic-access-options">
                 <xs:annotation><xs:documentation>
@@ -259,6 +274,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="no-update-stamp" default="false" type="boolean"/>
             <xs:attribute name="custom-fields" type="boolean" default="false"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
+            <xs:attribute name="watch" type="watch-options"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
             <xs:attribute name="generic-access" type="generic-access-options">
                 <xs:annotation><xs:documentation>Closes the entity to the generic tools further than its definition

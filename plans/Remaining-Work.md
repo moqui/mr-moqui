@@ -135,6 +135,17 @@ Dashboards); the deliberate differences from Java are in [Parity-Diffs](Parity-D
 | Tests | mr-boss `PeopleAccess` (and at times `PeoplePositions`) failed in full runs on rows other People specs left (Nov 11 and 12, 2026); all 28 People specs passed together on Dec 4 (121 features), and `PeopleFoundationWalk`'s expectations were brought up to People P10 and A6 in mr-boss `5d8f6140`. Look again only if a full mr-boss run fails them | [Admin-Screens-Down, Finishing](archive/Admin-Screens-Down.md#finishing-nov-11-and-12-2026) |
 | Tests | In the full `./moq test-apps` of 2026-12-18, mr-boss `TodayPanel` took 74 s (each feature 14 to 15 s) and `CommonsSettings` 135 s (its setup-card feature 97 s), over the 15 s limit; alone TodayPanel takes about 6 s. That night it was 174 s and then 302 s, and three of its features were interrupted: it now fails a full run. What Today and Home read grows with the rows earlier specs leave: not yet found which (suspects: the calendar instance keys of that day, Data-Model-Review2's changes, the UI changes). A real user's history may meet it too | mr-boss `test/Commons/TodayPanel.spec.js`, `CommonsSettings.spec.js` |
 
+## Entity Watch
+
+Built 2026-12-24; plan [Entity-Watch](Entity-Watch.md), guide [Entity-Watch](../docs/logic/Entity-Watch.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Clients | The plain html client and the terminal are told of no changes; drive text files are not edited together | [Limits](Entity-Watch.md#limits-and-why) |
+| Forms | Those of server-static screens are not filled in together; in a formatted text area (`rich`, `rich-light`, `html`) the last text set stands, where a shared document as Knowledge's would merge it | [Measured, P6 and P7](Entity-Watch.md#measured) |
+| Lists | A new row that a list's find would match now is not told; only one whose owner the page shows is | [Limits](Entity-Watch.md#limits-and-why) |
+| Records | Ten record types that screens name in `<context>` (a job offer, financial and GL accounts, gateway and schedule setup) show nobody, as `check#RecordVisible` of mr-boss does not know them | [Measured, P5](Entity-Watch.md#measured) |
+
 ## Maps
 
 Built (P0–P4, O1, O2, and the leftovers on November 26, 2026); plan archived 2026-11-26 as [Maps](archive/Maps.md), with

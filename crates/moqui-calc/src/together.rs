@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade};
-use moqui_core::screen::agent_tools;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -42,16 +41,15 @@ pub const PRESENCE_TTL: Duration = Duration::from_secs(60);
 ///
 /// # Errors
 ///
-/// [`REOPEN`] when the room cannot follow the log (it is behind a revert, the rows it needs are gone, or it cannot take
-/// back an undone edit): the caller drops it, and its viewers open the document again.
+/// [`REOPEN`] when the room cannot follow the log (it is behind a revert, the rows it needs are gone, it cannot take
+/// back an undone edit, or its document was deleted): the caller drops it, and its viewers open the document again.
 pub fn catch_up(facade: &EntityFacade, room: &mut Room) -> Result<bool, Error> {
     let Some(definition_id) = room.definition_id.clone().filter(|_| room.shared) else {
         return Ok(false);
     };
-    let Some(head) = log::head(facade, &definition_id)? else {
-        return Ok(false);
-    };
-    if head.last_seq <= room.seq {
+    // none before the first edit
+    let head = log::head(facade, &definition_id)?.unwrap_or_default();
+    if head.last_seq == room.seq {
         return Ok(false);
     }
     let rows = log::rows_after(facade, &definition_id, room.seq)?;
@@ -73,6 +71,11 @@ fn follow(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Erro
 /// whether this failed or not (plans/archive/IronCalc-DB2.md, CG1.3). What an edit takes for its undo is read as typed,
 /// never as a value, so it is the same before an evaluation as after one.
 fn follow_paused(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Error> {
+    // the log of a document deleted since, and maybe made again under its id, which another server's room is not told of:
+    // the room has the old one's cells, and an edit of it would be written into the new one
+    if head.last_seq < room.seq {
+        return Err(Error::new(REOPEN));
+    }
     if rows.is_empty() {
         return Ok(());
     }
@@ -498,36 +501,6 @@ pub fn opening_seq(
     }
 }
 
-/// A user's name as the others see it: their full name, else their username; "Assist for Ana" for what an agent does for
-/// them ([`agent_tools::editor_key`]).
-pub fn display_name(facade: &EntityFacade, user_id: &str) -> String {
-    if let Some(user_id) = user_id.strip_prefix(agent_tools::ASSIST_EDITOR) {
-        return format!("Assist for {}", display_name(facade, user_id));
-    }
-    let _authz =
-        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    facade
-        .find("moqui.security.UserAccount")
-        .and_then(|find| find.eq("userId", moqui_lib::object::Value::string(user_id)).one())
-        .ok()
-        .flatten()
-        .map(|account| {
-            let full = account
-                .get("userFullName")
-                .map(moqui_lib::object::to_plain_string)
-                .unwrap_or_default();
-            if full.is_empty() {
-                account
-                    .get("username")
-                    .map(moqui_lib::object::to_plain_string)
-                    .unwrap_or_default()
-            } else {
-                full
-            }
-        })
-        .unwrap_or_else(|| user_id.to_string())
-}
-
 /// A reader of a document as the others see them.
 #[derive(Clone, Debug)]
 struct Peer {
@@ -589,8 +562,8 @@ impl Presence {
         }
     }
 
-    /// The viewers of `document` seen within [`PRESENCE_TTL`] but `client`: `client`, `userId`, `name`, `sheet`,
-    /// `area`.
+    /// The viewers of `document` seen within [`PRESENCE_TTL`] but `client`: `client`, `userId`, `name` (the one anyone may
+    /// see), `sheet`, `area`.
     #[must_use]
     pub fn peers(&self, document: &str, client: &str) -> Vec<Json> {
         let mut all = lock(&self.by_document);

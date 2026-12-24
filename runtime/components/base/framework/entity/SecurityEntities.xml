@@ -628,7 +628,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/UserAccount#dzogs -->
-    <entity entity-name="UserLoginKey" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="UserLoginKey" package="moqui.security" watch="false" use="transactional" cache="never">
         <description>A login key is an alternate way to authenticate a user, generally issued for temporary use sort of
             like a session.</description>
         <field name="loginKey" type="text-medium" is-pk="true"><description>NOTE: not an encrypted field because one way
@@ -1196,7 +1196,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/Notification#dlj8l -->
-    <entity entity-name="NotificationMessage" package="moqui.security.user" use="nontransactional" cache="never">
+    <entity entity-name="NotificationMessage" package="moqui.security.user" watch="false" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="topic" type="text-medium"/>
         <field name="subTopic" type="text-medium"/>
@@ -1238,7 +1238,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/Notification#dlj8l -->
-    <entity entity-name="NotificationMessageUser" package="moqui.security.user" use="nontransactional" cache="never">
+    <entity entity-name="NotificationMessageUser" package="moqui.security.user" watch="false" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="sentDate" type="date-time"/>

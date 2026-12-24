@@ -435,6 +435,8 @@ pub static CATALOG: &[Unit] = &[
                 Class::Restart("the entity model reads them when it is opened"),
             ),
             sequence("load-data", Class::Live),
+            // the facade takes them again when the conf is replaced (plans/Entity-Watch.md)
+            single("entity-watch", Class::Live),
             // how type="vector" entity fields are embedded (docs/data/Vector-Search.md)
             keyed(
                 "embedding-profile",

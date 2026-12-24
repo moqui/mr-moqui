@@ -109,9 +109,11 @@
         // A kind of content that floats (§10.1). def:
         //   title, icon, badge, dot: a value or a function (key, float) of the window's title, icon, count badge and status dot
         //     (a dot is a color name: positive, warning, negative, grey), read at each render so a reactive count shows;
-        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header) or "center" (the default);
+        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header), "bottom-right" (in
+        //     that corner, clear of a page's action buttons, which are at its top right) or "center" (the default);
         //   dock(shown, key, float): put the content back where it lives, shown there or closed; the window is gone by then;
         //   inReach: true when Assist may read the floated content (§10.7, D18), false or absent when it may not;
+        //   opensItself: true for a window the user did not open, which leaves the keys where they are: a region and not a dialog;
         //   focus(key, bodyEl): give the content the keys (the first focusable element of the body otherwise);
         //   gatherLabel: an Arrange item that docks every window of the kind (§10.4's Gather);
         //   home(key, float): where the content docks, measured when a drag starts: {rect, edge}, or null for nowhere now. A
@@ -546,12 +548,13 @@
             const size = def.defaultSize || { w: 400, h: 480 };
             const w = Math.min(size.w, area.w - 2 * GAP);
             const h = Math.min(size.h, area.h - 2 * GAP);
-            let x = def.place === "right" ? area.x + area.w - w - GAP : area.x + Math.round((area.w - w) / 2);
-            let y = def.place === "right" ? area.y + GAP : area.y + Math.round((area.h - h) / 3);
+            const [atRight, atBottom] = [def.place === "right" || def.place === "bottom-right", def.place === "bottom-right"];
+            let x = atRight ? area.x + area.w - w - GAP : area.x + Math.round((area.w - w) / 2);
+            let y = atBottom ? area.y + area.h - h - GAP : atRight ? area.y + GAP : area.y + Math.round((area.h - h) / 3);
             // a window opened where another already is goes down and in a step, so both can be seen
             while (floats.state.floats.some((f) => Math.abs(f.x - x) < 4 && Math.abs(f.y - y) < 4)) {
-                x += def.place === "right" ? -CASCADE : CASCADE;
-                y += CASCADE;
+                x += atRight ? -CASCADE : CASCADE;
+                y += atBottom ? -CASCADE : CASCADE;
             }
             return { x, y, w, h };
         },
@@ -975,8 +978,8 @@
             '</div>'
     };
 
-    // One window (§10.2): a non-modal dialog labelled by its title. The title bar moves it (pointer capture, so a drag outside
-    // the window keeps going) and its arrow keys move or resize it; a double click maximizes and restores. A click anywhere
+    // One window (§10.2): a non-modal dialog, or a region when it opened by itself, labelled by its title. The title bar moves
+    // it (pointer capture, so a drag outside the window keeps going) and its arrow keys move or resize it; a double click maximizes and restores. A click anywhere
     // raises it; Esc is the content's, never the window's. The body is empty: its owner's teleport fills it.
     components["m-float"] = {
         name: "mFloat",
@@ -985,6 +988,7 @@
         computed: {
             labels() { return labelsOf(this); },
             title() { return floats.titleOf(this.float); },
+            role() { const def = floats.kinds[this.float.kind]; return def && def.opensItself ? "region" : "dialog"; },
             icon() { return floats.iconOf(this.float); },
             badge() { return floats.badgeOf(this.float); },
             dot() { return floats.dotOf(this.float); },
@@ -1025,7 +1029,7 @@
         template:
             '<section class="m-float column no-wrap" :class="{\'m-float--top\': top, \'m-float--max\': float.maximized, \'m-float--hidden\': !shown}" :style="frame"' +
                     ' :aria-hidden="shown ? undefined : \'true\'"' +
-                    ' role="dialog" aria-modal="false" :aria-label="title" :id="domId" :data-float-kind="float.kind" :data-float-key="float.key" @pointerdown.capture="raise">' +
+                    ' :role="role" :aria-modal="role === \'dialog\' ? \'false\' : undefined" :aria-label="title" :id="domId" :data-float-kind="float.kind" :data-float-key="float.key" @pointerdown.capture="raise">' +
                 '<div class="m-float-bar row items-center no-wrap" tabindex="0" role="group" :aria-label="title + \': \' + labels.moveKeys" data-float-bar' +
                         ' @pointerdown="startMove" @dblclick="toggleMax" @keydown="onBarKey">' +
                     '<span v-if="dot" class="m-float-dot" :class="\'bg-\' + dot" aria-hidden="true"></span>' +

@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Providers" type="rust" location="moqui_core::service::shell::get_providers" transaction="ignore">
         <description>The providers of hook declared in the shell-providers of the app roots the current user may open, in
-            sequence order, then those a component's conf registers (screen-facade shell-providers, sms-consent and shell-indicator only):
+            sequence order, then those a component's conf registers (screen-facade shell-providers, its three hooks only):
             sourceId (the provider's name), app (null for a conf's) and service. A screen offers a feature that needs a provider
             (the Internal account, filing on a record) only when there is one.</description>
         <in-parameters><parameter name="hook" required="true"/></in-parameters>
@@ -174,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
             caller's transaction and stops at the first failure, which is an error. results holds each provider's answer
             with its sourceId, in order; each source pages itself, and pages are never joined into one. unavailable is true
             when no app the user may open declares the hook and no conf registers it, which is not the same as providers
-            that answer nothing. A provider a component's conf registers (screen-facade shell-providers, sms-consent and shell-indicator only)
+            that answer nothing. A provider a component's conf registers (screen-facade shell-providers, its three hooks only)
             is asked after the apps' for every caller, the system with no user included, with authorization disabled, as
             the conf that names it is trusted; it is asked even when an app's provider has the same name.</description>
         <in-parameters>

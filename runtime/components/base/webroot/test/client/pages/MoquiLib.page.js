@@ -111,8 +111,40 @@ test("number text checks and parsing", () => {
     assert.equal(moqui.parseNumber("1,234"), 1234);
     moqui.setNumberSeparators("de-DE");
     assert.equal(moqui.parseNumber("1.234,5"), 1234.5);
+    // a number as a program writes it, where it is not one that a dot groups, as the server reads it
+    assert.deepEqual(["65000.5", "12.5", "0.125", "1.234"].map(moqui.parseNumber), [65000.5, 12.5, 0.125, 1234]);
     moqui.setNumberSeparators("en-US");
     assert.equal(moqui.parseNumber("1,234.5"), 1234.5);
+});
+
+test("the separators are the server's where its table is loaded, and those of a grouped number where it is not", () => {
+    const l10n = moqui.l10n;
+    try {
+        delete moqui.l10n;
+        // Spanish does not group 1000.5, which gave no grouping separator
+        moqui.setNumberSeparators("es");
+        assert.deepEqual([moqui.thousandSeparator, moqui.decimalSeparator], [".", ","]);
+        moqui.l10n = { separators: (locale) => (locale === "de_AT" ? [".", ","] : [",", "."]) };
+        moqui.setNumberSeparators("de_AT");
+        assert.equal(moqui.parseNumber("65.000"), 65000);
+    } finally {
+        if (l10n) moqui.l10n = l10n; else delete moqui.l10n;
+        moqui.setNumberSeparators("en-US");
+    }
+});
+
+test("a number input's decimal of three places is sent with a zero after it where numbers have a decimal comma", () => {
+    const form = document.createElement("form");
+    form.innerHTML = '<input type="number" step="any" name="weight" value="1.234"><input type="number" step="any" name="amount" value="65000.5">' +
+        '<input type="number" name="count" value="65000"><input name="text" value="1.234">';
+    const sent = () => { const data = new FormData(form); moqui.sendNumbers(form, data); return Object.fromEntries(data.entries()); };
+    moqui.setNumberSeparators("de-DE");
+    assert.deepEqual(sent(), { weight: "1.2340", amount: "65000.5", count: "65000", text: "1.234" });
+    // a number of a script or of a screen's data in a request's parameters; a text is a code or a name, sent as it is
+    assert.equal(moqui.objToSearch({ weight: 1.234, codes: ["1.234", 7.125], count: 65000, half: 0.5 }), "weight=1.2340&codes=1.234&codes=7.1250&count=65000&half=0.5");
+    moqui.setNumberSeparators("en-US");
+    assert.equal(sent().weight, "1.234");
+    assert.equal(moqui.objToSearch({ weight: 1.234 }), "weight=1.234");
 });
 
 test("the $mq global is the library, for the field rules the server writes", () => {

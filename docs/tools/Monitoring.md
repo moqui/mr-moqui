@@ -40,7 +40,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   force), `system.linux.memory.available`, `process.thread.count`, `process.unix.file_descriptor.count`,
   `system.filesystem.utilization` and `moqui.system.filesystem.available` (one series per filesystem, by
   `system.filesystem.mountpoint`), `moqui.service.pool.active` and `.queued`, and `moqui.request.pool.busy` beside
-  `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
+  `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges, and of [Entity Watch](../logic/Entity-Watch.md)
+  `moqui.entity.watch.tabs`, `.records` (the watches held) and `.memory` (their bytes). A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
 - **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), a series for each radio a node holds
   (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as one

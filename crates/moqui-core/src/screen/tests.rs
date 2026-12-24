@@ -1675,6 +1675,7 @@ mod list_rows;
 mod markdown;
 mod menu;
 mod modules;
+mod number_inputs;
 mod print;
 mod qvt;
 mod render;
@@ -1690,6 +1691,7 @@ mod tarpit;
 mod tui;
 mod vault_pages;
 mod walk;
+mod watch;
 mod widgets;
 
 /// The fixture screen tree under `testdata`, as a root screen location.

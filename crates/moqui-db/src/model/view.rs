@@ -720,7 +720,71 @@ impl EntityModel {
     }
 }
 
+/// Where a view's rows have the primary key of one of its members ([`EntityModel::member_keys`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberKey {
+    /// The view's member it is, or is in.
+    pub entity_alias: String,
+    /// The full name of the member, an entity with a table.
+    pub entity_name: String,
+    /// It is a member of a member that is a view itself.
+    pub nested: bool,
+    /// Each primary key field of the member, and the view's alias that has its value.
+    pub fields: Vec<(String, String)>,
+}
+
+/// How deep views of views are followed for [`EntityModel::member_keys`].
+const MEMBER_KEY_DEPTH: usize = 4;
+
 impl EntityModel {
+    /// The members of `view` whose whole primary key its aliases have, the members of a member view among them.
+    #[must_use]
+    pub fn member_keys(&self, view: &EntityDefinition) -> Vec<MemberKey> {
+        self.member_keys_within(view, MEMBER_KEY_DEPTH)
+    }
+
+    fn member_keys_within(&self, view: &EntityDefinition, depth: usize) -> Vec<MemberKey> {
+        let mut out = Vec::new();
+        for member in &view.member_entities {
+            let Ok(entity) = self.entity(&member.entity_name) else {
+                continue;
+            };
+            let entity_alias = &member.entity_alias;
+            let aliases = |fields: Vec<(String, String)>| -> Option<Vec<(String, String)>> {
+                fields
+                    .into_iter()
+                    .map(|(key, field)| Some((key, self.alias_of_joined(view, entity_alias, &field)?)))
+                    .collect()
+            };
+            if !entity.is_view {
+                let own: Vec<(String, String)> = entity
+                    .pk_field_names()
+                    .into_iter()
+                    .map(|name| (name.to_string(), name.to_string()))
+                    .collect();
+                if own.is_empty() {
+                    continue;
+                }
+                out.extend(aliases(own).map(|fields| MemberKey {
+                    entity_alias: entity_alias.clone(),
+                    entity_name: entity.full_name.clone(),
+                    nested: false,
+                    fields,
+                }));
+            } else if depth > 0 {
+                for inner in self.member_keys_within(entity, depth - 1) {
+                    out.extend(aliases(inner.fields).map(|fields| MemberKey {
+                        entity_alias: entity_alias.clone(),
+                        entity_name: inner.entity_name,
+                        nested: true,
+                        fields,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
     /// The column alias of `view` that reads `field` of the member `entity_alias`, or of a field it is joined on with
     /// equal values whenever the member has a row: the member's own join from another member, or another member joined
     /// from it that is not optional. Followed through joins, each member field once.

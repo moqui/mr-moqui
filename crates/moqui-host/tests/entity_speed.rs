@@ -27,6 +27,9 @@
 //! median batch; see `speed/mod.rs` for the allocation columns. The rows a create keeps in the test's own list count as kept.
 //! `SPEED_PG_HOST` runs it on a new database of an external Postgres instead of the embedded one (`speed::SpeedDb`).
 //!
+//! `ENTITY_SPEED_WATCH` measures Entity Watch: `writes` notes them as when a browser tab is open, and `all` the records
+//! read too, as a page's render does.
+//!
 //! There is no `ExecutionContext`, so artifact authorization and hit counting do not run. `fsync` and
 //! synchronous commit stay on. The pool is one ordinary connection and one reserve connection (sequence
 //! refill). A connection returned within the last second is checked out again without `SELECT 1`.
@@ -129,6 +132,9 @@ fn run_mode(
     rows.record = true;
     for batch in 1..=batches {
         eprintln!("  batch {batch}/{batches}");
+        let watched = std::env::var("ENTITY_SPEED_WATCH").unwrap_or_default();
+        let _writes = (watched == "writes").then(|| facade.watches().take_interest());
+        let _reads = (watched == "all").then(|| moqui_core::watch::read::start(facade));
         one_batch(facade, cache, now, mode, calls, batch, &mut rows);
     }
     rows.print();

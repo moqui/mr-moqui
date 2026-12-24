@@ -135,9 +135,11 @@ fn number_attr(element: &MNode, attr: &str, default: u32, location: &str) -> Res
     }
 }
 
-/// A text attribute as a JavaScript string literal (JSON), never code.
+/// A text attribute as a JavaScript string literal (JSON), never code. A `$` is an escape in it, as what expands the text
+/// is called with it: the screen lint takes `"${` for a Groovy string.
 pub(super) fn literal(element: &MNode, attr: &str) -> String {
-    serde_json::Value::String(element.attribute(attr).unwrap_or_default().trim().to_string()).to_string()
+    let text = element.attribute(attr).unwrap_or_default().trim().to_string();
+    serde_json::Value::String(text).to_string().replace('$', "\\u0024")
 }
 
 /// The section a home widget is: its actions set `list` from `call`, its widgets are a container of `id` with the

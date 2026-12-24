@@ -96,8 +96,9 @@ pub use definition::{
 };
 pub use frame::PAGE_PATH_HEADER;
 pub use gate::{
-    agent_render, clear_transition_observer, held_write_hash, install_transition_observer, interactive_request,
-    HeldWrite, InteractiveRequest, RenderOptions, RenderOrigin, TransitionGate, TransitionObserver, TransitionOutcome,
+    agent_render, clear_transition_observer, current_origin, held_write_hash, install_transition_observer,
+    interactive_request, HeldWrite, InteractiveRequest, RenderOptions, RenderOrigin, TransitionGate,
+    TransitionObserver, TransitionOutcome,
 };
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -344,6 +345,8 @@ fn handle(
     json_list: Option<&[Value]>,
     sink: Option<Box<dyn web::stream::OutputSink>>,
 ) -> Result<WebResponse, Error> {
+    // a page looking for changes leaves nothing behind (watch/check.rs), in its session either
+    let _check = crate::watch::check::begin(request);
     let session_cookie = web::session_cookie_of(request);
     let visitor_cookie = web::visitor_cookie_of(request);
     let presented = session_cookie
@@ -432,6 +435,7 @@ fn handle(
     // What the last response saved for this request sits under the request's own parameters.
     let saved = user::session::take_saved_parameters();
     let error_parameters = user::session::take_error_parameters();
+    let once = !saved.is_empty() || !error_parameters.is_empty();
     let own = parameters;
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
@@ -455,6 +459,7 @@ fn handle(
         web::stream::offer(sink);
     }
     web::set_multipart(multipart.clone());
+    web::set_once(once);
     web::set_error_parameters(error_parameters);
     web::set_host(request.header("host").unwrap_or(""));
     web::set_request_info(request);
@@ -565,10 +570,21 @@ fn handle(
     }
     let response = match finished {
         Err(err) if !web::output_sent() && outcome.is_ok() => web::json_error_of(&err),
+        // the page of a check that may not write failed for that, which is no error of it
+        _ if outcome.is_err() && crate::watch::check::refused() => WebResponse::new(200, Vec::new()),
         _ => outcome?,
     };
     // so that the page can tell Assist that its act would have written
     let mut response = response;
+    if crate::watch::check::refused() {
+        let named = |name: &str| name.eq_ignore_ascii_case(crate::watch::WATCHED_HEADER);
+        response.headers.retain(|(name, _)| !named(name));
+        if response.status >= 500 {
+            response = WebResponse::new(200, Vec::new());
+        }
+        let refused = (crate::watch::WATCHED_HEADER.to_string(), "refused".to_string());
+        response.headers.push(refused);
+    }
     if let Some(fence) = assist_act {
         let found = if fence.violations().is_empty() {
             "read"

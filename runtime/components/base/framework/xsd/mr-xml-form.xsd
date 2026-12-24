@@ -138,6 +138,15 @@ along with this software (see the LICENSE.md file). If not, see
                 records only; a server-static form takes only true, and with an expression asks once the server refused. A
                 terminal does not ask. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="co-edit" type="xs:string">
+            <xs:annotation><xs:documentation>The record several people may fill this form in for together, each seeing what the
+                others type (docs/logic/Entity-Watch.md, Editing a form together). Unset, or true: the record the map is, when it
+                is an entity value, with the fields that are the record's own. The full name of an entity: its record whose key
+                fields have values in the map or the context, with every field the user may edit; for a form whose map a script
+                makes. While a key field has none (a form that adds a record) nobody shares it. False: never. What nobody but
+                this user may see (a private note, their own hours) says co-edit="false" on its field. A form of a
+                server-static screen is not edited together.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="server-static" type="xs:string">
             <xs:annotation><xs:documentation>See details for the screen.@server-static attribute. Defaults to the screen's value.</xs:documentation></xs:annotation>
         </xs:attribute>
@@ -674,6 +683,17 @@ along with this software (see the LICENSE.md file). If not, see
             or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
             share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>An expression: with a false one this
+            render of the form has none of them.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="required-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render marks as required, beside those defined so: a comma list of keys or names, expanded. The mark is a * in the
+            title; whether a save lacks one is for its service to say, as another choice in the form may ask for other
+            fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="read-only-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render shows as text to a user who may change them: a comma list as in required-fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="type-field" type="name-field"><xs:annotation><xs:documentation>In a form-single, the input that holds
+            the record's type, when it is not named as the entity's field: it shows and hides the fields for some types of
+            record.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -1019,6 +1039,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="name" type="name-parameter" use="required">
             <xs:annotation><xs:documentation>A unique name for this field. Used for the parameter name, referencing
                 the field in other places, etc.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="co-edit" type="boolean" default="true">
+            <xs:annotation><xs:documentation>False for a field that is not shared with the others who fill in the form
+                together (form-single co-edit): what is about this user alone, such as a private note or their own hours. A
+                password, a file, a hidden field and an ai-opt-out field never are.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="ai-opt-out" type="boolean" default="false">
             <xs:annotation><xs:documentation>True for a field whose text no AI model may read or write, such as a
@@ -1561,7 +1586,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:annotation><xs:documentation>Can be any valid HTML input type, but use with caution as some types don't make sense
                 for use with text-line and all except 'text' result in native browser behavior that varies by browser and is
                 sometimes unexpected and problematic. If not specified defaults to 'email' or 'url' when applicable based on
-                validations configured (in target service in parameters) or 'text' otherwise.</xs:documentation></xs:annotation>
+                validations configured (in target service in parameters) or 'text' otherwise.
+                With 'number' the value is the plain number in every locale, and the format is not used.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="prefix" type="xs:string">
             <xs:annotation><xs:documentation>Text displayed to the left of the input box, expanded and localized</xs:documentation></xs:annotation>

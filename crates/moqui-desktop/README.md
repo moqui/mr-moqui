@@ -405,8 +405,9 @@ When Chromium starts without its process sandbox, the app disables web tabs, sho
 ./moq test-clients desktop     # writes target/moqui-app, which this crate links, then runs cargo test here
 ```
 
-This crate is a workspace of its own, so the root's `cargo lint` and `cargo test` do not reach it: run these for any
-change here. Its `.cargo/config.toml` builds it into the repository's `target/`, which the root's `cargo clean` cleans.
+This crate is a workspace of its own, so the root's `cargo lint` and `cargo test` do not reach it: run these for a
+change here (before a commit with a filter, `./moq test-clients desktop -- <filter>`; whole in
+[the full run](../../docs/Build-Test.md#the-full-run)). Its `.cargo/config.toml` builds it into the repository's `target/`, which the root's `cargo clean` cleans.
 `./moq clean-desktop` removes the app's build output alone (its cargo units, staging, bundles, `gen/` and the copied
 `Cargo.lock`) and keeps the server's build.
 

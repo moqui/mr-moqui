@@ -38,13 +38,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use moqui_core::watch::names;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
 
-use super::{call_internal, flag, text as field, user_name, Event, Joined, Refusal, ACCESS_RECHECK, ACCESS_STALE};
+use super::{call_internal, flag, text as field, Event, Joined, Refusal, ACCESS_RECHECK, ACCESS_STALE};
 
 /// The prefix of a co-edited file's document key.
 pub const PREFIX: &str = "DevFile:";
@@ -410,10 +411,17 @@ pub(crate) fn join(key: &str, user_id: &str, client_state_vector: &[u8]) -> Resu
         can_edit: true,
         update,
         state_vector,
-        user_name: user_name(user_id),
+        user_name: names::public(user_id),
         seed,
         base_hash,
     })
+}
+
+/// See [`crate::written_since`].
+pub(crate) fn written_since(key: &str, state_vector: &[u8]) -> Option<Vec<u8>> {
+    let room = room_of(key)?;
+    let room = lock(&room);
+    super::written_in(&room.doc, state_vector)
 }
 
 /// An update from a member; refused when the user did not join, their answer is stale, or it would take the document

@@ -72,7 +72,13 @@ module.exports = {
             try { return JSON.parse(this.board.scene); } catch (e) { return false; }
         }
     },
-    watch:{pageId:{immediate:true,handler(id) { this.version=''; this.board=null; if(id===null)++this.requestNumber;else this.load(); }}},
+    // its history is all that is read again: what is drawn comes over the board's own room
+    beforeCreate() { this.watched=() => { if (this.board && !this.version) this.refreshHistory().catch(() => {}); }; },
+    // followed before the first load, which is watched then
+    created() {
+        if (moqui.watch) moqui.watch.follow(this,this.base,this.watched);
+        this.$watch('pageId',(id) => { this.version=''; this.board=null; if(id===null)++this.requestNumber;else this.load(); },{immediate:true});
+    },
     methods:{
         askBoard() { moqui.assist.addDocument({kind:'board', wikiPageId:this.pageId}, this.board.title); },
         t(text) { return moqui.l10n.localize(text); },
@@ -96,6 +102,7 @@ module.exports = {
             try {
                 const data=await (this.pageId ? this.request('board',{wikiPageId:this.pageId,versionName:this.version}) : this.request('notesBoards',{}));
                 if (serial !== this.requestNumber) return;
+                if (this.pageId && moqui.watch) moqui.watch.titles.set('moqui.resource.wiki.WikiPage ' + this.pageId,data.title || '');
                 if (this.pageId) this.board=data; else this.boards=data.boards || [];
             } catch(e) { if (serial === this.requestNumber) this.error=e.message || this.t('Could not open boards'); }
         },

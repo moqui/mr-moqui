@@ -123,6 +123,8 @@ pub struct EntityHooks {
     pub visit_id: fn() -> Option<String>,
     /// The agent the entered context works for.
     pub agent_id: fn() -> Option<String>,
+    /// Who a write is by, for the screens that show the record: the user, the browser tab and the co-edited document.
+    pub origin: fn() -> crate::entity::watch::Origin,
     /// The user is in the group.
     pub in_group: fn(&str) -> Result<bool, Error>,
     /// The user holds the permission.
@@ -232,6 +234,7 @@ impl EntityHooks {
         user_id: || None,
         visit_id: || None,
         agent_id: || None,
+        origin: crate::entity::watch::Origin::default,
         in_group: |_| Ok(false),
         has_permission: |_| Ok(false),
         narrow_credential: || false,
@@ -364,6 +367,16 @@ fn locale_number(text: &str, java_type: &str) -> Option<Converted> {
     let decimal = moqui_lib::format::parse_decimal(text, &(get().locale)())?;
     let value = moqui_lib::object::convert_checked(&Value::Decimal(decimal), java_type)?;
     Some(Converted { value, changed: true })
+}
+
+/// Number text of a form as `java_type`, read as the user's locale writes it, as a service parameter of that type is:
+/// `65.000` is 65000 where `.` groups, which [`basic_convert`] takes for a program's 65. None for another type, and for
+/// text that is not a number.
+pub fn typed_number(text: &str, java_type: &str) -> Option<Value> {
+    if !is_number_type(java_type) {
+        return None;
+    }
+    locale_number(text, java_type).map(|converted| converted.value)
 }
 
 /// Whether `java_type` is one of the number types.

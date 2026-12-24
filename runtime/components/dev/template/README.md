@@ -22,7 +22,8 @@ A component made with `./moq component-create --rest` has no screens, and one ma
 
 - `./moq run` loads it on the next start, at `/qapps/@component@` once signed in; `./moq load` loads its seed and demo
   data.
-- `./moq test @component@` runs its regression specs, while working and (with `./moq test-apps`) before a commit.
+- `./moq test @component@ --spec NAME` runs the regression specs you touched, while working and before a commit;
+  `./moq test-apps` runs every app component's, once at the end of a batch or work session.
 - `./moq accept @component@` runs its acceptance specs: on a schedule, before a release, when asked, or after adding or
   changing one.
 

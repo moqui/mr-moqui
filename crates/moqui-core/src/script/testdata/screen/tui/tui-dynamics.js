@@ -256,8 +256,8 @@ const $row = {id:$rowKey,cells:$cells};
                 }
                 if ($listForm) {
                     const $rowHidden = [];
-                    $rowHidden.push({name:"id_" + $index,value:String(sri.getFieldValuePlainString({"name":"field","attrs":{"name":"id"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}, "") || "")});
-$rowHidden.push({name:"qty_" + $index,value:String(sri.getFieldValuePlainString({"name":"field","attrs":{"name":"qty"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}, "") || "")});
+                    $rowHidden.push({name:"id_" + $index,value:String(sri.getFieldValuePlainString({"name":"field","attrs":{"name":"id"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}, "", true) || "")});
+$rowHidden.push({name:"qty_" + $index,value:String(sri.getFieldValuePlainString({"name":"field","attrs":{"name":"qty"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}, "", true) || "")});
 if ($rowHidden.length) $row.hidden = $rowHidden;
                 }
                 const $selectId = ec.context.get("id");

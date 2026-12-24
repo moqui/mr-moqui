@@ -468,8 +468,9 @@ module.exports = {
         this.backOff = moqui.back ? [moqui.back.track(this, () => this.roomId, () => this.closeRoom()), moqui.back.track(this, () => this.archivedView, () => { this.archivedView = false; }),
             moqui.back.track(this, () => this.newOpen, () => { this.newOpen = false; }), moqui.back.track(this, () => this.roomSheet.open, () => { this.roomSheet.open = false; })] : [];
         this.measure();
+        const asked = !this.inDialog && moqui.chat && moqui.chat.takeRoom ? moqui.chat.takeRoom() : null;
         if (this.inDialog) this.newOpen = true;
-        else if (memo.roomId) this.openRoom(memo.roomId);
+        else if (asked || memo.roomId) this.openRoom(asked || memo.roomId);
         if (window.ResizeObserver && this.$el.parentElement) {
             this.resizer = new window.ResizeObserver(() => this.measure());
             this.resizer.observe(this.$el.parentElement);
@@ -478,6 +479,8 @@ module.exports = {
         if (moqui.chat) {
             this.unsubscribe.push(moqui.chat.on('event', (payload) => this.onEvent(payload)));
             this.unsubscribe.push(moqui.chat.on('room', () => this.scheduleRooms()));
+            // a room to show from elsewhere in the page (moqui.chat.showRoom)
+            this.unsubscribe.push(moqui.chat.on('show', () => { const room = this.inDialog ? null : moqui.chat.takeRoom(); if (room) this.openRoom(room); }));
         }
         this.refresh();
     },

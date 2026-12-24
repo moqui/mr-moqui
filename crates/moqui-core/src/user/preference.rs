@@ -122,7 +122,9 @@ pub fn get_preferences() -> Result<BTreeMap<String, String>, Error> {
 
 /// Create or update the logged-in user's `UserPreference`.
 ///
-/// A failed write is rolled back and logged, and is not the caller's error, as in Java.
+/// A failed write is rolled back and logged, and is not the caller's error, as in Java. A check for changes
+/// (watch/check.rs) sets none: what a page remembers of its user as it is made, such as what they opened last, is of
+/// the page they opened.
 ///
 /// # Errors
 ///
@@ -139,6 +141,9 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         if let Some(reason) = policy.denial(key) {
             return Err(Error::new(format!("Cannot set preference {key}: {reason}")));
         }
+    }
+    if crate::watch::check::checking() {
+        return Ok(());
     }
     let _authz = without_authz();
     let facade = entity_facade()?;

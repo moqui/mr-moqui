@@ -155,17 +155,22 @@ fn value_string(value: &Value, format: Option<&str>) -> Result<String, Error> {
     }
 }
 
-/// `sri.getFieldValuePlainString(field, default)`.
+/// `sri.getFieldValuePlainString(field, default, sent)`; with `sent` a number is as a hidden input sends it
+/// ([`l10n::sent_text`]).
 ///
 /// # Errors
 ///
 /// Returns an error when the value cannot be made.
-pub fn get_field_value_plain_string(field: &NodeLit, default_value: &str) -> Result<String, Error> {
+pub fn get_field_value_plain_string(field: &NodeLit, default_value: &str, sent: bool) -> Result<String, Error> {
     let value = get_field_value(field, "")?;
     if is_empty(&value) && !default_value.is_empty() {
         return script::expand(default_value);
     }
-    Ok(to_plain_string(&value))
+    Ok(if sent {
+        l10n::sent_text(&value)
+    } else {
+        to_plain_string(&value)
+    })
 }
 
 /// `sri.getFieldValueClass(field)`.
@@ -178,7 +183,7 @@ pub fn get_field_value_class(field: &NodeLit) -> Result<String, Error> {
 }
 
 /// `sri.getFieldValueTexts(widget, withString)`: what a display widget writes of its field's value, from one lookup of it
-/// where three calls each looked it up: `[getFieldValueString(widget), getFieldValuePlainString(field, ""),
+/// where three calls each looked it up: `[getFieldValueString(widget), getFieldValuePlainString(field, "", true),
 /// getFieldValueClass(field)]`, the first empty unless `with_string`.
 ///
 /// # Errors
@@ -194,7 +199,7 @@ pub fn get_field_value_texts(state: &RenderState, widget: &NodeLit, with_string:
     } else {
         get_field_value_string(state, widget)?
     };
-    Ok([string, to_plain_string(&value), value_class(&value).to_string()])
+    Ok([string, l10n::sent_text(&value), value_class(&value).to_string()])
 }
 
 /// The Java class name `getFieldValueClass` gives a value.

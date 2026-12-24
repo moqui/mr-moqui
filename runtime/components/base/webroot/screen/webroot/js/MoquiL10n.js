@@ -73,13 +73,16 @@
 
     // ---- separators ----
 
+    // Latin America's Spanish and the countries that write numbers as it does (1,234.5), as format.rs spanish_with_point
+    const SPANISH_WITH_POINT = ["419", "BR", "BZ", "CU", "DO", "GT", "HN", "MX", "NI", "PA", "PE", "PR", "SV", "US"];
+
     const separators = (locale) => {
         const parts = String(locale || "").split(/[_-]/);
         const language = parts[0] || "";
         const region = parts[1] || "";
-        if ((language === "de" || language === "it") && region === "CH") return ["\u2019", "."];
+        if (((language === "de" || language === "it") && region === "CH") || (language === "de" && region === "LI")) return ["\u2019", "."];
         if (language === "fr" && region === "CH") return ["\u202f", ","];
-        if (language === "es" && region === "MX") return [",", "."];
+        if (language === "es" && SPANISH_WITH_POINT.includes(region)) return [",", "."];
         if (["de", "es", "it", "nl", "pt", "id", "tr", "da", "el", "ro", "hr", "sl"].includes(language)) return [".", ","];
         if (language === "fr") return ["\u202f", ","];
         if (["ru", "pl", "cs", "sk", "sv", "fi", "nb", "no", "uk", "bg", "hu", "lt", "lv"].includes(language)) return ["\u00a0", ","];
@@ -96,7 +99,8 @@
         if (language === "nl" && region === "NL") return CURRENCY_SIGN + "\u00a0" + number + ";" + CURRENCY_SIGN + "\u00a0-" + number;
         if ((language === "de" || language === "it") && region === "CH") return CURRENCY_SIGN + "\u00a0" + number + ";" + CURRENCY_SIGN + "-" + number;
         if (language === "pt" && region === "BR") return CURRENCY_SIGN + "\u00a0" + number;
-        if (language === "es" && region === "MX") return CURRENCY_SIGN + number;
+        if (language === "es" && region === "PE") return CURRENCY_SIGN + "\u00a0" + number;
+        if (language === "es" && SPANISH_WITH_POINT.includes(region)) return CURRENCY_SIGN + number;
         if (SUFFIX_LANGUAGES.includes(language)) return number + "\u00a0" + CURRENCY_SIGN;
         return CURRENCY_SIGN + number;
     };
@@ -588,7 +592,7 @@
     return {
         format, formatNumber, formatCurrency: formatCurrencyWith(false), formatCurrencyNoSymbol: formatCurrencyWith(true),
         formatCurrencyAmount, formatTimestamp, formatDate, formatTime, formatZoned, dayKey, dayNumber, zonedWall, wallMillis, isDatePattern, localize, loadCatalog,
-        parseDecimal, roundHalfEven,
+        parseDecimal, roundHalfEven, separators,
         setLocale: (locale) => { state.locale = String(locale || "en_US").replace("-", "_"); },
         setTimeZone: (zone) => { state.timeZone = zone || "UTC"; state.zoneSet = !!zone; },
         setCurrencies: (currencies) => { state.currencies = currencies || {}; },

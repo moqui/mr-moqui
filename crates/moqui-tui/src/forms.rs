@@ -1294,6 +1294,9 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
     let name = &field.name;
     let part = |suffix: &str| values(&format!("{id}#{suffix}"));
     match &field.widget {
+        Widget::TextLine { input_type, .. } if input_type == "number" => {
+            vec![(name.clone(), sent_number(values(id)))]
+        }
         Widget::TextLine { .. }
         | Widget::DateTime { .. }
         | Widget::Check { .. }
@@ -1357,6 +1360,23 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
         | Widget::Label { .. }
         | Widget::Image { .. }
         | Widget::Editable { .. } => Vec::new(),
+    }
+}
+
+/// The value of a number input as it is sent: a plain number (`65000.5`), as a browser's is in every locale. The server
+/// reads `1.234` as 1,234 where the user's locale groups with a `.`, so that one gets a zero, as the browser's page
+/// sends it (`sendNumbers` in MoquiLib.js).
+fn sent_number(value: String) -> String {
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let ambiguous = value
+        .strip_prefix('-')
+        .unwrap_or(&value)
+        .split_once('.')
+        .is_some_and(|(whole, part)| matches!(whole.len(), 1..=3) && part.len() == 3 && digits(whole) && digits(part));
+    if ambiguous {
+        value + "0"
+    } else {
+        value
     }
 }
 
@@ -1616,6 +1636,22 @@ mod tests {
         assert_eq!(choice_buffer("[]"), "");
         assert_eq!(choice_buffer("Y"), "Y");
         assert_eq!(choice_buffer("1,2"), "1,2");
+    }
+
+    #[test]
+    fn a_number_input_sends_a_plain_number_no_locale_reads_as_a_grouped_one() {
+        for (value, sent) in [
+            ("65000", "65000"),
+            ("65000.5", "65000.5"),
+            ("1.234", "1.2340"),
+            ("-12.345", "-12.3450"),
+            ("1234.567", "1234.567"),
+            ("1.23", "1.23"),
+            ("", ""),
+            ("1.2e4", "1.2e4"),
+        ] {
+            assert_eq!(sent_number(value.to_string()), sent);
+        }
     }
 
     #[test]

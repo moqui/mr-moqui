@@ -69,6 +69,18 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.ui.ShellServices.get#ShellIndicators"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="ShellIndicatorServicesALL" userGroupId="ALL_USERS" artifactGroupId="ShellIndicatorServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- who else has a record open and a chat with them (Entity Watch, /watchPeople and /watchChat): each answers only a user with the
+        record open, and nobody from outside (EXTERNAL_USER); inheritable for the providers and the chat services they call -->
+    <moqui.security.ArtifactGroup artifactGroupId="WatchPeopleServices" description="Who else has a record open, for the current user"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.get#People"/>
+    <!-- asked by the server alone, for those it found in a document the user edits (moqui-core watch/names.rs) -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.get#UserNames"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.open#PeopleChat"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="WatchPeopleServicesALL" userGroupId="ALL_USERS" artifactGroupId="WatchPeopleServices"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
     <!-- An app home's pins and recent records (HomeServices, the saved-find-pins and recent-records widgets, the /recentRecord
         transition): every signed-in user, for their own rows; not inheritable, so a pin's count renders the list as the user and a

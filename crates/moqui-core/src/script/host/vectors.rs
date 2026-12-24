@@ -157,11 +157,11 @@ fn vector_fields(_: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// The row's key by field name: a map of the primary key fields, or one value for an entity with one key field.
-fn key_of(facade: &EntityFacade, entity: &str, key: &Value) -> Result<Vec<(String, Value)>, HostError> {
+pub(super) fn key_of(facade: &EntityFacade, entity: &str, key: &Value) -> Result<Vec<(String, Value)>, HostError> {
     match key {
         Value::Map(map) => Ok(map.iter().map(|(name, value)| (name.clone(), value.clone())).collect()),
         Value::Null | Value::List(_) => Err(HostError::message(
-            "setVector needs the row's primary key: a map of its key fields, or the value of a single key field",
+            "the row's primary key is needed: a map of its key fields, or the value of a single key field",
         )),
         single => {
             let keys = facade
@@ -177,7 +177,7 @@ fn key_of(facade: &EntityFacade, entity: &str, key: &Value) -> Result<Vec<(Strin
             match keys.as_slice() {
                 [name] => Ok(vec![(name.clone(), single.clone())]),
                 _ => Err(HostError::message(format!(
-                    "{entity} has {} primary key fields: setVector needs a map of them",
+                    "{entity} has {} primary key fields: a map of them is needed",
                     keys.len()
                 ))),
             }

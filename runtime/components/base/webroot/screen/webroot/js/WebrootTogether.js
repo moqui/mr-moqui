@@ -1,0 +1,634 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/*
+ * A form filled in by several people together in the /qapps page (docs/logic/Entity-Watch.md, Editing a form together).
+ *
+ *   - The server says of a form which record it is about and by which key all who have it open know it (co-edit of m-form). The
+ *     window that says who else has the record open (WebrootWatch.js) offers to edit it together, and says when others do.
+ *   - Over the notification socket the page joins the form (join), sends what its user types (set, each answered with the
+ *     version the value has: ack), which field they are in (focus) and their saves (saving, saved), and takes what the others
+ *     send. One value stands in each field, the last one set; the server's order is everyone's.
+ *   - A value is sent as it is the same for all (kinds): a date and time as the instant, a number without separators.
+ *   - Of a longer text (a text area) what was changed in it is sent, and the changes of all are merged: the server puts each
+ *     where it belongs now, and the page puts the server's text around what its user typed since (merge).
+ *   - What the others typed is not the user's own: it is never kept, asked about or put back as such. A save saves all of it,
+ *     as the user who saves; the others' forms then stand on what was saved, and take the changed page by themselves.
+ *
+ * Loaded after WebrootWatch.js, whose tab, checks and window it uses. Its tests are test/client/WebrootTogether.spec.js.
+ */
+(function (root) {
+    "use strict";
+
+    const moqui = root.moqui;
+    const watch = moqui.watch;
+    const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
+    const raw = (obj) => (root.Vue && root.Vue.markRaw ? root.Vue.markRaw(obj) : obj);
+
+    const SECOND = 1000;
+    // what is typed is sent this long after, once for keys that come together
+    const TYPED = 200;
+    // the server takes a page's word on what its user may edit for a little over three minutes
+    const RENEW = 110 * SECOND;
+    // a form made again (after a save, an applied change) is the same one to the others
+    const GONE = 5 * SECOND;
+    // the waits before a join is tried again
+    const RETRIES = [1.5 * SECOND, 3 * SECOND, 6 * SECOND, 15 * SECOND, 30 * SECOND];
+    const SAVING = 20 * SECOND;
+    const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    const copy = (value) => (Array.isArray(value) ? value.slice() : value);
+    const alike = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+
+    // The values as they are sent: out gives undefined for one that is not finished (half a date), which is not sent.
+    const text = { out: (value) => (value === null || value === undefined ? "" : typeof value === "object" ? undefined : String(value)), into: (value) => value };
+    const kinds = {
+        text,
+        // a number input's own value, which no locale changes
+        plain: text,
+        // a longer text: every page has its lines end alike, as a text area gives them
+        long: { out: (value) => { const shown = text.out(value); return shown === undefined ? shown : shown.replace(/\r\n?/g, "\n"); }, into: (value) => value },
+        number: {
+            out(value) {
+                const shown = String(value === null || value === undefined ? "" : value).trim();
+                if (!shown) return "";
+                const plain = shown.split(moqui.thousandSeparator).join("").replace(moqui.decimalSeparator, ".");
+                return /^-?(\d+\.?\d*|\.\d+)$/.test(plain) ? plain : undefined;
+            },
+            into: (value) => String(value).replace(".", () => moqui.decimalSeparator)
+        },
+        choice: { out: (value) => (value === undefined || value === "" ? null : value !== null && typeof value === "object" ? undefined : value), into: (value) => value },
+        choices: { out: (value) => (Array.isArray(value) ? value.map(String) : value === null || value === undefined || value === "" ? [] : typeof value === "object" ? undefined : [String(value)]), into: (value) => value },
+        // a date and time in the format of its field (a Quasar mask), where the user is
+        instant: {
+            out(value, mask) {
+                if (value === null || value === undefined || value === "") return null;
+                const shown = String(value);
+                const date = root.Quasar.date;
+                if (shown.includes("_")) return undefined;
+                const at = date.extractDate(shown, mask);
+                if (Number.isNaN(at.getTime()) || date.formatDate(at, mask) !== shown) return undefined;
+                return instantOf(at);
+            },
+            into(value, mask) {
+                if (value === null) return "";
+                return root.Quasar.date.formatDate(shownAt(value), mask);
+            }
+        }
+    };
+    // The parts of an instant where the user is, as a Date whose own parts (where the browser is) they are.
+    const shownAt = (instant) => {
+        const parts = {};
+        new Intl.DateTimeFormat("en-US", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
+            timeZone: watch.timeZone }).formatToParts(new Date(instant)).forEach((one) => { parts[one.type] = Number(one.value); });
+        return new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    };
+    const instantOf = (shown) => {
+        const wanted = shown.getTime();
+        // twice: the first guess may lie on the other side of a change of the clocks
+        let instant = wanted;
+        for (let at = 0; at < 2; at++) instant += wanted - shownAt(instant).getTime();
+        return instant;
+    };
+    const kindOf = (kind) => {
+        const at = String(kind).indexOf(" ");
+        const name = at < 0 ? kind : kind.slice(0, at);
+        return own(kinds, name) ? { of: kinds[name], mask: at < 0 ? "" : kind.slice(at + 1) } : null;
+    };
+    const later = (a, b) => {
+        const [one, two] = [a, b].map((version) => String(version).split("-").map(Number));
+        return one[0] !== two[0] ? one[0] > two[0] : one[1] !== two[1] ? one[1] > two[1] : (one[2] || 0) > (two[2] || 0);
+    };
+
+    // ---- longer texts, as moqui-collab form/long.rs has them ----
+
+    const isHigh = (text, at) => { const code = text.charCodeAt(at); return code >= 0xd800 && code < 0xdc00; };
+    const isLow = (text, at) => { const code = text.charCodeAt(at); return code >= 0xdc00 && code < 0xe000; };
+    // What makes b of a: [from, how many out, what is put]; null when they are the same.
+    const changeOf = (a, b) => {
+        if (a === b) return null;
+        const most = Math.min(a.length, b.length);
+        let start = 0;
+        while (start < most && a[start] === b[start]) start++;
+        // not between the two halves of one character
+        if (start && isHigh(a, start - 1)) start--;
+        let end = 0;
+        while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+        if (end && isLow(a, a.length - end)) end--;
+        return [start, a.length - end - start, b.slice(start, b.length - end)];
+    };
+    // The change mine in the text that theirs made of the one both were made in.
+    const over = ([at, out, put], [from, gone, came]) => {
+        const [to, until] = [at + out, from + gone];
+        if (until <= at) return [at - gone + came.length, out, put];
+        if (to <= from) return [at, out, put];
+        if (at >= from) return [from + came.length, Math.max(0, to - until), put];
+        if (to <= until) return [at, from - at, put];
+        return [at, from - at + came.length + to - until, put + came];
+    };
+    const made = (text, [at, out, put]) => text.slice(0, at) + put + text.slice(at + out);
+    // The same place by place, by words, the last in the text first, so each stands where it says when those before it in the
+    // list were made: what stayed between two changes is of neither, so it is there once when both sides changed around it.
+    // The shortest way from one to the other (Myers); null when that is very long.
+    const wordsOf = (text) => text.match(/[\p{L}\p{N}\p{M}_]+|\s|[^\p{L}\p{N}\p{M}_\s]/gu) || [];
+    const MOST_CHANGES = 600;
+    const changesOf = (a, b) => {
+        if (a === b) return [];
+        let [from, to] = [wordsOf(a), wordsOf(b)];
+        let [first, place] = [0, 0];
+        while (first < from.length && first < to.length && from[first] === to[first]) place += from[first++].length;
+        let last = 0;
+        while (last < from.length - first && last < to.length - first && from[from.length - 1 - last] === to[to.length - 1 - last]) last++;
+        [from, to] = [from.slice(first, from.length - last), to.slice(first, to.length - last)];
+        const steps = shortest(from, to);
+        if (!steps) return [changeOf(a, b)];
+        const list = [];
+        let [i, j, one] = [0, 0, null];
+        steps.forEach((step) => {
+            if (step === "same") { place += from[i++].length; j++; one = null; return; }
+            if (!one) list.unshift(one = [place, 0, ""]);
+            if (step === "out") { one[1] += from[i].length; place += from[i++].length; } else one[2] += to[j++];
+        });
+        // within a word that is another now, only what is another in it
+        return list.map((change) => {
+            if (!change[1] || !change[2]) return change;
+            const [at, out, put] = changeOf(a.slice(change[0], change[0] + change[1]), change[2]);
+            return [change[0] + at, out, put];
+        });
+    };
+    const shortest = (from, to) => {
+        const [n, m] = [from.length, to.length];
+        const most = Math.min(n + m, MOST_CHANGES);
+        const middle = most + 1;
+        const reach = new Int32Array(2 * most + 3);
+        const trace = [];
+        for (let d = 0; d <= most; d++) {
+            trace.push(reach.slice(middle - d - 1, middle + d + 2));
+            for (let k = -d; k <= d; k += 2) {
+                let x = k === -d || (k !== d && reach[middle + k - 1] < reach[middle + k + 1]) ? reach[middle + k + 1] : reach[middle + k - 1] + 1;
+                while (x < n && x - k < m && from[x] === to[x - k]) x++;
+                reach[middle + k] = x;
+                if (x < n || x - k < m) continue;
+                // back from the end, by what each step could reach before it
+                const steps = [];
+                let [at, was] = [x, k];
+                for (let e = d; e >= 0; e--) {
+                    const before = (diagonal) => trace[e][diagonal + e + 1];
+                    const put = was === -e || (was !== e && before(was - 1) < before(was + 1));
+                    const prior = e ? (put ? was + 1 : was - 1) : 0;
+                    const start = e ? (put ? before(prior) : before(prior) + 1) : 0;
+                    while (at > start) { steps.push("same"); at--; }
+                    if (!e) break;
+                    steps.push(put ? "put" : "out");
+                    if (!put) at--;
+                    was = prior;
+                }
+                return steps.reverse();
+            }
+        }
+        return null;
+    };
+    // The user's text and another's, both made of base, as one.
+    const merge = (base, mine, theirs) => {
+        if (mine === base || mine === theirs) return theirs;
+        if (theirs === base) return mine;
+        const others = changesOf(base, theirs);
+        return changesOf(base, mine).map((change) => others.reduce(over, change)).reduce(made, theirs);
+    };
+    // Where a place in a text is once it was changed: before what is put there.
+    const moved = (place, [at, out, put]) => (place <= at ? place : place >= at + out ? place - out + put.length : at + put.length);
+
+    const together = {
+        // the forms of the page that may be shared, by key
+        shares: new Map(),
+        // the records the user edits together, "entity id", for as long as the page is about them
+        records: new Set(),
+        no: 0,
+        // by record (recordOf): can (the page has a form of it), on, peers ({mark, label}), offers (the marks of those who share it), saving
+        state: reactive({ rooms: {} }),
+
+        // ---- the forms ----
+
+        // m-form is there: when it may be shared it is known, and joined when the user edits its record together.
+        add(form) {
+            const [key, entity, ...id] = String(form.coEdit || "").split(" ");
+            if (!watch || !watch.on || !entity || form.disable) return;
+            let share = together.shares.get(key);
+            if (!share) {
+                share = raw({ key, entity, id: id.join(" "), at: { entity, id: id.join(" ") }, form: null, joined: false, fields: {}, known: {}, versions: {}, flying: {}, dirty: new Set(),
+                    later: {}, held: null, put: {}, peers: [], offers: [], saving: "", tries: 0, savedAt: 0, focus: "" });
+                together.shares.set(key, share);
+            }
+            clearTimeout(share.goneTimer);
+            share.form = raw({ vm: form });
+            Object.assign(share, { put: {}, flying: {}, later: {}, held: null, joined: false });
+            share.dirty.clear();
+            const el = form.$el;
+            if (el && el.addEventListener) {
+                el.addEventListener("focusin", (event) => together.focused(share, form, event.target));
+                el.addEventListener("focusout", () => together.focused(share, form, null));
+                // a character being composed is not taken apart: what comes for the text waits
+                el.addEventListener("compositionstart", () => { if (share.form && share.form.vm === form) share.held = share.held || []; });
+                el.addEventListener("compositionend", () => setTimeout(() => {
+                    const held = share.held || [];
+                    share.held = null;
+                    held.forEach(together.hear);
+                }, 0));
+            }
+            if (together.wanted(share)) together.join(share);
+            // the page may say which record it is about after its forms are there
+            else setTimeout(() => { if (!share.joined && together.wanted(share)) together.join(share); together.draw(); }, 0);
+            together.draw();
+        },
+        // The record a form is edited together with: its own when the page is about it, or names none, else the one the page is
+        // about (the form of an order's line, on the order's page).
+        recordOf(share) {
+            if (share.form) {
+                const about = ((moqui.webrootVue && moqui.webrootVue.screenContexts) || []).map((one) => one.value).filter((one) => one && one.recordEntity && one.recordId)
+                    .map((one) => ({ entity: one.recordEntity, id: String(one.recordId) }));
+                share.at = about.find((one) => one.entity === share.entity && one.id === share.id) || about[about.length - 1] || { entity: share.entity, id: share.id };
+            }
+            return share.at.entity + " " + share.at.id;
+        },
+        wanted: (share) => together.records.has(together.recordOf(share)),
+        remove(form) {
+            const share = together.of(form);
+            if (!share) return;
+            share.form = null;
+            share.goneTimer = setTimeout(() => {
+                together.leave(share);
+                together.shares.delete(share.key);
+                const record = together.recordOf(share);
+                if (!Array.from(together.shares.values()).some((one) => together.recordOf(one) === record)) together.records.delete(record);
+                together.draw();
+            }, GONE);
+            together.draw();
+        },
+        of(form) {
+            for (const share of together.shares.values()) if (share.form && share.form.vm === form) return share;
+            return null;
+        },
+        // The page has its socket (watch.start).
+        start() {
+            if (together.started || !watch.client) return;
+            together.started = true;
+            watch.client.registerListener("ALL", together.hear);
+            watch.client.onState((state) => {
+                if (state === "open") together.shares.forEach((share) => { share.joined = false; if (together.wanted(share)) together.join(share, 300); });
+            });
+        },
+
+        // The user turned it off.
+        stop() {
+            together.records.clear();
+            together.shares.forEach((share) => { together.leave(share); clearTimeout(share.goneTimer); });
+            together.shares.clear();
+            together.draw();
+        },
+
+        // ---- the socket ----
+
+        send(share, kind, more) {
+            const client = watch.client;
+            if (!client || !client.isOpen()) return false;
+            // the server knows a frame by its first name
+            client.send(Object.assign({ form: kind, tab: watch.tab, key: share.key }, more));
+            return true;
+        },
+        // The user edits the record together from now on, and no more.
+        begin(record) {
+            together.records.add(record);
+            together.shares.forEach((share) => { if (share.form && together.recordOf(share) === record) { share.tries = 0; together.join(share); } });
+            together.draw();
+        },
+        end(record) {
+            together.records.delete(record);
+            together.shares.forEach((share) => { if (together.recordOf(share) === record) together.leave(share); });
+            together.draw();
+        },
+        join(share, wait) {
+            clearTimeout(share.joinTimer);
+            const go = () => {
+                if (!share.form || share.joined || !together.wanted(share)) return;
+                // a page out of view asks when it is looked at again
+                if (!watch.visible()) { share.joinTimer = setTimeout(go, 5 * SECOND); return; }
+                const part = watch.partOf(share.form.vm);
+                if (part && watch.now() - part.at > RENEW) watch.look(part);
+                together.send(share, "join");
+            };
+            if (wait) share.joinTimer = setTimeout(go, wait); else go();
+        },
+        again(share) {
+            const wait = RETRIES[Math.min(share.tries, RETRIES.length - 1)];
+            share.tries++;
+            together.join(share, wait);
+        },
+        leave(share) {
+            clearTimeout(share.joinTimer);
+            clearTimeout(share.sendTimer);
+            if (share.joined) { together.flush(share); together.send(share, "leave"); }
+            // what the others typed stays in the form, as the user's own from now on
+            if (share.form) Object.keys(share.put).forEach((name) => { if (share.form.vm.watchAuto_) delete share.form.vm.watchAuto_[name]; });
+            Object.assign(share, { joined: false, peers: [], saving: "", known: {}, versions: {}, flying: {}, later: {}, held: null, put: {} });
+            share.dirty.clear();
+            together.mark(share);
+        },
+        hear(message) {
+            if (!watch.on || !message || typeof message.form !== "string" || message.tab !== watch.tab) return;
+            const share = together.shares.get(message.key);
+            if (!share) return;
+            const { form } = message;
+            if (share.held && share.joined && message.field && together.long(share, message.field)) { share.held.push(message); return; }
+            if (form === "joined") together.joined(share, message);
+            else if (form === "open") share.offers = message.peers || [];
+            else if (form === "left") {
+                share.joined = false;
+                share.peers = [];
+                if (["unknown", "lapsed", "gone"].includes(message.why)) { if (together.wanted(share)) together.again(share); }
+                else together.end(together.recordOf(share));
+            } else if (!share.joined) return;
+            else if (form === "set") together.take(share, message.field, message.value, message.version);
+            else if (form === "ack") together.acked(share, message);
+            else if (form === "peers") share.peers = message.peers || [];
+            else if (form === "saving") {
+                share.saving = message.by;
+                clearTimeout(share.savingTimer);
+                share.savingTimer = setTimeout(() => { share.saving = ""; together.draw(); }, SAVING);
+            } else if (form === "saved") together.savedBy(share, message);
+            else if (form === "busy" && message.field) setTimeout(() => together.typed(share, message.field), 5 * SECOND);
+            together.mark(share);
+            together.draw();
+        },
+
+        // ---- values ----
+
+        // The value of a field as it is sent; undefined for one that is not finished, or not shared.
+        value(share, name) {
+            const kind = kindOf(share.fields[name]);
+            return kind && share.form ? kind.of.out(share.form.vm.fields[name], kind.mask) : undefined;
+        },
+        long: (share, name) => share.fields[name] === "long",
+        // The draft is here: what the others typed goes in, what only the user typed goes out, and a field both typed another
+        // value in is asked about.
+        joined(share, message) {
+            if (!share.form) return;
+            const form = share.form.vm;
+            const before = share.known;
+            const flew = share.flying;
+            Object.assign(share, { joined: true, tries: 0, fields: message.fields || {}, versions: {}, flying: {}, later: {}, held: null, known: {}, peers: message.peers || [], offers: [], saving: message.saving || "" });
+            share.dirty.clear();
+            const typed = new Set(watch.typedNames(form));
+            const values = message.values || {};
+            Object.keys(share.fields).forEach((name) => {
+                const mine = together.value(share, name);
+                if (together.long(share, name)) {
+                    const began = kinds.long.out(form.fieldsOriginal[name]);
+                    share.known[name] = began;
+                    if (!own(values, name)) { if (mine !== began) together.typed(share, name); return; }
+                    // a change on its way when the connection was lost is in the text there, or not
+                    const base = own(flew, name) ? (message.had >= flew[name].no ? flew[name].value : flew[name].base) : own(before, name) ? before[name] : began;
+                    together.now(share, name, base, values[name][0], values[name][1]);
+                    return;
+                }
+                const changed = typed.has(name) && !(own(before, name) && alike(before[name], mine));
+                if (!own(values, name)) {
+                    share.known[name] = mine;
+                    if (typed.has(name) && mine !== undefined) { share.known[name] = null; together.typed(share, name); }
+                    return;
+                }
+                const [theirs, version] = values[name];
+                Object.assign(share.versions, { [name]: { version, value: theirs } });
+                share.known[name] = theirs;
+                if (alike(mine, theirs)) return;
+                if (changed && own(before, name) && alike(before[name], theirs)) { together.typed(share, name); return; }
+                const kept = changed ? { value: copy(form.fields[name]), text: watch.textOf(form, name) } : null;
+                together.put(share, name, theirs);
+                if (kept) watch.conflict(form, name, kept);
+            });
+        },
+        take(share, name, value, version) {
+            if (!own(share.fields, name) || !share.form) return;
+            if (together.long(share, name)) {
+                // the answer to the change on its way comes first: it says where that went
+                if (share.flying[name]) share.later[name] = { version, value };
+                else together.now(share, name, share.known[name], value, version);
+                return;
+            }
+            // the user's own value is on its way: it is the later one
+            if (share.flying[name] || share.dirty.has(name)) return;
+            share.versions[name] = { version, value };
+            share.known[name] = value;
+            if (!alike(together.value(share, name), value)) together.put(share, name, value);
+        },
+        // The text of all is this now, of which the user's is made of base: theirs goes in around what the user typed since.
+        now(share, name, base, value, version) {
+            const mine = together.value(share, name);
+            const all = merge(base, mine, value);
+            share.known[name] = value;
+            share.versions[name] = { version, value };
+            if (all !== mine) together.put(share, name, all);
+            if (all !== value) together.typed(share, name);
+        },
+        // Put another's value in the form. It is not what the user typed (watch.typedNames).
+        put(share, name, value) {
+            const form = share.form.vm;
+            const kind = kindOf(share.fields[name]);
+            const shown = kind.of.into(value, kind.mask);
+            const control = together.long(share, name) ? watch.control(form, name) : null;
+            if (control && control === root.document.activeElement && typeof control.selectionStart === "number") together.keepPlace(control, shown);
+            share.put[name] = shown;
+            form.watchAuto_ = Object.assign({}, form.watchAuto_, { [name]: copy(shown) });
+            form.fields[name] = copy(shown);
+        },
+        // The text a user is in is about to be another: they stay where they are in it.
+        keepPlace(control, shown) {
+            const changes = changesOf(control.value, shown);
+            if (!changes.length) return;
+            const place = [control.selectionStart, control.selectionEnd].map((at) => changes.reduce(moved, at));
+            const { selectionDirection, scrollTop } = control;
+            let left = 10;
+            const go = () => {
+                if (control.value !== shown) { if (--left > 0) Promise.resolve().then(go); return; }
+                control.setSelectionRange(place[0], place[1], selectionDirection);
+                control.scrollTop = scrollTop;
+            };
+            Promise.resolve().then(go);
+        },
+        // Whether the value of a field of a form's fields is one that another put there: a control that depends on it leaves its
+        // own value alone, as theirs comes too.
+        others(fields, name) {
+            for (const share of together.shares.values())
+                if (share.joined && share.form && share.form.vm.fields === fields) return own(share.put, name) && alike(share.put[name], fields[name]);
+            return false;
+        },
+        // m-form: its fields changed.
+        changed(form) {
+            const share = together.of(form);
+            if (!share || !share.joined) return;
+            Object.keys(share.fields).forEach((name) => {
+                if (own(share.put, name) && !alike(share.put[name], form.fields[name])) delete share.put[name];
+                const value = together.value(share, name);
+                if (value !== undefined && !alike(value, share.known[name])) together.typed(share, name);
+            });
+        },
+        typed(share, name) {
+            share.dirty.add(name);
+            // a very long text goes to the others whole, so less often
+            const wait = together.long(share, name) ? TYPED + String(share.known[name] || "").length / 32 : TYPED;
+            if (!share.sendTimer) share.sendTimer = setTimeout(() => together.flush(share), wait);
+        },
+        flush(share) {
+            clearTimeout(share.sendTimer);
+            share.sendTimer = null;
+            const names = Array.from(share.dirty);
+            share.dirty.clear();
+            if (!share.joined || !share.form) return;
+            names.forEach((name) => {
+                const value = together.value(share, name);
+                if (value === undefined || alike(value, share.known[name])) return;
+                const before = share.known[name];
+                let what = { value };
+                if (together.long(share, name)) {
+                    // the next change when this one's place is known (acked)
+                    if (share.flying[name]) return;
+                    const at = share.versions[name];
+                    what = Object.assign({ edit: changesOf(before, value) }, at ? { base: at.version } : { from: before });
+                }
+                const no = ++together.no;
+                share.known[name] = value;
+                share.flying[name] = { no, value, base: before };
+                // no socket now: it is told apart from the draft when the page is back in the room
+                if (!together.send(share, "set", Object.assign({ field: name, no }, what))) { share.known[name] = before; delete share.flying[name]; }
+            });
+        },
+        acked(share, message) {
+            const flying = share.flying[message.field];
+            if (!flying || flying.no !== message.no) return;
+            delete share.flying[message.field];
+            if (together.long(share, message.field)) {
+                const name = message.field;
+                const next = share.later[name];
+                delete share.later[name];
+                // refused with the text there is: the change is made again in that. Without: it is too long, and stays here.
+                if (message.version) together.now(share, name, message.refused ? flying.base : flying.value, own(message, "value") ? message.value : flying.value, message.version);
+                if (next && (!message.version || later(next.version, message.version))) together.now(share, name, share.known[name], next.value, next.version);
+                return;
+            }
+            if (!message.refused) share.versions[message.field] = { version: message.version, value: flying.value };
+        },
+
+        // ---- saves ----
+
+        // Someone else is saving the form: it is not sent now.
+        held(form) {
+            const share = together.of(form);
+            return !!share && share.joined && !!share.saving;
+        },
+        // The form is sent. The answer takes whether it was saved.
+        saving(form) {
+            const share = together.of(form);
+            if (!share || !share.joined) return null;
+            together.flush(share);
+            const sent = {};
+            Object.keys(share.fields).forEach((name) => { sent[name] = together.value(share, name); });
+            together.send(share, "saving");
+            return (ok) => {
+                const fields = {};
+                // a value set by another since the form was sent is not saved
+                Object.keys(sent).forEach((name) => { const at = share.versions[name]; if (ok && at && alike(at.value, sent[name])) fields[name] = at.version; });
+                together.send(share, "saved", { ok: !!ok, fields });
+            };
+        },
+        // Another's save is over: what it saved is what the form stands on, and the page it changed is taken by itself.
+        savedBy(share, message) {
+            share.saving = "";
+            clearTimeout(share.savingTimer);
+            if (!message.ok || !share.form) return;
+            const form = share.form.vm;
+            const saved = {};
+            Object.keys(message.fields || {}).forEach((name) => {
+                const at = share.versions[name];
+                if (!at || later(at.version, message.fields[name]) || !alike(together.value(share, name), at.value)) return;
+                saved[name] = form.fields[name];
+            });
+            watch.saved(form, saved);
+            share.savedAt = watch.now();
+        },
+        // Whether a changed part of the page is what a save of the form in it made of it.
+        takes(part) {
+            const now = watch.now();
+            return Array.from(together.shares.values()).some((share) => share.joined && share.form && now - share.savedAt < 20 * SECOND && watch.within(share.form.vm, watch.ownerOf(part)));
+        },
+        // The parts with a form that is shared, which are read again so the server knows the user still may.
+        due(now) {
+            const parts = new Set();
+            together.shares.forEach((share) => {
+                const part = share.joined && share.form ? watch.partOf(share.form.vm) : null;
+                if (part && now - part.at > RENEW) parts.add(part);
+            });
+            return parts;
+        },
+
+        // ---- who is where ----
+
+        focused(share, form, target) {
+            if (!share.form || share.form.vm !== form) return;
+            const name = target ? Object.keys(share.fields).find((one) => { const box = together.boxOf(form, one); return !!box && box.contains(target); }) || "" : "";
+            clearTimeout(share.focusTimer);
+            // from one field to the next is one step
+            share.focusTimer = setTimeout(() => {
+                if (!share.joined || share.focus === name) return;
+                share.focus = name;
+                together.send(share, "focus", { field: name });
+            }, name ? 50 : 250);
+        },
+        boxOf(form, name) {
+            const control = watch.control(form, name);
+            return control ? control.closest(".q-field, .q-checkbox, .q-toggle, .q-option-group, .m-check, .m-radio") || control.parentElement : null;
+        },
+        // The name of someone in the room, when this user may see it.
+        nameOf(mark) {
+            for (const record of watch.state.people) {
+                const person = record.people.find((one) => one.mark === mark);
+                if (person) return watch.personName(person);
+            }
+            return moqui.t("Someone");
+        },
+        // The fields others are in show their names.
+        mark(share) {
+            const form = share.form && share.form.vm;
+            if (!form || !form.$el || !form.$el.querySelectorAll) return;
+            const at = new Map();
+            share.peers.forEach(([mark, field]) => {
+                const box = field ? together.boxOf(form, field) : null;
+                if (box) at.set(box, (at.get(box) || []).concat(together.nameOf(mark)));
+            });
+            form.$el.querySelectorAll("[data-with]").forEach((box) => { if (!at.has(box)) box.removeAttribute("data-with"); });
+            at.forEach((names, box) => { const text = names.join(", "); if (box.getAttribute("data-with") !== text) box.setAttribute("data-with", text); });
+        },
+        // What the window says of each record.
+        draw() {
+            const rooms = {};
+            together.shares.forEach((share) => {
+                const record = together.recordOf(share);
+                const room = rooms[record] = rooms[record] || { entity: share.at.entity, id: share.at.id, can: false, on: together.records.has(record), joined: false, peers: [], offers: [], saving: "" };
+                room.can = room.can || !!share.form;
+                room.joined = room.joined || share.joined;
+                room.saving = room.saving || share.saving;
+                share.peers.forEach(([mark, field]) => {
+                    const known = room.peers.find((one) => one.mark === mark);
+                    const label = field && share.form ? watch.labelOf(share.form.vm, field) : "";
+                    if (!known) room.peers.push({ mark, label }); else known.label = known.label || label;
+                });
+                if (!room.on) share.offers.forEach((mark) => { if (!room.offers.includes(mark)) room.offers.push(mark); });
+            });
+            const before = together.state.rooms;
+            if (alike(before, rooms)) return;
+            together.state.rooms = rooms;
+            const came = (is) => Object.keys(rooms).some((record) => is(rooms[record]) && !(before[record] && is(before[record])));
+            // others share a form of the page; or a dialog opened with a form that may be, and lies over the window that says so
+            if (came((room) => room.offers.length > 0) || (watch.state.peopleOpen && watch.anyDialog() && came((room) => room.can))) watch.offered();
+            watch.drawPeople();
+        }
+    };
+    together.merge = merge;
+    moqui.together = together;
+})(globalThis);

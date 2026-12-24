@@ -26,6 +26,7 @@ use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
+use moqui_core::watch::{record_key, Credential, Live, Part, TabKey};
 
 fn setup() -> (ExecutionContext, EntityFacade) {
     setup_with_conf("")
@@ -145,7 +146,7 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
     // alice and bob join; each client gets the page as the editor's structure
     let alice = super::join(&key, "alice", &[]).unwrap();
     assert!(alice.can_edit);
-    assert_eq!(alice.user_name, "alice Example");
+    assert_eq!(alice.user_name, "alice", "the name anyone may see");
     let alice_doc = client(&alice);
     assert_eq!(super::markdown::render(&alice_doc).unwrap(), "# Plan\n\nFirst draft.\n");
     let bob_vector = Doc::new().transact().state_vector().encode_v1();
@@ -172,6 +173,15 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         server.contains("Alice's line.") && server.contains("Bob's line."),
         "{server}"
     );
+    // who joined before these and was not yet told of others' updates gets both; one who has them, nothing
+    let late = client(&alice);
+    let missed = super::written_since(&key, &alice.state_vector).unwrap();
+    late.transact_mut()
+        .apply_update(Update::decode_v1(&missed).unwrap())
+        .unwrap();
+    assert_eq!(super::markdown::render(&late).unwrap(), server);
+    let current = late.transact().state_vector().encode_v1();
+    assert_eq!(super::written_since(&key, &current), None);
     // nothing is written to the page until a save
     assert_eq!(page_text("TEAM", "Plan"), "# Plan\n\nFirst draft.\n");
 
@@ -1411,6 +1421,139 @@ fn a_tool_s_edits_of_a_closed_board_are_one_version_that_names_assist() {
     assert!(super::lock(&room).unsaved.contains("host"));
     assert!(super::lock(&room).meeting_names.contains("Assist for ana Example"));
     let _ = super::take_events();
+}
+
+/// The version is made when the last who edits leaves, and those who show the page are told whose save it was.
+#[test]
+fn what_was_written_is_saved_when_the_last_who_edits_leaves_though_others_still_follow() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    call("org.moqui.resource.WikiServices.ensure#UserNotesSpace", &[]);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("NOTES_alice")),
+            ("pageName", Value::string("Followed")),
+            ("pageText", Value::string("Before.\n")),
+        ],
+    );
+    let key = format!("WikiPage:{}", to_plain_string(page.get("wikiPageId").unwrap()));
+    let editor = client(&super::join(&key, "alice", &[]).unwrap());
+    super::join(&key, "alice", &[]).unwrap();
+    super::follows(&key, true);
+    super::apply(&key, "alice", &type_paragraph(&editor, "Written.")).unwrap();
+    super::tick();
+    assert!(!page_text("NOTES_alice", "Followed").contains("Written."));
+    let watches = facade.watches();
+    let id = [("wikiPageId".into(), page.get("wikiPageId").unwrap().clone())].into();
+    let record = record_key(&facade, "moqui.resource.wiki.WikiPage", &id)
+        .unwrap()
+        .unwrap();
+    let tab = TabKey {
+        user: "alice".into(),
+        tab: "tab".into(),
+    };
+    let part = Part {
+        key: tab.clone(),
+        credential: Credential::Session("s".into()),
+        scope: "page".into(),
+        load: 1,
+    };
+    assert!(watches.register(part, watches.seen_now(vec![(record, 1)], Vec::new())));
+    let live = Live {
+        visible: true,
+        scopes: vec![("page".into(), 1)],
+        up_to: 1,
+        ..Live::default()
+    };
+    watches.show(tab, Credential::Session("s".into()), 1, live);
+    super::leave_as(&key, Some("alice"));
+    super::tick();
+    assert!(page_text("NOTES_alice", "Followed").contains("Written."));
+    let news = watches.take_news();
+    let part = &news[0].scopes[0];
+    assert!(!part.changed && !part.own, "{part:?}");
+    assert_eq!(part.documents, [std::sync::Arc::from(key.as_str())]);
+    let saves = || {
+        let saved = |event: &super::Event| matches!(event, super::Event::Saved { .. });
+        super::take_events().iter().filter(|event| saved(event)).count()
+    };
+    assert_eq!(saves(), 1);
+    super::tick();
+    assert_eq!(saves(), 0, "once");
+    assert!(super::room_of(&key).is_some(), "it is open for the one who follows");
+    super::follows(&key, false);
+    super::leave_as(&key, Some("alice"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+}
+
+/// A page edited on two servers of a cluster: no version is made while someone edits it on either, and the one after is of
+/// both and names both.
+#[test]
+fn a_page_edited_on_two_servers_is_one_version_made_when_the_last_has_left() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let space = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("description", Value::string("Pair")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("pageName", Value::string("Two")),
+        ("pageText", Value::string("Before.\n")),
+    ];
+    let page = call("org.moqui.resource.WikiServices.update#WikiPage", &page);
+    let page_id = page.get("wikiPageId").unwrap().clone();
+    let key = format!("WikiPage:{}", to_plain_string(&page_id));
+    let elsewhere = [key.clone()].into();
+    let write = |user_id: &str, words: &str| {
+        let editor = client(&super::join(&key, user_id, &[]).unwrap());
+        super::apply(&key, user_id, &type_paragraph(&editor, words)).unwrap();
+    };
+
+    // alice's server: bob edits on the other one, whether she only looks on or has left
+    write("alice", "From alice.");
+    super::follows(&key, true);
+    super::tick_beside(&elsewhere);
+    super::follows(&key, false);
+    super::leave_as(&key, Some("alice"));
+    super::tick_beside(&elsewhere);
+    assert_eq!(page_text("PAIR", "Two"), "Before.\n");
+    let room = super::room_of(&key).expect("open until bob has left too");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap(), ["alice".to_string()].into());
+
+    // bob's, which does not know of her
+    super::lock(&room).unsaved.clear();
+    write("bob", "From bob.");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap().len(), 2, "hers is kept");
+    super::leave_as(&key, Some("bob"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+    let text = page_text("PAIR", "Two");
+    assert!(text.contains("From alice.") && text.contains("From bob."), "{text}");
+    assert!(super::stored_editors(&key).unwrap().is_empty());
+    let versions = facade
+        .find("moqui.resource.wiki.WikiPageHistory")
+        .unwrap()
+        .eq("wikiPageId", page_id)
+        .order_by("historySeqId", true)
+        .list()
+        .unwrap();
+    assert_eq!(versions.values().len(), 2, "the page made, and one of what both wrote");
+    let note = versions.values()[0].get("versionNote").map(to_plain_string);
+    assert_eq!(note.as_deref(), Some("Edited together by alice Example, bob Example"));
 }
 
 /// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches

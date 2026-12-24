@@ -5,7 +5,7 @@ For the agent that takes over. The plan, with its decisions (O, T and F numbers)
 
 ## In short
 
-**Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. In work: release on cancel (its
+**Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. **Before the full run, stop and wait for the user's word: a set of upstream changes is merged first** (the user, 2026-12-24). In work: release on cancel (its
 review's fixes), returns and locks (the last points) and custom fields (its review's fixes). Answers by mail are past 0.1.0.
 Agents' briefs start at `briefs/OTC-session2.md`. The heads and states below are those of the handover.
 
@@ -29,11 +29,8 @@ A branch has the same name in the framework checkout and in the component reposi
 **Answers by mail: past 0.1.0** (the user, 2026-12-24), after two more reviews each found a High. The branch `otc/commands` is kept, with its checkout `otc-framework`; its reports are `OTC-batch10-*`, the
 probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail).
 
-**Custom fields** (`OTC-batch11-report2.md`): tasks (6), import (7) and orders (8) built and committed, not reviewed; demo fields (9) not started. Trees clean. Heads:
-framework f87abf918, mr-mantle f617c3a49, mr-boss 54f9ca2fb, mr-l10n e4eb19a. It changes Rust: build its own server. Next: merge local master, rerun `cargo lint`,
-`cargo lint-min`, the screen lint and the HEMP check (not run after the last change), a review (the report's end says where to look hardest: `WorkItemCustom.js`,
-`Edit.xml toldValues`, `WorkItemFind.js`), land; then commit 9 alone and last, as the specs share its data (what it holds is in the report and in the design's
-section 7). Open: bulk Edit was not seen in a browser; order pages count 2 to 4 queries more with no field defined, part of it noise; three specs are over their time on a loaded machine; agents' tools were not tried.
+**Custom fields: merged 2026-12-24** (tasks, import, orders). Left: the demo fields (commit 9, about 100 lines in mr-boss `data/demo`, section 7 of the design), alone and last, as the specs share
+that data.
 
 **Release on cancel** (`OTC-release-review-report.md`): built, reviewed once, **not ready to land**, no fixes begun. Trees clean. Heads: mr-mantle d8689125, mr-boss 9ed43eb5,
 mr-marble bc51799a, mr-l10n 51ec798. First: `OrderSettlement.js` `unneeded` lets a declined or cancelled payment count as cover, so a card that is still needed is

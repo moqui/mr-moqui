@@ -779,6 +779,17 @@ pub fn parse_number(input: &str) -> Option<Value> {
     format::parse_decimal(input, &locale()).map(Value::Decimal)
 }
 
+/// The text of `value` in a hidden input or a link: [`moqui_lib::object::to_plain_string`], a number written so that the
+/// request that comes back with it reads the same one in the user's locale ([`format::sent_decimal`]).
+pub fn sent_text(value: &Value) -> String {
+    let text = moqui_lib::object::to_plain_string(value);
+    if matches!(value, Value::Decimal(_) | Value::F64(_)) {
+        format::sent_decimal(text, &locale())
+    } else {
+        text
+    }
+}
+
 /// [`parse_number`] by the Java `DecimalFormat` pattern `format` when there is one, as `ec.l10n.parseNumber(input,
 /// format)`. None for text the pattern does not read.
 pub fn parse_number_format(input: &str, format: Option<&str>) -> Option<Value> {

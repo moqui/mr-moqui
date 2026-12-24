@@ -450,6 +450,19 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if def.kind == ServiceKind::EntityAuto && from_request() {
         if let Some(facade) = &facade {
             drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
+            // and with its numbers read here: the worker's locale may be another
+            if crate::web::sent_by_form() {
+                facade.with_entity(&def.noun, |entity, _, _| {
+                    for (name, value) in &mut cleaned {
+                        if let Value::String(text) = &*value {
+                            if let Some(number) = form_number(entity, name, text) {
+                                *value = number;
+                            }
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
             if !ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false) {
                 if let Some(refusal) = custom_field_refusal(facade, &def.verb, &def.noun, &cleaned) {
                     return Err(Error::new(refusal));
@@ -2300,6 +2313,12 @@ fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, V
     found().unwrap_or(false)
 }
 
+/// The number a form's `text` is for the field `name` of `entity`, read by the user's locale: `65.000` is 65000 in German.
+/// None for a field of another type, and for text that is not a number.
+fn form_number(entity: &moqui_db::model::EntityDefinition, name: &str, text: &str) -> Option<Value> {
+    moqui_entity::hooks::typed_number(text, &entity.field(name)?.java_type)
+}
+
 /// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
 /// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
 /// ran here. A nested record's key takes what [`fill_link`] gives it from its parent's parameters. As [`run_entity`],
@@ -2419,13 +2438,18 @@ fn run_entity(
         .collect();
     let reasons = (!reasons.is_empty()).then(|| crate::script::ContextFrame::push_entries(reasons));
     // A blank form field posts "": as Java's `setFields` with setIfEmpty (`EntityJavaUtil.setFieldsEv`), an empty text is
-    // null for every field (a drop-down left empty clears a foreign key, which "" would fail).
+    // null for every field (a drop-down left empty clears a foreign key, which "" would fail). A form's number text is
+    // read by the user's locale, as a typed service parameter's is ([`form_number`]).
+    let by_form = !call.trusted_load && crate::web::sent_by_form();
     let fields = facade.with_entity(noun, |entity, _, _| {
         Ok(parameters
             .iter()
             .filter(|(key, value)| settable(entity, key, value))
             .map(|(key, value)| match value {
                 Value::String(text) if text.is_empty() => (key, Value::Null),
+                Value::String(text) if by_form => {
+                    (key, form_number(entity, key, text).unwrap_or_else(|| value.clone()))
+                }
                 _ => (key, value.clone()),
             })
             .collect::<Vec<_>>())

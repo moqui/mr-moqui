@@ -261,6 +261,43 @@ fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it()
     assert!(covers(4) && covers(5), "{changed:?}");
 }
 
+/// A document deleted, and made again under its id, on another server: its log begins anew, so a room still open here has
+/// the old one's cells. It is opened anew, and an edit made in it is not written into the new document.
+#[test]
+fn a_room_of_a_document_deleted_elsewhere_is_opened_anew() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let west = scope_room(&rooms, "ann", "west", orders(&[10.0], "West"));
+    let east = scope_room(&rooms, "otto", "east", orders(&[100.0], "East"));
+    let input = |value: &str| json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": value});
+    let begin = |value: &str| [json!({"op": "addSheet"}), input(value)];
+    assert!(!catch_up(&facade, &mut lock(&east)).unwrap(), "never edited");
+    edit(&facade, &mut lock(&west), "ann", &begin("one"), false).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[input("two")], false).unwrap();
+    assert!(catch_up(&facade, &mut lock(&east)).unwrap());
+    // as the entity ECA of a definition's delete does
+    for name in ["moqui.calc.CalcDocumentEdit", "moqui.calc.CalcDocumentHead"] {
+        let rows = facade
+            .find(name)
+            .unwrap()
+            .eq("definitionId", moqui_lib::object::Value::string("doc-1"));
+        rows.delete_all().unwrap();
+    }
+    let refused = catch_up(&facade, &mut lock(&east)).unwrap_err();
+    assert!(refused.message().contains(REOPEN), "{}", refused.message());
+    // made again, and edited once
+    let new = Rooms::default();
+    let first = scope_room(&new, "ann", "west", orders(&[10.0], "West"));
+    edit(&facade, &mut lock(&first), "ann", &begin("new"), false).unwrap();
+    assert!(catch_up(&facade, &mut lock(&east)).is_err());
+    let refused = edit(&facade, &mut lock(&east), "otto", &[input("old")], false)
+        .err()
+        .unwrap();
+    assert!(refused.message().contains(REOPEN), "{}", refused.message());
+    let kept = log::rows_after(&facade, "doc-1", 0).unwrap();
+    assert_eq!(kept.len(), 1, "only the new document's edit");
+}
+
 /// plans/archive/IronCalc-DB2.md CG2.4 to CG2.6: a border, a merge and a conditional format are edits of the document's
 /// log, written by one room and followed by another scope's over its own rows, and taken back by their writer's undo in
 /// both.

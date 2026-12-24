@@ -873,13 +873,24 @@ fn a_member_is_gone_since_its_last_heartbeat() {
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
     let gone = |id: &str| super::member_gone_millis(&facade, id).unwrap();
-    assert_eq!((super::member_id(&facade), gone("inst-dead")), (None, None), "in no cluster");
+    assert_eq!(
+        (super::member_id(&facade), gone("inst-dead")),
+        (None, None),
+        "in no cluster"
+    );
     super::start(ctx.factory()).unwrap();
     assert_eq!(super::member_id(&facade).as_deref(), Some("inst-asks"));
     let window = super::window_millis(ctx.factory());
     let put = |id: &str, heartbeat: i64| {
         let at = crate::user::stamp_value(heartbeat);
-        put_member(&facade, id, "https://m.example:8444", at, "a session key", "a certificate");
+        put_member(
+            &facade,
+            id,
+            "https://m.example:8444",
+            at,
+            "a session key",
+            "a certificate",
+        );
     };
     let now = crate::user::now_millis();
     put("inst-live", now);
@@ -2168,4 +2179,176 @@ fn a_test_sets_the_backoff_of_a_peer_whose_posts_failed() {
     assert!(super::peer_down(&state, "https://down.example:8444"));
     std::thread::sleep(Duration::from_millis(80));
     assert!(!super::peer_down(&state, "https://down.example:8444"));
+}
+
+/// Entity Watch: every member hashes a record to the same key, though the secret the key is made of can be read only once
+/// the member has its database, as a stored secret is.
+#[test]
+fn members_hash_a_record_to_one_key() {
+    let _lock = lock();
+    let _clean = Clean;
+    let key_of = |instance: &str, cookie_key: &str| {
+        let (ctx, facade) = open_facade();
+        preset(instance);
+        env::set_property(
+            "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+            cookie_key,
+        );
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        super::start(ctx.factory()).unwrap();
+        let mut values = crate::entity::FieldMap::new();
+        values.insert("printJobId".into(), Value::string("W1"));
+        crate::entity::watch::record_key(&facade, "moqui.basic.print.PrintJob", &values)
+            .unwrap()
+            .expect("a watched record")
+    };
+    let [one, other] = [
+        "b25lIGNsdXN0ZXIncyBzZXNzaW9uIGNvb2tpZSBrZXk=",
+        "YW5vdGhlciBjbHVzdGVyJ3Mgc2Vzc2lvbiBrZXkuLi4=",
+    ];
+    let first = key_of("inst-watch-one", one);
+    assert_eq!(key_of("inst-watch-two", one), first);
+    assert_ne!(key_of("inst-watch-three", other), first);
+}
+
+/// Entity Watch: a member says when it has tabs; one that hears of another's sends it the keys of what is committed, and
+/// tells its own tabs of what another committed; a render for a tab of another member is registered there; and a gap in
+/// the messages has every tab look again.
+#[test]
+fn members_tell_each_other_what_their_tabs_are_to_look_at() {
+    use crate::watch::{self, Credential, Live, Part, TabKey};
+    const JOB: &str = "moqui.basic.print.PrintJob";
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-watch");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    super::start(ctx.factory()).unwrap();
+    put_member(
+        &facade,
+        "inst-watch-peer",
+        "https://watch-peer.example:8444/",
+        now_value(),
+        &fingerprints.session,
+        &fingerprints.cert,
+    );
+    super::heartbeat(ctx.factory());
+    let turn = || {
+        watch::cluster::turn(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        std::mem::take(&mut *sync::lock(&recording.calls))
+            .iter()
+            .filter(|call| call.topic == notify::ENTITY_WATCH)
+            .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].clone())
+            .collect::<Vec<_>>()
+    };
+    let hear = |body: serde_json::Value| {
+        let message = TopicMessage {
+            origin_id: "inst-watch-peer-origin".to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body,
+        };
+        super::apply_remote(&facade, notify::ENTITY_WATCH, &message).unwrap();
+    };
+    let write = |id: &str| {
+        let mut job = facade.make_value(JOB).unwrap();
+        job.set("printJobId", Value::string(id));
+        job.create(&facade).unwrap();
+    };
+    let watches = facade.watches();
+    write("W0");
+    assert!(turn().is_empty(), "no member has tabs");
+
+    let key = TabKey {
+        user: Arc::from("ada"),
+        tab: Arc::from("t1"),
+    };
+    let session = || Credential::Session(Arc::from("S1"));
+    let record = |id: &str| {
+        let values = [(Arc::from("printJobId"), Value::string(id))].into();
+        watch::record_key(&facade, JOB, &values).unwrap().unwrap()
+    };
+    let part = Part {
+        key: key.clone(),
+        credential: session(),
+        scope: Arc::from("s1"),
+        load: 1,
+    };
+    let seen = watches.seen_now(vec![(record("W1"), watches.number(JOB))], Vec::new());
+    assert!(watches.register(part, seen));
+    let live = |load| Live {
+        visible: true,
+        scopes: vec![(Arc::from("s1"), load)],
+        up_to: load,
+        ..Live::default()
+    };
+    assert!(watches.show(key.clone(), session(), 1, live(1)).is_empty());
+    assert_eq!(turn(), [serde_json::json!({ "from": "inst-watch", "tabs": true })]);
+    write("W2");
+    assert!(turn().is_empty(), "said a moment ago, and the peer has no tabs");
+
+    hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true }));
+    write("W3");
+    let sent = turn();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["changes"][0]["keys"], serde_json::json!([record("W3")]));
+    assert!(watches.take_news().is_empty());
+    let changed = serde_json::json!({ "from": "inst-watch-peer", "all": false, "changes":
+        [{ "user": "bob", "tab": "t9", "fields": ["jobName"], "keys": [record("W1")], "entities": [] }] });
+    hear(changed.clone());
+    let news = watches.take_news();
+    assert!(news.len() == 1 && news[0].scopes[0].changed, "{news:?}");
+
+    // what a render on the peer read for the tab here, a second before the change above
+    let rendered = |target: &str, load: u64| {
+        serde_json::json!({ "target": target, "user": "ada", "tab": "t1", "session": "S1", "scope": "s1", "load": load,
+            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true]],
+            "forms": [[77, record("W1"), JOB, "W1", [["jobName", "text"]]]] })
+    };
+    hear(rendered("inst-other", 2));
+    assert!(watches.watchers_of(record("W1")).is_empty(), "for another member");
+    hear(rendered("inst-watch", 3));
+    assert_eq!(watches.watchers_of(record("W1")).len(), 1);
+    assert_eq!(
+        watches.take_news()[0].scopes[0].focus.len(),
+        1,
+        "changed since it was read"
+    );
+    assert!(watches.show(key.clone(), session(), 1, live(3)).is_empty());
+    // with the form it drew, as this member would say it of its own render
+    let shown = watches.form_of(&key, 1, 77).unwrap();
+    assert!(shown.form.kind("jobName") == Some("text") && shown.age >= 1_000);
+    assert_eq!(
+        watch::cluster::form_json(&shown.form),
+        serde_json::json!([77, record("W1"), JOB, "W1", [["jobName", "text"]]])
+    );
+
+    // who has the record open is told both ways
+    let people = || {
+        let tabs = watch::cluster::people(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let sent = std::mem::take(&mut *sync::lock(&recording.calls))
+            .iter()
+            .filter(|call| call.topic == notify::ENTITY_WATCH)
+            .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"]["people"].clone())
+            .collect::<Vec<_>>();
+        (tabs.iter().map(|tab| tab.records.len()).collect::<Vec<_>>(), sent)
+    };
+    let (told, sent) = people();
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(sent, [serde_json::json!([[record("W1"), [["ada", false]]]])]);
+    hear(serde_json::json!({ "from": "inst-watch-peer", "people": [[record("W1"), [["bob", true]]]] }));
+    assert_eq!(people(), (vec![1], Vec::new()));
+    assert_eq!(watches.watchers_of(record("W1")).len(), 2);
+
+    super::recover_missed(Some(ctx.factory()), &facade).unwrap();
+    assert!(watches.take_news()[0].scopes[0].changed);
+    hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": false }));
+    assert_eq!(people(), (vec![0], Vec::new()), "he is not seen any more");
+    write("W4");
+    assert!(turn().is_empty(), "the peer's tabs are closed");
 }

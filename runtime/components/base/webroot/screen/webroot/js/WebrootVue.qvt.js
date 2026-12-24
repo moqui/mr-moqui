@@ -379,6 +379,14 @@
         QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
+        // Entity Watch: on, the screens loaded from now on are watched
+        ENTITY_WATCH: (value) => {
+            const config = qvt.config || moqui.config || {};
+            config.entityWatch = value !== "false" && !!config.entityWatchOffered;
+            if (!moqui.watch) return;
+            if (!config.entityWatch) moqui.watch.stop();
+            else if (!moqui.watch.on && moqui.webrootVue) { moqui.watch.begin(config); moqui.watch.start(moqui.webrootVue); }
+        },
         // the whole app's screen security, on or off at once (plans/archive/Comms-Messaging.md §18.3 phase 21; WebrootChat.js)
         CHAT_SCREEN_SECURITY: (value) => { if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(value || "off"); }
     };
@@ -1267,8 +1275,9 @@
         vm.$nextTick(() => { load.mounting--; });
     };
     moqui.mobileUi = () => root.innerWidth <= 600 || !!(root.Quasar && root.Quasar.Platform.is.mobile);
-    // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go.
-    moqui.loadComponent = (urlInfo, callback, divId, load) => {
+    // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go. part: the component that
+    // shows it, which Entity Watch tells of changes (WebrootWatch.js) and which takes them by watchTake and watchReload.
+    moqui.loadComponent = (urlInfo, callback, divId, load, part) => {
         const jsExt = moqui.urlExtensions.js;
         const vueExt = moqui.urlExtensions.vue;
         const qvtExt = moqui.urlExtensions.qvt;
@@ -1302,6 +1311,8 @@
         const failed = err => {
             console.error(err); moqui.notifyMessages(null, err.message); callback(null);
         };
+        // what is given with no request shows no records of its own
+        if (part && moqui.watch) moqui.watch.clear(part);
         const entry = moqui.qvtBundled && moqui.qvtBundled[String(path).replace(/\.(qvue|qjs|qvt)$/, "")];
         if (entry && entry.libraries && entry.libraries.length) {
             moqui.loadClientLibraries(entry.libraries).then(() => give(moqui.bundledComponent(path)), failed);
@@ -1353,6 +1364,7 @@
         const controller = new root.AbortController();
         const hasBody = bodyParameters && !moqui.isEmptyObject(bodyParameters);
         const options = { signal: controller.signal, accept: "text/html,application/javascript,*/*", load };
+        if (part && moqui.watch) options.watch = moqui.watch.part(part, "screen");
         if (negotiate) options.headers = { "X-Moqui-Client-Modes": moqui.clientModesHeader };
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
@@ -1616,8 +1628,8 @@
             Object.keys(merged).forEach((key) => {
                 const value = merged[key];
                 if (value === null || value === undefined || value === "" || key === "moquiSessionToken") return;
-                if (Array.isArray(value)) value.forEach((item) => pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(item)));
-                else pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+                if (Array.isArray(value)) value.forEach((item) => pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(item))));
+                else pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(value)));
             });
             return pairs.join("&");
         },
@@ -1841,13 +1853,17 @@
             methods: {
                 loadPackage() {
                     const load = moqui.loadFor(this);
-                    moqui.request(key + "/actions", { params: parameters, load }).then((result) => { moqui.drawFor(load, this, () => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }); }, (err) => {
+                    const watch = moqui.watch ? moqui.watch.part(this, "package") : undefined;
+                    moqui.request(key + "/actions", { params: parameters, load, watch }).then((result) => { moqui.drawFor(load, this, () => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }); }, (err) => {
                         // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
                         moqui.handleLoadError(err);
                     });
-                }
+                },
+                // changes made elsewhere (WebrootWatch.js): the screen stays, and each m-form takes its new first values
+                watchTake(json) { moqui.watch.merging(); this.pkg = json; },
+                watchReload() { this.loadPackage(); }
             },
             render() {
                 const h = root.Vue.h;
@@ -1941,13 +1957,17 @@
                 const screen = this.mqScreen || { path: this.$root.currentPath, parameters: {} };
                 this.loading = true;
                 const params = Object.assign({}, screen.parameters, this.searchObj);
-                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this) }).then((result) => {
+                const watch = moqui.watch ? moqui.watch.part(this, "list") : undefined;
+                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this), watch }).then((result) => {
                     this.loading = false;
                     this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {};
                     // the rows of another page or order are new: an m-form copies its fields-initial once, so a row is not patched in place
                     this.generation++;
                 }, (err) => { this.loading = false; moqui.handleLoadError(err); });
             },
+            // changes made elsewhere (WebrootWatch.js): the page and order shown stay
+            watchTake(json) { this.pkg = json; this.generation++; },
+            watchReload() { this.fetchRows(); },
             screen() { return this.mqScreen || { path: this.$root.currentPath, parameters: {} }; },
             // The parameters of the current find: the screen's and the list's own, without the ones that only move through the pages.
             findParameters() {
@@ -2629,6 +2649,8 @@
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
+            // the page took changes made elsewhere while the dialog was open (Entity Watch)
+            if (moqui.watch && moqui.watch.reopens(this)) { this.reopened = true; this.isShown = true; return; }
             if (moqui.openDialogNow(this)) this.isShown = true;
         },
         beforeUnmount() {
@@ -2674,8 +2696,11 @@
                     if (comp !== this.curComponent) { moqui.drawFor(load, this, () => { this.curComponent = comp; }); return; }
                     this.curComponent = moqui.EmptyComponent;
                     this.$nextTick(() => moqui.drawFor(load, this, () => { this.curComponent = comp; }));
-                }, this.id, load);
+                }, this.id, load, this);
             },
+            // changes made elsewhere (WebrootWatch.js)
+            watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
+            watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again
             load(url, method) {
@@ -2690,12 +2715,17 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.shownUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) {
+                    this.curComponent = moqui.EmptyComponent;
+                    this.shownUrl = "";
+                    if (moqui.watch) moqui.watch.clear(this);
+                    return;
+                }
                 const load = moqui.loadFor(this);
                 moqui.loadComponent(newUrl, (comp) => {
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
-                }, this.id, load);
+                }, this.id, load, this);
             }
         },
         created() { this.load_ = moqui.loadFor(this); },
@@ -2721,11 +2751,20 @@
         methods: {
             reload() { if (this.isShown) { this.isShown = false; this.$nextTick(() => { this.isShown = true; }); } },
             load(url) { this.curUrl = url; },
-            hide() { this.isShown = false; }
+            hide() { this.isShown = false; },
+            // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
+            watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
+            watchReload() { this.reload(); }
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; this.shownUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) {
+                    this.curComponent = moqui.EmptyComponent;
+                    this.loadedUrl = "";
+                    this.shownUrl = "";
+                    if (moqui.watch) moqui.watch.clear(this);
+                    return;
+                }
                 // values of other fields on the page, by element id, are added to the URL
                 if (moqui.isPlainObject(this.dynamicParams)) {
                     const parts = [];
@@ -2742,7 +2781,7 @@
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
-                }, this.id, load);
+                }, this.id, load, this);
             },
             isShown(newShown) {
                 this.curUrl = newShown ? this.url : "";
@@ -3194,8 +3233,8 @@
     const appendFormValue = (formData, key, value, set) => {
         if (Array.isArray(value)) value.forEach((item) => appendFormValue(formData, key, item, false));
         else if (root.Blob && value instanceof root.Blob) formData.append(key, value);
-        else if (set) formData.set(key, value === null || value === undefined ? "" : value);
-        else formData.append(key, value === null || value === undefined ? "" : value);
+        else if (set) formData.set(key, value === null || value === undefined ? "" : moqui.sentNumber(value));
+        else formData.append(key, value === null || value === undefined ? "" : moqui.sentNumber(value));
     };
 
     // whether a transition's answer carries errors or validation errors
@@ -3426,7 +3465,9 @@
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
-            refocusField: String },
+            refocusField: String,
+            // the form as others who have it open know it, to fill it in together (WebrootTogether.js): its key, entity and record
+            coEdit: String },
         // submitted: after a background submit whose answer has no errors, with the answer (the JSON, or the text), so a .qvue host can react
         emits: ["submitted"],
         data() {
@@ -3442,8 +3483,12 @@
                     Object.keys(this.fieldErrors).forEach((name) => {
                         if (this.fields[name] !== this.fieldErrorValues[name]) delete this.fieldErrors[name];
                     });
+                    if (moqui.watch) moqui.watch.fieldsSet(this);
+                    if (this.coEdit && moqui.together) moqui.together.changed(this);
                 }
-            }
+            },
+            // a server-static screen took changes made elsewhere (WebrootWatch.js); else its first values stay what they were
+            fieldsInitial(now) { if (moqui.watch) moqui.watch.merge(this, now); }
         },
         created() {
             if (this.validationErrorsInitial && this.validationErrorsInitial.length) moqui.placeFieldErrors(this, { validationErrors: this.validationErrorsInitial });
@@ -3457,6 +3502,8 @@
             // and what the user typed while the screen loaded again, as typed
             const typed = this.mKeepOpen && this.mKeepOpen.keptTyped;
             if (typed) Object.keys(typed).forEach((name) => { if (name in this.fields) this.fields[name] = typed[name]; });
+            // what was typed in the form this one takes the place of
+            if (moqui.watch) moqui.watch.carry(this);
         },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
@@ -3493,6 +3540,11 @@
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
             submitGo(reauthed, asked) {
                 if (this.disable) return;
+                if (this.coEdit && moqui.together && moqui.together.held(this)) {
+                    notify(Object.assign({}, moqui.notifyOptsInfo, { message: moqui.t("Someone you edit this with is saving it now. Try again in a moment.") }));
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                    return;
+                }
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
                 if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
@@ -3517,6 +3569,7 @@
                 if (button) disableButton(button);
                 const formData = Object.keys(this.fields).length ? new root.FormData() : new root.FormData(formEl);
                 Object.keys(this.fields).forEach((key) => appendFormValue(formData, key, this.fields[key], true));
+                const sent = Object.assign({}, this.fields);
                 const remove = [];
                 Array.from(formData.entries()).forEach(([fieldName, fieldValue]) => {
                     // an unfilled mask (underscores) is empty
@@ -3524,6 +3577,7 @@
                     if (this.excludeEmptyFields && (fieldValue === "" || fieldValue === null || fieldValue === undefined)) remove.push(fieldName);
                 });
                 remove.forEach((name) => formData.delete(name));
+                moqui.sendNumbers(formEl, formData);
                 formData.set("moquiSessionToken", this.$root.moquiSessionToken);
                 if (btnName) formData.set(btnName, btnValue);
                 // A row action posts the selected rows. With none selected it does not post (Java's posted without them).
@@ -3533,13 +3587,15 @@
                     return;
                 }
 
+                // those who fill the form in too are told of the save, and what it saved
+                const shared = this.coEdit && moqui.together ? moqui.together.saving(this) : null;
                 const root_ = this.$root;
                 root_.loading++;
                 if (this.mWizard && this.mWizard.isStepForm(this)) this.mWizard.stepSubmitting(this);
                 let arrived = false;
                 const method = this.method.toUpperCase();
                 let target = this.$root.appRootPath + this.action;
-                const init = { method, credentials: "same-origin", headers: { Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken } };
+                const init = { method, credentials: "same-origin", headers: Object.assign({ Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken }, moqui.tabHeaders()) };
                 if (method === "GET") {
                     // the session's token goes in the header alone: an address is kept in logs and the history
                     formData.delete("moquiSessionToken");
@@ -3574,10 +3630,12 @@
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
-                        this.handleResponse(answer);
+                        if (shared) shared(!moqui.responseHasErrors(answer));
+                        this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
                     if (!arrived) root_.loading--;
+                    if (shared) shared(false);
                     // a refused save: the user fixes it and saves again at once (a good one keeps its button off for 3 s)
                     if (button) enableButton(button);
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
@@ -3595,7 +3653,8 @@
                 moqui.handleLoadError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
                 if (this.mWizard) this.mWizard.stepRefused(this);
             },
-            handleResponse(resp) {
+            // sent: the values the form was submitted with
+            handleResponse(resp, sent) {
                 let rest = null;
                 // the step form of a wizard: the wizard goes where the answer says (docs/ui/Qvt-Client.md, Wizard and stack panels)
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
@@ -3617,6 +3676,7 @@
                 else if (this.mSubmitHide && !keep && !moqui.responseHasErrors(resp)) hidden = this.mSubmitHide.hide();
                 if (this.submitReloadId && this.submitReloadId.length > 0) this.$root.reloadContainer(this.submitReloadId);
                 if (keep) keepOpen.submitted(keep, this, !(this.submitReloadId && this.submitReloadId.length > 0));
+                else if (sent && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.saved(this, sent);
                 const showMessages = () => {
                     const notified = rest && moqui.notifyMessages(rest.messageInfos, rest.errors, rest.validationErrors);
                     if (this.submitMessage && this.submitMessage.length) {
@@ -3635,6 +3695,8 @@
         mounted() {
             if (this.mWizard) this.mWizard.addForm(this);
             const el = this.$refs.qForm.$el;
+            // from now on it is the user who changes the fields, and not a control as it is drawn (WebrootWatch.js)
+            if (moqui.watch) ["pointerdown", "keydown", "input"].forEach((name) => el.addEventListener(name, () => moqui.watch.touch(this), true));
             // the focus-field is the dialog's default focus (m-dialog.focusFirst) and takes the cursor as formFocus says
             const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
             if (target) {
@@ -3661,10 +3723,12 @@
                 if (button) this.buttonClicked = button;
             });
             moqui.registerScreenForm(this);
+            if (this.coEdit && moqui.together) moqui.together.add(this);
         },
         beforeUnmount() {
             if (this.mWizard) this.mWizard.removeForm(this);
             moqui.unregisterScreenForm(this);
+            if (this.coEdit && moqui.together) moqui.together.remove(this);
         }
     });
 
@@ -3676,6 +3740,7 @@
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, focusField: String, noValidate: Boolean, bodyParameterNames: Array, target: String },
         data() { return { fields: Object.assign({}, this.fieldsInitial), fieldsOriginal: Object.assign({}, this.fieldsInitial), buttonClicked: null }; },
         provide() { return { mForm: this }; },
+        created() { if (moqui.watch) moqui.watch.carry(this); },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
                 '<fieldset :disabled="disable" style="border:0;padding:0;margin:0;min-width:0"><slot :clearForm="clearForm" :fields="fields" :hasFieldsChanged="hasFieldsChanged" :fieldChanged="fieldChanged"></slot></fieldset></q-form>',
@@ -3703,6 +3768,7 @@
                     if (!value || (moqui.isString(value) && value.startsWith("__"))) return;
                     appendFormValue(formData, key, value, true);
                 });
+                moqui.sendNumbers(formEl, formData);
                 const extraList = [];
                 const plainKeyList = [];
                 const parms = [];
@@ -4068,6 +4134,8 @@
     };
 
     // The values of other fields a widget depends on: the fields object of its form, else the page by element id.
+    // whether a field of a form's fields has the value of another who fills in the form too (WebrootTogether.js)
+    const othersValue = (fields, name) => !!(moqui.together && moqui.together.others(fields, name));
     const dependsValues = (vm, dependsOn, parameters) => {
         const reqData = Object.assign({}, parameters);
         let hasAllParms = true;
@@ -4678,7 +4746,8 @@
                     }
                     this.curOptions = options;
                     this.allOptions = options;
-                    this.checkCurrentValue(this.allOptions);
+                    if (this.othersValue) this.othersValue = false;
+                    else this.checkCurrentValue(this.allOptions);
                 }
             },
             // a value that is not in the new options is cleared, or becomes the first option when an empty value is not allowed;
@@ -4707,8 +4776,10 @@
                 if (this.fields) {
                     Object.keys(this.dependsOn || {}).forEach((doParm) => {
                         this.$watch(() => this.fields[this.dependsOn[doParm]], () => {
-                            // when what the options depend on changes, the value goes and the options are fetched again
-                            this.$emit("update:modelValue", null);
+                            // when what the options depend on changes, the value goes and the options are fetched again; one that
+                            // another who fills in the form changed comes with their value of this one
+                            this.othersValue = othersValue(this.fields, this.dependsOn[doParm]);
+                            if (!this.othersValue) this.$emit("update:modelValue", null);
                             this.populateFromUrl({ term: this.lastSearch });
                         });
                     });
@@ -4747,7 +4818,10 @@
         },
         mounted() {
             if (!this.defaultUrl || !this.defaultUrl.length) return;
-            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
+            // the one who set the other field, of those who fill the form in together, gets the default for all
+            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => {
+                this.$watch(() => this.fields[this.dependsOn[doParm]], () => { if (!othersValue(this.fields, this.dependsOn[doParm])) this.populateFromUrl(); });
+            });
             if (this.defaultLoadInit) this.populateFromUrl();
         }
     };
@@ -6345,6 +6419,8 @@
     const coeditColors = ["#1e88e5", "#e53935", "#43a047", "#8e24aa", "#fb8c00", "#00897b", "#d81b60", "#3949ab", "#6d4c41",
         "#00acc1", "#7cb342", "#f4511e"];
     moqui.coedit = {
+        // the documents open for editing together in this page, by key: how many editors of each
+        open: new Map(),
         toBase64(bytes) {
             if (typeof root.btoa !== "function") return Buffer.from(bytes).toString("base64");
             let binary = "";
@@ -6429,7 +6505,8 @@
     // joined}), rejoin (false, for a document the server seeds again when its room closes, such as a Dev AIDE file: a
     // join answered with another room seed than the first, `seed` of the joined frame, falls back (410) instead of
     // merging this doc into it, for the owner to start a new doc; an error that keeps the room joins again as always),
-    // batchMs. joinedInfo is the last join's {seed, hash} (a file's room: the hash of the file it was seeded from).
+    // follows (true: this one came to see what the others write, and is one who edits from their first change on; onWrote is
+    // called then), batchMs. joinedInfo is the last join's {seed, hash} (a file's room: the hash of the file it was seeded from).
     // (50: local updates in that time go as one message), joinTimeoutMs (20 s: a join no one answers on an open socket is a
     // fallback). A remote update is applied with the provider as its origin, so it is not sent back. Each open of the socket
     // joins again with the state vector, so what was edited offline merges; an update sent and not acknowledged before a
@@ -6451,14 +6528,22 @@
             this.failed = null;
             this.destroyed = false;
             this.peers = [];
+            // the last awareness of those no peer frame has named yet, by their client
+            this.unnamed = new Map();
             this.unacked = new Set();
             this.nextId = 0;
             this.queue = [];
             this.retries = 0;
             this.lastStatus = "";
+            this.follows = options.follows === true;
             this.onMessage = (message) => this.receive(message);
             this.onDocUpdate = (update, origin) => {
                 if (origin === this || this.destroyed) return;
+                if (this.canEdit && this.follows) {
+                    this.follows = false;
+                    if (this.options.onWrote) this.options.onWrote();
+                }
+                if (this.canEdit && moqui.watch) moqui.watch.wrote(this.docKey);
                 this.queue.push(update);
                 if (!this.batchTimer) this.batchTimer = setTimeout(() => this.flush(), this.batchMs);
                 this.tell();
@@ -6480,6 +6565,7 @@
             };
         }
         start() {
+            moqui.coedit.open.set(this.docKey, (moqui.coedit.open.get(this.docKey) || 0) + 1);
             this.listenerOff = this.client.registerListener("collab:" + this.docKey, this.onMessage);
             this.stateOff = this.client.onState((state) => { if (state === "open") this.join(); else this.closed(); });
             this.doc.on("update", this.onDocUpdate);
@@ -6503,7 +6589,7 @@
             this.wasOpen = true;
             this.unacked.clear();
             this.dropQueue();
-            this.send({ collab: "join", awareness: this.doc.clientID, sv: moqui.coedit.toBase64(this.lib.Y.encodeStateVector(this.doc)) });
+            this.send({ collab: "join", follows: this.follows, awareness: this.doc.clientID, sv: moqui.coedit.toBase64(this.lib.Y.encodeStateVector(this.doc)) });
             clearTimeout(this.joinTimer);
             this.joinTimer = setTimeout(() => {
                 if (!this.joined && !this.destroyed && this.client.isOpen()) this.fail("timeout", null, "no answer to the join");
@@ -6520,6 +6606,7 @@
             const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.awareness.clientID);
             if (others.length) this.lib.removeAwarenessStates(this.awareness, others, this);
             this.peers = [];
+            this.unnamed.clear();
             this.tell();
         }
         dropQueue() {
@@ -6558,7 +6645,13 @@
             if (!message || this.destroyed || this.failed) return;
             const own = message.client === this.clientId;
             if (message.type === "joined") { if (own) this.onJoined(message); }
-            else if (message.type === "update") { if (!own && message.update) this.applyRemote(message.update); }
+            else if (message.type === "update") {
+                if (own || !message.update) return;
+                this.applyRemote(message.update);
+                // one who only followed writes: known before their peer frame says it, which from another server takes a moment
+                const writer = this.peers.find((peer) => peer.client === message.client);
+                if (writer && !writer.edits) { writer.edits = true; this.tell(); }
+            }
             else if (message.type === "ack") {
                 if (!own) return;
                 this.unacked.delete(Number(message.id));
@@ -6566,18 +6659,33 @@
                 this.tell();
             } else if (message.type === "awareness") {
                 if (own || !message.update) return;
-                // only the sender's own entry: the awareness id its peer frame names (none before it is known)
                 const sender = this.peers.find((peer) => peer.client === message.client);
-                const update = moqui.coedit.ownAwareness(moqui.coedit.fromBase64(message.update), sender ? sender.awareness : null);
-                if (!update) return;
-                try {
-                    this.lib.applyAwarenessUpdate(this.awareness, update, this);
-                } catch (err) {
-                    console.error("m-coedit: an awareness update of " + this.docKey + " did not apply: " + err);
-                }
+                if (sender) this.applyAwareness(sender, message.update);
+                // from another server of a cluster it may come before the frame that says whose it is, and waits for that
+                else if (this.unnamed.size < 32 || this.unnamed.has(message.client)) this.unnamed.set(message.client, message.update);
             } else if (message.type === "peer") { if (!own) this.onPeer(message); }
+            // the right to change it was given or taken away: given, a join says what was written meanwhile, on both sides
+            else if (message.type === "access") {
+                if (!own || (message.canEdit === true) === this.canEdit) return;
+                if (message.canEdit === true) this.join();
+                else this.noEdit();
+            }
             else if (message.type === "saved") { if (this.options.onSaved) this.options.onSaved(message); }
             else if (message.type === "error") { if (own) this.onError({...message, message: moqui.l10n?.localize(message.message) || message.message}); }
+        }
+        // only the sender's own entry: the awareness id its peer frame names
+        applyAwareness(sender, text) {
+            const update = moqui.coedit.ownAwareness(moqui.coedit.fromBase64(text), sender.awareness);
+            if (!update) return;
+            try {
+                this.lib.applyAwarenessUpdate(this.awareness, update, this);
+            } catch (err) {
+                console.error("m-coedit: an awareness update of " + this.docKey + " did not apply: " + err);
+            }
+        }
+        takeUnnamed(peer) {
+            const text = this.unnamed.get(peer.client);
+            if (text && this.unnamed.delete(peer.client)) this.applyAwareness(peer, text);
         }
         // the server's diff against our state vector, then ours against its, when it holds anything (an empty update is 2 bytes)
         onJoined(message) {
@@ -6599,6 +6707,7 @@
             this.dropQueue();
             if (message.update) this.applyRemote(message.update);
             this.peers = (message.peers || []).filter((peer) => peer && peer.client !== this.clientId).map(peerOf);
+            this.peers.forEach((peer) => this.takeUnnamed(peer));
             if (this.canEdit) {
                 const diff = this.lib.Y.encodeStateAsUpdate(this.doc, message.sv ? moqui.coedit.fromBase64(message.sv) : undefined);
                 if (diff.length > 2) this.sendUpdate(diff);
@@ -6609,16 +6718,23 @@
         }
         onPeer(message) {
             const peer = peerOf(message);
+            const known = this.peers.some((other) => other.client === peer.client);
             this.peers = this.peers.filter((other) => other.client !== peer.client);
             if (message.joined !== false) {
                 this.peers.push(peer);
+                this.takeUnnamed(peer);
+                // one who came sees where this one is, not only from the next move on
+                if (!known && !this.awarenessTimer) this.awarenessTimer = setTimeout(() => { this.awarenessTimer = null; this.sendAwareness(); }, this.batchMs);
                 // a state that came before its peer frame takes the peer's name now, and the editors draw it again
                 if (peer.awareness !== null && this.awareness.getStates().has(peer.awareness)) {
                     this.cleanStates([peer.awareness]);
                     this.awareness.emit("change", [{ added: [], updated: [peer.awareness], removed: [] }, this]);
                 }
             }
-            else if (peer.awareness !== null) this.lib.removeAwarenessStates(this.awareness, [peer.awareness], this);
+            else {
+                this.unnamed.delete(peer.client);
+                if (peer.awareness !== null) this.lib.removeAwarenessStates(this.awareness, [peer.awareness], this);
+            }
             this.tell();
         }
         // Before the join is answered any error is the end (the host shows its own field). After it, 403 is read-only, and
@@ -6626,18 +6742,18 @@
         onError(message) {
             const code = Number(message.code) || 500;
             if (!this.joined) { this.fail("server", code, message.message); return; }
-            if (code === 403) {
-                this.canEdit = false;
-                this.unacked.clear();
-                this.dropQueue();
-                if (this.options.onAccess) this.options.onAccess(false, message.message);
-                this.tell();
-                return;
-            }
+            if (code === 403) { this.noEdit(message.message); return; }
             this.retries += 1;
             if (this.retries > 3) { this.fail("server", code, message.message); return; }
             console.info("m-coedit: the server answered " + code + " for " + this.docKey + ", joining again: " + (message.message || ""));
             if (this.client.isOpen()) this.join();
+        }
+        noEdit(text) {
+            this.canEdit = false;
+            this.unacked.clear();
+            this.dropQueue();
+            if (this.options.onAccess) this.options.onAccess(false, text);
+            this.tell();
         }
         fail(reason, code, text) {
             if (this.failed) return;
@@ -6654,7 +6770,7 @@
             else if (!this.joined) state = this.wasOpen && !this.client.isOpen() ? "offline" : "connecting";
             else if (!this.canEdit) state = "readonly";
             else state = this.unacked.size || this.queue.length ? "saving" : "synced";
-            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name })), pending: this.unacked.size };
+            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits })), pending: this.unacked.size };
         }
         tell() {
             const status = this.status();
@@ -6668,6 +6784,9 @@
             if (this.destroyed) return;
             if (this.queue.length) { clearTimeout(this.batchTimer); this.flush(); }
             this.destroyed = true;
+            const editors = (moqui.coedit.open.get(this.docKey) || 1) - 1;
+            if (editors) moqui.coedit.open.set(this.docKey, editors); else moqui.coedit.open.delete(this.docKey);
+            if (moqui.watch && !editors) moqui.watch.leftDocument(this.docKey);
             clearTimeout(this.joinTimer);
             clearTimeout(this.awarenessTimer);
             this.dropQueue();
@@ -6679,7 +6798,9 @@
             this.awareness.off("change", this.onAwarenessChange);
         }
     }
-    const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || message.userId || "",
+    // edits: not one who only sees what the others write
+    const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || moqui.t("Someone"),
+        edits: message.canEdit !== false && message.follows !== true,
         awareness: message.awareness === undefined || message.awareness === null ? null : Number(message.awareness),
         legId: message.legId || null });
     moqui.coedit.Provider = CoeditProvider;
@@ -6697,20 +6818,21 @@
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
     // and the sync state. Emits status ({state: loading, connecting, synced, saving, offline, readonly or failed, peers:
-    // [{client, userId, name}], pending}), saved (the server's saved frame: a version was made) and fallback ({reason: library,
-    // socket, server or timeout, code, message}) when the host should show its own markdown field instead. Other attributes
+    // [{client, userId, name, edits}], pending}), saved (the server's saved frame: a version was made) and fallback ({reason: library,
+    // socket, server or timeout, code, message}) when the host should show its own markdown field instead. With follows the user
+    // came to see what the others write: wrote is emitted when they change something themself. Other attributes
     // (id, label, autofocus) go to the editor. html() is the editor's HTML now, for a preview.
     component("m-coedit", {
         name: "mCoedit",
         inheritAttrs: false,
         props: { docKey: { type: String, required: true }, placeholder: String, rows: [String, Number], light: Boolean, readonly: Boolean,
-            userName: String, userColor: String },
-        emits: ["status", "saved", "fallback"],
+            follows: Boolean, userName: String, userColor: String },
+        emits: ["status", "saved", "fallback", "wrote"],
         data() { return { collab: null, status: { state: "loading", peers: [], pending: 0 }, canEdit: false, joinedOnce: false }; },
         template:
             '<div class="m-coedit" :data-state="status.state">' +
                 '<div class="m-coedit-presence row items-center no-wrap" role="status">' +
-                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
                     '<q-icon :name="stateIcon" size="16px" class="m-coedit-state-icon"></q-icon>' +
                     '<span class="m-coedit-state text-caption">{{t(stateLabel)}}</span>' +
                 '</div>' +
@@ -6725,9 +6847,10 @@
                 const out = [];
                 this.status.peers.forEach((peer) => {
                     const key = peer.userId || peer.client;
-                    if ((me && peer.userId === me) || seen[key]) return;
-                    seen[key] = true;
-                    out.push({ key, userId: peer.userId, name: peer.name });
+                    if (me && peer.userId === me) return;
+                    if (seen[key]) { seen[key].edits = seen[key].edits || peer.edits; return; }
+                    seen[key] = { key, userId: peer.userId, name: peer.name, edits: peer.edits };
+                    out.push(seen[key]);
                 });
                 return out;
             },
@@ -6797,7 +6920,8 @@
                 const color = /^#[0-9a-f]{6}$/i.test(this.userColor || "") ? this.userColor : moqui.coedit.userColor(rootVm.userId || name);
                 this.ydoc = markRaw(doc);
                 this.awareness = markRaw(awareness);
-                this.provider = markRaw(new moqui.coedit.Provider({ client, docKey: this.docKey, doc, awareness, lib: T,
+                this.provider = markRaw(new moqui.coedit.Provider({ client, docKey: this.docKey, doc, awareness, lib: T, follows: this.follows,
+                    onWrote: () => this.$emit("wrote"),
                     onStatus: (status) => { if (!this.fellBack) this.setStatus(status); },
                     onAccess: (canEdit) => { this.canEdit = canEdit; this.joinedOnce = true; },
                     onSaved: (message) => this.$emit("saved", message),
@@ -6873,6 +6997,7 @@
                 this.searchUsed = searchNow;
                 if (!newPath || newPath.length === 0) {
                     this.activeComponent = moqui.EmptyComponent;
+                    if (moqui.watch) moqui.watch.clear(this);
                     return true;
                 }
                 const fullPath = rootVm_.basePath + "/" + curPathList.slice(0, pathIndex + 1).join("/");
@@ -6906,10 +7031,17 @@
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     rootVm_.loading--;
-                }, undefined, load);
+                }, undefined, load, this);
                 if (!given) rootVm_.currentLoadRequest = request;
                 return true;
-            }
+            },
+            // changes made elsewhere (WebrootWatch.js): the levels below register and load again
+            watchTake(answer) {
+                this.$root.activeSubscreens.splice(this.pathIndex + 1);
+                this.activeComponent = moqui.mergedFragmentComponent(answer.text);
+                this.useKey++;
+            },
+            watchReload() { this.$root.reloadTarget = true; this.$root.reloadSubscreens(); }
         },
         created() { this.load_ = null; },
         mounted() { this.$root.addSubscreen(this); }
@@ -8405,7 +8537,7 @@
             anchor() { this.saveCalendar(); this.loadRange(false); },
             // other rows (another page, a reload): the moves are in them now. The server-merged rows are a literal of the screen's template,
             // a new array whenever the screen draws again, so their text tells a change
-            rowsKey() { this.moved = {}; this.reads = {}; this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
+            rowsKey() { this.moved = {}; this.reads = {}; this.dropRowParts(); this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
             peekKey() { this.peekKept = null; this.markPeekRow(); this.peekUrlParam(); },
             peekShown() { this.$nextTick(this.markPeekRow); }
         },
@@ -8418,7 +8550,10 @@
             try { stored = root.sessionStorage.getItem("moqui." + this.prefKey); } catch (err) { stored = null; }
             // the server has read the view parameter and the preference (chosen, shown); a view kept for this tab that it wrote no rows
             // of shows once they are read
-            const picked = (this.rowsUrl ? [this.chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
+            // one the user picked since the page was asked for is in the page's parameters now (viewUrlParam)
+            const asked = params[this.rowsForm + "_view"] || params.view;
+            const chosen = this.chosen && views.includes(asked) ? asked : this.chosen;
+            const picked = (this.rowsUrl ? [chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
                 .find((name) => name && views.includes(name)) || views[0];
             this.current = this.hasRows(picked) ? picked : this.shown;
             this.picked = picked;
@@ -8466,6 +8601,7 @@
         updated() { if (this.current === "board") this.bindSortables(); },
         beforeUnmount() {
             this.gone = true;
+            this.dropRowParts();
             pageListViews.delete(this);
             clearInterval(this.nowTimer);
             this.stopAsking();
@@ -8545,6 +8681,21 @@
                 const read = this.reads[kind];
                 return (read ? read.changes : this.kindOf(this.shown) === kind ? 0 : -1) === this.changes;
             },
+            // What Entity Watch (WebrootWatch.js) knows the rows of a kind by that were asked for on their own: told of a change
+            // they are asked for again, at once for the view shown, else when it is picked.
+            rowsPart(kind) {
+                if (!moqui.watch) return undefined;
+                const parts = this.rowParts_ || (this.rowParts_ = {});
+                const again = () => {
+                    const read = this.reads[kind];
+                    if (read) this.reads = Object.assign({}, this.reads, { [kind]: markRaw(Object.assign({}, read, { changes: -1 })) });
+                    if (this.kindOf(this.current) !== kind) moqui.watch.clear(parts[kind]);
+                    else { this.old = true; this.freshen(); }
+                };
+                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchUnseen: () => this.kindOf(this.current) !== kind });
+                return moqui.watch.part(part, "list", this) || undefined;
+            },
+            dropRowParts() { Object.values(this.rowParts_ || {}).forEach((part) => moqui.watch.clear(part)); },
             askView(name, picked) {
                 const rootVm = this.$root;
                 const ask = { name, picked, controller: new root.AbortController(), counted: !!rootVm && typeof rootVm.loading === "number" };
@@ -8557,7 +8708,7 @@
                     if (this.ask !== ask) return null;
                     ask.changes = this.changes;
                     const url = this.viewRowsUrl();
-                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load }));
+                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load, watch: this.rowsPart(this.kindOf(name)) }));
                 }).then((result) => {
                     if (this.ask !== ask) return null;
                     if (result.status === 205) { this.stopAsking(); rootVm.setUrl(result.headers.get("X-Redirect-To")); return null; }
@@ -12316,6 +12467,9 @@
                             '<template v-if="allowed(\'THEME_LINE_HEIGHT\')"><q-toggle dense :label="labels.lineRelaxed" :model-value="value(\'THEME_LINE_HEIGHT\') === \'relaxed\'" @update:model-value="set(\'THEME_LINE_HEIGHT\', $event ? \'relaxed\' : \'\')"></q-toggle><br></template>' +
                             '<q-toggle v-if="allowed(\'THEME_LINKS_UNDERLINE\')" dense :label="labels.linksUnderline" :model-value="value(\'THEME_LINKS_UNDERLINE\') === \'true\'" @update:model-value="set(\'THEME_LINKS_UNDERLINE\', $event ? \'true\' : \'\')"></q-toggle></div>' +
                     '</div>' +
+                    '<div v-if="watchOffered"><div class="text-subtitle2 q-mb-xs">{{labels.watch}}</div>' +
+                        '<q-toggle dense :label="labels.watchTell" :model-value="watching" @update:model-value="setWatching" data-watch="preference"></q-toggle>' +
+                        '<div class="text-caption m-muted q-mt-xs">{{labels.watchHint}}</div></div>' +
                     // the terminal client's keys (docs/ui/TUI.md, Keys): TUI_KEYS, which the TUI palette's Keys row sets too
                     '<div v-if="allowed(\'TUI_KEYS\')" id="m-appearance-terminal-keys"><div class="text-subtitle2 q-mb-xs">{{labels.terminalKeys}}</div>' +
                         '<q-btn-toggle :model-value="terminalKeys" @update:model-value="setTerminalKeys" dense no-caps unelevated toggle-color="primary" ' +
@@ -12332,6 +12486,9 @@
             fonts() { return this.appearance.fonts; },
             schemeId() { this.version; const scheme = moqui.appearanceScheme(); return (scheme && scheme.id) || (this.schemes[0] && this.schemes[0].id) || ""; },
             darkMode() { this.version; return this.$q.dark.mode; },
+            // Entity Watch (ENTITY_WATCH), where the server has it on
+            watchOffered() { return !!(moqui.watch && (qvt.config || moqui.config || {}).entityWatchOffered); },
+            watching() { this.version; return (qvt.config || moqui.config || {}).entityWatch !== false; },
             density() { this.version; const config = qvt.config || moqui.config || {}; return config.density === "compact" ? "compact" : "comfortable"; },
             // the light and dark accent colors the policy allows
             accentRoles() {
@@ -12385,6 +12542,7 @@
                 this.version++;
             },
             setDensity(value) { this.set("SHELL_DENSITY", value); },
+            setWatching(on) { this.set("ENTITY_WATCH", on ? "true" : "false"); },
             setTerminalKeys(value) {
                 this.$root.setPreference("TUI_KEYS", value);
                 if (this.$root.shellData) this.$root.shellData.tui = Object.assign({}, this.$root.shellData.tui, { keyScheme: value });
@@ -12632,6 +12790,8 @@
         // the layout, below the dialogs, menus and notices; what floats is its owner's content, moved into a window's
         // body
         "<m-float-layer v-if=\"floatsOn\"></m-float-layer>\n" +
+        // what others changed of what the page shows (WebrootWatch.js)
+        "<m-watch-layer v-if=\"watchOn\"></m-watch-layer>\n" +
         // the screens in windows (WebrootFloats.js m-float-screens, Terminal-Fancy2 §4.8): each in its window's body
         "<m-float-screens v-if=\"floatsOn\"></m-float-screens>\n" +
         // the copy a terminal's program made that the browser refused, to copy by hand (WebrootTerminal.js)
@@ -12691,7 +12851,8 @@
         density: "Density", densityComfortable: "Comfortable", densityCompact: "Compact", motion: "Motion", motionAuto: "Follow the system",
         motionReduce: "Reduce", motionFull: "Full", readability: "Readability", lineRelaxed: "Relaxed line spacing", linksUnderline: "Underline links",
         corners: "Corners", cornersDefault: "Rounded", cornersSquare: "Square", cornersRound: "More rounded", resetDefaults: "Reset to defaults", done: "Done",
-        terminalKeys: "Terminal keys", keysModern: "Modern", keysClassic: "Classic (green screen)", terminalKeysHint: "For the terminal client: moqui tui, and over SSH" };
+        terminalKeys: "Terminal keys", keysModern: "Modern", keysClassic: "Classic (green screen)", terminalKeysHint: "For the terminal client: moqui tui, and over SSH",
+        watch: "Changes by others", watchTell: "Tell me when what I have open is changed", watchHint: "Off, others do not see what you have open either" };
 
     const rootOptions = (config) => ({
         data() {
@@ -13891,6 +14052,7 @@
             callsOn() { return !!(moqui.call && this.userId && moqui.config && moqui.config.calls); },
             // floats (WebrootFloats.js): the layer, on any page that loads the store
             floatsOn() { return !!moqui.floats; },
+            watchOn() { return !!(moqui.watch && moqui.watch.state.on); },
             terminalOn() { return !!(moqui.terminal && this.userId); },
             // an Assist canvas covers the page (the page under it stays mounted)
             assistCanvasShown() { return !!(this.assistOn && moqui.assist.canvasShown && moqui.assist.canvasShown()); },
@@ -13977,6 +14139,8 @@
                 this.notificationClient = new moqui.NotificationClient(wsScheme + this.appHost + this.appRootPath + config.notificationEndpoint);
                 // a request to verify this browser's device reaches it before Chat opens its store (WebrootCrypto.js)
                 if (moqui.crypto && moqui.crypto.listenForWakes) moqui.crypto.listenForWakes();
+                // before the first request, which says the tab it is of
+                if (moqui.watch) moqui.watch.begin(config);
             }
             // the session token is shared between the tabs and windows of the site
             if (root.BroadcastChannel) {
@@ -14019,6 +14183,7 @@
                     if (opened) this.loadShellIndicators();
                     opened = true;
                 });
+                if (moqui.watch) moqui.watch.start(this);
             }
             // the chat store: presence, status, heartbeat, the chat pushes (WebrootChat.js)
             if (moqui.chat) moqui.chat.start(this);

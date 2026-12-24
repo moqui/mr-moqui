@@ -321,6 +321,11 @@ leaves out for everyone it leaves out for them too. **A new way for records to l
 
 The framework spec `SecretAnswers` has a field that a find selected by its key, or a view has an alias of, in a JSON answer.
 
+A saved find may be another user's, by a field that its reader does not see. Its names, values and order are in the context of the
+page before the actions run. The rows are found without them, but the screen's links and forms have `orderByField`, and whatever the
+screen itself keeps of its find. So a list's actions first take out of the context each `customFields.` name, and each part of
+`orderByField`, that is of no field in `ec.entity.getCustomFields(entityName)`.
+
 Where a map is left out whole, the records are plain maps that no longer say their entity, so there is nothing to limit by.
 A service that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a
 text under that name, as another system's JSON may have, stays.
@@ -434,6 +439,11 @@ The transition passes on all that the form posted, as a service gets only the pa
   browser posts can be changed: a request made by hand can name another screen, and is then neither asked for the required
   fields of this one nor given their defaults. Where a field must be given whoever calls, the service passes its `screenPath`.
 - Call it after the record's own fields are stored: the record's type says which fields it has.
+- **More to ask before it writes.** With `checkOnly` it stores nothing: the errors are those of a store, and `changedValues` is what
+  it would store, by key, for a service whose own rules judge the change with the record's other fields. `recordValues` are fields
+  that the caller is about to write, such as the record's type.
+- **Without a form.** With `skipRequired` no field is asked for, as when an import or an email makes the record; with `isCreate` it
+  still gets the defaults.
 - **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
   `text` (the value as shown) and `options`, of the fields the user sees. Give this in a service's answer, as an answer that
   has a `customFields` map loses it ([Who sees a field](#who-sees-a-field)). Without a `primaryKey` it answers a new record's.
@@ -466,6 +476,9 @@ from is posted with the others.
 | `options-transition` | Answers the options of a user or party field as [dynamic-options](../dev/Practices-App-Dev.md) takes them, given `term`, `customFieldId` and `type` (`CftUser`, `CftParty`), and checks what the user may search. Without it the field takes an ID |
 | `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
 | `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
+| `condition` | An expression: with a false one the render has none of them |
+| `required-fields`, `read-only-fields` | In a `form-single`, for one render: the fields that get a mark as required beside those defined so, and those shown as text to one who may change them. Comma lists of keys or names, expanded, as the rules of a status flow give them. The browser holds nobody up for the mark: the save's service says what is missing |
+| `type-field` | In a `form-single`, the input that holds the record's type when it is not named as the entity's field (`type` for `purposeEnumId`): it shows and hides the fields for some types of record |
 
 - **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. A map that
   does not have the entity's primary key is a new record, which shows the defaults and asks for what is required: an empty or

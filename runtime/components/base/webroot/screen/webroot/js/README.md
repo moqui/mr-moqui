@@ -35,6 +35,7 @@ Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), an acceptanc
 | `form` | `data-focus="name"` | focuses the first field whose name starts with it |
 | `form` | `data-gopage="n"` | the page number box is 1-based and posts a 0-based `pageIndex` |
 | `input[type=datetime-local]` | | the `T` becomes a space in the posted value (`yyyy-MM-dd HH:mm`) |
+| `input[type=number]` | | where the page's language has a decimal comma, `1.234` is posted as `1.2340`, which the server does not read as 1,234 |
 | `input[type=date\|datetime-local\|time]`, `input[data-format]` | `data-step` | date keys: `t` today or now, `y` `m` `d` `w` a year, month, day, week later, `h` `i` `s` an hour, `data-step` (or `step`) minutes, a second later, Shift earlier; a text field with a numeric `data-format` also ArrowUp and ArrowDown for a day. A native input keeps its own arrows |
 | `select` | `class="submit-on-close"` | submits its form when its Tom Select menu closes, or a plain select changes |
 | `select` | `data-ts="select\|remote\|ac"` | Tom Select, loaded on first use; it opens on a click or typing, not on focus, and dynamic options keep the transition's order. `data-combo` allows new values, `data-orderby="inputId"` writes the order-by text there. A quick ENTER or TAB waits for the options of what was typed; TAB takes the highlighted option and moves on |
@@ -80,6 +81,8 @@ instead; the two never share a page (both define `window.moqui`). The full refer
 | `WebrootTerminal.js` | `moqui.terminal`: the browser terminal's sessions, their xterm.js instances and sockets, the views that show them (`m-terminal-view`, `m-terminal-node`), the header button, the key bar and the floating terminals ([Terminal](../../../../../../../docs/ui/Terminal.md)) |
 | `WebrootLayouts.js` | Saved layouts in Arrange windows, with account storage and tool restoration ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#named-layouts)) |
 | `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) with reserved space and snap targets for Assist, the drawer, its tabs and a terminal ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
+| `WebrootWatch.js` | `moqui.watch`: tells the user when a record the page shows was changed elsewhere, and applies the change around what they typed ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#changes-made-elsewhere)) |
+| `WebrootTogether.js` | `moqui.together`: a form filled in by several people together, its values over the notification socket ([Entity-Watch](../../../../../../../docs/logic/Entity-Watch.md#editing-a-form-together)) |
 | `WebrootAssist.js` | `moqui.assist`: the Assist drawer, its store, transport and follow ([Assist](../../../../../../../docs/ai/Assist.md)) |
 | `WebrootAssistPage.js`, `WebrootAssistAct.js`, `WebrootAssistCover.js`, `WebrootAssistPicture.js` | `moqui.assist.page`: the user's page for Assist, read and pointed at, worked where that writes nothing, and pictured ([Assist, The user's page](../../../../../../../docs/ai/Assist.md#the-users-page)) |
 | `MoquiFind.js` | `moqui.find`: the semantic find of a page an app turns on with `moqui.find.attach` (Ctrl+F by meaning, ranked by `/find/rank`); it needs no other file and works on any page ([Semantic find](../../../../../../../docs/ui/Semantic-Find.md)) |

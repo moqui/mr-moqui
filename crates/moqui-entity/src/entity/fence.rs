@@ -359,6 +359,15 @@ pub fn firm_label() -> Option<String> {
     })
 }
 
+/// Whether a firm fence of this thread refused something.
+pub fn firm_refused() -> bool {
+    FENCE.with(|stack| {
+        let stack = stack.borrow();
+        let refused = |frame: &Frame| frame.kind == Kind::Firm && !frame.violations.is_empty();
+        stack.iter().any(refused)
+    })
+}
+
 /// Fence this thread for a sim preview until the guard drops: entity writes go on (into the sim overlay the caller
 /// entered), the agent's own records and every side effect but an async call (which sim skips) are refused, and no
 /// [`lift`] lifts it.
