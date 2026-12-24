@@ -1486,9 +1486,10 @@ fn comparison_enum(operator: &str) -> Result<String, moqui_lib::error::Error> {
 }
 
 /// View aliases that read `field` of the member entity `member_name`, of the one member with entity alias `only` when
-/// it is given. `aliases` already holds what each `alias-all` expands to.
+/// it is given. `aliases` already holds what each `alias-all` expands to. An aggregate of the field (a count of a key) is
+/// no value of a row to compare, so it is given only where nothing else reads the field, and the find is then refused.
 fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<FieldRef> {
-    let mut names = Vec::new();
+    let (mut names, mut aggregates) = (Vec::new(), Vec::new());
     for alias in &entity.aliases {
         let Some(entity_alias) = alias.entity_alias.as_deref() else {
             continue;
@@ -1504,10 +1505,19 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
         }
         let source = alias.field.as_deref().unwrap_or(alias.name.as_str());
         if source == field {
-            names.push(FieldRef::new(alias.name.as_str()));
+            let list = if alias.function.is_some() {
+                &mut aggregates
+            } else {
+                &mut names
+            };
+            list.push(FieldRef::new(alias.name.as_str()));
         }
     }
-    names
+    if names.is_empty() {
+        aggregates
+    } else {
+        names
+    }
 }
 
 /// One filter entry. With no comparison a list is `IN` and anything else is equality, as Java
