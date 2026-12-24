@@ -27,6 +27,8 @@ mod advisories;
 mod audit;
 mod authors;
 mod cmd;
+#[cfg(test)]
+mod crypto_inventory_tests;
 mod known_issues;
 mod licenses;
 #[cfg(test)]
