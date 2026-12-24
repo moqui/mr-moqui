@@ -13,7 +13,8 @@
 //   adapter's catch-up cursor; storeSyncCursor keeps that cursor (plans/JMP-Chat2.md JC1).
 // - getMine, connectMine, connectMineElsewhere, disconnectMine: the current user's own JMP numbers (Settings, Chat, JMP),
 //   the numbers routed to them (PhoneNumber routeTypeEnumId PnrUser), unless chat@jmp-self-service is false.
-// - numberPassed: a number that went from its person to another, or is no longer there: the person's bridge ends with it.
+// - numberPassed: a number that went from its person to another, texts through another bridge, or is no longer there: the
+//   person's bridge ends with it.
 // - A JMP number is a person's own (D-J6): never the system's text sender nor a room's text member (Voice.js, Sms.js
 //   refuse jmpNoAutomation).
 
@@ -164,19 +165,22 @@ function endBridge(bridge, number, reason) {
 }
 
 /**
- * Internal (Voice.js, in the caller's transaction, when a number's route changed or it is deleted): number phoneNumber was
- * routed to user fromUserId and texted through bridge chatBridgeId. When it is that user's no longer, their own JMP bridge
- * ends with it (the account at JMP is theirs, so the number's next person connects their own), and a bridge an
- * administrator set up for no one goes on, its bot room ended so that the next person has one of their own. Out: ended.
+ * Internal (Voice.js, in the caller's transaction, when a number is saved or deleted): number phoneNumber was routed to
+ * user fromUserId (empty for none) and texted through bridge chatBridgeId. When it is that user's no longer, or texts
+ * through that bridge no longer, a person's own JMP bridge ends with it (the account at JMP is theirs, so the number's
+ * next person connects their own), and a bridge an administrator set up for no one goes on, its bot room ended so that the
+ * next person has one of their own. Out: ended.
  */
 function numberPassed(p) {
-  if (blank(p.fromUserId) || blank(p.chatBridgeId)) return { ended: false }
+  if (blank(p.chatBridgeId)) return { ended: false }
   const number = p.deleted ? null : one(NUMBER, { phoneNumber: p.phoneNumber })
-  if (number && number.routeTypeEnumId === 'PnrUser' && number.routeId === p.fromUserId) return { ended: false }
+  const textsThrough = !!number && number.messagingBridgeId === p.chatBridgeId
+  const theirs = !!number && number.routeTypeEnumId === 'PnrUser' && number.routeId === p.fromUserId
+  if (textsThrough && (theirs || blank(p.fromUserId))) return { ended: false }
   const bridge = find(BRIDGE).condition('chatBridgeId', p.chatBridgeId).forUpdate(true).one()
   if (!isJmp(bridge)) return { ended: false }
-  if (bridge.ownerUserId === p.fromUserId) {
-    endBridge(bridge, number, 'The number is no longer its owner\'s')
+  if (!blank(bridge.ownerUserId) && (!textsThrough || bridge.ownerUserId === p.fromUserId)) {
+    endBridge(bridge, number, theirs ? 'The number texts through another bridge' : 'The number is no longer its owner\'s')
     return { ended: true }
   }
   if (blank(bridge.ownerUserId)) endBotRoom(bridge.chatBridgeId)

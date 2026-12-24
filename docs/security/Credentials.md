@@ -188,7 +188,7 @@ An administrator types these, or the other service gives them. They have one lif
 | CI secrets | A repository's or organization's administrator | Given to trusted runs only, each use recorded; deleted with the repository |
 | Entity syncs and outside databases | A member of `ADMIN`; a holder of `DATABASE_EXTERNAL`, never on a production server | After a change or deletion no member uses the earlier connections to that database |
 | Phone trunks; SMS and RCS providers; map services | Their administrators | A bridge's settings are typed as a whole. Turned off, it sends and takes nothing |
-| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it, and for JMP when their number is routed to someone else or removed. The secret in the address given to their iMessage server is made here and changes with the server's address |
+| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it, and for JMP when their number is routed to someone else, texts through another bridge or is removed. While their account is closed, GroupMe, iMessage and a JMP account elsewhere are signed out and held, and go on when it is opened again. The secret in the address given to their iMessage server is made here and changes with the server's address |
 | Monitor's scrape targets | A Monitor administrator, or the making of an instance | Deleted with the target |
 | Import from GitHub | The person who imports | Deleted when the import ends, or when they may no longer import |
 | Certificates by ACME | The server | The key is replaced at each renewal, and deleted when the name is removed; the certificate itself runs to its own end |

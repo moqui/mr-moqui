@@ -581,10 +581,14 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   ([Text members of a room](#text-members-of-a-room); `store#PhoneNumber` and `check#SmsSend` refuse it, and the add
   dialog leaves it out).
 - **A number that goes to another person.** The account at JMP is the person's who connected it. When an administrator
-  routes the number to somebody else, or deletes it, that person's own bridge ends with it (`Jmp.js` `numberPassed`): it
+  routes the number to somebody else, has it text through another bridge, or deletes it, that person's own bridge ends
+  with it (`Jmp.js` `numberPassed`): it
   is disabled, its kept password is forgotten, the number texts and calls through it no more, and its bot room is no
   longer JMP's. The next person connects their own account. A bridge an administrator made with no `ownerUserId` goes
-  on, and the next person gets a bot room of their own. The number's JMP trunk is the administrator's to change.
+  on, and the next person gets a bot room of their own; the earlier texts of such a bridge stay with the number, as any
+  deployment number's do. A JMP trunk an administrator gave the number is theirs to change, and the answer to the save
+  names it. The bot hears only the number's person, while the number texts through the bridge, and a disabled bridge runs
+  no account commands.
 - **In.** The host's federation router hands a message to the number's address to `SmsServices.receive#JmpStanza`,
   which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
   the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a

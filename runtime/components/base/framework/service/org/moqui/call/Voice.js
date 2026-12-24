@@ -495,12 +495,22 @@ function syncPairRooms(phoneNumber, deleted) {
 }
 
 /**
- * J3: a number whose row was before may have passed from the person it was routed to: their own JMP bridge ends with it
- * (Jmp.js numberPassed), and the administrator is told.
+ * J3: a number whose row was before may have passed from the person it was routed to, or to another bridge: their own JMP
+ * bridge ends with it (Jmp.js numberPassed). The administrator is told, also of a trunk that is a JMP account and stays.
  */
 function jmpNumberPassed(before, deleted) {
-  if (!before || before.routeTypeEnumId !== 'PnrUser' || blank(before.routeId) || blank(before.messagingBridgeId)) return
-  const out = ec.resource.script(JMP).execute('numberPassed', { phoneNumber: before.phoneNumber, fromUserId: before.routeId,
+  if (!before) return
+  const fromUserId = before.routeTypeEnumId === 'PnrUser' && !blank(before.routeId) ? before.routeId : null
+  const number = deleted || !fromUserId ? null : one(NUMBER, { phoneNumber: before.phoneNumber })
+  const passed = !!number && !(number.routeTypeEnumId === 'PnrUser' && number.routeId === fromUserId)
+  const trunk = passed && !blank(number.voiceTrunkId) && number.voiceTrunkId === before.voiceTrunkId
+    ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null
+  if (trunk && trunk.providerProfileEnumId === 'VppJmp') {
+    ec.message.addMessage(ec.resource.expand(ec.l10n.localize('The number keeps its trunk ${name}, a JMP account that was set up before: its calls go through that account until you choose another trunk'),
+      '', { name: trunk.name || trunk.voiceTrunkId }), 'warning')
+  }
+  if (blank(before.messagingBridgeId)) return
+  const out = ec.resource.script(JMP).execute('numberPassed', { phoneNumber: before.phoneNumber, fromUserId,
     chatBridgeId: before.messagingBridgeId, deleted: deleted === true })
   if (out && out.ended && !deleted) {
     ec.message.addMessage(ec.l10n.localize('The number\'s texts went through its last person\'s own JMP account, which is disconnected now: its next person connects theirs in Settings, Chat'), 'warning')
@@ -1523,7 +1533,8 @@ function storeNumber(p) {
   if (callsByBridge && !isJmpBridge(blank(bridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: bridgeId }))) {
     return refuse('notJmp', 'Calls by the bridge need the number\'s texts through a JMP bridge')
   }
-  const before = row ? { phoneNumber, routeTypeEnumId: row.routeTypeEnumId, routeId: row.routeId, messagingBridgeId: row.messagingBridgeId } : null
+  const before = row ? { phoneNumber, routeTypeEnumId: row.routeTypeEnumId, routeId: row.routeId, messagingBridgeId: row.messagingBridgeId,
+    voiceTrunkId: row.voiceTrunkId } : null
   let trunkCleared = false
   if (row) {
     row.setFields(fields, true, null, null)

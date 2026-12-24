@@ -67,7 +67,8 @@ fn refused(reason: &str) -> BTreeMap<String, Value> {
 }
 
 /// The JMP bridge `chatBridgeId` of the current user (its owner, while its number is routed to them) or of a
-/// ChatBridgeAdmin, with its account and how its commands are asked; else the refusal's reason.
+/// ChatBridgeAdmin, with its account and how its commands are asked; else the refusal's reason (a disabled bridge runs
+/// none).
 fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Account, Via), &'static str>, LibError> {
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
@@ -85,7 +86,7 @@ fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Ac
     if me.is_empty() || (owner != me && !admin) {
         return Ok(Err("notMine"));
     }
-    let Some((bridge, _)) = moqui_core::service::chat_bridge::bridge_row(facade, bridge_id)? else {
+    let Some((bridge, status)) = moqui_core::service::chat_bridge::bridge_row(facade, bridge_id)? else {
         return Ok(Err("notJmp"));
     };
     #[cfg(feature = "jmp-client")]
@@ -100,6 +101,9 @@ fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Ac
     };
     if !admin && !crate::jmp::routed_to(facade, &account.number, &me)? {
         return Ok(Err("notMine"));
+    }
+    if status == "CbsDisabled" {
+        return Ok(Err("bridgeDisabled"));
     }
     if client {
         let id = bridge.chat_bridge_id.clone();

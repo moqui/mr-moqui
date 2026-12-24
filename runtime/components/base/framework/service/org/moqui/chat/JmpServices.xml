@@ -120,8 +120,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) the gateway offers the
             number of JMP bridge chatBridgeId, asked over the server's federation from the number's JID, or on the account's
             session for a JID elsewhere (sms-jmp-client, on the node that holds it). The bridge's owner's while the number is
-            routed to them (or a ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, federationOff, notConnected or
-            noAnswer.</description>
+            routed to them (or a ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, bridgeDisabled,
+            federationOff, notConnected or noAnswer.</description>
         <in-parameters><parameter name="chatBridgeId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="commandList" type="List"/>
@@ -138,8 +138,8 @@ along with this software (see the LICENSE.md file). If not, see
             a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId, or
             trunkRefused true when it was not taken (a voice administrator may add the trunk). The bridge's
             owner's while the number is routed to them (or a ChatBridgeAdmin's), and starting a command needs a sign-in in
-            the last five minutes (reauthRequired); reasonCode notMine, notJmp, federationOff, notConnected, noAnswer, or the command's
-            refusal.</description>
+            the last five minutes (reauthRequired); reasonCode notMine, notJmp, bridgeDisabled, federationOff, notConnected,
+            noAnswer, or the command's refusal.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="node" required="true"/>

@@ -236,17 +236,23 @@ pub(crate) fn routed_to(facade: &EntityFacade, number: &str, user_id: &str) -> R
 
 /// The user number `number` is routed to.
 fn routed_user(facade: &EntityFacade, number: &str) -> Result<Option<String>, LibError> {
+    Ok(routing_of(facade, number)?.0)
+}
+
+/// The user number `number` is routed to, and the bridge its texts go through.
+fn routing_of(facade: &EntityFacade, number: &str) -> Result<(Option<String>, Option<String>), LibError> {
     let row = facade
         .find("moqui.call.PhoneNumber")?
         .eq("phoneNumber", Value::string(number))
         .disable_authz()
         .one()?;
     let text = |name: &str| row.as_ref().and_then(|row| row.get(name)).map(to_plain_string);
-    Ok(text("routeId").filter(|user| !user.is_empty() && text("routeTypeEnumId").as_deref() == Some("PnrUser")))
+    let user = text("routeId").filter(|user| !user.is_empty() && text("routeTypeEnumId").as_deref() == Some("PnrUser"));
+    Ok((user, text("messagingBridgeId")))
 }
 
-/// The person JMP's bot answers on `bridge`: the bridge's owner, else the user its number is routed to; an empty one
-/// when there is none. None outside a context.
+/// The person JMP's bot hears on `bridge`: the user its number is routed to while the number texts through the bridge,
+/// who is the bridge's owner when it has one; an empty one when there is none. None outside a context.
 fn holder_of(bridge: &BridgeInfo, number: &str) -> Result<Option<String>, LibError> {
     let facade = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
     let Some(facade) = facade else { return Ok(None) };
@@ -259,10 +265,11 @@ fn holder_of(bridge: &BridgeInfo, number: &str) -> Result<Option<String>, LibErr
     let owner = row
         .and_then(|row| row.get("ownerUserId").map(to_plain_string))
         .filter(|owner| !owner.is_empty());
-    match owner {
-        Some(owner) => Ok(Some(owner)),
-        None => Ok(Some(routed_user(&facade, number)?.unwrap_or_default())),
-    }
+    let (routed, texts_through) = routing_of(&facade, number)?;
+    let holder = routed
+        .filter(|_| texts_through.as_deref() == Some(bridge.chat_bridge_id.as_str()))
+        .filter(|routed| owner.as_ref().is_none_or(|owner| owner == routed));
+    Ok(Some(holder.unwrap_or_default()))
 }
 
 /// Deliver `request` of `account`'s bridge as messages from JID `from` (the number's here, or the account's elsewhere,

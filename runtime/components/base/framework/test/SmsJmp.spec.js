@@ -4,7 +4,7 @@
 // check#SmsSend); and the user's own: connect#MyJmp makes the bridge
 // of a number routed to them and gives the address to register at JMP, refused for another's number, one on another
 // bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it, and so does the number going
-// to another person (numberPassed). connect#MyJmpElsewhere (plans/JMP-Chat2.md
+// to another person or another bridge (numberPassed). connect#MyJmpElsewhere (plans/JMP-Chat2.md
 // JC1) makes an sms-jmp-client bridge for a JID on another server, its password kept and never shown; an ownerEcho item is
 // refused but from the adapter. Every refusal has its positive case.
 // The system's sender on an SMS bridge is the one check#SystemSender answers for (a sign-in code by text, offered only then).
@@ -325,13 +325,19 @@ feature("a trunk set up from a number's own account is that number's alone, and 
         ec.message.clearErrors()
         const trunk = trunkRow(again)
         const password = JSON.parse(String(trunk.authJson)).password
+        // routed elsewhere it stays the number's, and the administrator is told which it is
+        ec.message.clearAll()
+        const passed = store(OTHER_USER, made)
+        const told = {messages: String(ec.message.messagesString || ""), number: numberRow(NUM_MINE).voiceTrunkId}
+        ec.message.clearAll()
+        store(OWNER, made)
         sys(() => {
             ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_MINE).updateAll({voiceTrunkId: null})
             ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", made).deleteAll()
         })
-        return {own, received, saved, kept, moved, after, made, again, trunk, password}
+        return {own, received, saved, kept, moved, after, made, again, trunk, password, passed, told}
     },
-    then({own, received, saved, kept, moved, after, made, again, trunk, password}) {
+    then({own, received, saved, kept, moved, after, made, again, trunk, password, passed, told}) {
         received.reasonCode == "voiceUnavailable"
         saved.errors == "" && saved.trunkCleared == false
         kept.number == own && kept.trunk
@@ -340,6 +346,7 @@ feature("a trunk set up from a number's own account is that number's alone, and 
         again == made
         trunk.name == "Our JMP line" && !trunk.ownPhoneNumber
         password == "golf hotel india"
+        passed.errors == "" && told.number == made && told.messages.includes("Our JMP line")
     }
 })
 
@@ -424,6 +431,24 @@ feature("a number that goes to another person takes no JMP bridge along: the fir
         !ended.number && ended.bridge.statusId == "CbsDisabled" && ended.mappings == 0
         JSON.parse(ended.bridge.configJson).password == null
         next && next != first && nextBridge.ownerUserId == OTHER_USER
+    }
+})
+
+feature("a person's own JMP bridge ends when an administrator has the number text through another; an ended one runs no commands", {
+    when() {
+        const store = (messagingBridgeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId: OWNER,
+            messagingBridgeId, roomTextsEnabled: "N"})
+        const own = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_MINE, jid: "person@example.org", password: "pw-1"}).chatBridgeId
+        const moved = store(SMS)
+        const out = {own, moved, number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(own),
+            commands: as(OWNER, JMPS + "list#Commands", {chatBridgeId: own})}
+        store("")
+        return out
+    },
+    then({own, moved, number, bridge, commands}) {
+        own && moved.errors == "" && number == SMS
+        bridge.statusId == "CbsDisabled" && JSON.parse(bridge.configJson).password == null
+        commands.reasonCode == "bridgeDisabled"
     }
 })
 
