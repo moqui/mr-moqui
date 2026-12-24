@@ -110,11 +110,13 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('accountCredentials', context))</script></actions>
     </service>
     <!-- hemp: framework:process/RevokeAccess -->
-    <service verb="revoke" noun="AccountAccess" allow-remote="false">
+    <service verb="revoke" noun="AccountAccess" allow-remote="false" transaction="ignore">
         <description>Another user's access ended at once (impl-admin F3, F42), each kind on its own (one that fails is named in
-            failedKinds and the others still end): sessions (every server; the account's hasLoggedOut set, so a session no row
-            names yet signs out at its next request, and its accessEndedDate, which closes SSH connections signed in by its
-            password within a minute), loginKeys (access tokens, device and sign-in keys, and the OAuth grants of
+            failedKinds and the others still end). Called alone, or with a new transaction asked for, each kind runs in a
+            transaction of its own, so one that fails is rolled back alone and the counts are what was committed; inside a
+            caller's transaction every kind runs in it and the caller owns the outcome. The kinds: sessions (every server;
+            the account's hasLoggedOut set, so a session no row names yet signs out at its next request, and its
+            accessEndedDate, which closes SSH connections signed in by its password within a minute), loginKeys (access tokens, device and sign-in keys, and the OAuth grants of
             the account's MCP clients, so none refreshes its access token), appPasswords (XMPP's
             sign-in too), sshKeys, sipDevices (each live SIP engine drops the phone), meshRadios (the radios linked to the
             account, with their command keys and a link code not used yet), fastTokens (XMPP FAST), deviceCredentials (the
@@ -199,14 +201,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
     </service>
     <!-- hemp: framework:process/RevokeAccess -->
-    <service verb="revoke" noun="OwnAccess" allow-remote="false">
+    <service verb="revoke" noun="OwnAccess" allow-remote="false" transaction="ignore">
         <description>The account Security page's "sign out everywhere and end my keys and app passwords" (SEC-WEB-06): the
             caller's own sessions on every server end, the current one included (the account's hasLoggedOut is set, so it
             signs out at its next request), and SSH connections signed in by the account's password, with the caller's login keys
             (access tokens, device and sign-in keys, and the OAuth grants of the caller's MCP clients), app passwords and linked
-            mesh radios, each kind on its own as revoke#AccountAccess ends them (one that fails is named in failedKinds and
-            the others still end); SSH keys and phones are left. Self-service, so it needs no permission but the caller's
-            sign-in in the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode
+            mesh radios, each kind on its own and in its own transaction as revoke#AccountAccess ends them (one that fails is
+            named in failedKinds and the others still end); SSH keys and phones are left. Self-service, so it needs no
+            permission but the caller's sign-in in the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode
             reauthRequired and the X-Moqui-Reauth header, which a browser form answers by asking and sending again).</description>
         <out-parameters>
             <parameter name="revokedCounts" type="Map"/>

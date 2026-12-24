@@ -760,7 +760,7 @@ function endCredential(userId, kind, credentialId, onError = null) {
 // credentialId). What they set that others may use is left and answered in leftList (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's
 // (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
 // target and asks for ADMIN_IDENTITY_GLOBAL where the identity is shared); the caller's own credentials are Commons
-// Account's self-service. Each kind on its own: one that fails is named and the others still end.
+// Account's self-service. Each kind on its own, as endAccess has it: one that fails is named and the others still end.
 function revokeAccountAccess(p) {
     const me = signedInUser()
     const userId = text(p.userId)
@@ -788,15 +788,8 @@ function revokeAccountAccess(p) {
     const {counts, failed} = endAccess(userId, kinds, single ? text(p.credentialId) || null : null, !single)
     const leftList = single ? [] : leftOfAccount(userId)
     // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential
-    accessEvidence(
-        userId,
-        "access",
-        (
-            Object.entries(counts)
-                .map(([kind, count]) => kind + ": " + count)
-                .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
-        ).slice(0, 255) || "Nothing to revoke",
-        reason || null
+    onItsOwn("Access of " + userId + ": the audit row was not written", () =>
+        accessEvidence(userId, "access", accessSummary(counts, failed), reason || null)
     )
     ec.logger.warn(
         "Account access of " +
@@ -812,8 +805,21 @@ function revokeAccountAccess(p) {
     return {revokedCounts: counts, failedKinds: failed, leftList}
 }
 
-// Each kind of an account's access ended on its own (one that fails, or a row of it, is logged and the kind named in
-// failed; the others still end):
+// body in a transaction of its own when none is in place (the revoke services begin none), so a failed write rolls back
+// that body alone and throws; inside a caller's transaction it runs in that one, and the caller owns the outcome.
+const onItsOwn = (message, body) =>
+    ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(null, message, body)
+
+// What was ended, for the audit row: the kinds with how many of each, and those that failed.
+const accessSummary = (counts, failed) =>
+    (
+        Object.entries(counts)
+            .map(([kind, count]) => kind + ": " + count)
+            .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
+    ).slice(0, 255) || "Nothing to revoke"
+
+// Each kind of an account's access ended on its own, in a transaction of its own (onItsOwn), so what was ended stays ended
+// and counts holds what was committed; one that fails, or a row of it, is logged and the kind named in failed:
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
 // no row names yet signs out at its next request (the session refresh), and accessEndedDate, which ends the SSH
 // connections signed in by its password (user/standing.rs); the others by endCredential, all of the kind or
@@ -826,9 +832,9 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
             ec.logger.error("Access of " + userId + ": a row of " + entity + " (" + kind + ") not revoked: " + error.message)
             if (!failed.includes(kind)) failed.push(kind)
         }
-        try {
+        const end = () => {
             if (kind === "sessions") {
-                counts.sessions = Number(UserSecurityChecks.endUserSessions(userId, null))
+                const ended = Number(UserSecurityChecks.endUserSessions(userId, null))
                 // the browsers of those sessions get no more pushes of the account's rooms (SEC-COM-92)
                 ec.service.sync().name("org.moqui.ui.NotificationServices.forget#UserWebPush").parameter("userId", userId)
                     .disableAuthz().call()
@@ -837,7 +843,12 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
                     value.setFields({userId, hasLoggedOut: "Y", accessEndedDate: ec.user.nowTimestamp}, true, null, null)
                     value.update()
                 }
-            } else counts[kind] = endCredential(userId, kind, credentialId, rowFailed)
+                return ended
+            }
+            return endCredential(userId, kind, credentialId, rowFailed)
+        }
+        try {
+            counts[kind] = onItsOwn("Access of " + userId + ": " + kind + " not revoked", end)
         } catch (error) {
             ec.logger.error("Access of " + userId + ": " + kind + " not revoked: " + error.message)
             if (!failed.includes(kind)) failed.push(kind)
@@ -874,15 +885,8 @@ function revokeOwnAccess(p) {
     const recent = ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent
     if (!recent) return {revokedCounts: {}, failedKinds: [], reasonCode: "reauthRequired"}
     const {counts, failed} = endAccess(userId, ownAccessKinds, null, true)
-    accessEvidence(
-        userId,
-        "access",
-        (
-            Object.entries(counts)
-                .map(([kind, count]) => kind + ": " + count)
-                .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
-        ).slice(0, 255) || "Nothing to revoke",
-        "Signed out everywhere by the account itself"
+    onItsOwn("Access of " + userId + ": the audit row was not written", () =>
+        accessEvidence(userId, "access", accessSummary(counts, failed), "Signed out everywhere by the account itself")
     )
     ec.logger.warn("Account access of " + ec.user.username + " ended by its own sign out everywhere (" + JSON.stringify(counts) + ")")
     return {revokedCounts: counts, failedKinds: failed}
@@ -1066,32 +1070,21 @@ function revokeAllAccess(p) {
     const counts = {}
     const failed = []
     const pausedJobNames = []
-    // the service begins no transaction: called alone, each kind gets one of its own, so a failed write (which on
-    // Postgres aborts the transaction it is in) rolls back that kind alone and the counts are what committed; inside a
-    // caller's transaction, every kind runs in it
-    const own = !ec.transaction.transactionInPlace
+    // each kind in a transaction of its own, so the counts are what committed
     for (const kind of kinds) {
         const paused = []
         try {
-            const end = () => endEverywhere(kind, me, paused)
-            counts[kind] = own ? ec.transaction.runUseOrBegin(null, "revoke#AllAccess: " + kind + " not revoked", end) : end()
+            counts[kind] = onItsOwn("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused))
             pausedJobNames.push(...paused)
         } catch (error) {
             ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)
-            delete counts[kind]
             failed.push(kind)
         }
     }
-    const summary =
-        (
-            Object.entries(counts)
-                .map(([kind, count]) => kind + ": " + count)
-                .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
-        ).slice(0, 255) || "Nothing to revoke"
-    const evidence = () =>
+    const summary = accessSummary(counts, failed)
+    onItsOwn("revoke#AllAccess: the audit row was not written", () =>
         accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
-    if (own) ec.transaction.runUseOrBegin(null, "revoke#AllAccess: the audit row was not written", evidence)
-    else evidence()
+    )
     UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
     ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
     return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
