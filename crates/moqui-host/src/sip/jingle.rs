@@ -25,7 +25,8 @@
 //!   the session's bound JID: the call is then this server's, and the person's other apps stop ringing), and the
 //!   gateway's `session-initiate` goes to `receive#PhoneCall` with `jingle` and the gateway's domain, which takes it only
 //!   for a number whose calls are by its JMP bridge (`callsByEnumId` `PcbBridge`) from that bridge's gateway. The leg
-//!   rings (`session-info` ringing); answering it sends `session-accept`.
+//!   rings (`session-info` ringing); answering it sends `session-accept`. The service is asked off the engine's loop,
+//!   for so many calls of one server at once ([`super::routing`]); one past them is told the line is busy.
 //! - **Out.** A dial with `jingle` proposes to `<outside>@<gateway>` (with `jingleBridge`, on that bridge's session); the
 //!   gateway's `proceed` names its full JID, which gets the `session-initiate`; its `session-accept` answers the leg. A
 //!   proposal not taken up in [`super::RING_TIMEOUT`] is retracted.
@@ -44,17 +45,19 @@ use moqui_xmpp::jids;
 use moqui_xmpp::jingle::{iq, Jingle, Jmi};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::session::xml::{attr, iq_result, stanza_error, E};
+use moqui_xmpp::Place;
 use serde_json::Value as Json;
 
 use super::jingle_media::JingleMedia;
 use super::leg::{self, LegCommand, LegMedia};
+use super::routing::SessionKey;
 use super::{call_service, number, step_token, text, Command, Engine, Leg, RECEIVE_SERVICE, RING_TIMEOUT};
 
 /// The resource of a number's JID here, which sessions are made with.
 const RESOURCE: &str = "moqui";
 
 /// Which way a Jingle leg's stanzas go.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Via {
     /// The server's federation, from the number's JID here.
     Federation,
@@ -132,6 +135,72 @@ impl JingleSignal {
     }
 }
 
+/// A free media socket, with its server-reflexive address when there is one ([`reflexive_of_port`]).
+type MediaPort = (Option<std::net::UdpSocket>, Option<std::net::SocketAddr>);
+
+/// An inbound session whose call the voice services answered ([`Engine::jingle_incoming`]).
+pub(super) struct RoutedSession {
+    from_way: JingleFrom,
+    key: SessionKey,
+    /// The session-initiate's `from` and `to`.
+    from: String,
+    to: String,
+    from_number: String,
+    to_number: String,
+    offer: String,
+    /// `receive#PhoneCall`'s answer, or why the call is not taken.
+    answer: Result<Json, String>,
+    port: MediaPort,
+}
+
+/// An outbound call with the media address it offers ([`Engine::dial_jingle`]).
+pub(super) struct DialedSession {
+    body: Json,
+    via: Via,
+    ours: String,
+    pub(super) leg: String,
+    port: MediaPort,
+}
+
+/// The bare JID of `jid`.
+fn bare(jid: &str) -> String {
+    jids::parse(jid).map(|jid| jid.bare()).unwrap_or_default()
+}
+
+impl SessionKey {
+    /// Refuse the session, whose session-initiate went from `from` to `to`.
+    fn refuse(&self, from: &str, to: &str, reason: &str) {
+        let terminate = Jingle {
+            action: "session-terminate".to_string(),
+            sid: self.sid.clone(),
+            reason: Some(reason.to_string()),
+            ..Jingle::default()
+        };
+        self.via.send(&iq(&next_id("jt"), to, from, &terminate));
+    }
+}
+
+/// A free media socket of `ports`, with its server-reflexive address when `sip-server@stun-server` names a STUN server
+/// (the address a NAT gives it, a second candidate); none when the server does not answer in time.
+async fn reflexive_of_port(ports: &super::leg::PortRange) -> MediaPort {
+    let Some(socket) = ports.take() else {
+        return (None, None);
+    };
+    let server = moqui_core::context::conf_env::setting("sip-server@stun-server");
+    if server.trim().is_empty() {
+        return (Some(socket), None);
+    }
+    let Ok(probe) = socket.try_clone() else {
+        return (Some(socket), None);
+    };
+    let server = server.trim().to_string();
+    let mapped = tokio::task::spawn_blocking(move || super::jingle_media::reflexive(&probe, &server))
+        .await
+        .ok()
+        .flatten();
+    (Some(socket), mapped)
+}
+
 /// The legs among `signals` that federation carries with a domain of `blocks`: a bridge's own session is not federation.
 pub(super) fn blocked_legs(
     signals: &std::collections::HashMap<String, JingleSignal>,
@@ -149,32 +218,43 @@ pub(super) fn blocked_legs(
 
 impl Engine {
     /// A Jingle stanza (or a JMI message) for one of this server's numbers, from the federation or a bridge's session.
-    pub(super) async fn jingle(&mut self, from: &JingleFrom, stanza: Element) {
+    /// `place` is its place in the work of what brought it, kept while a call it starts is routed.
+    pub(super) fn jingle(&mut self, from: &JingleFrom, stanza: &Element, place: Place) {
         let via = Via::of(from);
         if stanza.name() == "message" {
-            if let Some(jmi) = Jmi::of_message(&stanza) {
-                self.jingle_message(&stanza, jmi, &via);
+            if let Some(jmi) = Jmi::of_message(stanza) {
+                self.jingle_message(stanza, jmi, &via);
             }
             return;
         }
-        if stanza.name() != "iq" || attr(&stanza, "type") != "set" {
+        if stanza.name() != "iq" || attr(stanza, "type") != "set" {
             return;
         }
-        let Some(jingle) = Jingle::of_iq(&stanza) else {
-            via.send(&stanza_error(&stanza, "cancel", "service-unavailable", None));
+        let Some(jingle) = Jingle::of_iq(stanza) else {
+            via.send(&stanza_error(stanza, "cancel", "service-unavailable", None));
             return;
         };
-        let leg = self.jingle_leg(&jingle.sid, &attr(&stanza, "from"), &via);
+        let leg = self.jingle_leg(&jingle.sid, &attr(stanza, "from"), &via);
+        let key = SessionKey {
+            sid: jingle.sid.clone(),
+            peer: bare(&attr(stanza, "from")),
+            via: via.clone(),
+        };
         if jingle.action != "session-initiate" && leg.is_none() {
-            let mut error = stanza_error(&stanza, "cancel", "item-not-found", None);
+            // its call is being routed: worked once that is done
+            if self.routing.keep_stanza(&key, stanza) {
+                return;
+            }
+            let mut error = stanza_error(stanza, "cancel", "item-not-found", None);
             error.append_child(E::new("unknown-session", moqui_xmpp::jingle::ERRORS).build());
             via.send(&error);
             return;
         }
         // the iq is acknowledged at once, whatever it leads to (XEP-0166 §6)
-        via.send(&iq_result(&stanza).build());
+        via.send(&iq_result(stanza).build());
         match (jingle.action.as_str(), leg) {
-            ("session-initiate", None) => self.jingle_incoming(from, &stanza, jingle).await,
+            ("session-initiate", None) if self.routing.is_routing(&key) => {}
+            ("session-initiate", None) => self.jingle_incoming(from, stanza, &jingle, key, place),
             ("session-initiate", Some(_)) => {}
             ("session-accept", Some(leg)) => {
                 let Some(sdp) = jingle.to_sdp() else { return };
@@ -183,7 +263,7 @@ impl Engine {
                 let room = entry.room.clone();
                 if let Some(signal) = self.jingle.get_mut(&leg) {
                     signal.begun = true;
-                    signal.peer = attr(&stanza, "from");
+                    signal.peer = attr(stanza, "from");
                 }
                 self.note_leg(&room, &leg, "answered", Some(200), "");
             }
@@ -276,36 +356,88 @@ impl Engine {
         }
     }
 
-    /// The gateway's session-initiate: the number's call, as a trunk's INVITE would be (`receive#PhoneCall`).
-    async fn jingle_incoming(&mut self, from_way: &JingleFrom, iq_in: &Element, jingle: Jingle) {
-        let via = Via::of(from_way);
-        let from = attr(iq_in, "from");
-        let to = attr(iq_in, "to");
-        let refuse = |reason: &str| {
-            let terminate = Jingle {
-                action: "session-terminate".to_string(),
-                sid: jingle.sid.clone(),
-                reason: Some(reason.to_string()),
-                ..Jingle::default()
-            };
-            via.send(&iq(&next_id("jt"), &to, &from, &terminate));
-        };
+    /// The gateway's session-initiate: the number's call, as a trunk's INVITE would be (`receive#PhoneCall`), asked off
+    /// the engine's loop and gone on with in [`Engine::jingle_routed`].
+    fn jingle_incoming(
+        &mut self,
+        from_way: &JingleFrom,
+        iq_in: &Element,
+        jingle: &Jingle,
+        key: SessionKey,
+        place: Place,
+    ) {
+        let (from, to) = (attr(iq_in, "from"), attr(iq_in, "to"));
         let (Some(caller), Some(called)) = (jids::parse(&from), jids::parse(&to)) else {
-            return refuse("failed-application");
+            return key.refuse(&from, &to, "failed-application");
         };
-        let from_number = caller.node.clone().unwrap_or_default();
+        let from_number = caller.node.unwrap_or_default();
         // the number: the JID's here, or the bridge's for its session (the person's own JID)
         let (to_number, domain) = match from_way {
-            JingleFrom::Federation { domain } => (called.node.clone().unwrap_or_default(), domain.clone()),
-            JingleFrom::Bridge { number, domain, .. } => (number.clone(), domain.clone()),
+            JingleFrom::Federation { domain } => (called.node.unwrap_or_default(), domain.to_lowercase()),
+            JingleFrom::Bridge { number, domain, .. } => (number.clone(), domain.to_lowercase()),
         };
         let Some(offer) = jingle.to_sdp() else {
-            return refuse("unsupported-applications");
+            return key.refuse(&from, &to, "unsupported-applications");
         };
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) || !self.routing.begin_session(&key, &domain) {
+            return key.refuse(&from, &to, "busy");
+        }
         let parameters = serde_json::json!({"toNumber": to_number, "fromNumber": from_number, "instanceId": self.own,
-            "jingle": true, "fromDomain": domain.to_lowercase()});
-        let routed = call_service(&self.factory, Owner::Own, RECEIVE_SERVICE, parameters).await;
-        let out = match routed {
+            "jingle": true, "fromDomain": domain});
+        let factory = std::sync::Arc::clone(&self.factory);
+        let ports = std::sync::Arc::clone(&self.ports);
+        let commands = self.commands.clone();
+        let from_way = from_way.clone();
+        tokio::spawn(async move {
+            let answer = call_service(&factory, Owner::Own, RECEIVE_SERVICE, parameters).await;
+            drop(place);
+            let taken = answer
+                .as_ref()
+                .is_ok_and(|out| !text(out, "callSessionId").is_empty() && !text(out, "callLegId").is_empty());
+            let port = if taken {
+                reflexive_of_port(&ports).await
+            } else {
+                (None, None)
+            };
+            let _ = commands.send(Command::JingleRouted(Box::new(RoutedSession {
+                from_way,
+                key,
+                from,
+                to,
+                from_number,
+                to_number,
+                offer,
+                answer,
+                port,
+            })));
+        });
+    }
+
+    /// An inbound session's call is routed: its leg rings, then the stanzas that came for it meanwhile are worked.
+    pub(super) fn jingle_routed(&mut self, call: RoutedSession) {
+        let waited = self.routing.end_session(&call.key);
+        let from_way = call.from_way.clone();
+        self.jingle_ring(call, waited.blocked);
+        for stanza in waited.stanzas {
+            self.jingle(&from_way, &stanza, Place::default());
+        }
+    }
+
+    /// Ring an inbound session's call, or refuse it.
+    fn jingle_ring(&mut self, call: RoutedSession, blocked: bool) {
+        let RoutedSession {
+            from_way: _,
+            key,
+            from,
+            to,
+            from_number,
+            to_number,
+            offer,
+            answer,
+            port: reflexive,
+        } = call;
+        let refuse = |reason: &str| key.refuse(&from, &to, reason);
+        let out = match answer {
             Ok(out) => out,
             Err(err) => {
                 tracing::info!("Jingle call from {from} to {to_number} not taken: {err}");
@@ -317,7 +449,16 @@ impl Engine {
         if room.is_empty() || leg.is_empty() {
             return refuse("decline");
         }
-        let reflexive = self.reflexive_of_port().await;
+        if blocked || self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            let why = if blocked {
+                "the far end's server is blocked"
+            } else {
+                "the SIP engine stopped"
+            };
+            self.note_leg(&room, &leg, "ended", None, why);
+            return refuse("decline");
+        }
+        let (called, via) = (jids::parse(&to), key.via.clone());
         let started = (|| {
             let socket = reflexive.0.ok_or("no free port in sip-server@rtp-ports")?;
             let candidate = leg::sdp_address(self.public, &socket).ok_or("the media socket has no address")?;
@@ -334,11 +475,11 @@ impl Engine {
                 return refuse("failed-application");
             }
         };
-        let ours = if called.resource.is_some() {
+        let ours = if called.is_some_and(|called| called.resource.is_some()) {
             to.clone()
         } else {
-            via.ours(&called.bare())
-                .unwrap_or_else(|| format!("{}/{RESOURCE}", called.bare()))
+            via.ours(&bare(&to))
+                .unwrap_or_else(|| format!("{}/{RESOURCE}", bare(&to)))
         };
         self.legs.insert(
             leg.clone(),
@@ -358,7 +499,7 @@ impl Engine {
         self.jingle.insert(
             leg.clone(),
             JingleSignal {
-                sid: jingle.sid.clone(),
+                sid: key.sid.clone(),
                 peer: from.clone(),
                 ours: ours.clone(),
                 via: via.clone(),
@@ -369,7 +510,7 @@ impl Engine {
         );
         let ringing = Jingle {
             action: "session-info".to_string(),
-            sid: jingle.sid.clone(),
+            sid: key.sid.clone(),
             info: Some("ringing".to_string()),
             ..Jingle::default()
         };
@@ -387,27 +528,6 @@ impl Engine {
             (None, Some(seconds)) => self.ring_timer(&leg, seconds, step),
             (None, None) => {}
         }
-    }
-
-    /// A free media socket, with its server-reflexive address when `sip-server@stun-server` names a STUN server (the
-    /// address a NAT gives it, a second candidate); none when the server does not answer in time.
-    async fn reflexive_of_port(&self) -> (Option<std::net::UdpSocket>, Option<std::net::SocketAddr>) {
-        let Some(socket) = self.ports.take() else {
-            return (None, None);
-        };
-        let server = moqui_core::context::conf_env::setting("sip-server@stun-server");
-        if server.trim().is_empty() {
-            return (Some(socket), None);
-        }
-        let Ok(probe) = socket.try_clone() else {
-            return (Some(socket), None);
-        };
-        let server = server.trim().to_string();
-        let mapped = tokio::task::spawn_blocking(move || super::jingle_media::reflexive(&probe, &server))
-            .await
-            .ok()
-            .flatten();
-        (Some(socket), mapped)
     }
 
     /// Answer a Jingle leg (`answer_leg`): its `session-accept`, once.
@@ -466,6 +586,7 @@ impl Engine {
 
     /// End the legs that federation carries with a domain of `blocks`.
     pub(super) fn jingle_blocked(&mut self, blocks: &moqui_xmpp::s2s::limits::Blocks) {
+        self.routing.block(blocks);
         for leg in blocked_legs(&self.jingle, blocks) {
             // its server gets no session-terminate, as nothing goes to it any more; the leg's media ends here
             self.jingle.remove(&leg);
@@ -508,7 +629,8 @@ impl Engine {
 
     /// A dial through the number's JMP bridge (`jingle`): proposed to `jingleTo` (`<outside>@<gateway>`) from
     /// `jingleFrom` (the number's JID), or on bridge `jingleBridge`'s client session, the leg's media offered at once.
-    pub(super) async fn dial_jingle(&mut self, body: &Json) {
+    /// The media's address is asked for off the engine's loop, and the call goes on in [`Engine::jingle_dialed`].
+    pub(super) fn dial_jingle(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
         let peer = text(body, "jingleTo");
@@ -531,7 +653,38 @@ impl Engine {
             self.note_leg(&room, &leg, "failed", Some(403), "tooManyCalls");
             return;
         }
-        let reflexive = self.reflexive_of_port().await;
+        self.routing.begin_dial(&leg);
+        let ports = std::sync::Arc::clone(&self.ports);
+        let commands = self.commands.clone();
+        let body = body.clone();
+        tokio::spawn(async move {
+            let port = reflexive_of_port(&ports).await;
+            let _ = commands.send(Command::JingleDialed(Box::new(DialedSession {
+                body,
+                via,
+                ours,
+                leg,
+                port,
+            })));
+        });
+    }
+
+    /// An outbound call has its media address: offered, and proposed to the far end.
+    pub(super) fn jingle_dialed(&mut self, dialed: DialedSession) {
+        let DialedSession {
+            body,
+            via,
+            ours,
+            leg,
+            port: reflexive,
+        } = dialed;
+        self.routing.end_dial(&leg);
+        let room = text(&body, "callSessionId");
+        let peer = text(&body, "jingleTo");
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine stopped");
+            return;
+        }
         let started = (|| {
             let socket = reflexive.0.ok_or("no free port in sip-server@rtp-ports")?;
             let candidate = leg::sdp_address(self.public, &socket).ok_or("the media socket has no address")?;
@@ -556,7 +709,7 @@ impl Engine {
                 media,
                 local: no_sdp(),
                 caller: String::new(),
-                dialed: text(body, "toNumber"),
+                dialed: text(&body, "toNumber"),
                 answered: true,
                 device: None,
                 srtp_local: None,

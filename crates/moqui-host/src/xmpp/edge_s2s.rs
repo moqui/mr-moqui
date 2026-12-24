@@ -56,7 +56,7 @@ use moqui_xmpp::session::xml::{attr, stanza_error};
 use moqui_xmpp::{jids, Place, Router};
 use tokio::sync::Semaphore;
 
-use super::wire::KIND_IN;
+use super::wire::{KIND_IN, QUEUE_PERCENT};
 
 /// The replicated set of each paired node's JIDs: its users, its rooms open to other servers and its JMP numbers.
 pub(crate) const JID_SET: &str = "xmppJids";
@@ -73,9 +73,6 @@ const MAX_COPIES: usize = 1_000_000;
 const REFRESH: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most stanzas that wait for the queueing thread.
 const WAITING: usize = 64;
-/// The share of a paired node's queue size cap (`edge@queue-max-megabytes`) stanzas may fill it to, in percent: mail and
-/// the node's other kinds keep the rest.
-const QUEUE_PERCENT: u64 = 50;
 /// The domain the streams name while no pairing has one: reserved, so nothing reaches it.
 pub(crate) const NO_DOMAIN: &str = "edge.invalid";
 
@@ -475,6 +472,14 @@ impl EdgeRoutes {
             });
         }
         if !matches!(stanza.name(), "message" | "presence") || to_server {
+            return;
+        }
+        // one returned to a user or a room, which neither takes; one to a number fails its text's delivery
+        let to_number = !room
+            && to
+                .as_ref()
+                .is_some_and(|to| to.node.as_deref().is_some_and(|node| node.starts_with('+')));
+        if kind == "error" && !to_number {
             return;
         }
         if stanza.name() == "presence" && !self.up(&node) {

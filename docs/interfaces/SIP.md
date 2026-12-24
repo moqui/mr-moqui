@@ -305,7 +305,9 @@ route, call handling, voicemail, the pair room, recording and captions are the s
   `telephone-event` both ways (at 48 and 8 kHz), so an IVR menu's keys and a voicemail PIN work as on a trunk's call.
 - **Limits.** The SIP engine and the federation stream must be in one process (one cluster member), and a local node
   that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs); a bridge's session
-  hands its calls to the SIP engine of its own node. No emergency calls.
+  hands its calls to the SIP engine of its own node. The voice services decide at most 8 calls of one server at once and
+  2 of one bridge's session, 32 in all, off the engine's own loop, so other calls and controls go on meanwhile; a call
+  past them is refused as busy. No emergency calls.
 - The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation or the bridge's session, not this
   trunk ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3, J6).
 

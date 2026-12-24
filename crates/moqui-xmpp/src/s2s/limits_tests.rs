@@ -37,6 +37,17 @@ fn a_domain_has_its_burst_and_gets_its_rate_back() {
     assert_eq!(taken("a.example.org", 1, now + std::time::Duration::from_secs(2)), 2);
 }
 
+/// A stanza past the rate is told how long until the next one may go, and takes nothing until then.
+#[test]
+fn a_stanza_past_the_rate_is_told_its_wait() {
+    let limits = Limits::new(2.0, 1.0);
+    let now = Instant::now();
+    let half = std::time::Duration::from_millis(500);
+    assert_eq!(limits.wait("a.example.org", address(1), now), None);
+    assert_eq!(limits.wait("a.example.org", address(1), now), Some(half));
+    assert_eq!(limits.wait("a.example.org", address(1), now + half), None);
+}
+
 /// The domains of one parent share a limit, those at one source address too, and a server elsewhere keeps its own.
 #[test]
 fn domains_of_one_parent_and_of_one_source_share_a_limit() {

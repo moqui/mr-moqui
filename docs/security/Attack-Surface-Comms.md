@@ -705,12 +705,17 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   ways. Dialback keys are HMAC-SHA256 under the hashed `dialback-secret` over both domains and the stream id (XEP-0185),
   compared in constant time; a node without the secret makes one per process. Every stanza must come `from` a domain
   authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`, `host-unknown`,
-  `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`; past it a stanza is dropped), four times it
-  for the domains of one parent and for those at one source address and twenty times for all, a block list, and at most
+  `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`), four times it for the domains of one parent
+  and for those at one source address and twenty times for all: all are asked before any is taken from, so a server past
+  its own takes nothing of the others', and past any of them its stream is read no faster. A block list, and at most
   16 pending dialback verifications and 128 authenticated domains a stream; a dialback answer counts only for a request
   the stream made and waits for. The services of other servers' stanzas run at most a quarter of the request workers at
-  once, the streams unread while they are taken; stanza size and depth as the client streams'; connections counted per
-  source with the client ports'. Outbound, at most `s2s-max-domains` streams, idle ones closed, the subdomains of one
+  once, the streams unread while they are taken, and the stanzas that come back undeliverable are worked in the same
+  places, one after another; stanza size and depth as the client streams', a stanza at most 8192 parts and, before its
+  stream is authenticated, 16 KiB; connections counted per source with the client ports'. What waits to go out is bounded
+  by its memory as well as its count, a remote domain and in all, so a server that takes nothing costs a known amount;
+  a room's copies are made one at a time, of known parts only. A user's stanzas to other servers have an allowance, more
+  of it for a server not reached yet. Outbound, at most `s2s-max-domains` streams, idle ones closed, the subdomains of one
   domain a quarter at most, and streams opened only to verify a key a quarter with a small share for a source address or
   parent domain; at the limit the one unused the longest closes for a new one; a remote's servers come from its SRV
   records (or `s2s-hosts`), which another domain's owner writes, so the connection goes only to public addresses
@@ -723,8 +728,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   (contacts by default: a JID the user added or accepted, never one that only asked, or an existing conversation), and
   dropped without an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event`
   as the federation bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is
-  a `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
-  probe is answered only for a contact subscribed to them. A receipt counts only for a message of the conversation with
+  a `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, with its
+  state and what an app shows of the contact and nothing else, within an allowance for its server, and never closes a
+  session that is slow to take it; a probe is answered only for a contact subscribed to them. A receipt counts only for a message of the conversation with
   the JID it came from. A remote file link is fetched by the federation bridge's adapter with the SMS adapters' guards:
   public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for link-local or metadata), three redirects,
   the bridge's size cap, an unsafe content type stored as `application/octet-stream`. A room is reached from another
@@ -732,7 +738,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   is never a local identity but an outside member from joining (agents keep out of the room from then on), a nickname
   clash is refused (with a local member's username or shown name too, compared without case, letter width, spaces and
   invisible characters; look-alike letters of two alphabets are not compared), the members see each as `<nick>
-  (<server>)`, a room holds at most 1000 people of other servers and 500 of one, a person at most 10 apps, and its
+  (<server>)`, a room holds at most 1000 people of other servers and 500 of one (2000 of their apps, and 1000), a person
+  at most 10 apps, and its
   messages are reflected only to the room's remote occupants. One a moderator took out loses every occupant row with the
   removal and is refused until a moderator invites them; a blocked domain's occupants, and its subdomains', are out with
   the block. The block closes the domain's streams both ways and ends its federated calls within 10 seconds on each node
@@ -756,7 +763,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
-  stream's authenticated domain, checked by `receive#PhoneCall`), else it is terminated `decline`; the call then meets
+  stream's authenticated domain, checked by `receive#PhoneCall`), else it is terminated `decline`; that is asked off the
+  engine's loop (`src/sip/routing.rs`), for so many calls of one server or bridge and in all at once, so no server's
+  calls keep the engine from hanging up, dialing or placing an emergency call; the call then meets
   the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here,
   by its id, the way it came (federation or the bridge) and the bare JID of its peer (`JingleSignal::is_of`),
   or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of

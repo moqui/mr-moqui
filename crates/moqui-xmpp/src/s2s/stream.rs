@@ -42,7 +42,7 @@ use tokio_rustls::TlsConnector;
 
 use super::dialback::{self, Dialback, Kind};
 use super::limits::Lists;
-use super::pool::Cmd;
+use super::pool::{Cmd, Queued};
 use super::{cert, resolve, Counters, S2s};
 use crate::conn::ByteStream;
 use crate::framing::{self, Frame, FramingError, StreamReader};
@@ -59,6 +59,8 @@ const AUTHENTICATE_WITHIN: Duration = Duration::from_secs(60);
 const PENDING_DIALBACK: usize = 16;
 /// The remote domains one inbound stream may be authenticated for: a server of more opens another.
 const DOMAINS_PER_STREAM: usize = 128;
+/// How long a stanza past a rate waits with its stream before it is dropped.
+const PAST_RATE: Duration = Duration::from_secs(10);
 /// An outbound stream that only verified dialback keys closes this long after the last, if nothing else came for it.
 const VERIFY_IDLE: Duration = Duration::from_secs(30);
 
@@ -208,6 +210,11 @@ impl Xml {
         self.raw(&framing::write(element)).await
     }
 
+    /// Take stanzas of up to `max_stanza` bytes from now on.
+    pub(super) fn set_max(&mut self, max_stanza: usize) {
+        self.reader.set_max(max_stanza);
+    }
+
     /// Start a new XML document (after STARTTLS and after SASL).
     pub(super) fn reset(&mut self) {
         self.reader.reset();
@@ -278,7 +285,8 @@ where
     s2s.counters.inbound_open.fetch_add(1, Ordering::Relaxed);
     let mut inbound = Inbound {
         peer_certs: io.peer_certs(),
-        xml: Xml::new(io, s2s.config.max_stanza_bytes),
+        // the longest stanza once a domain is authenticated ([`Inbound::authenticated`])
+        xml: Xml::new(io, s2s.config.max_stanza_bytes.min(framing::UNAUTHENTICATED_MAX)),
         s2s: Arc::clone(&s2s),
         peer,
         awaiting_header: true,
@@ -411,6 +419,13 @@ impl Inbound {
     /// Whether the peer's certificate proves `domain`.
     fn cert_proves(&self, domain: &str) -> bool {
         cert::valid_for(domain, &self.peer_certs, &self.s2s.tls.roots)
+    }
+
+    /// `domain` is authenticated on this stream, whose stanzas may be as long as the setting from now on; false when it
+    /// was before.
+    fn authenticated(&mut self, domain: String) -> bool {
+        self.xml.set_max(self.s2s.config.max_stanza_bytes);
+        self.authed.insert(domain)
     }
 
     async fn on_open(&mut self, header: &BTreeMap<String, String>) {
@@ -577,7 +592,7 @@ impl Inbound {
             return;
         }
         Counters::add(&self.s2s.counters.inbound_by_cert);
-        self.authed.insert(remote);
+        self.authenticated(remote);
         self.sasl_done = true;
         self.restart();
     }
@@ -614,7 +629,7 @@ impl Inbound {
         }
         if self.cert_proves(&originating) {
             Counters::add(&self.s2s.counters.inbound_by_cert);
-            self.authed.insert(originating.clone());
+            self.authenticated(originating.clone());
             return self
                 .send(&dialback::result_answer(&receiving, &originating, true))
                 .await;
@@ -654,7 +669,7 @@ impl Inbound {
 
     async fn on_verdict(&mut self, verdict: Verdict) {
         self.pending.remove(&verdict.originating);
-        if verdict.valid && self.authed.insert(verdict.originating.clone()) {
+        if verdict.valid && self.authenticated(verdict.originating.clone()) {
             Counters::add(&self.s2s.counters.inbound_by_dialback);
         }
         if !verdict.valid {
@@ -680,6 +695,31 @@ impl Inbound {
             );
         self.send(&dialback::verify_answer(&request.to, &request.from, &request.id, valid))
             .await;
+    }
+
+    /// Take a stanza of `domain` from the rates ([`super::limits`]), waiting while it is past one: the stream is not read
+    /// meanwhile, so what its server sends waits there. False when it is dropped: its turn is not within [`PAST_RATE`]
+    /// (the domain keeps more streams busy than its rate serves), its domain was blocked meanwhile, or federation stopped.
+    async fn within_rates(&mut self, domain: &str) -> bool {
+        let source = self.peer.ip();
+        let Some(mut wait) = self.s2s.limits.wait(domain, source, Instant::now()) else {
+            return true;
+        };
+        Counters::add(&self.s2s.counters.rate_limited);
+        let mut stop = self.s2s.stopping();
+        let waiting = Instant::now();
+        while waiting.elapsed() + wait < PAST_RATE {
+            tokio::select! {
+                () = tokio::time::sleep(wait.clamp(Duration::from_millis(5), Duration::from_secs(1))) => {}
+                () = stopped(&mut stop) => return false,
+            }
+            match self.s2s.limits.wait(domain, source, Instant::now()) {
+                None => return !self.is_refused(domain),
+                Some(more) => wait = more,
+            }
+        }
+        tracing::debug!("XMPP s2s: a stanza from {domain} dropped past its rate");
+        false
     }
 
     /// A stanza: from an authenticated domain to one of ours (RFC 6120 §4.9.3, §8.1.1), within the rates, handed on once
@@ -711,9 +751,7 @@ impl Inbound {
             return;
         }
         self.ours.insert(to.domain);
-        if !self.s2s.limits.allow(&from.domain, self.peer.ip(), Instant::now()) {
-            Counters::add(&self.s2s.counters.rate_limited);
-            tracing::debug!("XMPP s2s: a stanza from {} dropped past its rate", from.domain);
+        if !self.within_rates(&from.domain).await {
             return;
         }
         // an iq's answer goes to the request that waits for it, which is no new work
@@ -813,25 +851,25 @@ pub(crate) async fn outbound(
 
 /// What becomes of what waited on a stream that ended: returned to its senders when the domain could not be reached
 /// or refused us; what came after an idle or remote close goes to a new stream.
-fn finish(s2s: &Arc<S2s>, domain: &str, ending: Ending, queue: VecDeque<(Element, Instant)>, late: Vec<Cmd>) {
+fn finish(s2s: &Arc<S2s>, domain: &str, ending: Ending, queue: VecDeque<Queued>, late: Vec<Cmd>) {
     let condition = match ending {
         Ending::Stopped => return,
         Ending::Failed(condition) => condition,
         Ending::Idle | Ending::Closed => "remote-server-not-found",
     };
-    for (stanza, _) in queue {
-        s2s.bounce(domain, &stanza, condition);
+    for queued in queue {
+        s2s.bounce(domain, &queued.stanza, condition);
     }
     let resend = matches!(ending, Ending::Idle | Ending::Closed);
     for cmd in late {
         match cmd {
-            Cmd::Stanza(stanza, _) if resend => {
+            Cmd::Stanza(Queued { stanza, .. }) if resend => {
                 if let Err(err) = s2s.send(stanza.clone()) {
                     tracing::debug!("XMPP s2s: a stanza for {domain} not sent: {err}");
                     s2s.bounce(domain, &stanza, condition);
                 }
             }
-            Cmd::Stanza(stanza, _) => s2s.bounce(domain, &stanza, condition),
+            Cmd::Stanza(queued) => s2s.bounce(domain, &queued.stanza, condition),
             verify @ Cmd::Verify { .. } if resend => {
                 let _ = s2s.pool.submit(s2s, domain, verify);
             }
@@ -877,7 +915,8 @@ async fn negotiate(s2s: &Arc<S2s>, domain: &str) -> Result<Negotiated, String> {
 /// it and we present a certificate.
 async fn open(s2s: &Arc<S2s>, domain: &str, io: Io) -> Result<Negotiated, String> {
     let primary = s2s.primary();
-    let mut xml = Xml::new(io, s2s.config.max_stanza_bytes);
+    // what comes back on our own stream is features and answers, no stanza
+    let mut xml = Xml::new(io, s2s.config.max_stanza_bytes.min(framing::UNAUTHENTICATED_MAX));
     let mut external = false;
     let mut tried_external = false;
     loop {
@@ -965,8 +1004,8 @@ struct Outgoing {
     authed: HashSet<String>,
     /// Our domains whose `<db:result>` waits for an answer, and since when.
     asked: HashMap<String, Instant>,
-    /// Stanzas waiting for their domain to be authenticated, and since when.
-    queue: VecDeque<(Element, Instant)>,
+    /// Stanzas waiting for their domain to be authenticated.
+    queue: VecDeque<Queued>,
     /// Dialback verifications asked of the remote, by (our domain, stream id).
     verifies: HashMap<(String, String), oneshot::Sender<bool>>,
     last_active: Instant,
@@ -1019,8 +1058,8 @@ impl Outgoing {
                     Err(End::Gone) => return Ending::Closed,
                 },
                 cmd = rx.recv() => match cmd {
-                    Some(Cmd::Stanza(stanza, at)) => {
-                        if !self.on_stanza(stanza, at).await {
+                    Some(Cmd::Stanza(queued)) => {
+                        if !self.on_stanza(queued).await {
                             return Ending::Closed;
                         }
                     }
@@ -1065,38 +1104,46 @@ impl Outgoing {
     }
 
     /// A stanza to send: now when its domain is authenticated, else queued and its domain asked for.
-    async fn on_stanza(&mut self, stanza: Element, at: Instant) -> bool {
+    async fn on_stanza(&mut self, queued: Queued) -> bool {
         self.carried = true;
-        let ours = jids::parse(&attr(&stanza, "from"))
+        let ours = jids::parse(&attr(&queued.stanza, "from"))
             .map(|address| address.domain)
             .unwrap_or_default();
         if self.authed.contains(&ours) {
-            self.last_active = Instant::now();
-            return self.xml.send(&renamespace(stanza, ns::CLIENT, ns::SERVER)).await;
+            return self.send_queued(queued).await;
         }
-        self.queue.push_back((stanza, at));
+        self.queue.push_back(queued);
         if self.asked.contains_key(&ours) {
             return true;
         }
         self.ask(&ours).await
     }
 
+    /// Send a queued stanza, whose domain is authenticated; false when the connection failed.
+    async fn send_queued(&mut self, queued: Queued) -> bool {
+        self.last_active = Instant::now();
+        // its memory counts until it is written
+        let Queued {
+            stanza, held: _held, ..
+        } = queued;
+        self.xml.send(&renamespace(stanza, ns::CLIENT, ns::SERVER)).await
+    }
+
     /// Send the queued stanzas of our domain `ours`, now authenticated.
     async fn flush(&mut self, ours: &str) -> bool {
         let mut rest = VecDeque::with_capacity(self.queue.len());
         let mut ready = Vec::new();
-        for (stanza, at) in self.queue.drain(..) {
-            let from = jids::parse(&attr(&stanza, "from")).map(|address| address.domain);
+        for queued in self.queue.drain(..) {
+            let from = jids::parse(&attr(&queued.stanza, "from")).map(|address| address.domain);
             if from.as_deref() == Some(ours) {
-                ready.push(stanza);
+                ready.push(queued);
             } else {
-                rest.push_back((stanza, at));
+                rest.push_back(queued);
             }
         }
         self.queue = rest;
-        for stanza in ready {
-            self.last_active = Instant::now();
-            if !self.xml.send(&renamespace(stanza, ns::CLIENT, ns::SERVER)).await {
+        for queued in ready {
+            if !self.send_queued(queued).await {
                 return false;
             }
         }
@@ -1152,7 +1199,7 @@ impl Outgoing {
     fn bounce_from(&mut self, ours: &str, condition: &str) {
         let s2s = Arc::clone(&self.s2s);
         let domain = self.domain.clone();
-        self.queue.retain(|(stanza, _)| {
+        self.queue.retain(|Queued { stanza, .. }| {
             let from = jids::parse(&attr(stanza, "from")).map(|address| address.domain);
             if from.as_deref() == Some(ours) {
                 s2s.bounce(&domain, stanza, condition);
@@ -1182,7 +1229,7 @@ impl Outgoing {
         }
         let s2s = Arc::clone(&self.s2s);
         let domain = self.domain.clone();
-        self.queue.retain(|(stanza, at)| {
+        self.queue.retain(|Queued { stanza, at, .. }| {
             if at.elapsed() > timeout {
                 s2s.bounce(&domain, stanza, "remote-server-timeout");
                 false
