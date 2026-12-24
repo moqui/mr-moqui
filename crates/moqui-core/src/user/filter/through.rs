@@ -129,14 +129,16 @@ impl Rules<'_> {
             let mut carried: Vec<&FilterParent> = Vec::new();
             if let FilterParents::Held(parents) = &entity.filter_parents {
                 for parent in parents {
-                    if let Some(carrier) = carrier(view, member, parent) {
+                    if let Some(carrier) = carrier(&model, view, member, parent) {
                         carried.push(parent);
                         held.extend(self.left_out(&sets, view, carrier, filtered)?);
                     }
                 }
             }
             let rule = self.through(&sets, entity, &carried)?;
-            held.extend(named(entity, rule).map(|(name, condition)| (name, of_member(view, member, condition))));
+            held.extend(
+                named(entity, rule).map(|(name, condition)| (name, of_member(&model, view, member, condition))),
+            );
         }
         Ok(held)
     }
@@ -358,21 +360,26 @@ fn names_none<'p>(parents: impl Iterator<Item = &'p FilterParent>) -> Condition 
 /// `condition`, on the fields of the member's entity, in a find of the view. In a data document's view a record with none
 /// of an optional member's stays, and one whose member is outside the condition does not, as with a filter on the member
 /// itself (`document_conditions`).
-fn of_member(view: &EntityDefinition, member: &MemberEntity, condition: Condition) -> Condition {
+fn of_member(model: &EntityModel, view: &EntityDefinition, member: &MemberEntity, condition: Condition) -> Condition {
     let alias = member.entity_alias.as_str();
     if !view.full_name.starts_with(DOCUMENT_PREFIX) {
         return Condition::of_member(alias, condition);
     }
     let held = condition.map_fields(&mut |field: FieldRef| FieldRef::aliased(alias, field.name));
-    super::or_no_member(member, held)
+    super::or_no_member(model, member, held)
 }
 
 /// The member of the view that has the record `parent` names for each row of `member`: the one `member` is joined from by
 /// the mark's fields, or one joined from it by them, where the view has no row without either.
-fn carrier<'v>(view: &'v EntityDefinition, member: &MemberEntity, parent: &FilterParent) -> Option<&'v MemberEntity> {
+fn carrier<'v>(
+    model: &EntityModel,
+    view: &'v EntityDefinition,
+    member: &MemberEntity,
+    parent: &FilterParent,
+) -> Option<&'v MemberEntity> {
     let joined_by = |of: &MemberEntity, own_field_first: bool| {
         parent.key_pairs.iter().all(|(field, related)| {
-            super::join_fields(of).any(|(from, to)| {
+            model.join_pairs(of).iter().any(|(from, to)| {
                 if own_field_first {
                     from == field && to == related
                 } else {
