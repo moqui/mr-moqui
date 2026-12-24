@@ -397,3 +397,32 @@ fn a_chat_line_needs_the_command_line_switch_and_ssh_shell() {
     };
     assert_eq!(super::check_chat(off, &shell), Err(super::Refusal::NotAvailable));
 }
+
+/// The command line asks a browser and a device's node for the recent sign-in as it is opened, on the server's own machine
+/// too; an SSH connection signed in for it, the Desktop app in process is its user's program, and the apps terminal runs
+/// no code. (That it stays open afterwards: moqui-core `service/recent_auth_tests.rs`.)
+#[test]
+fn the_command_line_asks_for_a_recent_sign_in_as_it_is_opened() {
+    use super::{check_opened, Kind, Refusal};
+    let page = |via| {
+        facts(
+            "127.0.0.1",
+            via,
+            false,
+            &[("host", "localhost:8080"), ("origin", "http://localhost:8080")],
+        )
+    };
+    let local = page(RequestVia::Direct);
+    let five_minutes = std::cell::Cell::new(0);
+    let old = |millis: i64| {
+        five_minutes.set(millis);
+        false
+    };
+    assert_eq!(check_opened(Kind::Command, &local, &old), Err(Refusal::ReauthRequired));
+    assert_eq!(five_minutes.get(), 300_000);
+    assert_eq!(check_opened(Kind::Command, &local, &|_| true), Ok(()));
+    assert_eq!(check_opened(Kind::Apps, &local, &old), Ok(()));
+    assert_eq!(check_opened(Kind::Command, &page(RequestVia::InProcess), &old), Ok(()));
+    let ssh = Facts { ssh: true, ..local };
+    assert_eq!(check_opened(Kind::Command, &ssh, &old), Ok(()));
+}

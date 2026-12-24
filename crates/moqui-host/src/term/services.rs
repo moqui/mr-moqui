@@ -315,7 +315,9 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
     let ticket = text(parameters, "ticket");
     let recent =
         |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &username, millis);
-    if let Err(refusal) = access::check(access::Switches::of(&factory), kind, &facts, &permitted, &recent) {
+    if let Err(refusal) = access::check(access::Switches::of(&factory), kind, &facts, &permitted, &recent)
+        .and_then(|()| access::check_opened(kind, &facts, &recent))
+    {
         tracing::info!("terminal {} session refused for {username}: {refusal:?}", kind.as_str());
         return refuse(refusal.code(), refusal.message());
     }

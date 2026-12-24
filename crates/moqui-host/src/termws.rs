@@ -369,13 +369,11 @@ async fn may_attach(
         let recent = |millis: i64| {
             (!by_key && moqui_core::user::recent_auth(millis)) || registry.ticket_holds(&ticket, &username, millis)
         };
-        Ok(access::check(
-            access::Switches::of(factory),
-            kind,
-            &facts,
-            &permitted,
-            &recent,
-        ))
+        let checked = access::check(access::Switches::of(factory), kind, &facts, &permitted, &recent);
+        if viewer {
+            return Ok(checked);
+        }
+        Ok(checked.and_then(|()| access::check_opened(kind, &facts, &recent)))
     })
     .await;
     checked.unwrap_or(Err(Refusal::NotAvailable))

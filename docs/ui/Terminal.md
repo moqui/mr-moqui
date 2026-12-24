@@ -318,7 +318,11 @@ apps session cannot be driven.
   both on a dev instance (`instance@purpose` dev), and a build with the dev tools (Maximal, Debug; not Lite or
   Enterprise). john.doe has both in the demo data; a plain `ADMIN` member gets the apps.
 - **From this machine** (a loopback peer, no forwarding header, the server's own loopback origin; or the Desktop app's
-  node in process) nothing more is asked.
+  node in process) nothing more is asked of a host session.
+- **The command line asks as it is opened** for a sign-in in the last five minutes, on this machine too, as its `js` runs
+  code on the server ([Recent sign-in](../security/Recent-Auth.md#administrators-tools)). It stays open to the browser session
+  while it is used, to an hour without, so a new window or tab of it asks nothing more. The Desktop app's own node in
+  process is not asked.
 - **From anywhere else** (a LAN, a VPN, the edge node, a tunnel tool or a proxy on this machine) the command line and
   host sessions need `moqui_conf__terminal__remote=true`, HTTPS, and a sign-in within the last hour, asked when a session is opened
   and when a window attaches to one. A dev server with remote on says so in its log at start.
