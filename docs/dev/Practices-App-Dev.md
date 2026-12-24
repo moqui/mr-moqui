@@ -308,6 +308,8 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   - Rows held by the people or things joined to them take a map with `_exists`, which the database answers row by row, rather than
     a list of their ids: `({_exists: "mantle.work.effort.WorkEffortParty", _on: {workEffortId: "workEffortId"}, _where: {partyId: me}})`.
   - A set for one more kind of user names the set it is like in `includeFilterSetId` and has only the filters that differ.
+    `_on` and `_where` are both needed (`_where: {}` for any record), and an index of the named entity begins with the
+    fields of `_on`.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system

@@ -262,7 +262,10 @@ fn admitted_as_written(
     let (facade, filters) = match filters {
         Ok(found) => found,
         Err(err) => {
-            tracing::error!(entity = %entity_name, error = %err, "could not read the write maps of {entity_name}: {err}");
+            note_closed(
+                entity_name,
+                &format!("could not read the write maps of {entity_name}: {err}"),
+            );
             return admitted;
         }
     };
@@ -292,7 +295,10 @@ fn admitted_as_written(
             }
             Ok(_) => {}
             Err(err) => {
-                tracing::error!(entity = %entity_name, error = %err, "write map of filter {} failed closed: {err}", filter.id);
+                note_closed(
+                    entity_name,
+                    &format!("write map of filter {} failed closed: {err}", filter.id),
+                );
             }
         }
     }
@@ -349,8 +355,36 @@ fn apply_filters(target: &Target<'_>, condition: Option<Condition>) -> Option<Co
 }
 
 fn log_closed(target: &Target<'_>, err: &Error) {
+    let name = target.name();
+    note_closed(name, &format!("entity filter failed closed on {name}: {err}"));
+}
+
+/// The most reasons counted at a time; past it the counts start again.
+const MAX_CLOSED: usize = 1_000;
+
+/// Log that a filter which cannot be computed closed a find or a write: an error the first time for an entity and reason
+/// since the authorization records changed, again at each tenfold with the count, and at debug level between, so a rule
+/// that is wrong on a busy entity does not fill the log.
+fn note_closed(entity_name: &str, message: &str) {
+    static CLOSED: Mutex<(u64, BTreeMap<String, u64>)> = Mutex::new((0, BTreeMap::new()));
+    let times = {
+        let mut closed = moqui_lib::sync::lock(&CLOSED);
+        let now = generation();
+        if closed.0 != now || closed.1.len() >= MAX_CLOSED {
+            *closed = (now, BTreeMap::new());
+        }
+        let times = closed.1.entry(format!("{entity_name}\u{1}{message}")).or_default();
+        *times += 1;
+        *times
+    };
     // the entity and the reason in the message, which the console log shows without the fields
-    tracing::error!(entity = %target.name(), error = %err, "entity filter failed closed on {}: {err}", target.name());
+    if times == 1 {
+        tracing::error!(entity = %entity_name, "{message}");
+    } else if times.checked_ilog10().is_some_and(|power| 10_u64.pow(power) == times) {
+        tracing::error!(entity = %entity_name, times, "{message} ({times} times)");
+    } else {
+        tracing::debug!(entity = %entity_name, times, "{message}");
+    }
 }
 
 /// Run `body` with the `ec.user.context` values as its whole context, as Java pushes the user context to evaluate apply
@@ -1225,6 +1259,7 @@ fn map_conditions(
     (join_or, comparison): (bool, &str),
     allow_missing: bool,
 ) -> Result<Option<Condition>, moqui_lib::error::Error> {
+    check_keys(map)?;
     let comparison = match map.get("_comp").map(to_plain_string) {
         Some(operator) => comparison_enum(&operator)?,
         None => comparison.to_string(),
@@ -1276,6 +1311,32 @@ fn map_conditions(
         }
     }
     Ok(join_conditions(parts, join_or))
+}
+
+/// Refuse a map with a key of its own that means nothing, or one without what it goes with: such a map would ask for less
+/// than it says.
+fn check_keys(map: &BTreeMap<String, Value>) -> Result<(), moqui_lib::error::Error> {
+    let wrong = |what: String| Err(moqui_lib::error::Error::new(format!("a filter map {what}")));
+    for (key, value) in map.iter().filter(|(key, _)| key.starts_with('_')) {
+        match key.as_str() {
+            "_comp" | "_join" => {}
+            "_list" => match value {
+                Value::List(items) if items.iter().all(|item| matches!(item, Value::Map(_))) => {}
+                _ => return wrong("has a _list that is no list of maps".to_string()),
+            },
+            "_exists" => {
+                for part in ["_on", "_where"] {
+                    if !matches!(map.get(part), Some(Value::Map(_))) {
+                        return wrong(format!("has _exists and no map {part} with it"));
+                    }
+                }
+            }
+            "_on" | "_where" if map.contains_key("_exists") => {}
+            "_on" | "_where" => return wrong(format!("has {key} and no _exists")),
+            other => return wrong(format!("has the key {other}, which is none it may have")),
+        }
+    }
+    Ok(())
 }
 
 /// What a find of `entity` calls `field` of the filter's entity; none when the set allows a view without an alias for it.

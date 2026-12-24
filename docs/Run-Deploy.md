@@ -2213,6 +2213,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
    Dev Assist's `dev-explore` and `dev-review` find nothing.
 
+   A `filterMap` or `writeMap` of the installation's own closes its entity when it has a key that begins with `_` and is not
+   `_comp`, `_join`, `_list` or `_exists` with its `_on` and `_where`; before, such a key was passed over. The log says
+   `entity filter failed closed` with the entity and the key.
+
    Since December 2026 a write outside the entity filters of the user's grant is refused. Load the filters that say what a
    user may create, which the upgrade notes of mr-mantle and mr-marble name, before the start. A person who may not write a
    record sees `User ... is not authorized for AT_ENTITY [the record's entity] action create` (or `update`), or that the value
