@@ -820,7 +820,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | Setting | Default | What it does |
 |---|---|---|
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
-| `entity-facade@sync-account-identity` | `false` | Whether an entity sync may change who an account here is (its username, email address, external id, end date, disabled flag and the rest), for a replica that follows its source's accounts: whoever controls the source then decides who signs in here. Off, an account here keeps its own (the log names it) and the rest of the sync is stored; a new account is taken either way, and a password never is |
+| `entity-facade@sync-account-identity` | `false` | Whether an entity sync may change who an account here is (its username, email address, external id, end date, disabled flag and the rest), for a replica that follows its source's accounts: whoever controls the source then decides who signs in here. Off, an account here keeps its own (the log names it) and the rest of the sync is stored; a new account is taken either way, and a password never is. Turned on later, it does not send again what changed before: turn it on before the first sync, or clear the sync's `lastSuccessfulSyncTime` |
 | `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
@@ -2208,7 +2208,9 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   account that the replica has keeps its own sign-in fields (username, address, end date, flags) while the rest is
   stored. A replica that has to follow the changes of its source's accounts sets
   `entity-facade@sync-account-identity="true"`. Update both servers of a sync together: an older source still sends such
-  rows, and the replica then refuses that sync.
+  rows, and the replica then refuses that sync. A row that names one of a left-out entity which is not on the replica (an
+  order its `SystemMessageRemote`, a message its `EmailServer`) still fails the sync: make those there first, or leave
+  the entity that names them out of the sync.
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

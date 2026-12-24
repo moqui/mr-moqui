@@ -2065,7 +2065,7 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         // script says protectUserAccounts(false)
         take_account_identity: matches!(options.get("protectUserAccounts"), Some(Value::Bool(false))),
         keep_account_identity: false,
-        refused_packages: Vec::new(),
+        from_sync_partner: false,
         csv_entity_name: Some(text("csvEntityName")).filter(|name| !name.is_empty()),
         csv_field_names: list("csvFieldNames"),
         csv_delimiter: text("csvDelimiter").chars().next(),
