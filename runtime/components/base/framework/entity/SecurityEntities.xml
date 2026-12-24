@@ -220,8 +220,13 @@ along with this software (see the LICENSE.md file). If not, see
                 An Active binding without a Member binding is a protected grant. Other says that the set limits its users in
                 place of an organization filter, as to a client's own projects; it is no organization limit.</description>
         </field>
+        <field name="includeFilterSetId" type="id"><description>A set whose filters are this set's too, on each entity this
+            set has no filter on but some that are someRecordsOnly, which count beside them. The included set's applyCond, organizationScope and allowMissingAlias do not
+            count.</description></field>
         <field name="allowMissingAlias" type="text-indicator">
             <description>By default if a filterMap refers to a field not aliased in a view-entity there will be an error, set this to Y to do the query anyway</description></field>
+        <relationship type="one-nofk" title="Include" related="moqui.security.EntityFilterSet" short-alias="includeSet">
+            <key-map field-name="includeFilterSetId" related="entityFilterSetId"/></relationship>
         <relationship type="many" related="moqui.security.EntityFilter" short-alias="filters">
             <key-map field-name="entityFilterSetId"/></relationship>
     </entity>
@@ -237,7 +242,16 @@ along with this software (see the LICENSE.md file). If not, see
 
             If the value evaluates to a Collection the default comparison operator is IN, otherwise default is EQUALS.
             If a Collection is empty results in a false constraint, unless using a NOT* comparison operator.
+
+            A filter counts in place of the filter-through marks of the entity's relationships. One with no map leaves the
+            entity without a rule in this set.
         </description></field>
+        <field name="emptyMeans" type="id"><description>What a record is where every field filterMap names is empty. With
+            none it is held to filterMap as any other. shared: all find it, and only one with emptyPermissionId, or whom the
+            set does not hold, writes it. intake: it is held to filterMap in a find, and all may create one, for others to
+            take up.</description></field>
+        <field name="emptyPermissionId" type="text-short"><description>The permission (UserPermission) whose holder finds and
+            writes a record where every field filterMap names is empty.</description></field>
         <field name="writeMap" type="text-long"><description>
             A map as filterMap is one, for rows the user may write that filterMap does not match: a row as a create or an
             update leaves it is admitted when it matches filterMap or this. Needed where filterMap lists the rows by id,

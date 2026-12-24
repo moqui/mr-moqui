@@ -80,7 +80,6 @@ addon/mr-boss/service/ironstone/projects/ProjectRequestServices.xml toMillis
 addon/mr-boss/service/ironstone/projects/ProjectServices.xml enumText
 addon/mr-boss/service/ironstone/projects/ProjectServices.xml statusText
 addon/mr-boss/service/ironstone/projects/ResourceServices.xml millis
-addon/mr-boss/service/ironstone/projects/WorkItemServices.xml dayText
 addon/mr-boss/service/ironstone/projects/WorkItemServices.xml toMillis
 addon/mr-boss/service/ironstone/purchasing/Agreements.js dec
 addon/mr-boss/service/ironstone/purchasing/Awards.js quantityText

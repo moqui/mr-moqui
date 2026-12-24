@@ -761,6 +761,11 @@ interface MoquiEntityFacade {
         (MoquiMap & { entityName: string; fieldName: string; type: string; inDbView: boolean; deprecated: boolean })[];
     getEntityDefinition(entityName: string): (MoquiMap & {
         entityInfo: MoquiMap & { deprecated: boolean; rebuilt: boolean; runtime: boolean };
+        /** The records that hold this one for the entity filters; null when a mark does not lead to one record. */
+        filterParents: { entityName: string; through: "all" | "any"; empty: "nobody" | "shared" }[] | null;
+        /** A view's members, each with its own fields that the view has a plain alias of; null for an entity. */
+        memberEntities: { entityAlias: string; entityName: string; optional: boolean; aggregated: boolean;
+            fieldNames: string[] }[] | null;
         getFieldInfo(fieldName: string): (MoquiMap & { name: string; type: string; isPk: boolean; deprecated: boolean }) | null;
     }) | null;
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
@@ -1520,6 +1525,8 @@ declare function agentTools(path: string): {
 /** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change;
  * with `inverse` {value, inverse, messages}, and with `takeBack` the call undone by that inverse. */
 declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean; inverse?: boolean; takeBack?: unknown }): unknown;
+/** In a spec: the entity filters that failed closed while `fn` ran, each entity and reason once. */
+declare function closedFilters(fn: () => unknown): { entityName: string; message: string }[];
 
 /** `ec.transaction`: the transaction of the default entity group, as Java's `TransactionFacade`. */
 interface MoquiTransactionFacade {
@@ -2116,6 +2123,11 @@ interface MoquiScreenRenderer {
     isAgentRender(): boolean;
     /** The screen rendering now stands at a preview's proposed text (a dev-aide change set, a screen-xml canvas): the macros write a placeholder for its render-mode text, qvt and templates. */
     isOverlaid(): boolean;
+    /** The form and the view whose rows a request asks for on their own; null in any other render. */
+    getListRows(): { formId: string; view: string } | null;
+    /** What is written from here to `endListRows` is the answer to a request for the rows of a view. */
+    startListRows(): void;
+    endListRows(): void;
     doBoundaryComments(): boolean;
     encodeHtml(text: unknown): string;
     getActiveScreenDef(): MoquiScreenDefInfo;

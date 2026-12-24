@@ -2407,6 +2407,53 @@ all types there adds `confirmDemoData=true`. Development and test instances load
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 
+#### What an existing installation loads and looks for first
+
+A new database needs nothing of this. For a database made before December 2026, read it before step 1 of
+[the steps](#the-steps) and do the loads after step 4, with the server stopped and the new version in place. What each
+load brings, and what people notice, is in the upgrade notes of the components:
+[mr-mantle](../runtime/components/addon/mr-mantle/docs/Upgrading.md),
+[mr-boss](../runtime/components/addon/mr-boss/docs/Upgrading.md) and
+[mr-marble](../runtime/components/addon/mr-marble/docs/Upgrading.md). Try it on a copy of the data first.
+
+**Before the upgrade, look for:**
+
+| What | Why | More |
+|---|---|---|
+| An embedded database of an earlier build | The new version does not start on it and changes nothing in it. Save it with the old build's `moqui save-db` before the binary is replaced | [Embedded Postgres](#embedded-postgres) |
+| Records without an organization: badges, tracking codes, message templates, campaigns, contact lists, segments, sales opportunities, groups of stores | Users limited to their organizations no longer find them. Give each its organization | mr-mantle: [settings and marketing](../runtime/components/addon/mr-mantle/docs/Upgrading.md#organization-filters-settings-marketing-messages-plans-and-facilities-december-2026), [sales, messages and stores](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-sales-marketing-message-and-store-records-december-2026) |
+| Customer service settings without an organization: policies, request types, routes, rules, knowledge sources | The same, and the services use none that names no organization | mr-mantle: [requests and customer service](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-a-request-and-customer-services-settings-december-2026) |
+| Public sites | Each needs an owner organization, given after the upgrade by an administrator with no limit. Until then only that administrator and the site's named Owners administer it | mr-mantle: [public sites](../runtime/components/addon/mr-mantle/docs/Upgrading.md#a-public-site-belongs-to-an-organization-december-2026) |
+| Who gives the bundles of payroll, treasury, human resources and cases, and Marble's Work and Setup | From then on only an access administrator does. Look also at who is in Marble's Setup | mr-boss: [bundles](../runtime/components/addon/mr-boss/docs/Upgrading.md#bundles-only-an-access-administrator-gives-december-2026); mr-marble: [Work](../runtime/components/addon/mr-marble/docs/Upgrading.md#marbleerpwork-is-given-by-an-access-administrator-december-2026), [Setup](../runtime/components/addon/mr-marble/docs/Upgrading.md#marbleerpsetup-makes-people-staff-december-2026) |
+| The installation's own changes to filter sets, groups, grants and jobs | The loads write the shipped rows again. Note the changes, and make them again afterwards | each component's notes |
+| The installation's own filters, views, reports, screens and services | A filter that lists records by id needs a `writeMap`. A page that reads the parts of a record directly finds less. A service that writes past the caller's filters checks the caller first | step 5 of [the steps](#the-steps); [Practices-App-Dev](dev/Practices-App-Dev.md) |
+
+**Load, in this order.** Files are named by their place in a checkout; on a server installed as above, `runtime/` is
+its directory, so a location begins with `components/`.
+
+1. An embedded database that was saved: move `runtime/db/embedded` away and restore the dump with `moqui load-save`.
+2. The seed data: `moqui load types=seed`. On an external database whose user may not alter tables, add the new columns
+   that step 5 of the steps names before this.
+3. Mantle's files in `runtime/components/addon/mr-mantle/data/15-seed-initial/`, each with `moqui load location=...`:
+   `AreaFilters.xml`, `OrganizationFilters.xml` and `ServicesAndJobs.xml` (the job that gives the weeks of before their
+   organization); and `Accounting.xml` before an organization sets an amount above which a payment needs a second person.
+4. With MR BOSS, in `runtime/components/addon/mr-boss/data/`: `BossSetupData02Projects.xml`,
+   `BossSetupData06CommerceAndAdmin.xml`, `BossSetupData08CapabilityRegistry.xml`, `BossSetupData14PeopleAccess.xml` and
+   `BossSetupPeopleReportData.xml`; for the payment amount also `BossAccountingSetupData.xml` and
+   `BossSetupOperationGrantsData.xml`.
+5. With MR Marble, `runtime/components/addon/mr-marble/data/ZmeMarbleErpSetupGroupsData.xml`.
+6. The installation's own changes, made again.
+
+**After the start:**
+
+- With MR Marble, delete the rows that its filter set had before ([Marble's organization filters are
+  Mantle's](../runtime/components/addon/mr-marble/docs/Upgrading.md#marbles-organization-filters-are-mantles-dec-23-2026)).
+- Give the public sites their organizations.
+- Sign in as a user limited to one organization, open the lists they work in and make a record. The log names each write
+  that the filters refuse; step 5 says how to let such writes go on while a filter is corrected.
+
+#### The steps
+
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 
    ```sh
@@ -2437,14 +2484,21 @@ all types there adds `confirmDemoData=true`. Development and test instances load
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
    without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
-   and `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, without either of which every find of a user with entity
-   filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`, without which no managed credential
-   is rotated). New seed data is not loaded on its own. To load it, stop the server, run
-   `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it again. Leave out `seed-initial`, whose rows the deployment may have changed since.
+   `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, `entity_filter.empty_means`, `VARCHAR(40)`,
+   `EntityFilter.emptyMeans`, `entity_filter.empty_permission_id`, `VARCHAR(63)`, `EntityFilter.emptyPermissionId`, and
+   `entity_filter_set.include_filter_set_id`, `VARCHAR(40)`, `EntityFilterSet.includeFilterSetId`, without any one of which
+   every find of a user with entity filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`,
+   without which no managed credential is rotated). New seed data is not
+   loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
+   again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
    A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
    Dev Assist's `dev-explore` and `dev-review` find nothing.
+
+   A `filterMap` or `writeMap` of the installation's own closes its entity when it has a key that begins with `_` and is not
+   `_comp`, `_join`, `_list` or `_exists` with its `_on`, `_where` and `_not`; before, such a key was passed over. The log says
+   `entity filter failed closed` with the entity and the key.
 
    Since December 2026 a write outside the entity filters of the user's grant is refused. Load the filters that say what a
    user may create, which the upgrade notes of mr-mantle and mr-marble name, before the start. A person who may not write a

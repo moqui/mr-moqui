@@ -88,7 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
                 context in place at the time each field is rendered. Defaults to "fieldValues".</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="focus-field" type="xs:string">
-            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered; can use the ${}
+                syntax to insert values from the context.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false">
             <xs:annotation><xs:documentation>Skip the starting rendered elements of the form. When used after a form
@@ -312,7 +313,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="status-type-id" type="xs:string"><xs:annotation><xs:documentation>The status type whose
                     statuses are the columns, when the rows may not show every status.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-flow-id" type="xs:string"><xs:annotation><xs:documentation>The status flow whose
-                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given.
+                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given,
+                    _NA_ when the rows are of several flows, so every column is outlined.
                     Only the hints: the transition still decides, by the record's own flow.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="all-rows" type="xs:boolean" default="false"><xs:annotation><xs:documentation>The board
                     shows every row of the find, not the list's page: while it shows, it asks the screen's form request (the
@@ -563,8 +565,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="views" type="xs:string">
             <xs:annotation><xs:documentation>The views of the list the user may switch between (IronStone style-guide §8.2), a comma
                 list of list, board, calendar and tree, the first shown first: board needs a view-board element, calendar a
-                view-calendar and tree a view-tree. A view is a client switch over the same rows, so the filters, sort, saved finds
-                and page apply to each.
+                view-calendar and tree a view-tree. Each view shows the same rows, so the filters, sort, saved finds
+                and page apply to each. The page has the rows of the view it opens with; another view's are read when it is
+                first picked, by a request that runs the screen's actions again and refuses a write in them.
                 The switch is above the list; the choice is kept as the user's LIST_VIEW_ preference for the form, and a view
                 parameter in the URL picks one. Without it, list and the view elements there are.</xs:documentation></xs:annotation>
         </xs:attribute>
@@ -1655,10 +1658,25 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="maxlength" type="xs:positiveInteger" default="512"/>
     </xs:complexType></xs:element>
     <xs:element name="text-area" substitutionGroup="SubFields"><xs:complexType>
+        <xs:sequence>
+            <xs:element minOccurs="0" maxOccurs="unbounded" ref="depends-on">
+                <xs:annotation><xs:documentation>For default-transition: a field whose value the request has, and whose change
+                    asks again.</xs:documentation></xs:annotation>
+            </xs:element>
+        </xs:sequence>
         <xs:attribute name="cols" type="xs:positiveInteger" default="60"/>
         <xs:attribute name="rows" type="xs:positiveInteger" default="3"/>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
+        <xs:attribute name="default-transition" type="xs:string">
+            <xs:annotation><xs:documentation>The transition that answers a text for the area, by the depends-on fields and the
+                parameter-map, such as a template by the type chosen. It is put in when the area is empty or still has the
+                text given before, never over what the user typed. The tui mode asks when a depends-on field changes, the
+                others also as the area is drawn.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="parameter-map" type="xs:string">
+            <xs:annotation><xs:documentation>A Map of parameters for the default-transition.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="read-only" default="false" type="boolean"/>
         <xs:attribute name="editor-type" type="xs:string">
             <xs:annotation><xs:documentation>Use a WYSIWYG editor, can be an expanded string expression (with ${}),

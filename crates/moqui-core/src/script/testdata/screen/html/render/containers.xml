@@ -31,7 +31,7 @@
         </container-panel>
         <container-dialog id="Dlg" button-text="Open" icon="fa fa-plus" condition="allowed" width="500"><label text="dialog body"/></container-dialog>
         <dynamic-container id="Dyn" transition="load"><parameter name="p" value="1"/></dynamic-container>
-        <dynamic-dialog id="DynDlg" button-text="Edit" transition="edit"><parameter name="id" from="rowId"/></dynamic-dialog>
+        <dynamic-dialog id="DynDlg" button-text="Edit" tooltip="Edit ${name}" transition="edit"><parameter name="id" from="rowId"/></dynamic-dialog>
         <button-menu text="Actions" icon="fa fa-cog" btn-type="info">
             <link url="one" text="One" link-type="anchor"/>
             <link url="two" text="Two" link-type="anchor" confirmation="Sure?"/>

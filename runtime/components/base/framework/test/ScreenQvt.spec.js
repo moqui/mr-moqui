@@ -28,7 +28,7 @@ function renderList({ saved = true, header = true, denied = false, hideNav = fal
         sri: {
             write: text => { html += text; }, buildUrl: url, makeUrlByType: url,
             getScreenUrlInstance: url, getCurrentScreenUrl: url,
-            getFormHiddenParameters: () => hidden, getFormListHeaderValues: () => ({}),
+            getFormHiddenParameters: () => hidden, getListRows: () => null, getFormListHeaderValues: () => ({}),
             getUserFormListFinds: () => finds, getUserDefaultFormListFindId: () => '', getFormListFindScreenScheduled: () => scheduled,
             getSavedFindFullLocation: (name) => '/qapps/FindThing.xml.form_list$' + name,
             pushSingleFormMapContext() {}, popContext() {}, safeCloseList() {}

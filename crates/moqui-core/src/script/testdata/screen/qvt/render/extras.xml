@@ -45,7 +45,7 @@
             <field name="serial"><default-field><text-line/><visible-when field="pick" operator="not-empty"/><require-when field="pick" value="B"/></default-field></field>
             <field name="watch"><default-field><display dynamic-transition="treeItems"><depends-on field="pick" parameter="p"/></display></default-field></field>
             <field name="between"><default-field><date-find type="time"/></default-field></field>
-            <field name="note"><default-field><text-area editor-type="md" rows="5"/></default-field></field>
+            <field name="note"><default-field><text-area editor-type="md" rows="5" default-transition="treeItems"><depends-on field="pick"/></text-area></default-field></field>
         </form-single>
         <section-iterate name="Rows" list="entries" entry="entry" paginate="true"><widgets><label text="entry ${entry.n}"/></widgets></section-iterate>
         <container-box initial="closed"><box-header title="Closed"/><box-body><label text="inside"/></box-body></container-box>

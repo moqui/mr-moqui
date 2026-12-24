@@ -1221,42 +1221,40 @@
             this.initWebSocket();
         },
 
-        // ---- OAuth sign-in popup ----
+        // ---- Work in a window of its own ----
 
-        // A mail account's sign-in with Google or Microsoft in a popup (org.moqui.mail.EmailClientServices
-        // start#OAuthSignIn, docs/interfaces/Mail-OAuth.md). Call it in the click handler: the window opens at once, so a popup
-        // blocker lets it through, then start() (the app's request to start#OAuthSignIn, a promise of {authUrl,
-        // signInId}) points it at the provider. The outcome is the one the callback page sends: a message from this
-        // page's own origin and from that window, or the same on the BroadcastChannel (a provider page can cut
-        // window.opener), else what status(signInId) (the app's request to get#OAuthStatus) says, asked every
-        // statusPollMs while the sign-in runs and at once when the window closes: the first answer that is not
-        // pending ends the wait. A window cut off from this page (Google's page sets Cross-Origin-Opener-Policy, so it
-        // reads as closed at once) is waited for cutOffWaitMs at most (3 minutes; maxWaitMs is the older name), then
-        // the result is cancelled with errorCode timedOut and the window is closed.
-        // Resolves with {status: "success" | "error" | "cancelled", errorCode, message, emailAccountId, emailAddress,
-        // expectedAddress, signInId}; no token ever reaches the page. The promise has cancel(), which closes the
-        // window and resolves it cancelled (as an aborted signal does). options: width, height, pollMs (the check of
-        // the window), statusPollMs, closedWaitMs, cutOffMs, cutOffWaitMs, signal (an AbortSignal that cancels).
-        oauthPopup: (start, status, options) => {
-            const opts = options || {};
-            const width = opts.width || 520, height = opts.height || 680;
+        // Work that is finished in another window: a provider's sign-in (oauthPopup), a payment gateway's card page. Call it
+        // in the click handler: the window opens at once, so a popup blocker lets it through, then start() (a promise of
+        // {id, url, fields} or {message}) sends it on: to url, or with fields (a map) by a form's POST to url. The result
+        // is the first of: what heard(data, id) makes of a message from this page's own origin and from that window, or of
+        // the same on the BroadcastChannel (a page there can cut window.opener); what status(id, seen) answers that is not
+        // null, asked every statusPollMs while the window is open, and at once when it closes; or ends.
+        //   heard answers a result, null for a message that is not this work's, or what is true of the window: {seen:
+        //     "shown"} (its page is there: only now can it be cut off or closed), {seen: "returned"} or {seen: "closed"}
+        //     (it is done there), which status is then asked with, once.
+        //   ends: the results of blocked(), failed(message), cancelled(id), closed(id) and timedOut(id).
+        // A window whose page cuts it off from this one (Cross-Origin-Opener-Policy) reads as closed at once: closed within
+        // cutOffMs of its opening it counts as cut off, onCutOff() is called, and it is waited for cutOffWaitMs at most.
+        // Resolves with the result. The promise has show(), which brings the window to the front, close(), which closes it and
+        // has status asked as when the user closed it, and cancel(), which closes it and resolves with ends.cancelled (as an
+        // aborted signal does).
+        // task: name (the window's), channel, start, heard, status, ends, onCutOff, waitsForPage (the page says when it is
+        // shown; closed before that, it is waited for pageWaitMs), width, height, pollMs (the check of the window),
+        // statusPollMs, closedWaitMs (how long status is asked once it closed), cutOffMs, cutOffWaitMs, signal, closes (the window
+        // is closed when status ends the work, for a page that could go on working in it).
+        windowTask: (task) => {
+            const { start, heard, status, ends } = task;
+            const width = task.width || 520, height = task.height || 680;
             const left = Math.max(0, Math.round((root.screenX || 0) + ((root.outerWidth || width) - width) / 2));
             const top = Math.max(0, Math.round((root.screenY || 0) + ((root.outerHeight || height) - height) / 2));
-            const popup = root.open("", "moquiOAuth", "popup=yes,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
+            const popup = root.open("", task.name, "popup=yes,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
             const origin = root.location && root.location.origin;
-            const FIELDS = ["status", "errorCode", "message", "emailAccountId", "emailAddress", "expectedAddress", "signInId"];
-            const pick = (data) => {
-                const out = {};
-                FIELDS.forEach((name) => { out[name] = data && data[name] != null && data[name] !== "" ? String(data[name]) : null; });
-                if (!["success", "error", "cancelled"].includes(out.status)) out.status = "error";
-                return out;
-            };
-            let cancel = () => {};
+            let cancel = () => {}, close = () => {};
             const promise = new Promise((resolve) => {
-                let signInId = null, done = false, timer = null, channel = null, openedAt = 0, closedAt = 0, asking = false, askedAt = 0;
-                let cutOff = false;
-                const statusPollMs = opts.statusPollMs ?? 2000;
-                const cutOffWaitMs = opts.cutOffWaitMs ?? opts.maxWaitMs ?? 180000;
+                let id = null, done = false, timer = null, channel = null, openedAt = 0, closedAt = 0, asking = false, askedAt = 0;
+                let cutOff = false, shown = !task.waitsForPage, seen = null, over = false;
+                const statusPollMs = task.statusPollMs ?? 2000;
+                const closedWaitMs = task.closedWaitMs ?? 3000;
                 const finish = (result, closeWindow) => {
                     if (done) return;
                     done = true;
@@ -1266,9 +1264,28 @@
                     if (closeWindow && popup) { try { popup.close(); } catch (err) { /* gone */ } }
                     resolve(result);
                 };
+                const setCutOff = () => {
+                    if (cutOff) return;
+                    cutOff = true;
+                    if (task.onCutOff) task.onCutOff();
+                };
                 const accept = (data) => {
-                    if (done || !signInId || !data || data.type !== "moqui-email-oauth" || data.signInId !== signInId) return;
-                    finish(pick(data), false);
+                    const result = done || !id || !data ? null : heard(data, id);
+                    if (!result) return;
+                    if (!result.seen) { finish(result, false); return; }
+                    if (result.seen === "shown") {
+                        shown = true;
+                        openedAt = Date.now();
+                        // it read as closed before its page said that it is there
+                        if (closedAt) setCutOff();
+                        return;
+                    }
+                    ended(result.seen);
+                };
+                const ended = (how) => {
+                    over = true;
+                    seen = how;
+                    check();
                 };
                 const onMessage = (event) => {
                     if (!origin || event.origin !== origin) return;
@@ -1278,15 +1295,19 @@
                 root.addEventListener("message", onMessage);
                 if (typeof root.BroadcastChannel === "function") {
                     try {
-                        channel = new root.BroadcastChannel("moqui-email-oauth");
+                        channel = new root.BroadcastChannel(task.channel);
                         channel.onmessage = (event) => accept(event.data);
                     } catch (err) { channel = null; }
                 }
-                cancel = () => finish({ status: "cancelled", errorCode: "cancelled", message: null, emailAccountId: null,
-                    emailAddress: null, expectedAddress: null, signInId }, true);
-                if (opts.signal) opts.signal.addEventListener("abort", cancel);
+                cancel = () => finish(ends.cancelled(id), true);
+                close = () => {
+                    if (!id || !popup) { cancel(); return; }
+                    try { popup.close(); } catch (err) { /* cut off or gone */ }
+                    ended("closed");
+                };
+                if (task.signal) task.signal.addEventListener("abort", cancel);
                 if (!popup) {
-                    finish(pick({ status: "error", errorCode: "popupBlocked", message: "The browser blocked the sign-in window. Allow pop-ups for this site and try again." }), false);
+                    finish(ends.blocked(), false);
                     return;
                 }
                 const check = () => {
@@ -1294,48 +1315,113 @@
                     let closed;
                     try { closed = popup.closed; } catch (err) { closed = true; }
                     const now = Date.now();
-                    // a window cut off from this page reads as closed at once; then only the status says when it ends
-                    if (closed && !closedAt) { closedAt = now; cutOff = now - openedAt < (opts.cutOffMs ?? 2000); }
-                    const ended = closed && !cutOff;
-                    // the status every statusPollMs while the sign-in runs, at each check once the window closed
-                    if (!ended && askedAt && now - askedAt < statusPollMs) return;
-                    if (!ended && !askedAt && now - openedAt < statusPollMs) return;
+                    if ((closed || over) && !closedAt) {
+                        closedAt = now;
+                        // a window cut off from this page reads as closed at once; then only the status says when it ends
+                        if (closed && !over && shown && now - openedAt < (task.cutOffMs ?? 2000)) setCutOff();
+                    }
+                    // before its page is there it may be closed or cut off: the page says which, or nothing does
+                    const unsure = !shown && now - closedAt < (task.pageWaitMs ?? 3000);
+                    if (closed && !over && !cutOff && !unsure) { over = true; seen = "closed"; }
+                    // the status every statusPollMs while the work runs, at each check once the window closed
+                    if (!over && askedAt && now - askedAt < statusPollMs) return;
+                    if (!over && !askedAt && now - openedAt < statusPollMs) return;
                     asking = true;
                     askedAt = now;
-                    // no answer that ends it (pending, or the request failed): the waits
+                    const asked = seen;
+                    // no answer that ends it (nothing yet, or the request failed): the waits
                     const waited = () => {
                         if (done) return;
-                        if (ended && Date.now() - closedAt > (opts.closedWaitMs ?? 3000)) {
-                            finish(pick({ status: "cancelled", errorCode: "closed", message: "The sign-in window was closed.", signInId }), false);
-                        } else if (cutOff && Date.now() - openedAt > cutOffWaitMs) {
-                            finish(pick({ status: "cancelled", errorCode: "timedOut", signInId,
-                                message: "The sign-in window did not answer in time. If you finished signing in, check the account; else try again." }), true);
-                        }
+                        if (over && Date.now() - closedAt > closedWaitMs) finish(ends.closed(id), false);
+                        else if (cutOff && Date.now() - openedAt > (task.cutOffWaitMs ?? 180000)) finish(ends.timedOut(id), true);
                     };
-                    Promise.resolve().then(() => status(signInId)).then((answer) => {
+                    Promise.resolve().then(() => status(id, asked)).then((answer) => {
                         asking = false;
                         if (done) return;
-                        if (answer && answer.status && answer.status !== "pending") finish(pick(answer), false);
-                        else waited();
+                        if (answer) { finish(answer, !!task.closes); return; }
+                        if (seen === asked) seen = null;
+                        waited();
                     }, () => { asking = false; waited(); });
                 };
                 Promise.resolve().then(start).then((started) => {
                     if (done) return;
-                    const url = started && started.authUrl ? String(started.authUrl) : "";
-                    if (!started || !started.signInId || !/^https?:\/\//i.test(url)) {
-                        finish(pick({ status: "error", errorCode: "startFailed", message: (started && (started.errors || started.message)) || "The sign-in could not start." }), true);
+                    const url = started && started.url ? String(started.url) : "";
+                    if (!started || !started.id || !(started.fields || /^https?:\/\//i.test(url))) {
+                        finish(ends.failed(started && started.message), true);
                         return;
                     }
-                    signInId = String(started.signInId);
+                    id = String(started.id);
                     openedAt = Date.now();
-                    popup.location.href = url;
-                    timer = root.setInterval(check, opts.pollMs || 1000);
-                }, (err) => {
-                    finish(pick({ status: "error", errorCode: "startFailed", message: (err && err.message) || String(err) }), true);
-                });
+                    if (started.fields) moqui.postForm(url, started.fields, task.name);
+                    else popup.location.href = url;
+                    timer = root.setInterval(check, task.pollMs || 1000);
+                }).catch((err) => finish(ends.failed((err && err.message) || String(err)), true));
             });
             promise.cancel = () => cancel();
+            promise.close = () => close();
+            promise.show = () => { try { popup.focus(); } catch (err) { /* cut off or gone */ } };
             return promise;
+        },
+        // Sends fields (a map; an empty value is left out) to a page of this server with a form's POST, shown in the window named.
+        postForm: (url, fields, windowName) => {
+            const form = root.document.createElement("form");
+            form.method = "post";
+            form.action = url;
+            form.target = windowName;
+            form.hidden = true;
+            for (const [name, value] of Object.entries(fields)) {
+                if (value == null || value === "") continue;
+                const input = root.document.createElement("input");
+                input.type = "hidden";
+                input.name = name;
+                input.value = String(value);
+                form.appendChild(input);
+            }
+            root.document.body.appendChild(form);
+            form.submit();
+            form.remove();
+        },
+
+        // A mail account's sign-in with Google or Microsoft in a popup (org.moqui.mail.EmailClientServices
+        // start#OAuthSignIn, docs/interfaces/Mail-OAuth.md), a windowTask: start() is the app's request to
+        // start#OAuthSignIn, a promise of {authUrl, signInId}, and status(signInId) its request to get#OAuthStatus: the
+        // first answer that is not pending ends the wait. A window cut off from this page (Google's page does it) is waited
+        // for cutOffWaitMs at most (3 minutes; maxWaitMs is the older name), then the result is cancelled with errorCode
+        // timedOut and the window is closed. Resolves with {status: "success" | "error" | "cancelled", errorCode,
+        // message, emailAccountId, emailAddress, expectedAddress, signInId}; no token ever reaches the page. options:
+        // windowTask's width, height, pollMs, statusPollMs, closedWaitMs, cutOffMs, cutOffWaitMs, signal.
+        oauthPopup: (start, status, options) => {
+            const opts = options || {};
+            const FIELDS = ["status", "errorCode", "message", "emailAccountId", "emailAddress", "expectedAddress", "signInId"];
+            const pick = (data) => {
+                const out = {};
+                FIELDS.forEach((name) => { out[name] = data && data[name] != null && data[name] !== "" ? String(data[name]) : null; });
+                if (!["success", "error", "cancelled"].includes(out.status)) out.status = "error";
+                return out;
+            };
+            const failed = (message) => pick({ status: "error", errorCode: "startFailed", message: message || "The sign-in could not start." });
+            return moqui.windowTask({
+                width: opts.width, height: opts.height, pollMs: opts.pollMs, statusPollMs: opts.statusPollMs,
+                closedWaitMs: opts.closedWaitMs, cutOffMs: opts.cutOffMs, signal: opts.signal,
+                cutOffWaitMs: opts.cutOffWaitMs ?? opts.maxWaitMs,
+                name: "moquiOAuth", channel: "moqui-email-oauth",
+                start: () => Promise.resolve().then(start).then((started) => {
+                    const url = started && started.authUrl ? String(started.authUrl) : "";
+                    if (started && started.signInId && /^https?:\/\//i.test(url)) return { id: started.signInId, url };
+                    return { message: started && (started.errors || started.message) };
+                }),
+                heard: (data, id) => (data.type === "moqui-email-oauth" && data.signInId === id ? pick(data) : null),
+                status: (id) => Promise.resolve(status(id)).then((answer) =>
+                    (answer && answer.status && answer.status !== "pending" ? pick(answer) : null)),
+                ends: {
+                    failed,
+                    blocked: () => pick({ status: "error", errorCode: "popupBlocked", message: "The browser blocked the sign-in window. Allow pop-ups for this site and try again." }),
+                    cancelled: (id) => pick({ status: "cancelled", errorCode: "cancelled", signInId: id }),
+                    closed: (id) => pick({ status: "cancelled", errorCode: "closed", message: "The sign-in window was closed.", signInId: id }),
+                    timedOut: (id) => pick({ status: "cancelled", errorCode: "timedOut", signInId: id,
+                        message: "The sign-in window did not answer in time. If you finished signing in, check the account; else try again." })
+                }
+            });
         },
 
         // ---- source code ----

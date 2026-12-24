@@ -225,7 +225,8 @@ feature("remote options of a GET-only transition are asked with GET and the othe
         page.setContent(`<!doctype html><html data-theme="light">
             <form><select id="facility" name="facility" data-ts="remote" data-url="/apps/mfg/getFacilities" data-method="get" data-params='{"ownerPartyId":"ORG A"}'><option>A</option></select>
             <select id="status" name="status" data-ts="remote" data-url="/apps/mfg/getStatuses" data-params='{"statusTypeId":"WE"}'><option>A</option></select>
-            <input id="due" name="due" data-default data-url="/apps/mfg/getDue" data-method="get"></form>
+            <input id="due" name="due" data-default data-url="/apps/mfg/getDue" data-method="get">
+            <textarea id="empty" data-default data-url="/apps/mfg/getText"></textarea><textarea id="typed" data-default data-url="/apps/mfg/getText">Typed</textarea></form>
             <script>
             window.asked = [];
             window.fetch = (url, options) => { asked.push({ url: String(url), method: options.method || "GET", body: options.body || null });
@@ -233,8 +234,9 @@ feature("remote options of a GET-only transition are asked with GET and the othe
             </script>
             <script src="/libs/tom-select/tom-select.complete.min.js"></script>
             <script src="/js/moqui-html.js"></script>`)
-        page.waitFor(() => window.asked && asked.length >= 3)
-        const asked = page.evaluate(() => asked.slice().sort((a, b) => a.url.localeCompare(b.url)))
+        page.waitFor(() => window.asked && asked.length >= 5 && document.getElementById("empty").value)
+        assert.equal(page.evaluate(() => document.getElementById("typed").value), "Typed", "a text area keeps what it has")
+        const asked = page.evaluate(() => asked.filter((item) => !item.url.endsWith("getText")).sort((a, b) => a.url.localeCompare(b.url)))
         assert.deepEqual(asked.map((item) => [item.method, item.url, item.body === null]), [
             ["GET", "/apps/mfg/getDue", true],
             ["GET", "/apps/mfg/getFacilities?ownerPartyId=ORG%20A&term=", true],

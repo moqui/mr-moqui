@@ -351,6 +351,7 @@ const BULK: &str = r#"(() => {
     rows()[0].set("customFields", {severity: "high", weight: null}).update();
 })()"#;
 
+#[cfg(all(unix, feature = "embedded-postgres"))]
 const SCRIPT: &str = r#"(() => {
     const ENTITY = "moqui.test.TestCustom";
     const text = (map) => JSON.stringify(Object.fromEntries(Object.entries(map || {}).sort(([a], [b]) => a < b ? -1 : 1)));

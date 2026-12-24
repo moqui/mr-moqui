@@ -57,9 +57,12 @@ pub use factor::{
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
-pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub use filter::{
+    apply_entity_filters, begin_closed_filters, end_closed_filters, entity_filters_apply, find_filters_for_user,
+    ClosedFilter,
+};
 pub(crate) use filter::{
-    apply_view_filters, document_unheld_entity, outside_write, permitted_unfiltered, write_filter,
+    apply_view_filters, document_unheld_entity, note_entity_read, outside_write, permitted_unfiltered, write_filter,
 };
 pub(crate) use login::client_ip;
 pub(crate) use login::end_replaced_keys;

@@ -48,6 +48,11 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   order still is, on both ways by the same rule (the user, 2026-12-23).
 - O16. A check's stub has the account's code masked for all. Whoever may edit a financial account may give it to another owner, without
   `PAYMENT_NUMBER_VIEW`; an owner it was given to needs that permission to see the code whole (the user, 2026-12-23).
+- O17. A proposed change of an approved sales order passes the seller's approval rules (discount, price floor, amount, free line, override)
+  as the order did, for what the change alters: the rule's own approver decides, and a rule met stops the one-step apply. A cancelled line or a lower quantity at the same price asks nobody (the user, 2026-12-24).
+  Who wrote the change decides it only where the rule allows self-approval, as for the order itself; the rules judge the order's real total after the change (2026-12-24).
+- O18. Money that a payment gateway has taken is refunded, not cancelled: no void or cancel of such a payment by anyone, nor by cancelling its
+  invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
 
 **Custom fields**
 
@@ -93,6 +98,15 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T9. A task shows priority, assignee, milestone, due date and estimate always, its other facts when they have a value, and all of them
   with a Show all switch on the page (the user, 2026-12-23).
 - T10. A deleted task's logged time moves only to a task of the same project (the user, 2026-12-23).
+- T11. Workflow by type and role (2026-12-24, recommended in the design; the user may change them): a project's manager passes the role limits
+  of a move, nobody passes the flow; the roles on a field rule are those it leaves out; new statuses are open ones only; flows are shared by
+  all organizations; a person makes an item in a first status of its flow, an import in any; the Default flow gets no roles or field rules.
+- T12. Commands (2026-12-24, recommended in the design; the user may change them): one refused line of a mail refuses all its commands and keeps
+  the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
+  on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; the mail of a
+  private reply is deleted once its note is saved; a word may name several items.
+- F11. Custom fields on BOSS's screens (2026-12-24, recommended; the user may change them): an employee's fields belong to the employment; fields of an
+  approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
 
 ## Context
 
@@ -362,21 +376,21 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 1 | Framework | merged 2026-12-23 |
 | 2 | Framework | merged 2026-12-23 |
 | 3 | Orders | merged 2026-12-23 |
-| 4 | Orders | the page built for Customer Service, Sales and Commerce; merged with 13 and the security work; in its last review, with 18 |
-| 5 | Orders | |
+| 4 | Orders | the page built for Customer Service, Sales and Commerce; merged 2026-12-24 |
+| 5 | Orders | merged 2026-12-24: the other apps' pages, Customer Service's list, New order and Copy; approval rules on changes, charges, moving lines, an order's payments settled over its invoices, Purchasing, the quote, the lists of Sales, Purchasing and Commerce, translations; a daily settling job and small points follow |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
-| 8 | Tasks | designed; the list, bulk edit and new item are being built |
-| 9 | Tasks | |
-| 10 | Tasks | |
-| 11 | Last | |
+| 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
+| 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
+| 10 | Tasks | rights and once of a commit's word merged 2026-12-24; words and time of commits being fixed after review; email replies being built |
+| 11 | Last | designed; settings, record boxes, lists and new forms being built, then tasks and orders |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
-| 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | the first part built and in review, the rest being built |
-| 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
+| 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
+| 15 | Orders: a new card through the processor's vault (O12) | merged 2026-12-24: each entry has a customer record of its own at the gateway; PayTrace's fields stay off in production until they have a host name of their own; sandbox checks in Testing-Needed |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
-| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |
-| 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | built with Un-approve (O15); merges with 4 |
+| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | being built, with one order of locks for an order's records |
+| 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | merged 2026-12-24, with Un-approve (O15) |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the

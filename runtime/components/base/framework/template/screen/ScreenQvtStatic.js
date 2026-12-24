@@ -613,15 +613,18 @@
             }
             if (at(n, "disabled")) out[":disable"] = X(at(n, "disabled"), n, "disabled");
             tipOf(n, out);
-            if (at(n, "default-transition")) {
-                const info = remote(n, at(n, "default-transition"));
-                Object.assign(out, {
-                    "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
-                    ":depends-on": info.dependsOn, ":default-parameters": info.params
-                });
-            }
-            Object.assign(out, bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            Object.assign(out, defaultAttrs(n), bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
             w("<m-text-line" + A(out) + "></m-text-line>");
+        };
+
+        // The default-transition of a text line or a text area.
+        const defaultAttrs = (n) => {
+            if (!at(n, "default-transition")) return {};
+            const info = remote(n, at(n, "default-transition"));
+            return {
+                "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
+                ":depends-on": info.dependsOn, ":default-parameters": info.params
+            };
         };
 
         // A scan field (scan-input), as ScreenQvt.js writes it: the scanResolve transition with the form and field names and the
@@ -671,7 +674,8 @@
                 } else note("record-transition", n, at(n, "record-transition"));
             }
             tipOf(n, out);
-            Object.assign(out, bindOnly(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            const bound = at(n, "default-transition") ? bindAttrs : bindOnly;
+            Object.assign(out, defaultAttrs(n), bound(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
             w("<m-text-area" + A(out) + "></m-text-area>");
         };
 
@@ -1237,6 +1241,7 @@
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
+            if (at(n, "tooltip")) textAttr(out, "tooltip", at(n, "tooltip"), n, true);
             w(withCondition(n, "<m-dynamic-dialog" + A(out) + "></m-dynamic-dialog>"));
         };
 
@@ -1332,7 +1337,8 @@
             const initial = layeredInitial([targetOf(n, withInline(found, [])), passThroughOf(n), hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(at(n, "name"))]])]);
             const attrs = {
                 name: at(n, "name"), id: at(n, "name"), action: found.path, ":disable": disableOf(n, found), method: isForm && found.method === "get" ? "GET" : null, "read-only": isForm && found.readOnly ? true : null,
-                "focus-field": at(n, "focus-field") || null, "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                [isDynamic(at(n, "focus-field")) ? ":focus-field" : "focus-field"]: at(n, "focus-field") ? isDynamic(at(n, "focus-field")) ? exp(at(n, "focus-field"), n, "focus-field", false) : at(n, "focus-field") : null,
+                "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
                 "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
@@ -2009,7 +2015,7 @@
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
         const selectionSlot = (selection) => {
-            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section class="row q-pa-sm">');
             kids(selection.node, "action").forEach((action) => {
                 const dialog = first(action, "dialog");
                 const form = first(action, "form-single");

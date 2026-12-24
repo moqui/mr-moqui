@@ -416,7 +416,7 @@ pub fn update(
             out.push(dialect.placeholder);
         }
     }
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -425,7 +425,7 @@ pub fn delete(entity: &EntityDefinition, dialect: &Dialect, condition: Option<&C
     let mut out = Writer::new(dialect);
     out.push("DELETE FROM ");
     out.push(&quote_ident(dialect, &entity.table_name));
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -546,7 +546,7 @@ fn select_tail(
     page: LimitOffset,
     options: &SelectOptions,
 ) -> Result<Statement, Error> {
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &options.shadows)?;
     let columns = |field: &FieldRef| {
         let mut column = entity_column(entity, dialect, field)?;
         // a distinct select is ordered by what it selects, a json key's whole value
@@ -649,24 +649,27 @@ pub fn count_with(
     }
     out.push(" FROM ");
     write_from(&mut out, entity, &options.shadows)?;
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &options.shadows)?;
     if wrapped {
         out.push(") TEMP_NAME");
     }
     Ok(out.finish())
 }
 
+/// ` WHERE ` and `condition` on the rows of `entity`'s table, or nothing. A table another entity has in it is read as
+/// `shadows` have it.
 pub(crate) fn where_clause(
     out: &mut Writer<'_>,
     entity: &EntityDefinition,
     condition: Option<&Condition>,
+    shadows: &[TableShadow],
 ) -> Result<(), Error> {
     let Some(condition) = condition else {
         return Ok(());
     };
     let dialect = out.dialect;
     let columns = |field: &FieldRef| entity_column(entity, dialect, field);
-    let mut inner = Writer::new(dialect);
+    let mut inner = Writer::reading(dialect, Some(&entity.table_name), shadows);
     inner.condition(condition, &columns)?;
     let rendered = inner.finish();
     if !rendered.sql.is_empty() {

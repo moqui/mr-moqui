@@ -376,10 +376,11 @@
                 if (!readOnly) w("<input" + A({ type: "hidden", name: fnm(n), value: html, form: owner() }) + ">");
                 return;
             }
-            w("<textarea" + A({
+            const byDefault = at(n, "default-transition") ? Object.assign(remote(n, at(n, "default-transition")), { "data-default": true }) : null;
+            w("<textarea" + A(Object.assign({
                 name: fnm(n), id: fid(n), cols: at(n, "cols") || null, rows: at(n, "rows") || "3", "data-wide": at(n, "cols") ? null : true,
                 readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, title: tip(n), form: owner()
-            }) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
+            }, byDefault)) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
         };
 
         const password = (n) => {
@@ -917,7 +918,7 @@
 
         const dialogOpen = (n, id, text, extra) => {
             const iconClass = at(n, "icon") || "fa fa-share";
-            // a container-dialog's tooltip is the button's title
+            // a dialog's tooltip is the button's title
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
@@ -1108,7 +1109,7 @@
                     "data-bg": at(n, "background-submit") === "true" ? true : null, "data-reload": xn(at(n, "background-reload-id")) || null,
                     "data-msg": at(n, "background-message") || null, "data-hide": xn(at(n, "background-hide-id")) || null,
                     "data-exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? "true" : null,
-                    "data-focus": at(n, "focus-field") || null, "data-recent-auth": xn(at(n, "recent-auth")) === "true" ? true : null
+                    "data-focus": xn(at(n, "focus-field")) || null, "data-recent-auth": xn(at(n, "recent-auth")) === "true" ? true : null
                 }) + ">" + hiddenInput("moquiFormName", at(n, "name")) + hiddenInput("moquiSessionToken", token());
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);
@@ -2581,7 +2582,7 @@
         "range-find": widget("rangeFind", false),
         "reset": resetMacro,
         "submit": submitMacro,
-        "text-area": widget("textArea", false),
+        "text-area": widget("textArea", true),
         "text-find": widget("textFind", false),
         "text-line": widget("textLine", true),
         "scan-input": widget("scanInput", true)
