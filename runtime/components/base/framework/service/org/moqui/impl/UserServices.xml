@@ -115,6 +115,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
             </if>
 
+            <if condition="ipAllowed">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(null, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
+            </if>
+
             <service-call name="create#moqui.security.UserAccount" out-map="context" in-map="context"/>
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="updateOut"
                 in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify,
@@ -193,6 +198,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-find entity-name="moqui.security.UserAccount" list="existingUaList">
                     <econdition field-name="emailAddress" ignore-case="true"/></entity-find>
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
+            </if>
+            <!-- the allowed addresses hold for open sessions too (OWASP ASVS v5.0.0-8.2.4): patterns a sign-in reads, the
+                caller's own address among their own, and an administrator left who can sign in (Identity.js) -->
+            <if condition="ipAllowed != null &amp;&amp; String(ipAllowed) !== String(userAccount.get('ipAllowed') ?? '')">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(userId, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
             </if>
 
             <service-call name="update#moqui.security.UserAccount" in-map="context"/>

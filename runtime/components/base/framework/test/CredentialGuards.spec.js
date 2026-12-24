@@ -400,3 +400,28 @@ feature("with password@admin-reset-only an administrator has a reset mailed and 
         on.registered.errors == "" && visitor != null
     }
 })
+
+// ASVS 8.2.4: the allowed addresses hold for open sessions, so a list that no sign-in reads would shut the account out. The
+// caller's own address is asked in proofs/V8Authorization, whose requests have one (here there is none, which checks nothing).
+feature("an account's allowed addresses are patterns a sign-in reads, whether it is changed or made", {
+    when() {
+        const listOf = (userId) => one("moqui.security.UserAccount", {userId}).ipAllowed ?? null
+        signIn(ADMIN)
+        confirm()
+        const set = (ipAllowed) => {
+            const {errors} = call("update#UserAccount", {userId: OTHER, ipAllowed})
+            return {errors, list: listOf(OTHER)}
+        }
+        const taken = set("10.1.*.*, 192.168.0.1-9,fd00::1")
+        const refused = ["10.1.0.0/16", "my office", "10.1.0", "10.1.0.1,"].map(set)
+        const made = call("create#UserAccount", {username: "guardlist" + Date.now(), newPassword: "Harbor-cedar-46!",
+            newPasswordVerify: "Harbor-cedar-46!", ipAllowed: "10.1.0.0/16"})
+        return {taken, refused, made, cleared: set("")}
+    },
+    then({taken, refused, made, cleared}) {
+        taken.errors == "" && taken.list == "10.1.*.*, 192.168.0.1-9,fd00::1"
+        refused.every((one) => one.errors.includes("Allowed IPs are comma separated") && one.list == taken.list)
+        made.errors.includes("Allowed IPs are comma separated")
+        cleared.errors == "" && cleared.list == null
+    }
+})
