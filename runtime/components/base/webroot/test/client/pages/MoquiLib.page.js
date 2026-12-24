@@ -484,6 +484,88 @@ test("oauthPopup reports a blocked window, a start that failed, and a URL that i
     }
 });
 
+// windowTask with a form's POST, as the page of a new card uses it: its page says when it is shown, returned or closed
+function cardTask(status, options) {
+    const cutOffs = [];
+    const task = moqui.windowTask({
+        name: "taskSpec", channel: "task-spec", waitsForPage: true, pollMs: 5, statusPollMs: 5, status,
+        onCutOff: () => cutOffs.push(1),
+        start: async () => ({ id: "E1", url: "/window", fields: { entry: "E1", empty: null } }),
+        heard: (data, id) => (data.id === id ? { seen: data.seen } : null),
+        ends: { blocked: () => "blocked", failed: (message) => "failed " + message, cancelled: () => "cancelled", closed: () => "closed",
+            timedOut: () => "timedOut" },
+        ...options
+    });
+    return { task, cutOffs };
+}
+async function withForm(work) {
+    const { submit } = HTMLFormElement.prototype;
+    const posted = [];
+    HTMLFormElement.prototype.submit = function () {
+        posted.push([this.method, this.target, this.getAttribute("action"), ...Array.from(this.elements, (field) => field.name + "=" + field.value)]);
+    };
+    const win = oauthWindow();
+    try {
+        await work(win, posted);
+        assert.equal(win.listeners.size, 0);
+        assert.equal(win.channels.size, 0);
+        assert.equal(document.querySelectorAll('form[target="taskSpec"]').length, 0);
+    } finally {
+        HTMLFormElement.prototype.submit = submit;
+        win.restore();
+    }
+}
+
+test("windowTask posts a form into its window, and asks the status once with what the window's page says of itself", () =>
+    withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen ? null : asked.includes("returned") ? "done" : null; });
+        await waitFor(() => posted.length);
+        assert.deepEqual(posted, [["post", "taskSpec", "/window", "entry=E1"]]);
+        win.broadcast({ id: "OTHER", seen: "returned" });
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length);
+        assert.ok(!asked.includes("returned"), "another window's word is not this one's");
+        win.broadcast({ id: "E1", seen: "returned" });
+        assert.equal(await task, "done");
+        assert.equal(asked.filter((seen) => seen === "returned").length, 1);
+        assert.deepEqual(cutOffs, []);
+    }));
+
+test("windowTask tells a window cut off by its page from one the user closed, before the page is there and after", async () => {
+    // it reads as closed, then its page says that it is there: cut off, so it is waited for, until close()
+    await withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen === "closed" ? "ended" : null; });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length > 2);
+        assert.deepEqual(cutOffs, [1]);
+        assert.ok(!asked.includes("closed"));
+        task.close();
+        assert.equal(await task, "ended");
+    });
+    // no page ever says so: the user closed it
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async (id, seen) => (seen === "closed" ? "ended" : null), { pageWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        assert.equal(await task, "ended");
+        assert.deepEqual(cutOffs, []);
+    });
+    // closed after its page was there for a while; a status that never ends it is asked for closedWaitMs
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async () => null, { cutOffMs: 0, closedWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.broadcast({ id: "E1", seen: "shown" });
+        win.popup.closed = true;
+        assert.equal(await task, "closed");
+        assert.deepEqual(cutOffs, []);
+    });
+});
+
 test("a notification listener unregisters by its handle or by topic and function, and the last one unsubscribes", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
     const sockets = [];
