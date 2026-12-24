@@ -18,7 +18,9 @@
 
 pub(crate) mod check;
 pub mod cluster;
+pub mod names;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use moqui_db::model::EntityDefinition;
@@ -126,7 +128,27 @@ pub(crate) fn origin() -> Origin {
     Origin {
         user,
         tab,
-        document: None,
+        document: SAVED.with(|saved| saved.borrow().clone()),
+    }
+}
+
+thread_local! {
+    /// The document edited together that this thread saves.
+    static SAVED: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// What this thread writes until it is dropped is the save of a document edited together: who has that open sees it already.
+#[must_use = "the writes are the document's only while this lives"]
+pub struct DocumentSave(Option<Arc<str>>);
+
+/// Begin the save of the document `key`, as its editors name it (`WikiPage:100023`).
+pub fn saves_document(key: &str) -> DocumentSave {
+    DocumentSave(SAVED.with(|saved| saved.replace(Some(Arc::from(key)))))
+}
+
+impl Drop for DocumentSave {
+    fn drop(&mut self) {
+        SAVED.with(|saved| *saved.borrow_mut() = self.0.take());
     }
 }
 

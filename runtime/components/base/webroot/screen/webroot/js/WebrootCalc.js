@@ -521,7 +521,7 @@
         : calc.peerLabel(peer, userId) + (place ? " is at " + place : " has the document open"));
     /** What the sheet says of a `changed` frame (another's edit, save or refresh), the view's own user's as theirs. */
     calc.changedText = (frame, userId) => {
-        const own = calc.isOwn(frame, userId), who = own ? "You" : frame.name;
+        const own = calc.isOwn(frame, userId), who = own ? "You" : calc.peerLabel(frame);
         const what = frame.kind === "save" ? " saved the document" : frame.kind === "refresh" ? " read the data again" : " edited";
         return who + what + (own ? " in another tab" : "");
     };
@@ -856,6 +856,7 @@
                 const socket = this.socket;
                 if (!socket) return;
                 this.socket = null; this.peers = []; this.peerMap = new Map();
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + socket.roomId, false);
                 socket.client.send({ calc: "leave", room: socket.roomId, client: this.clientId });
                 socket.off(); socket.offState();
             },
@@ -868,7 +869,7 @@
                 if (taken.reread) {
                     // the user's own edit told before this view's edit answered is this view's, not another tab's
                     const ownHere = calc.isOwn(frame, this.userId) && this.editsOut > 0;
-                    if (frame.name && frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
+                    if (frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
                     // the cells it changed, when this view held the room's state just before it
                     this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null);
                 }
@@ -1391,6 +1392,7 @@
             edit(ops) {
                 if (!this.editUrl) return Promise.resolve(null);
                 const before = this.seq;
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + this.room.roomId);
                 this.editsOut = (this.editsOut || 0) + 1;
                 const answered = () => { this.editsOut = Math.max(0, this.editsOut - 1); };
                 return moqui.request(this.editUrl, { method: "POST", params: Object.assign({}, this.params, { roomId: this.room.roomId, opsJson: JSON.stringify(ops) }) }).then((result) => {

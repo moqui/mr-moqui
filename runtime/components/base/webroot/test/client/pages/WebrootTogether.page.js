@@ -13,12 +13,12 @@ const $ = (selector) => document.querySelector(selector);
 
 const KEY = "00000000000000aa";
 const RECORD = "moqui.Order O1";
-const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", at: "instant YYYY-MM-DD HH:mm" };
+const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", at: "instant YYYY-MM-DD HH:mm", note: "long" };
 
 // The server's room: one value a field, the last one set, in the order they came (notws/form.rs).
 const room = {
-    clock: 0, draft: {}, members: new Map(), log: [],
-    reset() { this.clock = 0; this.draft = {}; this.members.clear(); this.log = []; },
+    clock: 0, draft: {}, members: new Map(), log: [], texts: {}, had: {},
+    reset() { this.clock = 0; this.draft = {}; this.texts = {}; this.had = {}; this.members.clear(); this.log = []; },
     tell(except, message) { this.members.forEach((tell, mark) => { if (mark !== except) tell(message); }); },
     peers() { this.members.forEach((tell, mark) => tell({ form: "peers", peers: Array.from(this.members.keys()).filter((one) => one !== mark).map((one) => [one, this.focus && this.focus[one] || ""]) })); },
     take(mark, tell, message) {
@@ -26,10 +26,21 @@ const room = {
         const { form, field, value, no } = message;
         if (form === "join") {
             this.members.set(mark, tell);
-            tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), peers: [], saving: null });
+            tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), peers: [], saving: null, had: this.had[mark] });
             this.peers();
         } else if (!this.members.has(mark)) tell({ form: "left", why: "gone" });
-        else if (form === "set") {
+        else if (form === "set" && message.edit) {
+            // a longer text: the change is put where it belongs now (moqui-collab form/long.rs)
+            const base = message.base ? this.texts[message.base] : message.from;
+            const mine = message.edit.reduce((text, [at, out, put]) => text.slice(0, at) + put + text.slice(at + out), base);
+            const now = this.draft[field] ? this.draft[field][0] : message.from;
+            const [text, version] = [together.merge(base, mine, now), ++this.clock + "-0"];
+            this.texts[version] = text;
+            this.draft[field] = [text, version];
+            this.had[mark] = no;
+            tell(Object.assign({ form: "ack", field, no, version }, now === base ? {} : { value: text }));
+            this.tell(mark, { form: "set", field, value: text, version, by: mark });
+        } else if (form === "set") {
             const version = ++this.clock + "-0";
             this.draft[field] = [value, version];
             tell({ form: "ack", field, no, version });
@@ -60,7 +71,7 @@ test("two pages come to the same values, whatever order they type and hear in", 
         const root = { moqui: { watch: stub, t: (text) => text, thousandSeparator: ",", decimalSeparator: "." }, Vue };
         new Function("globalThis", source)(root);
         page.together = root.moqui.together;
-        page.form = { coEdit: KEY + " " + RECORD, fields: { name: "", kind: null }, fieldsOriginal: { name: "", kind: null } };
+        page.form = { coEdit: KEY + " " + RECORD, fields: { name: "", kind: null, note: "first, last." }, fieldsOriginal: { name: "", kind: null, note: "first, last." } };
         page.together.start();
         page.together.add(page.form);
         page.together.begin(RECORD);
@@ -73,10 +84,19 @@ test("two pages come to the same values, whatever order they type and hear in", 
         };
         return page;
     });
+    const words = ["first", "last"];
     for (let round = 0; round < 1500; round++) {
         const page = pages[chance(3)];
         const act = chance(10);
-        if (act < 3) page.set("name", "text" + chance(5));
+        if (act < 2) page.set("name", "text" + chance(5));
+        else if (act === 2) {
+            // a word at the start of another, or at the end
+            const text = page.form.fields.note;
+            const starts = Array.from(text.matchAll(/\w+/g), (found) => found.index);
+            const [at, word] = [starts[chance(starts.length + 1)], page.mark + round];
+            page.set("note", at === undefined ? text + " " + word : text.slice(0, at) + word + " " + text.slice(at));
+            words.push(word);
+        }
         else if (act === 3) page.set("kind", ["x", "y", null][chance(3)]);
         else if (act < 6) page.flush();
         else page.step(act < 8);
@@ -87,9 +107,36 @@ test("two pages come to the same values, whatever order they type and hear in", 
     assert.deepEqual(b, a);
     assert.deepEqual(c, a);
     assert.equal(a.name, room.draft.name[0]);
+    assert.equal(a.note, room.draft.note[0]);
+    assert.ok(words.length > 100, "words typed: " + words.length);
+    assert.deepEqual(a.note.match(/\w+/g).sort(), words.slice().sort(), "every word is there, once");
     assert.ok(room.log.length > 100, "they did type: " + room.log.length);
     assert.ok(pages.every((page) => !page.asked), "nobody is asked about what they typed together");
     room.reset();
+});
+
+test("what two made of one text is put together: each change where it belongs, and nothing twice", () => {
+    const { merge } = together;
+    const base = "The quick brown fox jumps over the lazy dog.";
+    [
+        ["The very quick brown fox jumps over the lazy dog.", "The quick brown fox jumps over the lazy cat.", "The very quick brown fox jumps over the lazy cat."],
+        // both changed the ends, and what lies between is there once
+        ["A quick brown fox jumps over the lazy dog!", "The quick red fox jumps over a lazy dog.", "A quick red fox jumps over a lazy dog!"],
+        // in one word, and one into what the other took out
+        ["The quick brown fox jumped over the lazy dog.", "The quick brown fox jumps over the lazy dogs.", "The quick brown fox jumped over the lazy dogs."],
+        ["The quick brown fox really jumps over the lazy dog.", "The quick dog.", "The quick really dog."],
+        ["The dog.", "The quick brown fox jumps over the lazy old dog.", "The old dog."],
+        ["", base + " More.", " More."],
+        [base, base + "x", base + "x"],
+        ["The quick brown \u{1F98A} jumps over the lazy dog.", "The quick brown fox jumps over the lazy \u{1F436}.", "The quick brown \u{1F98A} jumps over the lazy \u{1F436}."]
+    ].forEach(([mine, theirs, all]) => assert.equal(merge(base, mine, theirs), all));
+    // a long text changed at its start and its end by one, in its middle by the other
+    const lines = Array.from({ length: 3000 }, (_, at) => "line " + at + " of the text");
+    const [mine, theirs, both] = [lines.slice(), lines.slice(), lines.slice()];
+    mine[1] = both[1] = "mine"; mine[2998] = both[2998] = "mine too"; theirs[1500] = both[1500] = "theirs";
+    const began = performance.now();
+    assert.equal(merge(lines.join("\n"), mine.join("\n"), theirs.join("\n")), both.join("\n"));
+    assert.ok(performance.now() - began < 1000, "in " + (performance.now() - began) + " ms");
 });
 
 // ---- the page ----
@@ -121,17 +168,18 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
 const app = Vue.createApp({
-    data: () => ({ screenContexts: [], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, shown: true, first: { orderId: "O1", name: "First", count: "1,200.5", kind: "chair", part: "oak", at: "2026-12-24 09:00", own: "" } }),
+    data: () => ({ screenContexts: [], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, shown: true, first: { orderId: "O1", name: "First", count: "1,200.5", kind: "chair", part: "oak", at: "2026-12-24 09:00", note: "one two three", own: "" } }),
     methods: { getCsrfToken() {}, addNotify() {}, addContainer() {}, removeContainer() {}, hideContainer() {}, reloadContainer() {}, setUrl() {} },
     template: `<m-form v-if="shown" name="Edit" action="/save" co-edit="${KEY} ${RECORD}" :fields-initial="first" v-slot="formProps">` +
         line("name", "Name") + line("count", "Count") + line("own", "Own note") + line("at", "At") +
+        `<m-text-area name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-area>` +
         `<m-drop-down name="kind" label="Kind" v-model="formProps.fields.kind" :fields="formProps.fields" :options="[{value:'chair',label:'Chair'},{value:'table',label:'Table'}]"></m-drop-down>
         <m-drop-down name="part" label="Part" v-model="formProps.fields.part" :fields="formProps.fields" options-url="/parts" :depends-on="{kind:'kind'}" options-load-init :options="[]"></m-drop-down>
         <q-btn type="submit" id="save">Save</q-btn></m-form><m-float-layer></m-float-layer><m-watch-layer></m-watch-layer>`
 });
 app.use(Quasar, { plugins: moqui.qvt.quasarPlugins(Quasar) });
 app.config.globalProperties.moqui = moqui;
-["m-form", "m-text-line", "m-drop-down", "m-dialog"].concat(Object.keys(floats.components), Object.keys(watch.components)).forEach((name) => app.component(name, moqui.qvt.components[name]));
+["m-form", "m-text-line", "m-text-area", "m-drop-down", "m-dialog"].concat(Object.keys(floats.components), Object.keys(watch.components)).forEach((name) => app.component(name, moqui.qvt.components[name]));
 moqui.setNumberSeparators("en-US");
 watch.begin({ userId: "me", notificationEndpoint: "/notws", timeZone: "America/New_York" });
 const vm = moqui.webrootVue = app.mount(host);
@@ -140,7 +188,7 @@ const form = () => moqui.screenForms.find((one) => one.coEdit);
 const button = (name) => $(`[data-watch=${name}]`);
 const press = async (name) => { (await until("the button " + name, () => button(name))).click(); await settle(); };
 const type = async (name, value) => {
-    const el = $(`input[name=${name}]`);
+    const el = $(`input[name=${name}], textarea[name=${name}]`);
     el.focus();
     form().$el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     el.value = value;
@@ -197,6 +245,34 @@ test("a value goes as it is the same for all, and what another typed is not the 
     const before = sets().length;
     await sleep(260);
     assert.equal(sets().length, before, "what came from them is not sent back");
+});
+
+test("two write in one text area at once: both stay, and the user stays where they are in it", async () => {
+    const area = () => $("textarea[name=note]");
+    const note = (edit, more) => bob(Object.assign({ form: "set", field: "note", edit, no: 20 }, more));
+    note([[0, 3, "ONE"]], { from: "one two three" });
+    await until("theirs", () => area().value === "ONE two three");
+    await type("note", "ONE two and three");
+    area().setSelectionRange(11, 11);
+    // before what was typed here is sent
+    note([[0, 0, "Now: "]], { base: room.draft.note[1] });
+    await until("both", () => area().value === "Now: ONE two and three");
+    assert.deepEqual([area().selectionStart, area().selectionEnd], [16, 16], "after the same word");
+    await until("sent", () => room.draft.note[0] === "Now: ONE two and three");
+    const sent = sets().filter((one) => one.field === "note");
+    assert.ok(sent.every((one) => one.value === undefined && one.edit.length === 1), "only what was changed");
+
+    // a character being composed is left alone until it is there
+    area().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    note([[22, 0, "!"]], { base: room.draft.note[1] });
+    await settle();
+    assert.equal(area().value, "Now: ONE two and three");
+    area().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await until("after it", () => area().value === "Now: ONE two and three!");
+    assert.ok(!watch.typedNames(form()).includes("note"), "all of it is in the draft");
+    // not in the way of what the tests after this one look at
+    delete room.draft.note;
+    form().fieldsOriginal.note = form().fields.note;
 });
 
 test("a control that depends on another's value waits for theirs", async () => {

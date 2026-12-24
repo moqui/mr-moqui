@@ -59,7 +59,14 @@ fn fixture(name: &str) -> PathBuf {
         std::fs::write(dir.join(format!("Root/{file}.xml")), screen).unwrap();
     }
     let writes = format!(
-        "<screen {anyone}><actions><script>ec.artifactExecution.disableAuthz(); const job = {find}; job.jobName = \"x\";\
+        "<screen {anyone}>\
+         <transition name=\"caught\" method=\"get\" read-only=\"true\"><actions><script>ec.artifactExecution.disableAuthz();\
+         try {{ const job = {find}; job.jobName = \"x\"; job.update(); }} catch (err) {{ }}\
+         ec.web.sendJsonResponse({{ made: true }});</script></actions><default-response type=\"none\"/></transition>\
+         <transition name=\"opened\" method=\"get\" read-only=\"true\"><actions><script>\
+         const last = ec.user.getPreference(\"LAST_POINT\"); ec.user.setPreference(\"LAST_POINT\", ec.web.parameters.at || \"check\");\
+         ec.web.sendJsonResponse({{ last: last }});</script></actions><default-response type=\"none\"/></transition>\
+         <actions><script>ec.artifactExecution.disableAuthz(); const job = {find}; job.jobName = \"x\";\
          job.update();</script></actions><widgets><label text=\"x\"/></widgets></screen>"
     );
     std::fs::write(dir.join("Root/Writes.xml"), writes).unwrap();
@@ -263,6 +270,16 @@ fn a_page_looking_for_changes_leaves_nothing_behind() {
     assert_eq!(watched(&refused).as_deref(), Some("refused"), "{}", refused.body_text());
     let name = page.get("/Point/read", "tab1").body_text();
     assert!(name.contains("first"), "{name}");
+    // nor is it an error when the page went on without what it could not write
+    let refused = page.check("/Writes/caught", "tab1;;writes;3");
+    assert_eq!((refused.status, watched(&refused).as_deref()), (200, Some("refused")));
+    // what a page remembers of its user is of the page they opened, and no reason to refuse the check
+    let checked = page.check("/Writes/opened", "tab1;;opened;3");
+    assert_eq!((checked.status, watched(&checked).as_deref()), (200, Some("1")));
+    let last = page.get("/Writes/opened", "tab1;;opened;4").body_text();
+    assert!(last.contains("null"), "{last}");
+    let last = page.check("/Writes/opened", "tab1;;opened;5").body_text();
+    assert!(last.contains("check"), "as the page set it: {last}");
 
     let mut note = request("POST", "/Point/note");
     note.set_header("content-type", "application/x-www-form-urlencoded");
@@ -409,7 +426,7 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
         fields(0),
         "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm"
     );
-    assert_eq!(fields(1), "jobName:text comments:text");
+    assert_eq!(fields(1), "jobName:text comments:long");
     for (_, form) in &forms {
         let known = format!("co-edit=\"{} {JOB} P1\"", form_text(form.key));
         assert!(body.contains(&known), "{known}: {body}");

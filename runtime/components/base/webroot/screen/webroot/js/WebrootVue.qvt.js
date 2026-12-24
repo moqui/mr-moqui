@@ -6351,7 +6351,8 @@
     // joined}), rejoin (false, for a document the server seeds again when its room closes, such as a Dev AIDE file: a
     // join answered with another room seed than the first, `seed` of the joined frame, falls back (410) instead of
     // merging this doc into it, for the owner to start a new doc; an error that keeps the room joins again as always),
-    // batchMs. joinedInfo is the last join's {seed, hash} (a file's room: the hash of the file it was seeded from).
+    // follows (true: this one came to see what the others write, and is one who edits from their first change on; onWrote is
+    // called then), batchMs. joinedInfo is the last join's {seed, hash} (a file's room: the hash of the file it was seeded from).
     // (50: local updates in that time go as one message), joinTimeoutMs (20 s: a join no one answers on an open socket is a
     // fallback). A remote update is applied with the provider as its origin, so it is not sent back. Each open of the socket
     // joins again with the state vector, so what was edited offline merges; an update sent and not acknowledged before a
@@ -6378,9 +6379,15 @@
             this.queue = [];
             this.retries = 0;
             this.lastStatus = "";
+            this.follows = options.follows === true;
             this.onMessage = (message) => this.receive(message);
             this.onDocUpdate = (update, origin) => {
                 if (origin === this || this.destroyed) return;
+                if (this.canEdit && this.follows) {
+                    this.follows = false;
+                    if (this.options.onWrote) this.options.onWrote();
+                }
+                if (this.canEdit && moqui.watch) moqui.watch.wrote(this.docKey);
                 this.queue.push(update);
                 if (!this.batchTimer) this.batchTimer = setTimeout(() => this.flush(), this.batchMs);
                 this.tell();
@@ -6426,7 +6433,7 @@
             this.wasOpen = true;
             this.unacked.clear();
             this.dropQueue();
-            this.send({ collab: "join", awareness: this.doc.clientID, sv: moqui.coedit.toBase64(this.lib.Y.encodeStateVector(this.doc)) });
+            this.send({ collab: "join", follows: this.follows, awareness: this.doc.clientID, sv: moqui.coedit.toBase64(this.lib.Y.encodeStateVector(this.doc)) });
             clearTimeout(this.joinTimer);
             this.joinTimer = setTimeout(() => {
                 if (!this.joined && !this.destroyed && this.client.isOpen()) this.fail("timeout", null, "no answer to the join");
@@ -6499,6 +6506,12 @@
                     console.error("m-coedit: an awareness update of " + this.docKey + " did not apply: " + err);
                 }
             } else if (message.type === "peer") { if (!own) this.onPeer(message); }
+            // the right to change it was given or taken away: given, a join says what was written meanwhile, on both sides
+            else if (message.type === "access") {
+                if (!own || (message.canEdit === true) === this.canEdit) return;
+                if (message.canEdit === true) this.join();
+                else this.noEdit();
+            }
             else if (message.type === "saved") { if (this.options.onSaved) this.options.onSaved(message); }
             else if (message.type === "error") { if (own) this.onError({...message, message: moqui.l10n?.localize(message.message) || message.message}); }
         }
@@ -6532,9 +6545,12 @@
         }
         onPeer(message) {
             const peer = peerOf(message);
+            const known = this.peers.some((other) => other.client === peer.client);
             this.peers = this.peers.filter((other) => other.client !== peer.client);
             if (message.joined !== false) {
                 this.peers.push(peer);
+                // one who came sees where this one is, not only from the next move on
+                if (!known && !this.awarenessTimer) this.awarenessTimer = setTimeout(() => { this.awarenessTimer = null; this.sendAwareness(); }, this.batchMs);
                 // a state that came before its peer frame takes the peer's name now, and the editors draw it again
                 if (peer.awareness !== null && this.awareness.getStates().has(peer.awareness)) {
                     this.cleanStates([peer.awareness]);
@@ -6549,18 +6565,18 @@
         onError(message) {
             const code = Number(message.code) || 500;
             if (!this.joined) { this.fail("server", code, message.message); return; }
-            if (code === 403) {
-                this.canEdit = false;
-                this.unacked.clear();
-                this.dropQueue();
-                if (this.options.onAccess) this.options.onAccess(false, message.message);
-                this.tell();
-                return;
-            }
+            if (code === 403) { this.noEdit(message.message); return; }
             this.retries += 1;
             if (this.retries > 3) { this.fail("server", code, message.message); return; }
             console.info("m-coedit: the server answered " + code + " for " + this.docKey + ", joining again: " + (message.message || ""));
             if (this.client.isOpen()) this.join();
+        }
+        noEdit(text) {
+            this.canEdit = false;
+            this.unacked.clear();
+            this.dropQueue();
+            if (this.options.onAccess) this.options.onAccess(false, text);
+            this.tell();
         }
         fail(reason, code, text) {
             if (this.failed) return;
@@ -6577,7 +6593,7 @@
             else if (!this.joined) state = this.wasOpen && !this.client.isOpen() ? "offline" : "connecting";
             else if (!this.canEdit) state = "readonly";
             else state = this.unacked.size || this.queue.length ? "saving" : "synced";
-            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name })), pending: this.unacked.size };
+            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits })), pending: this.unacked.size };
         }
         tell() {
             const status = this.status();
@@ -6593,6 +6609,7 @@
             this.destroyed = true;
             const editors = (moqui.coedit.open.get(this.docKey) || 1) - 1;
             if (editors) moqui.coedit.open.set(this.docKey, editors); else moqui.coedit.open.delete(this.docKey);
+            if (moqui.watch && !editors) moqui.watch.leftDocument(this.docKey);
             clearTimeout(this.joinTimer);
             clearTimeout(this.awarenessTimer);
             this.dropQueue();
@@ -6604,7 +6621,9 @@
             this.awareness.off("change", this.onAwarenessChange);
         }
     }
-    const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || message.userId || "",
+    // edits: not one who only sees what the others write
+    const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || moqui.t("Someone"),
+        edits: message.canEdit !== false && message.follows !== true,
         awareness: message.awareness === undefined || message.awareness === null ? null : Number(message.awareness),
         legId: message.legId || null });
     moqui.coedit.Provider = CoeditProvider;
@@ -6622,20 +6641,21 @@
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
     // and the sync state. Emits status ({state: loading, connecting, synced, saving, offline, readonly or failed, peers:
-    // [{client, userId, name}], pending}), saved (the server's saved frame: a version was made) and fallback ({reason: library,
-    // socket, server or timeout, code, message}) when the host should show its own markdown field instead. Other attributes
+    // [{client, userId, name, edits}], pending}), saved (the server's saved frame: a version was made) and fallback ({reason: library,
+    // socket, server or timeout, code, message}) when the host should show its own markdown field instead. With follows the user
+    // came to see what the others write: wrote is emitted when they change something themself. Other attributes
     // (id, label, autofocus) go to the editor. html() is the editor's HTML now, for a preview.
     component("m-coedit", {
         name: "mCoedit",
         inheritAttrs: false,
         props: { docKey: { type: String, required: true }, placeholder: String, rows: [String, Number], light: Boolean, readonly: Boolean,
-            userName: String, userColor: String },
-        emits: ["status", "saved", "fallback"],
+            follows: Boolean, userName: String, userColor: String },
+        emits: ["status", "saved", "fallback", "wrote"],
         data() { return { collab: null, status: { state: "loading", peers: [], pending: 0 }, canEdit: false, joinedOnce: false }; },
         template:
             '<div class="m-coedit" :data-state="status.state">' +
                 '<div class="m-coedit-presence row items-center no-wrap" role="status">' +
-                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
                     '<q-icon :name="stateIcon" size="16px" class="m-coedit-state-icon"></q-icon>' +
                     '<span class="m-coedit-state text-caption">{{t(stateLabel)}}</span>' +
                 '</div>' +
@@ -6650,9 +6670,10 @@
                 const out = [];
                 this.status.peers.forEach((peer) => {
                     const key = peer.userId || peer.client;
-                    if ((me && peer.userId === me) || seen[key]) return;
-                    seen[key] = true;
-                    out.push({ key, userId: peer.userId, name: peer.name });
+                    if (me && peer.userId === me) return;
+                    if (seen[key]) { seen[key].edits = seen[key].edits || peer.edits; return; }
+                    seen[key] = { key, userId: peer.userId, name: peer.name, edits: peer.edits };
+                    out.push(seen[key]);
                 });
                 return out;
             },
@@ -6722,7 +6743,8 @@
                 const color = /^#[0-9a-f]{6}$/i.test(this.userColor || "") ? this.userColor : moqui.coedit.userColor(rootVm.userId || name);
                 this.ydoc = markRaw(doc);
                 this.awareness = markRaw(awareness);
-                this.provider = markRaw(new moqui.coedit.Provider({ client, docKey: this.docKey, doc, awareness, lib: T,
+                this.provider = markRaw(new moqui.coedit.Provider({ client, docKey: this.docKey, doc, awareness, lib: T, follows: this.follows,
+                    onWrote: () => this.$emit("wrote"),
                     onStatus: (status) => { if (!this.fellBack) this.setStatus(status); },
                     onAccess: (canEdit) => { this.canEdit = canEdit; this.joinedOnce = true; },
                     onSaved: (message) => this.$emit("saved", message),

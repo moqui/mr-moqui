@@ -848,6 +848,7 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-coedit { position:relative; width:100%; }
 .m-coedit-presence { gap:0 4px; min-height:26px; margin-bottom:2px; color:var(--m-text-muted); }
 .m-coedit-peer + .m-coedit-state-icon { margin-left:4px; }
+.m-coedit-looks-on { opacity:.55; }
 .m-coedit-state { line-height:1.2; }
 .m-coedit[data-state="saving"] .m-coedit-state-icon, .m-coedit[data-state="connecting"] .m-coedit-state-icon { color:var(--q-primary); }
 .m-coedit[data-state="offline"] .m-coedit-state-icon, .m-coedit[data-state="failed"] .m-coedit-state-icon { color:var(--q-negative); }

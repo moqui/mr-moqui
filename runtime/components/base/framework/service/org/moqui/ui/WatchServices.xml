@@ -43,6 +43,16 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('people', context))</script></actions>
     </service>
 
+    <service verb="get" noun="UserNames" allow-remote="false" transaction="ignore">
+        <description>What the current user is told others are called where they edit a document together: the names of get#People, for
+            users the server found in the document. The full name for one of the same organization, else the username, and none when
+            that is an email address, or for one who is invisible in chat. An external user is told usernames only. Adds no
+            error.</description>
+        <in-parameters><parameter name="userIdList" type="List" required="true"><description>200 at most</description></parameter></in-parameters>
+        <out-parameters><parameter name="nameMap" type="Map"><description>Each user's name, or null, by userId</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('names', context))</script></actions>
+    </service>
+
     <service verb="open" noun="PeopleChat" allow-remote="false">
         <description>A chat with people who have the record open that a screen of the current user's own is about now: with the one of
             userId in a direct room, or with all of them. The people are those get#People gives this user with chat, never the

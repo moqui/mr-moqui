@@ -100,6 +100,28 @@ feature("the others at a record are named, with who edits; one from outside is n
     }
 })
 
+feature("where a document is edited together one is told the others' names, not an email address nor who is invisible", {
+    when() {
+        const mail = "watch.people.mail@example.com"
+        sys(() => make("moqui.security.UserAccount", {userId: C, username: mail}))
+        const names = (userId) => as(userId, () => ec.service.sync().name("org.moqui.ui.WatchServices.get#UserNames")
+            .parameters({userIdList: [B, C, HIDDEN, OUTSIDE, "NOBODY"]}).call())
+        const [inside, outside] = [names(A), names(OUTSIDE)]
+        sys(() => make("moqui.security.UserAccount", {userId: C, username: username(C)}))
+        return {inside, outside: outside.nameMap, errors: outside.errors,
+            // the full name, or where an app says who is of one organization the username
+            named: ["Person B", username(B)].includes(inside.nameMap[B]) && ["Person C", null].includes(inside.nameMap[C])}
+    },
+    then({inside, outside, errors, named}) {
+        inside.errors == ""
+        named
+        inside.nameMap[HIDDEN] === null
+        inside.nameMap.NOBODY === undefined
+        errors == ""
+        outside == {[B]: username(B), [C]: null, [HIDDEN]: null, [OUTSIDE]: username(OUTSIDE)}
+    }
+})
+
 feature("one the app does not let see the record, or not any more, sees nobody", {
     when() {
         maySee(C, false)

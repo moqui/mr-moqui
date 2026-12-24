@@ -66,8 +66,10 @@ While someone else is at the record, the window offers **Edit together** when th
 who edits together, and may **Join**. From then on each sees what the others type as they type it, with their name on the
 field they are in, until they choose **Stop editing together** or leave the page.
 
-- **One draft.** Each field has one value, the last one set, whoever set it. A name on a field is a word to the others and no
-  lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
+- **One draft.** Each field has one value, the last one set, whoever set it. In a text area with plain text, Markdown or code
+  what each types is kept: only what was changed is sent, it is put where it belongs in the text as it is by then, and the
+  cursor stays after the same word. In a formatted text (`editor-type` `rich`, `rich-light` or `html`) the last text set
+  stands, as in any other field. A name on a field is a word to the others and no lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
 - **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
@@ -93,6 +95,20 @@ field or one with the name of an encrypted field. A page that shares a form read
 was not read for a little over three, or is not allowed any more, is out. The draft is in memory, never in the database.
 The save itself is the form's own request, with all of its checks.
 
+### Documents edited together
+
+Knowledge pages, notes, whiteboards and CalcGrid sheets are edited together by themselves. Each is the record its page is
+about, so the window "Also here" shows who has it open, who writes in it and the chat, as for any record.
+
+- **Knowledge.** A reader stays a reader until someone else writes in the page. Then the page shows the text as it is written,
+  with a line that says so; who may change the page can write in it at once, and one who may only read sees it. Nothing takes
+  the page away from a user who is typing elsewhere on it: they, and one who closed the live text with **Done** or **Close**,
+  get the button **See it live**. When nobody writes any more the page is shown as saved.
+- **What is saved.** The version is made when the last who edits leaves, though others still look on
+  ([Co-editing](../data/Revision-Management.md#co-editing)). Those who have the document open are told nothing of it, and
+  the page of one who just closed it shows it without asking.
+- **Names** in a document (carets, cells, presence) are for each user what the window tells them of the others (Names, above).
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
@@ -107,7 +123,8 @@ An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it s
 A request with the header `X-Moqui-Watch-Check: 1` is a **check**: the tab looks whether what it shows is still so. It may
 only read, does not keep the session from going idle, takes nothing the session gives once, is no page in the user's
 history, and is not counted by the tarpit when the server told the tab to look. It reads the primary
-database. A page that writes as it is made answers a check with `X-Moqui-Watch: refused`.
+database. A preference that the page sets as it is made, such as what the user opened last, is not set by a check. A page
+that writes anything else as it is made answers a check with `X-Moqui-Watch: refused`, and its user can only reload it.
 
 The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
 after its socket is gone.
@@ -121,7 +138,8 @@ tab's socket. After a gap in the messages every tab looks again. The servers wit
 users at each record, and forget those of a server they have not heard for a minute and a half.
 
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
-own, `form-draft`, and of two values set at once all servers take the same one. Where the servers talk through the
+own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all.
+Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
 together by those on one server.
 

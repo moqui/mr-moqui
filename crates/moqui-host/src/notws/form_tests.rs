@@ -266,6 +266,66 @@ fn a_tab_whose_page_has_no_such_form_is_out() {
     assert_eq!(told.last().unwrap()["peers"], json!([]));
 }
 
+/// What two type into one longer text at once is all kept, also by two members of a cluster; who sent a change is told the
+/// text when it is not only theirs, and one whose text is not known is told the one there is.
+#[test]
+fn changes_of_a_longer_text_are_merged() {
+    let server = Server::open();
+    let long = ("note", "long");
+    let (mut ada, mut bob) = (server.page("ada", &[long]), server.page("bob", &[long, NAME]));
+    server.say(&ada, "join", json!({}));
+    server.say(&bob, "join", json!({}));
+    let (_, _) = (ada.all(), bob.all());
+    let from = "one two";
+    let edit = |page: &Page, edit: Json, more: Json| {
+        let mut body = json!({ "field": "note", "edit": [edit], "no": 1 });
+        for (name, value) in more.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        server.say(page, "set", body);
+    };
+    edit(&ada, json!([0, 3, "ONE"]), json!({ "from": from }));
+    edit(&bob, json!([7, 0, " three"]), json!({ "from": from }));
+    let told = ada.told();
+    assert_eq!(kinds(&told), ["ack", "set"]);
+    assert_eq!(told[0].get("value"), None, "as the page has it");
+    assert_eq!(told[1]["value"], "ONE two three");
+    let told = bob.told();
+    assert_eq!(kinds(&told), ["set", "ack"]);
+    assert_eq!(told[1]["value"], "ONE two three");
+    assert_eq!(told[1]["version"], ada_version(&server, &ada, &mut bob));
+
+    edit(&bob, json!([0, 0, "x"]), json!({ "base": "99-9" }));
+    let told = bob.told();
+    assert_eq!(
+        (&told[0]["refused"], &told[0]["value"]),
+        (&json!(true), &json!("ONE two three."))
+    );
+    for bad in [json!([0, 0]), json!([-1, 0, "x"]), json!("x"), Json::Null] {
+        edit(&bob, bad, json!({ "from": from }));
+        assert_eq!(bob.told()[0]["refused"], true);
+    }
+    server.say(&bob, "set", json!({ "field": "note", "value": "all of it", "no": 1 }));
+    assert_eq!(bob.told()[0]["refused"], true, "only as a change");
+}
+
+/// Ada types a full stop at the end; the version of the text before it, as Bob is told the change.
+fn ada_version(server: &Server, ada: &Page, bob: &mut Page) -> Json {
+    let before = {
+        let rooms = rooms(&server.factory);
+        let rooms = lock(&rooms.rooms);
+        let version = rooms[&KEY].draft.entries().next().unwrap().1.version;
+        json!(version.to_string())
+    };
+    server.say(
+        ada,
+        "set",
+        json!({ "field": "note", "edit": [[13, 0, "."]], "base": before, "no": 2 }),
+    );
+    assert_eq!(bob.told()[0]["value"], "ONE two three.");
+    before
+}
+
 /// Two members of a cluster share a draft: the tabs of one hear of a room of the other, and get its draft first.
 #[test]
 fn members_of_a_cluster_share_a_draft() {
@@ -297,9 +357,15 @@ fn members_of_a_cluster_share_a_draft() {
             hear(&to.factory, &to.facade, &message);
         }
     };
-    let (mut ada, mut bob) = (one.page("ada", &[NAME, PAY]), two.page("bob", &[NAME]));
+    let long = ("note", "long");
+    let (mut ada, mut bob) = (one.page("ada", &[NAME, PAY, long]), two.page("bob", &[NAME, long]));
     one.say(&ada, "join", json!({}));
     one.say(&ada, "set", json!({ "field": "name", "value": "from one" }));
+    one.say(
+        &ada,
+        "set",
+        json!({ "field": "note", "edit": [[0, 0, "A"]], "from": "text", "no": 1 }),
+    );
     pass("one", &two);
     let told = bob.told();
     assert_eq!(
@@ -315,7 +381,27 @@ fn members_of_a_cluster_share_a_draft() {
         (kinds(&told), &told[0]["values"]["name"][0]),
         (vec!["joined"], &json!("from one"))
     );
+    assert_eq!(told[0]["values"]["note"][0], "Atext");
     let _ = ada.all();
+    // both change the text before either hears of the other
+    let base = &told[0]["values"]["note"][1];
+    two.say(
+        &bob,
+        "set",
+        json!({ "field": "note", "edit": [[5, 0, "B"]], "base": base, "no": 1 }),
+    );
+    one.say(
+        &ada,
+        "set",
+        json!({ "field": "note", "edit": [[0, 1, "a"]], "base": base, "no": 2 }),
+    );
+    // each hears the other's change after its own: all that was said is given to both, who know their own by its sender
+    let said = lock(&sent).clone();
+    pass("two", &one);
+    *lock(&sent) = said;
+    pass("one", &two);
+    let last = |page: &mut Page| page.told().last().unwrap()["value"].clone();
+    assert_eq!((last(&mut ada), last(&mut bob)), (json!("atextB"), json!("atextB")));
     two.say(&bob, "set", json!({ "field": "name", "value": "from two" }));
     pass("two", &one);
     let told = ada.told();

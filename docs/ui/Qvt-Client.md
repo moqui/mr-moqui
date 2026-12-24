@@ -1587,6 +1587,9 @@ another field changes asks `moqui.together.others(fields, name)` first: true whe
 of this one comes too.
 
 Who else has the record of the page's `<context>` open is shown by `moqui.watch` too, asked of `/watchPeople` as the user.
+A component with a document of its own says that its user writes in it with `moqui.watch.wrote(key)`, which holds for two
+minutes (`wrote(key, false)` ends it), and `moqui.watch.leftDocument(key)` when they close it; `m-coedit` does both. A page
+finds who writes at a record in `moqui.watch.state.people` (`{entity, id, people: [{name, editing, ...}]}`).
 Its chat opens in the tray: `moqui.chat.showRoom(chatRoomId)` shows a room there from any code of the page, for a user who has
 the chat tab (`moqui.chat.canShowRoom()`).
 
@@ -1881,7 +1884,8 @@ the Yjs `Y.XmlFragment` `default` (y-prosemirror's encoding, Tiptap's node names
 selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `__label`, `.ProseMirror-yjs-selection`). The server
 seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
-answered, and read-only when `canEdit` is false or after a 403; it stays editable offline.
+answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
+their first change, which `wrote` tells of: a room with only such users has its version saved and stays open.
 
 `moqui.coedit.Provider` speaks the protocol on the shell's notification socket, `{client, docKey, doc, awareness, lib}` (`lib` is
 the `Yjs` global of `libs/yjs`, or `Tiptap`, which re-exports it; the others' awareness states are cleaned as they arrive,
@@ -1894,7 +1898,7 @@ reads `Y` and the awareness protocol from it, so a page has one copy of Yjs). Th
 
 | Frame | When |
 |---|---|
-| `{collab: "join", doc: D, client: C, awareness: <ydoc.clientID>, sv: B64}` | each open of the socket (after the listener on `collab:D`), with `Y.encodeStateVector` |
+| `{collab: "join", doc: D, client: C, awareness: <ydoc.clientID>, sv: B64, follows}` | each open of the socket (after the listener on `collab:D`), with `Y.encodeStateVector`; `follows` is true for one who looks on, until their first update |
 | `{collab: "update", doc, client, id: N, update}` | local updates of 50 ms merged (`Y.mergeUpdates`), and the diff after a join (`Y.encodeStateAsUpdate(doc, sv)` when over 2 bytes); `N` counts up. Nothing while not joined: the next join carries it |
 | `{collab: "awareness", doc, client, update}` | `encodeAwarenessUpdate` of the local state, on a change (once per 50 ms) and as the Awareness renews it every 15 s |
 | `{collab: "leave", doc, client}` | the component unmounts (after its last batch) or falls back |
@@ -1907,11 +1911,12 @@ Server to client, `topic: "collab:" + D`; `ack`, `error` and `joined` for anothe
 | `update` `{client, update}` | applied with the provider as the origin (not sent back), unless it is our own |
 | `ack` `{client, id}` | `pending` (sent and not acknowledged) goes down; `synced` at 0 |
 | `awareness` `{client, update}` | `applyAwarenessUpdate`, unless our own; only the entry of the sender's own awareness id (its peer frame's) is applied, so a peer changes or removes no one else's state, and nothing before its peer frame |
-| `peer` `{client, userId, name, awareness, joined}` | the peers list; `joined: false` removes that caret (`removeAwarenessStates`) |
+| `access` `{canEdit}` | the user's right to change the document is another now: read-only, or joined again to edit |
+| `peer` `{client, userId, name, awareness, canEdit, follows, joined}` | the peers list, `name` what this user may be told; one who may edit and does not only follow has `edits` in `status`; `joined: false` removes that caret (`removeAwarenessStates`) |
 | `saved` `{versionName, userId, name}` | the `saved` event (the host says a version was saved) |
 | `error` `{client, code, message}` | before the join is answered: fallback; after it, 403 is read-only, another code joins again (three times without an ack between, then fallback); with `rejoin: false` the join again is answered with the room's seed, which says whether the doc may merge |
 
-`status` is `{state, peers: [{client, userId, name}], pending}`, `state` one of `loading`, `connecting`, `synced`, `saving`, `offline`,
+`status` is `{state, peers: [{client, userId, name, edits}], pending}`, `state` one of `loading`, `connecting`, `synced`, `saving`, `offline`,
 `readonly`, `failed`. `fallback` is `{reason, code, message}`: `library` (Tiptap did not load or start), `socket` (no notification
 client), `server` (an error answering the join, or a fourth in a row after it), `timeout` (no answer to a join on an open socket in
 20 s). The host then shows its plain markdown field. A socket that closes drops the others' carets and is `offline`; its next open

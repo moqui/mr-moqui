@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade};
-use moqui_core::screen::agent_tools;
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -498,36 +497,6 @@ pub fn opening_seq(
     }
 }
 
-/// A user's name as the others see it: their full name, else their username; "Assist for Ana" for what an agent does for
-/// them ([`agent_tools::editor_key`]).
-pub fn display_name(facade: &EntityFacade, user_id: &str) -> String {
-    if let Some(user_id) = user_id.strip_prefix(agent_tools::ASSIST_EDITOR) {
-        return format!("Assist for {}", display_name(facade, user_id));
-    }
-    let _authz =
-        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    facade
-        .find("moqui.security.UserAccount")
-        .and_then(|find| find.eq("userId", moqui_lib::object::Value::string(user_id)).one())
-        .ok()
-        .flatten()
-        .map(|account| {
-            let full = account
-                .get("userFullName")
-                .map(moqui_lib::object::to_plain_string)
-                .unwrap_or_default();
-            if full.is_empty() {
-                account
-                    .get("username")
-                    .map(moqui_lib::object::to_plain_string)
-                    .unwrap_or_default()
-            } else {
-                full
-            }
-        })
-        .unwrap_or_else(|| user_id.to_string())
-}
-
 /// A reader of a document as the others see them.
 #[derive(Clone, Debug)]
 struct Peer {
@@ -589,8 +558,8 @@ impl Presence {
         }
     }
 
-    /// The viewers of `document` seen within [`PRESENCE_TTL`] but `client`: `client`, `userId`, `name`, `sheet`,
-    /// `area`.
+    /// The viewers of `document` seen within [`PRESENCE_TTL`] but `client`: `client`, `userId`, `name` (the one anyone may
+    /// see), `sheet`, `area`.
     #[must_use]
     pub fn peers(&self, document: &str, client: &str) -> Vec<Json> {
         let mut all = lock(&self.by_document);

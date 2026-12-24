@@ -7,7 +7,11 @@
         const out = ec.service.sync().name('org.moqui.comms.BoardServices.get#Board')
             .parameters({wikiPageId, versionName:versionName || null}).disableAuthz().call()
         if (ec.message.hasError()) ec.web.sendError(404, 'Board or version not found')
-        else ec.web.sendJsonResponse(out)
+        else {
+            // those who have the board open see each other (Entity Watch)
+            if (!versionName) ec.entity.watchRecord('moqui.resource.wiki.WikiPage', wikiPageId, {focus: true})
+            ec.web.sendJsonResponse(out)
+        }
     ]]></script></actions><default-response type="none"/></transition>
     <transition name="createBoard" method="post"><actions><script><![CDATA[
         const out = ec.service.sync().name('org.moqui.comms.BoardServices.create#Board')

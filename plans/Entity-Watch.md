@@ -111,7 +111,8 @@ counts as changed; a frame opened before any tab was open reports its entities a
 
 **Direct messages or Yjs?** Message size is about equal (150 to 200 bytes). For short fields a CRDT is worse: two people setting one select are settled by client id, not by who was last,
 and merged digits make a wrong number. So short fields use **direct messages ordered by the server**, with the other person's focus shown (never a lock), and
-**text areas use a `Y.Text`** (`yrs`), made when a second person focuses one (P7).
+**plain text areas are merged**: the browser sends what was changed and the version it was changed in, and the server puts it where that is by now (`form/long.rs`). The servers of a
+cluster hold the text as a `Y.Text` (`yrs`) and send each other its updates; the browser needs no Yjs for it.
 
 - **Form key:** screen location, form name, and record. Given only when a visible editable field has the record's field name and value, or `co-edit` on the form names the
   record (and `co-edit="false"` on a field leaves it out). "Add" forms get none. P6 declares it on the main BOSS and Marble edit forms (task, order, customer, product, invoice, request, project).
@@ -125,8 +126,8 @@ and merged digits make a wrong number. So short fields use **direct messages ord
 ### 8. Documents
 
 - **Knowledge:** the page declares its focus record, so readers see each other without joining the document. "Someone edits" means an update in the last two minutes.
-  Save and Done keep a person out until a new edit; an auto-joined person who typed nothing leaves when edits stop; no switch while a reader has typed something (a Join button instead); idle joiners do not hold back the saved version.
-- **CalcGrid, boards, Notes** co-edit by default already. All get the naming rule, viewer or editor, and chat, in one shared `m-coeditors` component.
+  Save and Done keep a person out until a new edit; an auto-joined person who typed nothing leaves when edits stop; no switch while a reader has typed something (a "See it live" button instead); idle joiners do not hold back the saved version.
+- **CalcGrid, boards, Notes** co-edit by default already. All get the naming rule. Each declares its record, so the window of section 6 shows who is there, who edits and the chat; no component of its own is needed for it.
 - A document's own saves carry its key as origin, so its editors are not told.
 - Fixed on the way: `m-coedit` ignores a change of edit rights; an editor joining on another cluster member does not see those already there.
 
@@ -143,7 +144,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P4 Notices | `WebrootWatch.js`: parts, check, notice, merge, conflict dialog, preference; what is another at each load is left out of the comparison | Done 2026-12-24 |
 | P5 People | who is at a record, on every member of the cluster; names by organization and the hook in mr-mantle; `viewers` on `<context>`; chat; who made a change | Done 2026-12-24 |
 | P6 Forms together | form keys (`ScreenQvt.js`), the room (`notws/form.rs`, `moqui-collab` `form.rs`), the client (`WebrootTogether.js`), the declared forms of mr-boss and mr-marble | Done 2026-12-24 |
-| P7 Documents and text areas | Knowledge, `m-coeditors`, `Y.Text` in text areas | Open |
+| P7 Documents and text areas | Knowledge live, names in documents for each who reads them (`watch/names.rs`), sheets and boards in the window of section 6, merged text areas (`form/long.rs`) | Done 2026-12-24 |
 | P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen, scale numbers, what is left to `Remaining-Work.md` | Open |
 
 ## Measured
@@ -185,6 +186,17 @@ and the name on the field the other is in; one saves, the other's dialog has the
   party forms. The other mr-marble forms have an entity value as their map and need nothing. mr-boss has no one form of an order's or a customer's own fields to declare.
 - **Left out on purpose:** the note, its privacy and the hours of the work item form, and a facility's access code.
 - **Not done:** the forms of server-static screens, as none of the main edit forms is in one. A form's record is the one of its own fields; one of an order's line is offered with the order.
+
+P7, by hand with the same two users. A Knowledge page: the reader's page goes live by itself about two seconds after the other's first word, both write, each caret has its name; "Done" keeps the one out
+who chose it while the other goes on; one version is saved with both names in its note, and both pages show it within two seconds with nothing asked. The description of an opportunity, both typing in it
+at once: nothing lost, each cursor after its own word. A whiteboard: the drawing, the named pointer and the window. Found and corrected on the way:
+
+- A page that sets a preference as it is made (Knowledge does, for the pages opened last) failed every check and so told of no change. A check sets no preferences now, and a page that writes anything else
+  is answered as `refused`, never as an error.
+- The save of a document did not name the document, so those who wrote it were asked about their own text.
+- A script's request with no session left (the chat's poll) was kept as the page to come back to after signing in.
+- **Not seen by hand:** a sheet with two users, as no two demo users may open one; it has its tests (`moqui-calc` `together`, `WebrootCalc`, `CalcGrid`). Two servers have unit tests only.
+- **Formatted text areas** (`rich`, `rich-light`, `html`) are not merged: the last text set stands. Merging their markup as text would break it; it takes a shared document, as Knowledge has.
 
 ## Verification
 

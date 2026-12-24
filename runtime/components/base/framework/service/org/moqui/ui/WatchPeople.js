@@ -9,6 +9,10 @@ const LOOKED_AT = 30
 const VISIBLE_SECONDS = 60
 const VISIBLE_CACHE = "moqui.watch.record.visible"
 const CHAT = "org.moqui.chat.ChatServices."
+// the records the framework itself says who may see, which an app's rule does not know
+const OWN_RULES = {
+    "moqui.report.ReportDefinition": definitionId => ec.service.sync().name("org.moqui.report.ReportServices.check#DefinitionRead").parameters({definitionId}).call()?.readable === true
+}
 
 const internal = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
 
@@ -39,7 +43,8 @@ function maySee(entity, id) {
     const key = [ec.user.userId, entity, id].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.visible
-    const out = quietly(`Whether ${ec.user.userId} may see ${entity} ${id}`, () =>
+    const own = Object.hasOwn(OWN_RULES, entity) ? OWN_RULES[entity] : null
+    const out = quietly(`Whether ${ec.user.userId} may see ${entity} ${id}`, () => own ? {recordVisible: own(id), hookService: "own"} :
         ec.service.sync().name(CHAT + "check#RecordVisible").parameters({recordEntityName: entity, recordId: id}).call())
     const visible = !!out && (out.recordVisible === true || !out.hookService)
     cache.put(key, {at: Date.now(), visible})
@@ -55,6 +60,13 @@ function sameOrganization(ids) {
     if (out.unavailable === true) return new Set(ids)
     const answers = Array.from(out.results || []).map(result => new Set(Array.from(result?.sameUserIdList || []).map(String)))
     return new Set(answers.length ? ids.filter(id => answers.every(answer => answer.has(id))) : [])
+}
+
+/** How an account is named: with its full name to its own organization (same). */
+function nameFor({username, userFullName}, same) {
+    // a username that is an email address is its owner's own, for their organization alone
+    const shown = same || !String(username || "@").includes("@")
+    return {name: same ? userFullName || username || null : shown ? username : null, username: shown ? username || null : null, outside: !shown}
 }
 
 /** The people of ids as the current user may see them, by id. Not among them: the external, and with no name the invisible. */
@@ -77,13 +89,24 @@ function describe(ids) {
             .selectField("userId").selectField("username").selectField("userFullName").disableAuthz().list()) {
         const id = account.userId
         if (invisible.has(id)) { found.set(id, {hidden: true}); continue }
-        const username = account.username || null
-        // a username that is an email address is its owner's own, for their organization alone
-        const shown = same.has(id) || !String(username || "@").includes("@")
-        found.set(id, {name: same.has(id) ? account.userFullName || username : shown ? username : null, username: shown ? username : null,
-            outside: !shown, chat: !noChat.has(id), userId: noChat.has(id) ? null : id})
+        found.set(id, Object.assign(nameFor(account, same.has(id)), {chat: !noChat.has(id), userId: noChat.has(id) ? null : id}))
     }
     return found
+}
+
+/** What the current user is told the users of ids are called, by id; null for one who is not named to them. */
+function names({userIdList}) {
+    const ids = Array.from(new Set(Array.from(userIdList || []).map(String))).slice(0, 200)
+    const nameMap = {}
+    if (!ids.length) return {nameMap}
+    const invisible = new Set(Array.from(ec.entity.find("moqui.security.UserStatus").condition("userId", "in", ids).condition("statusEnumId", "UpsInvisible")
+        .selectField("userId").disableAuthz().list()).map(row => row.userId))
+    // one from outside has no organization here
+    const same = signedIn() ? sameOrganization(ids.filter(id => !invisible.has(id))) : new Set()
+    for (const account of ec.entity.find("moqui.security.UserAccount").condition("userId", "in", ids)
+            .selectField("userId").selectField("username").selectField("userFullName").disableAuthz().list())
+        nameMap[account.userId] = invisible.has(account.userId) ? null : nameFor(account, same.has(account.userId)).name
+    return {nameMap}
 }
 
 /** The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together). Null when no screen of the current user's own is about it. */
@@ -164,6 +187,6 @@ function chat(p, watchers) {
 }
 
 // peopleAt and chat are also the spec's, with made up watchers (test/WatchPeople.spec.js)
-function execute(op, p) { return ({people, chat})[op](p) }
+function execute(op, p) { return ({people, chat, names})[op](p) }
 
 ;({execute, peopleAt, chat})

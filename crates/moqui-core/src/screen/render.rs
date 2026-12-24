@@ -1808,8 +1808,12 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
         format!("/{path}")
     };
     // after the sign-in the browser comes back with a GET, which a form's action does not take; a body sent to the page is not
-    // of the page
-    if info.target_transition_name.is_none() || info.transition(Some("get")).is_some() {
+    // of the page. Data that a page's script asks for, as one left open does for its notices, is no page to come back to
+    let fetched = job
+        .request
+        .header("sec-fetch-dest")
+        .is_some_and(|dest| dest.trim() == "empty");
+    if info.target_transition_name.is_none() || (!fetched && info.transition(Some("get")).is_some()) {
         let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
         let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
         let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));

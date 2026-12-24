@@ -54,6 +54,11 @@
         expireMs: 15 * MINUTE,
         parts: new Map(),
         follows: [],
+        titles: new Map(),
+        // the documents the user wrote in lately, each with the timer that ends it
+        written: new Map(),
+        // the documents edited together that were closed here, each with when
+        leftAt: new Map(),
         // what was typed in forms that are being made again (keep)
         kept: [],
         loadNo: 0,
@@ -142,7 +147,20 @@
             return at ? watch.forms().find((form) => form.$el === at) || null : null;
         },
         forms: () => (moqui.screenForms || []).filter((form) => form.fields && form.fieldsOriginal),
-        editing: () => watch.forms().some((form) => watch.typedNames(form).length > 0),
+        editing: () => watch.written.size > 0 || watch.forms().some((form) => watch.typedNames(form).length > 0),
+        // The user wrote in a document edited together (its key), or left it (false): they are one who edits for a while.
+        wrote(key, still) {
+            clearTimeout(watch.written.get(key));
+            if (still === false) { if (!watch.written.delete(key)) return; } else watch.written.set(key, setTimeout(() => watch.wrote(key, false), 2 * MINUTE));
+            const editing = watch.editing();
+            if (editing !== watch.wasEditing) { watch.wasEditing = editing; watch.say(); }
+        },
+        // The user closed a document edited together: the page shows the version made of it when it is there.
+        leftDocument(key) {
+            watch.leftAt.forEach((at, one) => { if (watch.now() - at > MINUTE) watch.leftAt.delete(one); });
+            watch.leftAt.set(key, watch.now());
+            watch.wrote(key, false);
+        },
 
         // ---- requests ----
 
@@ -334,10 +352,10 @@
         },
         // How a person is called: by a name this user may see, or not at all.
         personName: (person) => person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
-        // The record as the page calls it (m-screen-context), else by its id.
+        // The record as the page calls it (m-screen-context, or titles by "entity id"), else by its id.
         titleOf(record) {
             const shown = ((moqui.webrootVue && moqui.webrootVue.screenContexts) || []).map((one) => one.value).find((one) => one.recordEntity === record.entity && String(one.recordId) === record.id);
-            return (shown && shown.title) || record.id;
+            return (shown && shown.title) || watch.titles.get(record.entity + " " + record.id) || record.id;
         },
         // A chat with a person at the record, or with all of them, in the tray where it has one.
         async chat(record, person) {
@@ -367,9 +385,18 @@
             if (!part || !part.live) return;
             const told = part.told || { changed: false, own: false, records: [] };
             // the saves of a document edited here together are of what the user sees as it is written
-            const elsewhere = (news.documents || []).some((document) => !(moqui.coedit && moqui.coedit.open && moqui.coedit.open.has(document)));
+            const documents = (news.documents || []).filter((document) => !(moqui.coedit && moqui.coedit.open && moqui.coedit.open.has(document)));
+            // one the user left just now: the version made of what they wrote, which the page is to show without asking
+            const left = documents.filter((document) => watch.now() - (watch.leftAt.has(document) ? watch.leftAt.get(document) : -Infinity) < MINUTE);
+            const elsewhere = documents.length > left.length;
+            if (left.length) {
+                told.left = true;
+                Object.assign(part, { step: 0, checkedAt: 0 });
+                // a save may be told of in two parts; what others save after it is asked about
+                left.forEach((document) => watch.leftAt.set(document, Math.min(watch.leftAt.get(document), watch.now() - MINUTE + 5 * SECOND)));
+            }
             told.changed = told.changed || !!news.changed || elsewhere;
-            told.own = told.own || (!elsewhere && (news.documents || []).length > 0);
+            told.own = told.own || (!elsewhere && !left.length && (news.documents || []).length > 0);
             told.own = told.own || !!news.own;
             told.records = told.records.concat(news.records || []).slice(-20);
             if (news.lapsed) part.lapsed = true;
@@ -433,7 +460,7 @@
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
             if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
-                part.told = part.told ? { changed: part.told.changed || told.changed, own: part.told.own || told.own, records: told.records.concat(part.told.records).slice(-20) } : told;
+                part.told = part.told ? { changed: part.told.changed || told.changed, own: part.told.own || told.own, left: part.told.left || told.left, records: told.records.concat(part.told.records).slice(-20) } : told;
                 part.due = watch.now() + Math.max(WAITS[part.step], 15 * SECOND);
                 watch.say();
                 return;
@@ -463,7 +490,7 @@
             const before = part.pending;
             const change = { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result };
             // what one of those who edit the form together saved: they all saw it as it was typed
-            if (moqui.together && moqui.together.takes(part)) {
+            if ((told.left && !told.changed && !before) || (moqui.together && moqui.together.takes(part))) {
                 part.pending = change;
                 if (watch.apply({ part })) return;
                 part.pending = before;

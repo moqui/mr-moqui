@@ -8515,8 +8515,8 @@
               ], 10, ["id"]))
             }
         } },
-        "m-coedit": { hash: "148d829f", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, mergeProps: _mergeProps, createCommentVNode: _createCommentVNode } = Vue
+        "m-coedit": { hash: "a5ab9562", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, createBlock: _createBlock, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, mergeProps: _mergeProps, createCommentVNode: _createCommentVNode } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_avatar = _resolveComponent("m-avatar")
@@ -8534,12 +8534,12 @@
                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.people, (person) => {
                     return (_openBlock(), _createBlock(_component_m_avatar, {
                       key: person.key,
-                      class: "m-coedit-peer",
+                      class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
                       name: person.name,
                       "user-id": person.userId,
                       size: "22px",
                       tooltip: ""
-                    }, null, 8, ["name", "user-id"]))
+                    }, null, 8, ["class", "name", "user-id"]))
                   }), 128)),
                   _createVNode(_component_q_icon, {
                     name: _ctx.stateIcon,

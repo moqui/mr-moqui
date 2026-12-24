@@ -31,7 +31,7 @@
 //! is a member through a [`LinkFrames`] sink beside the sockets', which takes the same frames with the same checks
 //! (the room open for the link's user, the same presence caps) and is given the same frames a socket member is.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 use moqui_calc::together::{self, Presence};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{TopicMessage, CALC_PRESENCE, CALC_UPDATE};
+use moqui_core::watch::names;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
@@ -97,13 +98,21 @@ fn members() -> &'static Mutex<Vec<Member>> {
     MEMBERS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// A frame to a member: not to a link whose user is no longer the member's (another logged in since the join).
+/// A frame to a member, with the names its user is told: not to a link whose user is no longer the member's (another
+/// logged in since the join).
 fn send_to(member: &Member, message: &Json) {
     if let Some(out) = member.slot.upgrade() {
         if out.user().as_deref() == Some(member.user_id.as_str()) {
-            out.send(message);
+            out.send(names::told(&member.user_id, message).as_ref().unwrap_or(message));
         }
     }
+}
+
+/// The people who view `doc` on this server.
+fn viewers(doc: &str) -> BTreeSet<String> {
+    let all = lock(members());
+    let here = all.iter().filter(|member| member.doc == doc && !member.watch);
+    here.map(|member| member.user_id.clone()).collect()
 }
 
 fn topic(room: &str) -> String {
@@ -205,14 +214,18 @@ fn join_held(
     Some(reserved)
 }
 
-/// The document of `room` when `user_id` has the room open, and the user's name: run on a request worker.
+/// The document of `room` when `user_id` has the room open, and the user's name for all; what they and those there are
+/// told of each other is asked. Run on a request worker.
 fn room_of(factory: &ExecutionContextFactory, user_id: &str, room: &str) -> (Option<String>, String) {
     let doc = together::member_of(factory, user_id, room);
-    let name = factory.entity().map_or_else(
-        || user_id.to_string(),
-        |facade| together::display_name(&facade, user_id),
-    );
-    (doc, name)
+    if let Some(doc) = &doc {
+        let there = Presence::of(factory).peers(doc, "");
+        names::ask(user_id, there.iter().filter_map(|peer| peer["userId"].as_str()));
+        for viewer in viewers(doc) {
+            names::ask(&viewer, [user_id]);
+        }
+    }
+    (doc, names::public(user_id))
 }
 
 /// What [`room_of`] found for a join.
@@ -271,10 +284,9 @@ fn joined(
     let presence = Presence::of(factory);
     presence.set(&doc, &client, user_id, &name, None, Json::Null);
     // the member's own user, so that its view tells its user's other clients (another tab) from the others
-    out.send(
-        &json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id,
-        "peers": presence.peers(&doc, &client)}),
-    );
+    let answer = json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id,
+        "peers": presence.peers(&doc, &client)});
+    out.send(names::told(user_id, &answer).as_ref().unwrap_or(&answer));
     let peer = json!({"type": "peer", "client": client, "userId": user_id, "name": name, "joined": true});
     broadcast(&doc, Some(&client), None, &peer);
     publish(factory, &doc, &peer);
@@ -672,10 +684,12 @@ async fn deliver_update(factory: Arc<ExecutionContextFactory>, body: Json) {
     let job_user = user_id.clone();
     let caught = super::on_pool(&factory, move || {
         let (followed, dropped) = together::catch_up_document(&job_factory, &job_doc);
+        // one who edits is mostly there already, and asked; an edit from elsewhere (an agent's, a service's) is not
+        for (viewer, _) in &views {
+            names::ask(viewer, [job_user.as_str()]);
+        }
         let name = if has_views {
-            job_factory
-                .entity()
-                .map_or_else(|| job_user.clone(), |facade| together::display_name(&facade, &job_user))
+            names::public(&job_user)
         } else {
             String::new()
         };

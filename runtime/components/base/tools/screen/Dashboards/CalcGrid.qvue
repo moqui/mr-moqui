@@ -146,6 +146,17 @@ module.exports = {
             return !!doc && doc.ownerId === this.access.userId;
         }
     },
+    watch: {
+        // those who have the document open see each other, and may start a chat (Entity Watch)
+        'room.definitionId'(definitionId) {
+            const watch = moqui.watch;
+            if (!watch || !watch.on) return;
+            watch.clear(this);
+            if (!definitionId) return;
+            watch.titles.set('moqui.report.ReportDefinition ' + definitionId, this.room.title || '');
+            moqui.request(this.url('calcOpened'), { params: { definitionId }, watch: watch.part(this, 'data') }).catch(() => { /* nobody is shown */ });
+        }
+    },
     methods: {
         askSheet() { moqui.assist.addDocument({ kind: 'sheet', roomId: this.room.roomId }, this.room.title || 'CalcGrid'); },
         url(name) { return this.screenPath + '/' + name; },

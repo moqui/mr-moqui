@@ -714,7 +714,8 @@
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
             }, bindOnly(name, sri.getFieldValueString(n)))) + "></m-text-area>");
-            together(n, "text", at(n, "read-only") === "true");
+            // the changes several people make in a plain text are merged; in a formatted one the last text set stands
+            together(n, rich || editorType === "html" ? "text" : "long", at(n, "read-only") === "true");
         };
 
         const password = (n) => {

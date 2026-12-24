@@ -254,7 +254,18 @@ test("the user's own save in this tab shows nothing, and a check that is refused
     order.name = "Seventh, saved";
     await checked(() => news(part(), { changed: false, documents: ["WikiPage:1"] }));
     assert.equal(watch.state.notice, null);
+    // of one that was closed just now, the version made of it is shown without asking; what others save later is asked about
+    moqui.coedit.open.delete("WikiPage:1");
+    order.name = "Their last words";
+    await checked(() => { watch.leftDocument("WikiPage:1"); news(part(), { changed: false, documents: ["WikiPage:1"] }); });
+    await until("the version", () => $("#title").textContent === "Their last words");
+    assert.equal(watch.state.notice, null);
+    later(10000);
+    order.name = "Another's";
+    await checked(() => news(part(), { changed: false, documents: ["WikiPage:1"] }));
+    await until("the notice", () => watch.state.notice);
     order.name = "Seventh";
+    await press("apply");
     marks["/apps/Order.qvt"] = "refused";
     await checked(() => news(part()));
     assert.equal((await until("the notice", () => watch.state.notice)).reload, true);

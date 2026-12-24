@@ -133,6 +133,13 @@ function open() {
         title: text(ec.context.get("title")) || null
     })
 }
+// A saved document is open: the viewer, who may read it, is one of those at it.
+function opened() {
+    const definitionId = text(ec.context.get("definitionId"))
+    const found = ask(REPORT + ".check#DefinitionRead", {definitionId})
+    if (!found.errors && found.readable === true) ec.entity.watchRecord("moqui.report.ReportDefinition", definitionId, {focus: true})
+    return {errors: found.errors}
+}
 // A new document from an uploaded workbook (the request's file) over an entity the viewer chose: the workbook its
 // sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
 // before it is read; the engine checks the rest (an author only under a profile, the inflated size, the data sheet's
@@ -273,4 +280,4 @@ function shareGroups() {
     }
 }
 
-;({access, offers, choose, entities, documents, dashboards, addPanel, open, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})
+;({access, offers, choose, entities, documents, dashboards, addPanel, open, opened, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})

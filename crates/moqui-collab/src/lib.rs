@@ -75,6 +75,7 @@ use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{fence, Condition};
 use moqui_core::screen::agent_tools::{self, ASSIST_EDITOR};
 use moqui_core::service::call::{sync_checked, CallOptions};
+use moqui_core::watch::names;
 
 const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
 /// The users whose changes to a document are not in a version yet, a row each (Data-Model-Review D2).
@@ -227,6 +228,8 @@ struct Room {
     meeting_names: BTreeSet<String>,
     last_editor: Option<String>,
     members: usize,
+    /// Those of the members who only see what the others write ([`follows`]).
+    followers: usize,
     /// With no one in it the room stays open until then, so a group of an agent's calls is one version
     /// ([`edit_board`]).
     held_until: Option<Instant>,
@@ -249,6 +252,11 @@ impl Room {
     /// No one is in it, and nothing holds it open.
     fn left(&self) -> bool {
         self.members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
+    }
+
+    /// No one who edits is in it: what they wrote is saved, though others still look on.
+    fn editors_left(&self) -> bool {
+        self.members <= self.followers && self.held_until.is_none_or(|until| until <= Instant::now())
     }
 }
 
@@ -760,6 +768,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         meeting_names,
         last_editor: None,
         members: 0,
+        followers: 0,
         held_until: None,
         closed: false,
         save_failed_at: None,
@@ -974,7 +983,7 @@ pub fn join_scoped(
     ) = if let Some(scope) = &meeting {
         scope.grant(page_id)?
     } else {
-        (access(page_id, user_id)?, user_id.to_string(), user_name(user_id))
+        (access(page_id, user_id)?, user_id.to_string(), names::public(user_id))
     };
     if !can_view {
         return Err(Refusal::new(404, format!("{key} not found")));
@@ -1028,6 +1037,7 @@ pub fn join_scoped(
     })
 }
 
+/// A user's name in full, for the note of a version.
 fn user_name(user_id: &str) -> String {
     let row = ExecutionContext::with_current(|ec| {
         let _authz = ec.disable_authz();
@@ -1200,6 +1210,19 @@ pub fn apply_remote(key: &str, update: &[u8]) {
         .and_then(|checked| nesting.apply(doc, checked));
     if let Err((_, why)) = applied {
         tracing::error!("co-edited {key}: an update from another server is refused: {why}");
+    }
+}
+
+/// One more client of the document, or one fewer, only follows what the others write: it keeps nothing from being saved
+/// when those who edit have left.
+pub fn follows(key: &str, more: bool) {
+    if let Some(room) = room_of(key) {
+        let mut room = lock(&room);
+        room.followers = if more {
+            room.followers + 1
+        } else {
+            room.followers.saturating_sub(1)
+        };
     }
 }
 
@@ -1446,11 +1469,12 @@ fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
             room.save_failed_at.is_some_and(|at| at.elapsed() < IDLE_SAVE),
         )
     };
+    let editors_left = unsaved && !failed_lately && lock(room).editors_left();
     if dirty && quiet >= FLUSH_AFTER {
         flush(key, room)?;
     }
     let idle_save = unsaved && on_database && quiet >= IDLE_SAVE && !failed_lately;
-    if left || idle_save {
+    if left || idle_save || editors_left {
         if unsaved {
             if !save_as_an_editor(key, room) && lock(room).dirty {
                 // the state, with its editors, is in the row: the next join or Save versions it
@@ -1654,7 +1678,10 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         disable_authz: true,
         ..Default::default()
     };
-    let result = sync_checked("org.moqui.resource.WikiServices.update#WikiPage", &parameters, &options);
+    let result = {
+        let _of = moqui_core::watch::saves_document(key);
+        sync_checked("org.moqui.resource.WikiServices.update#WikiPage", &parameters, &options)
+    };
     ExecutionContext::with_current(|ec| ec.message().clear_errors());
     if switched {
         moqui_core::user::session::restore_identity(&identity);
@@ -1694,7 +1721,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         document_key: key.to_string(),
         version_name: version_name.clone(),
         user_id: user_id.to_string(),
-        user_name: user_name(user_id),
+        user_name: names::public(user_id),
     });
     Ok(version_name)
 }

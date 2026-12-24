@@ -243,7 +243,7 @@ test("peers come and go, the others' awareness applies and their carets go with 
         const me = client.ofKind("join")[0].client;
         client.deliver({ topic, type: "joined", client: me, canEdit: true, update: b64(Y.encodeStateAsUpdate(new Y.Doc())), sv: b64(new Uint8Array([0])),
             peers: [{ client: "c-ann", userId: "EX_ANN", name: "Ann", awareness: other.clientID }, { client: me, userId: "EX_ME", name: "Me", awareness: ed.doc.clientID }] });
-        assert.deepEqual(ed.last().peers, [{ client: "c-ann", userId: "EX_ANN", name: "Ann" }]);
+        assert.deepEqual(ed.last().peers, [{ client: "c-ann", userId: "EX_ANN", name: "Ann", edits: true }]);
         otherAwareness.setLocalStateField("user", { name: "Ann", color: "#e53935" });
         client.deliver({ topic, type: "awareness", client: "c-ann", update: b64(T.encodeAwarenessUpdate(otherAwareness, [other.clientID])) });
         assert.deepEqual(ed.awareness.getStates().get(other.clientID).user, { name: "Ann", color: "#e53935" });
@@ -306,6 +306,65 @@ test("read-only: canEdit false sends no diff and no edits, and a 403 after the j
     } finally {
         ed2.done();
     }
+});
+
+test("the right to edit is given and taken away while the document is open, without losing what others wrote", async () => {
+    const client = fakeClient();
+    const server = fakeServer();
+    const ed = editor(client);
+    try {
+        server.attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        const access = (canEdit, to) => client.deliver({ topic: "collab:WikiPage:100023", type: "access", client: to || ed.provider.clientId, canEdit });
+        access(false, "other");
+        assert.equal(ed.last().state, "synced", "another client's right");
+        access(false);
+        assert.equal(ed.last().state, "readonly");
+        const joins = client.ofKind("join").length;
+        typeParagraph(server.doc, "meanwhile");
+        access(true);
+        assert.equal(client.ofKind("join").length, joins + 1);
+        assert.equal(ed.last().state, "synced");
+        assert.ok(paragraphs(ed.doc).includes("meanwhile"));
+        assert.deepEqual(ed.seen.access, [true, false, true]);
+    } finally {
+        ed.done();
+    }
+});
+
+test("one who follows what the others write is one who edits from the first change on, which the watch is told of", async () => {
+    const client = fakeClient();
+    let wrote = 0;
+    const told = [];
+    const watch = moqui.watch;
+    moqui.watch = { wrote: (key, still) => told.push([key, still]), leftDocument: (key) => told.push([key, false]) };
+    const ed = editor(client, { follows: true, onWrote: () => wrote++ });
+    try {
+        fakeServer().attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        assert.equal(client.ofKind("join")[0].follows, true);
+        const peer = (more) => client.deliver(Object.assign({ topic: "collab:WikiPage:100023", type: "peer", client: "bob", userId: "EX_BOB", name: "", awareness: 9, joined: true }, more));
+        peer({ canEdit: true, follows: true });
+        assert.deepEqual(ed.last().peers.map((one) => [one.name, one.edits]), [[moqui.t("Someone"), false]], "one not named to this user");
+        peer({ canEdit: false, follows: false });
+        assert.equal(ed.last().peers[0].edits, false);
+        peer({ canEdit: true, follows: false });
+        assert.equal(ed.last().peers[0].edits, true);
+        assert.equal(wrote, 0);
+        typeParagraph(ed.doc, "mine");
+        typeParagraph(ed.doc, "more");
+        assert.equal(wrote, 1);
+        assert.deepEqual(told[0], ["WikiPage:100023", undefined]);
+        client.setOpen(false);
+        client.setOpen(true);
+        assert.equal(client.ofKind("join")[1].follows, false);
+    } finally {
+        ed.done();
+        moqui.watch = watch;
+    }
+    assert.deepEqual(told[told.length - 1], ["WikiPage:100023", false], "left");
 });
 
 test("an error answering the join, or no answer, is a fallback; a 409 after it joins again, three times at most", async () => {
