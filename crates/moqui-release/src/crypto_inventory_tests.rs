@@ -58,7 +58,7 @@ const RUST: [(&str, &str); 8] = [
         "sign",
         r"\baws_lc_rs::signature\b|\baws_lc_rs::\{[^;]*\bsignature\b|\bsignature::(Ed|EC|RSA|Unparsed)|\brsa::|\becdsa::|\bed25519(_dalek)?::|\bmoqui_vault::sign\b|\bsign::(sign|verify)|\bsigner::",
     ),
-    ("mac", r"\bhmac::|\bHmac(<|::<)|\bhmac_\w+\("),
+    ("mac", r"\bhmac::|\bHmac(<|::<)|\bhmac_\w+\(|\bsiphasher::"),
     (
         "derive",
         r"\b(hkdf|pbkdf2|argon2|kdf)::|\bHkdf\b|\bpbkdf2_\w+|\bArgon2\b",

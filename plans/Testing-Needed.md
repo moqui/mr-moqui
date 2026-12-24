@@ -274,7 +274,7 @@ left. Each check, its setup and what to record is in
 | Desktop vault fill | In the real app: a sign-in, a card, an identity and a passkey filled; pages whose fields a framework controls, codes in six boxes, and lists of months and countries | [Security-Review2](Security-Review2.md#untested-changes) |
 | Vault page | The vault's own page in the desktop app and in the phone app: unlock, copy, share | [Security-Review2](Security-Review2.md#untested-changes) |
 | Phone autofill | In Chrome, in Firefox and in an app's own sign-in: a page with a frame of another site, the field that has the focus, a sign-in in two screens, and saving a new one | [Security-Review2](Security-Review2.md#untested-changes) |
-| Builds | The Android app with Gradle for `x86_64` and on a device; the desktop's screen capture on macOS and Windows. The Kotlin changes were not compiled | [Security-Review2](Security-Review2.md#untested-changes) |
+| Builds | The Android app on a device (built for `x86_64` with Gradle and the Kotlin tests of the app passed on 2026-12-24, 113 of 113, with `scripts/check-android.sh`); the desktop's screen capture on macOS and Windows | [Security-Review2](Security-Review2.md#untested-changes) |
 | Media helper | The sandbox line in the log on the kernels of production, and on macOS and Windows, each with `media@require-sandbox` on and off | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Apps
