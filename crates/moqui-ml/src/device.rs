@@ -570,10 +570,12 @@ fn lasting_error(device: &candle_core::Device) -> Option<String> {
 }
 
 /// Whether CUDA's error `code` leaves "the process in an inconsistent state and any further CUDA work will return the
-/// same error. To continue using CUDA, the process must be terminated and relaunched", as cuda.h says of each of these.
+/// same error. To continue using CUDA, the process must be terminated and relaunched", as cuda.h says of each of these;
+/// of 710, a kernel's assert, it says that the context "cannot be used anymore, and must be destroyed", which is as
+/// lasting here, where a process opens a GPU once.
 #[cfg(feature = "cuda")]
 fn cuda_lasts(code: u32) -> bool {
-    matches!(code, 226 | 700 | 702 | 714..=719 | 721 | 810 | 911)
+    matches!(code, 226 | 700 | 702 | 710 | 714..=719 | 721 | 810 | 911)
 }
 
 fn metal(ordinal: usize) -> Result<Device> {

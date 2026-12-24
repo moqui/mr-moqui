@@ -51,9 +51,10 @@ Open `https://localhost:8443` and log in as `john.doe` with the password `moqui`
   so a plain `./moq run` gets the same data. `./moq load` is for loading again later.
 - **On this machine only.** The dev conf serves HTTPS on `127.0.0.1`, as it does SSH: the demo data's users have known
   passwords, and Dev AIDE runs code as the server. The Android emulator and a phone over USB reach it with
-  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, or a dev
-  server in a container whose port is published, set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0`
-  (every address, or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
+  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, a dev
+  server in a container whose port is published, or, on Linux, a container on this machine that calls the dev server
+  (it does not come in by loopback), set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (every address,
+  or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
   users' passwords or disable them first: the server warns at each start while a dev instance is reachable from other
   machines.
 - **To update**, `./moq git-pull` pulls every repository, and `./moq run` builds before it starts.
@@ -533,7 +534,8 @@ runs. What changed from the defaults before:
   refused at SSH's accept, unless `web-protection@enabled` is written `false`; unlike the web's per-client checks these
   do not wait for `trusted-proxies`, and a trusted proxy's address is never limited or banned.
 - **A dev instance serves on this machine only**: the dev conf sets `webapp-list/webapp[webroot]@http-bind` to `127.0.0.1`. One that a
-  phone, another machine or a container's published port reaches, a shared dev-aide server among them, sets
+  phone, another machine, a container's published port or, on Linux, a container on the same machine reaches, a shared
+  dev-aide server among them, sets
   `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` or an address of its own; a dev instance kept local is
   not announced by DNS-SD (`client-lan@discovery` `dev`).
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
