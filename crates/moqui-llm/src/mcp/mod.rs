@@ -41,6 +41,9 @@
 //! `approval-wait-seconds` and answers `input_required` again; decided, the call goes on once (Approved moves to Executing
 //! only once) and its result is stored on the run, so a later retry replays it.
 //!
+//! `watch` ([`watch`]) waits for changes of a document or a record on a thread of the host's own, and `events/poll` of the
+//! MCP Events extension asks for them.
+//!
 //! Auth is a Bearer login key, HTTP Basic with an app password (or a login key as the password) or the
 //! `api_key`/`login_key` header, over TLS or loopback ([`crate::a2a::log_in`]), and `McpServerUse` and
 //! `AgentUse`. With `oauth-enabled`, Moqui is the OAuth 2.1 authorization server of `/mcp` ([`oauth`]): its access
@@ -56,9 +59,12 @@ pub mod resources;
 pub mod server;
 pub mod state;
 pub mod tools;
+pub mod watch;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;
 
 use std::sync::Arc;
 
@@ -154,6 +160,20 @@ pub struct Caller {
     /// Signed in by an OAuth access token whose grant is read only (`AgoaRead`): no tool that may change data is
     /// listed or runs.
     pub read_only: bool,
+    /// How it is connected, for what outlasts the request ([`watch`]): the OAuth grant, the login key's hash or the app
+    /// password's id, and the scope of a credential that is not the account's own.
+    pub connection: String,
+    pub scope: Option<String>,
+}
+
+impl Caller {
+    pub(crate) fn connection(&self) -> crate::agent_watch::outside::Connection {
+        crate::agent_watch::outside::Connection {
+            user_id: self.user_id.clone(),
+            id: self.connection.clone(),
+            scope: self.scope.clone(),
+        }
+    }
 }
 
 /// Serve a request to `/mcp` on a request worker ([`server::serve`]).

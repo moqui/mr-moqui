@@ -1164,7 +1164,8 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
     }
     let watched = quietly(|| crate::agent_watch::of_user(facade, &caller.user_id))?;
     let mut conversation_ids: BTreeSet<String> = runs.values().map(|run| run.conversation_id.clone()).collect();
-    conversation_ids.extend(watched.iter().map(|watch| watch.conversation_id.clone()));
+    let of_conversations = watched.iter().filter(|watch| !watch.conversation_id.is_empty());
+    conversation_ids.extend(of_conversations.map(|watch| watch.conversation_id.clone()));
     let conversations = conversations_by_id(facade, &conversation_ids)?;
     let context = |run_id: Option<String>| -> (Json, Json, Json) {
         let run = run_id.as_ref().and_then(|id| runs.get(id));
@@ -1237,7 +1238,10 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         // what the user's agents watch for changes, each to be ended with stopWatch
         "watching": watched.iter().map(|watch| {
             let conversation = conversations.get(&watch.conversation_id);
-            json!({"kind": "watch", "watchId": watch.watch_id, "conversationId": watch.conversation_id,
+            // one of an agent of another program has no conversation here
+            let conversation_id = Some(&watch.conversation_id).filter(|id| !id.is_empty());
+            json!({"kind": "watch", "watchId": watch.watch_id, "conversationId": conversation_id,
+                "outside": watch.caller.is_some(),
                 "conversationTitle": conversation.and_then(|row| text_of(row, "title")), "summary": watch.target.plain(),
                 "wakes": watch.wake, "expiresAt": watch.expires})
         }).collect::<Vec<_>>(),

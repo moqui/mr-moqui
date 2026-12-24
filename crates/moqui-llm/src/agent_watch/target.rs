@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::WATCH_ALL;
+use crate::mcp::resources::groups_permit;
 use crate::run::quietly;
 use crate::text_of;
 
@@ -235,7 +236,7 @@ fn ask(name: &str, parameters: &[(&str, Value)]) -> Result<BTreeMap<String, Valu
     sync_checked(name, &parameters, &options).map_err(Error::from)
 }
 
-/// Look at `target` as the current user, for the agent `agent_id` and its run `run_id`. `salt` is the watch's own, so
+/// Look at `target` as the current user, for the agent `who`. `salt` is the watch's own, so
 /// that the hashes of two watches say nothing of each other.
 ///
 /// # Errors
@@ -246,7 +247,7 @@ pub(crate) fn look(
     facade: &EntityFacade,
     target: &Target,
     salt: &str,
-    (agent_id, run_id): (&str, &str),
+    who: &super::As,
 ) -> Result<Look, Error> {
     // writes are noted from here on, also when nobody else watches anything
     let _interest = facade.watches().take_interest();
@@ -261,6 +262,9 @@ pub(crate) fn look(
     };
     match target {
         Target::Page { page_id } => {
+            if !groups_permit(&who.roles, "org.moqui.resource.WikiServices.render#WikiPage") {
+                return Ok(Look::Refused(NO_PAGE.into()));
+            }
             let Some((name, text)) = page_text(factory, facade, page_id)? else {
                 return Ok(Look::Refused(NO_PAGE.into()));
             };
@@ -278,7 +282,8 @@ pub(crate) fn look(
                 "org.moqui.report.ReportServices.check#DefinitionRead",
                 &[("definitionId", Value::string(definition_id))],
             )?;
-            if !truthy(readable.get("readable")) {
+            let permitted = || groups_permit(&who.roles, "org.moqui.report.ReportServices.get#Definition");
+            if !truthy(readable.get("readable")) || !permitted() {
                 return Ok(Look::Refused(
                     "there is no such sheet, or the user may not read it".into(),
                 ));
@@ -357,7 +362,7 @@ pub(crate) fn look(
             Ok(Look::Seen(Box::new(seen)))
         }
         Target::Screen { path, record } => {
-            let shown = match rendered(factory, facade, path, agent_id, run_id)? {
+            let shown = match rendered(factory, facade, path, who)? {
                 Ok(shown) => shown,
                 Err(why) => return Ok(Look::Refused(why)),
             };
@@ -445,8 +450,7 @@ fn rendered(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     path: &str,
-    agent_id: &str,
-    run_id: &str,
+    who: &super::As,
 ) -> Result<Result<Shown, String>, Error> {
     if let Err(problem) = crate::screen::check_screen_path(factory, path) {
         return Ok(Err(problem));
@@ -466,8 +470,8 @@ fn rendered(
         .render_mode("tui")
         .options(RenderOptions {
             origin: RenderOrigin::Agent {
-                agent_id: agent_id.to_string(),
-                run_id: Some(run_id.to_string()),
+                agent_id: who.agent_id.clone(),
+                run_id: who.run_id.clone(),
             },
             gate: TransitionGate::Hold,
             write_fence: true,
@@ -541,11 +545,15 @@ fn page_read(facade: &EntityFacade, page_id: &str) -> Result<Option<EntityValue>
     })?;
     let Some(page) = page else { return Ok(None) };
     let space = text_of(&page, "wikiSpaceId").unwrap_or_default();
-    Ok(space_read(facade, &space)?.then_some(page))
+    Ok(space_read(facade, &space)?.unwrap_or(true).then_some(page))
 }
 
-/// Whether agents may read the wiki space `space_id` for all the chat rooms' rule says.
-fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
+/// Whether agents may read the wiki space `space_id` for all the chat rooms' rule says: none for a space of no room.
+///
+/// # Errors
+///
+/// When the room or the rule cannot be read.
+pub(crate) fn space_read(facade: &EntityFacade, space_id: &str) -> Result<Option<bool>, Error> {
     let room = quietly(|| {
         facade
             .find("moqui.chat.ChatRoom")?
@@ -555,7 +563,7 @@ fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
             .one()
     })?;
     let Some(room) = room.and_then(|room| text_of(&room, "chatRoomId")) else {
-        return Ok(true);
+        return Ok(None);
     };
     let hidden = ask(
         "org.moqui.chat.ChatServices.find#AgentHiddenRooms",
@@ -564,7 +572,8 @@ fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
             ("forRead", Value::Bool(true)),
         ],
     )?;
-    Ok(matches!(hidden.get("hiddenRoomIdList"), Some(Value::List(hidden)) if hidden.is_empty()))
+    let shown = matches!(hidden.get("hiddenRoomIdList"), Some(Value::List(hidden)) if hidden.is_empty());
+    Ok(Some(shown))
 }
 
 /// The name and the present text of a page the current user's agent may read: of the document people edit now, where they

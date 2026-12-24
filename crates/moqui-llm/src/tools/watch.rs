@@ -17,6 +17,8 @@
 //! pauses the run until something comes, with no worker held, and `wake` starts a turn for it when the conversation has none.
 //!
 //! It is a read: all it writes is its own rows. A tool of the lazy catalog, as most agents need it now and then only.
+//! An agent of another program has it from the MCP server in another form (`mcp/watch.rs`), which begins a watch with
+//! [`begin`] too.
 
 use std::sync::Arc;
 
@@ -31,9 +33,8 @@ use super::schema::{object, Property};
 use super::{AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use crate::agent_watch::target::{self, look, Look, Seen, Target};
 use crate::agent_watch::{
-    self, as_watcher, count_of, end, of_conversation, EndReason, Settings, WatchRow, TOOL, WATCH,
+    self, as_watcher, count_of, end, of_conversation, outside, Asker, EndReason, Settings, WatchRow, TOOL, WATCH,
 };
-use crate::prompt::one_line;
 use crate::run::context::TurnContext;
 use crate::run::waits::{self, Ended, Why};
 use crate::run::{in_tx, now_millis, quietly, stamp};
@@ -88,21 +89,27 @@ fn fails(code: &str, text: impl Into<String>) -> ToolOutcome {
     ToolError::new(code, text).outcome()
 }
 
-/// The same words and code whatever the reason, as an answer that tells a thing that is hidden from one that is not there
-/// tells that it is there.
-fn refused(why: &str) -> ToolOutcome {
-    fails("not_watched", format!("It is not watched: {why}."))
+/// The code of a refusal: the same with the same words whatever the reason, as an answer that tells a thing that is hidden
+/// from one that is not there tells that it is there.
+pub(crate) const NOT_WATCHED: &str = "not_watched";
+/// The code of arguments that name nothing, or more than one thing.
+pub(crate) const ARGUMENTS: &str = "arguments";
+/// The code of one watch too many.
+pub(crate) const TOO_MANY: &str = "too_many";
+
+fn refused(why: &str) -> ToolError {
+    ToolError::new(NOT_WATCHED, format!("It is not watched: {why}."))
 }
 
-fn unread(error: &Error) -> ToolOutcome {
-    tracing::error!("the watches of a conversation could not be read or written: {error}");
-    fails(
+pub(crate) fn unread(error: &Error) -> ToolError {
+    tracing::error!("the watches of an agent could not be read or written: {error}");
+    ToolError::new(
         "unavailable",
         "What is watched could not be read or written now. Try again.",
     )
 }
 
-fn text(args: &Json, name: &str) -> String {
+pub(crate) fn text(args: &Json, name: &str) -> String {
     args.get(name)
         .and_then(Json::as_str)
         .unwrap_or_default()
@@ -110,14 +117,27 @@ fn text(args: &Json, name: &str) -> String {
         .to_string()
 }
 
-/// Where a call works: its run, its conversation and the database.
-struct Place {
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
-    run_id: String,
-    conversation_id: String,
-    agent_id: String,
-    user_id: String,
+/// Where a call works: who asks, in which conversation, and the database.
+pub(crate) struct Place {
+    pub factory: Arc<ExecutionContextFactory>,
+    pub facade: EntityFacade,
+    pub asker: Asker,
+    /// Empty for an agent outside.
+    pub conversation_id: String,
+    pub agent_id: String,
+    pub user_id: String,
+    /// What is done over the connection of an agent outside is told too.
+    pub own: bool,
+}
+
+impl Place {
+    /// What the asker watches.
+    fn watches(&self) -> Result<Vec<WatchRow>, Error> {
+        quietly(|| match &self.asker {
+            Asker::Run(_) => of_conversation(&self.facade, &self.conversation_id),
+            Asker::Outside(connection) => outside::of_connection(&self.facade, connection),
+        })
+    }
 }
 
 fn place(ctx: &TurnContext<'_>) -> Result<Place, ToolOutcome> {
@@ -132,7 +152,8 @@ fn place(ctx: &TurnContext<'_>) -> Result<Place, ToolOutcome> {
         return Err(fails("off", "Watching for changes is turned off on this server."));
     }
     Ok(Place {
-        run_id: run.run_id.clone(),
+        asker: Asker::Run(run.run_id.clone()),
+        own: false,
         conversation_id: run.conversation_id.clone(),
         agent_id: ctx.agent.agent_id.clone(),
         user_id: ctx.user.user_id.clone(),
@@ -189,11 +210,11 @@ impl AgentTool for Watch {
 const CAME: &str = "Something you watch changed. What it is follows.";
 
 /// What the arguments name, or why there is nothing to watch.
-fn target_of(place: &Place, args: &Json) -> Result<Result<Target, ToolOutcome>, Error> {
+pub(crate) fn target_of(facade: &EntityFacade, args: &Json) -> Result<Target, ToolError> {
     let (page, sheet, path) = (text(args, "page"), text(args, "sheet"), text(args, "path"));
     let (entity, id) = (text(args, "entity"), text(args, "id"));
     if entity.is_empty() != id.is_empty() {
-        return Ok(Err(fails("arguments", "Name a record with both entity and id.")));
+        return Err(ToolError::new(ARGUMENTS, "Name a record with both entity and id."));
     }
     let named = [
         !page.is_empty(),
@@ -201,78 +222,106 @@ fn target_of(place: &Place, args: &Json) -> Result<Result<Target, ToolOutcome>, 
         !path.is_empty() || !entity.is_empty(),
     ];
     if named.iter().filter(|named| **named).count() != 1 {
-        return Ok(Err(fails(
-            "arguments",
+        return Err(ToolError::new(
+            ARGUMENTS,
             "Name one thing to watch: page, sheet, path, or entity with id (and the path of a screen that shows it).",
-        )));
+        ));
     }
     if !page.is_empty() {
-        return Ok(match target::find_page(&place.facade, &page)? {
+        return match target::find_page(facade, &page).map_err(|error| unread(&error))? {
             Some(page_id) => Ok(Target::Page { page_id }),
             None => Err(refused(target::NO_PAGE)),
-        });
+        };
     }
     if !sheet.is_empty() {
-        return Ok(Ok(Target::Sheet { definition_id: sheet }));
+        return Ok(Target::Sheet { definition_id: sheet });
     }
     if path.is_empty() {
-        return Ok(Ok(Target::Record { entity, id }));
+        return Ok(Target::Record { entity, id });
     }
-    Ok(Ok(Target::Screen {
+    Ok(Target::Screen {
         path: super::apps::app_path(&path),
         record: (!entity.is_empty()).then_some((entity, id)),
-    }))
+    })
+}
+
+/// A watch that began, or goes on.
+pub(crate) struct Begun {
+    pub watch_id: String,
+    /// What it is of, by its ids: a title is the word of others.
+    pub what: String,
+    /// The asker watched it already.
+    pub known: bool,
+    /// Its last change when it was looked at.
+    pub seq: i64,
 }
 
 fn start(place: &Place, args: &Json) -> ToolOutcome {
-    let target = match target_of(place, args) {
-        Ok(Ok(target)) => target,
-        Ok(Err(outcome)) => return outcome,
-        Err(error) => return unread(&error),
+    let wakes = args.get("wake").and_then(Json::as_bool).unwrap_or(false);
+    let hours = hours_of(args);
+    let begun = match begin(place, args, wakes, hours * HOUR) {
+        Ok(begun) => begun,
+        Err(error) => return error.outcome(),
     };
+    let again = if begun.known { "still watched" } else { "watched" };
+    let woken = if wakes {
+        " A change starts a turn when you are not at work."
+    } else {
+        ""
+    };
+    ToolOutcome::text(format!(
+        "{} is {again} as {} for {hours} hours. A change is told to you before your next step.{woken} Read it now if you have \
+         not: only what changes from here on is told.",
+        begun.what, begun.watch_id
+    ))
+    .with_brief(begun.watch_id)
+}
+
+/// The hours a watch is asked for.
+pub(crate) fn hours_of(args: &Json) -> i64 {
     let settings = Settings::now();
     let hours = args.get("hours").and_then(Json::as_i64).unwrap_or(settings.hours);
-    let hours = hours.clamp(1, settings.max_hours);
-    let wakes = args.get("wake").and_then(Json::as_bool).unwrap_or(false);
-    let known = match quietly(|| of_conversation(&place.facade, &place.conversation_id)) {
-        Ok(watches) => watches
-            .into_iter()
-            .find(|watch| watch.ended.is_none() && watch.target == target),
-        Err(error) => return unread(&error),
-    };
-    if known.is_none() {
-        match quietly(|| count_of(&place.facade, &place.user_id)) {
-            Ok(count) if usize::try_from(count).unwrap_or(0) >= settings.max_per_user => {
-                return fails(
-                    "too_many",
-                    format!(
-                        "Your user's agents watch {count} things, as many as may be. Stop some (watch action=stop), or watch a screen \
-                         that shows several."
-                    ),
-                )
-            }
-            Ok(_) => {}
-            Err(error) => return unread(&error),
+    hours.clamp(1, settings.max_hours)
+}
+
+/// Watch what `args` name (`page`, `sheet`, `path`, `entity` with `id`) for `lasts` milliseconds, as the asker of `place`.
+///
+/// # Errors
+///
+/// Why it is not watched: [`ARGUMENTS`], [`TOO_MANY`], [`NOT_WATCHED`], or that it could not be read.
+pub(crate) fn begin(place: &Place, args: &Json, wakes: bool, lasts: i64) -> Result<Begun, ToolError> {
+    let failed = |error: Error| unread(&error);
+    let target = target_of(&place.facade, args);
+    if let Err(error) = &target {
+        if error.code == ARGUMENTS {
+            return Err(error.clone());
         }
     }
-    let watch_id = match known
-        .as_ref()
-        .map_or_else(|| new_id(&place.facade), |known| Ok(known.watch_id.clone()))
-    {
-        Ok(watch_id) => watch_id,
-        Err(error) => return unread(&error),
+    let known = place.watches().map_err(failed)?.into_iter().find(|watch| {
+        let same = target.as_ref().is_ok_and(|target| watch.target == *target);
+        same && watch.ended.is_none() && watch.own == place.own
+    });
+    if known.is_none() {
+        // before it is said that there is no such page, as the two together would tell a hidden one from none
+        let count = quietly(|| count_of(&place.facade, &place.user_id)).map_err(failed)?;
+        if usize::try_from(count).unwrap_or(0) >= Settings::now().max_per_user {
+            return Err(ToolError::new(
+                TOO_MANY,
+                format!(
+                    "Your user's agents watch {count} things, as many as may be. Stop some (watch action=stop), or watch a screen \
+                     that shows several."
+                ),
+            ));
+        }
+    }
+    let target = target?;
+    let watch_id = match &known {
+        Some(known) => known.watch_id.clone(),
+        None => new_id(&place.facade).map_err(failed)?,
     };
     // twice for a screen: one that is another each time says nothing by being another
-    let looked = as_watcher(&place.factory, &place.facade, &place.run_id, |run| {
-        let once = || {
-            look(
-                &place.factory,
-                &place.facade,
-                &target,
-                &watch_id,
-                (&run.agent_id, &run.run_id),
-            )
-        };
+    let looked = as_watcher(&place.factory, &place.facade, &place.asker, |who| {
+        let once = || look(&place.factory, &place.facade, &target, &watch_id, who);
         let first = once()?;
         let (Look::Seen(first), Target::Screen { .. }) = (&first, &target) else {
             return Ok(first);
@@ -291,39 +340,41 @@ fn start(place: &Place, args: &Json) -> ToolOutcome {
     });
     let seen = match looked {
         Ok(Some(Ok(Look::Seen(seen)))) => seen,
-        Ok(Some(Ok(Look::Refused(why)))) => return refused(&why),
-        Ok(None) => return fails("not_permitted", "Your user may not have agents watch now."),
+        Ok(Some(Ok(Look::Refused(why)))) => return Err(refused(&why)),
+        Ok(None) => {
+            return Err(ToolError::new(
+                "not_permitted",
+                "Your user may not have agents watch now.",
+            ))
+        }
         Ok(Some(Err(error))) | Err(error) => {
             tracing::warn!(
-                "what run {} asks to watch could not be looked at: {error}",
-                place.run_id
+                "what agent {} asks to watch for user {} could not be looked at: {error}",
+                place.agent_id,
+                place.user_id
             );
-            return fails(
+            return Err(ToolError::new(
                 "unavailable",
                 "It could not be read now, so it is not watched. Try again.",
-            );
+            ));
         }
     };
-    let expires = now_millis() + hours * HOUR;
-    if let Err(error) = keep(place, &target, &watch_id, known.is_some(), &seen, (expires, wakes)) {
-        return unread(&error);
+    let mut expires = now_millis() + lasts;
+    if let (Asker::Outside(_), Some(known)) = (&place.asker, &known) {
+        // another agent of the connection may have asked for longer
+        expires = expires.max(known.expires);
     }
+    keep(place, &target, &watch_id, known.is_some(), &seen, (expires, wakes)).map_err(failed)?;
     place
         .facade
         .watches()
         .stand(&watch_id, seen.records.clone(), Some(seen.since));
-    let again = if known.is_some() { "still watched" } else { "watched" };
-    let woken = if wakes {
-        " A change starts a turn when you are not at work."
-    } else {
-        ""
-    };
-    ToolOutcome::text(format!(
-        "{} is {again} as {watch_id} for {hours} hours. A change is told to you before your next step.{woken} Read it now if you \
-         have not: only what changes from here on is told.",
-        one_line(&seen.title, 200)
-    ))
-    .with_brief(watch_id)
+    Ok(Begun {
+        watch_id,
+        what: target.plain(),
+        known: known.is_some(),
+        seq: known.map_or(0, |known| known.change_seq),
+    })
 }
 
 fn new_id(facade: &EntityFacade) -> Result<String, Error> {
@@ -350,17 +401,26 @@ fn keep(
             row.set("agentWatchId", Value::string(watch_id));
             row.set("expireDate", stamp(expires));
             row.set("wake", Value::string(if wakes { "Y" } else { "N" }));
-            // the run that asks now is the one whose rights it has
-            row.set("agentRunId", Value::string(&place.run_id));
+            match &place.asker {
+                // the run that asks now is the one whose rights it has
+                Asker::Run(run_id) => {
+                    row.set("agentRunId", Value::string(run_id));
+                    row.set("conversationId", Value::string(&place.conversation_id));
+                }
+                Asker::Outside(connection) => {
+                    row.set("callerId", Value::string(&connection.id));
+                    row.set("tellOwn", Value::string(if place.own { "Y" } else { "N" }));
+                    row.set(
+                        "narrowScope",
+                        connection.scope.as_ref().map_or(Value::Null, Value::string),
+                    );
+                }
+            }
             if known {
                 return row.update(facade);
             }
             let now = now_millis();
-            for (name, value) in [
-                ("userId", &place.user_id),
-                ("conversationId", &place.conversation_id),
-                ("agentId", &place.agent_id),
-            ] {
+            for (name, value) in [("userId", &place.user_id), ("agentId", &place.agent_id)] {
                 row.set(name, Value::string(value));
             }
             for (name, value) in target.fields() {
@@ -379,9 +439,9 @@ fn keep(
 }
 
 fn wait(place: &Place, args: &Json) -> ToolOutcome {
-    let watches = match quietly(|| of_conversation(&place.facade, &place.conversation_id)) {
+    let watches = match place.watches() {
         Ok(watches) => watches,
-        Err(error) => return unread(&error),
+        Err(error) => return unread(&error).outcome(),
     };
     if watches.iter().any(WatchRow::has_news) {
         return ToolOutcome::text(CAME);
@@ -398,9 +458,9 @@ fn wait(place: &Place, args: &Json) -> ToolOutcome {
 }
 
 fn list(place: &Place) -> ToolOutcome {
-    let watches = match quietly(|| of_conversation(&place.facade, &place.conversation_id)) {
+    let watches = match place.watches() {
         Ok(watches) => watches,
-        Err(error) => return unread(&error),
+        Err(error) => return unread(&error).outcome(),
     };
     if watches.is_empty() {
         return ToolOutcome::text("You watch nothing.");
@@ -429,11 +489,10 @@ fn stop(place: &Place, watch_id: &str) -> ToolOutcome {
         return match agent_watch::end_all(&place.facade, &place.conversation_id, EndReason::Stopped) {
             Ok(0) => ToolOutcome::text("You watched nothing."),
             Ok(count) => ToolOutcome::text(format!("Stopped: {count} watched no more.")),
-            Err(error) => unread(&error),
+            Err(error) => unread(&error).outcome(),
         };
     }
-    let own = quietly(|| of_conversation(&place.facade, &place.conversation_id));
-    match own.map(|watches| {
+    match place.watches().map(|watches| {
         watches
             .iter()
             .any(|watch| watch.watch_id == watch_id && watch.ended.is_none())
@@ -444,9 +503,9 @@ fn stop(place: &Place, watch_id: &str) -> ToolOutcome {
         ),
         Ok(true) => match end(&place.facade, watch_id, EndReason::Stopped) {
             Ok(_) => ToolOutcome::text(format!("{watch_id} is watched no more.")),
-            Err(error) => unread(&error),
+            Err(error) => unread(&error).outcome(),
         },
-        Err(error) => unread(&error),
+        Err(error) => unread(&error).outcome(),
     }
 }
 

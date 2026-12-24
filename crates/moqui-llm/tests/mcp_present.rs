@@ -659,6 +659,7 @@ fn a_read_only_grant_has_no_present() {
         username: HOST.to_string(),
         base_url: "https://localhost:8443".to_string(),
         read_only,
+        ..Default::default()
     };
     moqui_core::user::internal_login_user(HOST).unwrap();
     let names = |read_only: bool| -> Vec<String> {

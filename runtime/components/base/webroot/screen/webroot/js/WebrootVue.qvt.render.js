@@ -5029,7 +5029,7 @@
                     : _createCommentVNode("", true)
             }
         } },
-        "m-assist-tasks": { hash: "a4fc13c3", make: function (Vue) {
+        "m-assist-tasks": { hash: "5e786ed1", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -5086,7 +5086,7 @@
                                     lines: "1"
                                   }, {
                                     default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(item.conversationTitle) + _toDisplayString(item.surface ? ' · ' + item.surface : '') + _toDisplayString(item.errorText ? ' · ' + item.errorText : ''), 1)
+                                      _createTextVNode(_toDisplayString(item.outside ? _ctx.labels.outsideAgent : item.conversationTitle) + _toDisplayString(item.surface ? ' · ' + item.surface : '') + _toDisplayString(item.errorText ? ' · ' + item.errorText : ''), 1)
                                     ]),
                                     _: 2
                                   }, 1024)
@@ -5099,18 +5099,21 @@
                               }, {
                                 default: _withCtx(() => [
                                   _createElementVNode("div", { class: "row no-wrap" }, [
-                                    _createVNode(_component_q_btn, {
-                                      flat: "",
-                                      dense: "",
-                                      "no-caps": "",
-                                      size: "sm",
-                                      color: "primary",
-                                      label: _ctx.labels.open,
-                                      onClick: $event => (_ctx.openOne(item))
-                                    }, null, 8, ["label", "onClick"]),
-                                    (group.key === 'running' || group.key === 'watching')
+                                    (!item.outside)
                                       ? (_openBlock(), _createBlock(_component_q_btn, {
                                           key: 0,
+                                          flat: "",
+                                          dense: "",
+                                          "no-caps": "",
+                                          size: "sm",
+                                          color: "primary",
+                                          label: _ctx.labels.open,
+                                          onClick: $event => (_ctx.openOne(item))
+                                        }, null, 8, ["label", "onClick"]))
+                                      : _createCommentVNode("", true),
+                                    (group.key === 'running' || group.key === 'watching')
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 1,
                                           flat: "",
                                           dense: "",
                                           "no-caps": "",

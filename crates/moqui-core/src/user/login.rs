@@ -1899,7 +1899,7 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
         return Err(refused_credential(Credential::AppPassword, username));
     }
     recorded_login(&account_username, false, Credential::AppPassword)?;
-    session::set_app_password_login(true);
+    session::set_app_password_login(&text_field(&row, "appPasswordId"));
     session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
@@ -2021,7 +2021,7 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
         None => None,
     };
     recorded_login(username, false, Credential::AppPassword)?;
-    session::set_app_password_login(true);
+    session::set_app_password_login(app_password_id.unwrap_or_default());
     session::set_narrow_scope(Some(XMPP_SCOPE));
     if let Some(row) = row {
         let _authz = without_authz();

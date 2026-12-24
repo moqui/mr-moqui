@@ -81,7 +81,7 @@
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
             editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
-            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", watching: "Watching for changes", failed: "Failed", recentlyDone: "Recently done",
+            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", watching: "Watching for changes", outsideAgent: "An agent of another program", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
             commands: "Commands", help: "/new starts a conversation, /tier fast|balanced|thorough picks the tier, /skill <name> asks for a skill, /help shows this.",
@@ -5028,9 +5028,9 @@
                     '<q-list dense separator>' +
                         '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.watchId || item.runId) + group.key" :data-assist-task="item.kind">' +
                             '<q-item-section><q-item-label lines="2">{{item.summary || item.conversationTitle || item.runId}}</q-item-label>' +
-                                '<q-item-label caption lines="1">{{item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
+                                '<q-item-label caption lines="1">{{item.outside ? labels.outsideAgent : item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
                             '<q-item-section side class="row no-wrap"><div class="row no-wrap">' +
-                                '<q-btn flat dense no-caps size="sm" color="primary" :label="labels.open" @click="openOne(item)"></q-btn>' +
+                                '<q-btn v-if="!item.outside" flat dense no-caps size="sm" color="primary" :label="labels.open" @click="openOne(item)"></q-btn>' +
                                 '<q-btn v-if="group.key === \'running\' || group.key === \'watching\'" flat dense no-caps size="sm" :label="labels.stop" :data-assist-action="item.kind === \'watch\' ? \'stop-watch\' : null" @click="cancel(item)"></q-btn></div></q-item-section>' +
                         '</q-item>' +
                     '</q-list>' +

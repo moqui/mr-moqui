@@ -27,7 +27,8 @@ pub struct Origin {
     pub document: Option<Arc<str>>,
     /// The agent run that made it.
     pub run: Option<Arc<str>>,
-    /// The id of the login key its user signed in with: an agent outside is known by its own.
+    /// The id of the login key its user signed in with, or `app:` and that of their app password: an agent outside is known
+    /// by its own.
     pub login_key: Option<Arc<str>>,
 }
 

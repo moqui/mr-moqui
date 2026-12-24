@@ -1814,6 +1814,7 @@ An agent that works with others on one document, or follows a record, need not r
 - **Settings**: `llm-facade/agent-watch` ([Run-Deploy](../Run-Deploy.md)). A watch is a row of `moqui.agent.AgentWatch`, which has the ids of who made a change and
   hashes of what the target was, and no text of it. Every server holds them all, and finds what no server told of by comparing the
   hashes every five minutes.
+- **An agent of another program** (Claude Code, Codex) watches over MCP or with `moqui watch`: [MCP, Watching for changes](MCP.md#watching-for-changes).
 - **An agent that should always have the tool** needs a rule in its tool policy that names `watch`.
 
 ## Follow

@@ -77,7 +77,8 @@ pub use login::stamp_value;
 pub use login::LAST_AUTH;
 pub use login::RENEWED_MARK;
 pub use login::{
-    account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed, username_account_closed,
+    account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed,
+    username_account_closed,
 };
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
@@ -112,6 +113,7 @@ pub use preference::{
 };
 pub use screen::password_refused;
 pub(crate) use session::Memory;
+pub use session::{app_password_id, login_key_id, login_key_kind};
 pub use session::{
     bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
     end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
@@ -122,7 +124,6 @@ pub use session::{
     SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
 pub use session::{derived_cookie_key, purpose_keys};
-pub use session::{login_key_id, login_key_kind};
 pub use standing::PasswordStanding;
 pub use visit::record_visit;
 

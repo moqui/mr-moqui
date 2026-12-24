@@ -362,7 +362,7 @@ pub(crate) fn protocol_client(
 }
 
 /// [`protocol_client`], with a row that cannot be read as an error of its own; the use is noted when `note`.
-fn client_agents(
+pub(crate) fn client_agents(
     facade: &moqui_core::entity::EntityFacade,
     credential: &crate::gateway::Credential,
     user_id: &str,

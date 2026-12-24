@@ -118,6 +118,12 @@ fn credential() -> Option<Credential> {
     user::session::bound_session_id().map(|id| Credential::Session(Arc::from(id)))
 }
 
+/// The credential the work on this thread signed in with, that is not a session's ([`Origin::login_key`]).
+fn signed_in_by() -> Option<Arc<str>> {
+    let app_password = || user::app_password_id().map(|id| format!("app:{id}"));
+    user::login_key_id().or_else(app_password).map(Arc::from)
+}
+
 /// Who writes on this thread, for the change a commit leaves for the tabs that show the record.
 pub(crate) fn origin() -> Origin {
     let user = user::current_user_id().ok().flatten().map(Arc::from);
@@ -133,7 +139,7 @@ pub(crate) fn origin() -> Origin {
         tab,
         document: SAVED.with(|saved| saved.borrow().clone()),
         run: agent_run(),
-        login_key: user::login_key_id().map(Arc::from),
+        login_key: signed_in_by(),
     }
 }
 
@@ -167,7 +173,7 @@ pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
                 origin: Origin {
                     user: Some(Arc::from(user)),
                     run: agent_run(),
-                    login_key: user::login_key_id().map(Arc::from),
+                    login_key: signed_in_by(),
                     ..Origin::default()
                 },
                 fields: Vec::new(),

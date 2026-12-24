@@ -44,6 +44,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Map, Value as Json};
 
@@ -78,6 +79,23 @@ const SESSION: &str = "session";
 /// The key of the approval's input request.
 const APPROVAL_INPUT: &str = "approval";
 
+/// The agent the server works as (the conf's `agent`), while it is there, enabled, exposed over MCP and serves it.
+///
+/// # Errors
+///
+/// When it cannot be read.
+pub(crate) fn server_agent(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+) -> Result<Option<AgentDef>, Error> {
+    let agent = AgentDef::load(facade, &crate::facade(factory).conf().mcp.agent)?;
+    Ok(agent.filter(|agent| {
+        !agent.disabled
+            && agent.serves(Surface::Mcp)
+            && agent.row.as_ref().and_then(|row| flag_of(row, "exposeMcp")) == Some(true)
+    }))
+}
+
 /// What a call of the server works with: the caller, the MCP agent and its policy, the surface's capabilities.
 pub struct Ctx<'a> {
     pub factory: &'a Arc<ExecutionContextFactory>,
@@ -107,16 +125,11 @@ impl<'a> Ctx<'a> {
             .entity()
             .ok_or_else(|| McpError::internal("the entity facade is not available"))?;
         let agent_id = crate::facade(factory).conf().mcp.agent.clone();
-        let agent = quietly(|| AgentDef::load(&facade, &agent_id))
+        let agent = quietly(|| server_agent(factory, &facade))
             .map_err(|error| {
                 tracing::error!("the MCP agent {agent_id} could not be read: {error}");
                 McpError::internal("the MCP agent could not be read")
             })?
-            .filter(|agent| {
-                !agent.disabled
-                    && agent.serves(Surface::Mcp)
-                    && agent.row.as_ref().and_then(|row| flag_of(row, "exposeMcp")) == Some(true)
-            })
             .ok_or_else(|| {
                 tracing::error!(
                     "the MCP agent {agent_id} is missing, disabled, not exposed over MCP (exposeMcp) or does not \
@@ -190,6 +203,8 @@ pub enum Runs {
     Service(Box<Entry>),
     /// `chat_reply`, a remote member's answer in its turn: no run.
     Reply,
+    /// `watch` of an agent outside ([`super::watch`]): no run, and a read.
+    Watch,
 }
 
 /// One tool of `tools/list`.
@@ -216,7 +231,7 @@ impl Listed {
                 .iter()
                 .find(|tool| tool.spec().name == RUN_TOOL)
                 .cloned(),
-            Runs::Reply => None,
+            Runs::Reply | Runs::Watch => None,
         }
     }
 
@@ -226,6 +241,7 @@ impl Listed {
             Runs::Tool(tool) => tool.spec().may_pause || !tool.spec().classification.is_read(),
             Runs::Service(entry) => !entry.classification.is_read(),
             Runs::Reply => true,
+            Runs::Watch => false,
         }
     }
 
@@ -246,7 +262,7 @@ impl Listed {
                 }
                 args
             }
-            Runs::Tool(_) | Runs::Reply => arguments.clone(),
+            Runs::Tool(_) | Runs::Reply | Runs::Watch => arguments.clone(),
         }
     }
 
@@ -366,6 +382,9 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             })
             .map(|offered| of_tool(Arc::clone(&offered.tool))),
     );
+    if super::watch::offered(ctx) {
+        out.push(super::watch::listed());
+    }
     // a remote chat member's answer in its turn, for that member alone
     match quietly(|| crate::remote_member::agent_of_member(&ctx.facade, &ctx.user.user_id)) {
         Ok(Some(_)) => out.push(reply_listed()),
@@ -502,11 +521,14 @@ fn cached(ctx: &Ctx<'_>) -> Arc<[Listed]> {
     super::lists::cached(ctx.factory, &ctx.user.user_id, ttl, || listed(ctx))
 }
 
+/// A wait of a call, which ends early once its client or the server is gone.
+pub type Waiter = Box<dyn FnOnce(crate::a2a::Stop<'_>) -> Json + Send>;
+
 /// What a call answers.
 pub enum Called {
     Now(Json),
     /// The answer comes after a wait, on a thread of the host's own.
-    Wait(Box<dyn FnOnce() -> Json + Send>),
+    Wait(Waiter),
 }
 
 /// What a panel's tool answered, as JSON for its panel (`structuredContent`): the text when it is a JSON object within
@@ -706,6 +728,7 @@ pub fn call(
                 Err(why) => tool_result(&why, true),
             },
         )),
+        _ if matches!(listed.runs, Runs::Watch) => Ok(super::watch::call(&ctx, &arguments)),
         Some(Json::String(text)) => retry(
             &ctx,
             &listed,
@@ -820,7 +843,7 @@ fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
         Runs::Tool(tool) if tool.spec().name == RUN_TOOL => {
             named_entry(ctx, arguments).is_some_and(|entry| waits(&entry, ctx.remote_member))
         }
-        Runs::Tool(_) | Runs::Reply => false,
+        Runs::Tool(_) | Runs::Reply | Runs::Watch => false,
     }
 }
 
@@ -1740,19 +1763,13 @@ fn replay(facade: &EntityFacade, run_id: &str) -> Json {
 /// The wait of a retry on a thread of its own: until the approval is decided (`for_decision`) or the run ends or
 /// pauses again, at most `approval-wait-seconds`; then the stored answer of an ended run, else `input_required` with the same
 /// state (no new elicitation), which the client retries at once.
-fn waiter(
-    ctx: &Ctx<'_>,
-    run_id: &str,
-    approval_id: &str,
-    state_text: &str,
-    for_decision: bool,
-) -> Box<dyn FnOnce() -> Json + Send> {
+fn waiter(ctx: &Ctx<'_>, run_id: &str, approval_id: &str, state_text: &str, for_decision: bool) -> Waiter {
     let factory = Arc::clone(ctx.factory);
     let run_id = run_id.to_string();
     let approval_id = approval_id.to_string();
     let state_text = state_text.to_string();
     let wait = Duration::from_secs(crate::facade(ctx.factory).conf().mcp.approval_wait);
-    Box::new(move || {
+    Box::new(move |_stop: crate::a2a::Stop<'_>| {
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();

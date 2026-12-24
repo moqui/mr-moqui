@@ -37,7 +37,6 @@ use moqui_core::service::call::{sync_checked, CallOptions};
 const RENDER: &str = "org.moqui.resource.WikiServices.render#WikiPage";
 const ACCESS: &str = "org.moqui.resource.WikiServices.get#WikiPageAccess";
 const PAGE_ID: &str = "org.moqui.resource.WikiServices.get#WikiPageId";
-const HIDDEN: &str = "org.moqui.chat.ChatServices.find#AgentHiddenRooms";
 /// The most pages listed.
 const LISTED: usize = 50;
 /// The most recent changes looked at to find them.
@@ -101,38 +100,15 @@ impl<'a, 'c> Spaces<'a, 'c> {
     }
 
     fn agent_may_read(&self, space: &str) -> bool {
-        let room = crate::run::quietly(|| {
-            self.ctx
-                .facade
-                .find("moqui.chat.ChatRoom")?
-                .eq("wikiSpaceId", Value::string(space))
-                .select_field("chatRoomId")
-                .disable_authz()
-                .one()
-        });
-        let room = match room {
-            Ok(room) => room.and_then(|room| text_of(&room, "chatRoomId")),
-            Err(error) => {
-                tracing::error!("whether wiki space {space} is a room's could not be read: {error}");
-                return false;
-            }
-        };
-        let Some(room) = room else {
+        match crate::agent_watch::target::space_read(&self.ctx.facade, space) {
+            Ok(Some(may)) => may,
             // a space of no room: a person's, never a remote member's
-            return !self.remote_member;
-        };
-        call(
-            HIDDEN,
-            &[
-                ("chatRoomIdList", Value::List(vec![Value::string(&room)])),
-                ("forRead", Value::Bool(true)),
-            ],
-            true,
-        )
-        .is_some_and(|out| match out.get("hiddenRoomIdList") {
-            Some(Value::List(hidden)) => hidden.is_empty(),
-            _ => true,
-        })
+            Ok(None) => !self.remote_member,
+            Err(error) => {
+                tracing::error!("whether agents may read wiki space {space} could not be read: {error}");
+                false
+            }
+        }
     }
 }
 
