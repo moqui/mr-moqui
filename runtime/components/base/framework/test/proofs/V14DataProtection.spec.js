@@ -71,8 +71,8 @@ feature("v5.0.0-14.2.3: the signed-in shell and app pages load nothing from anot
 
 // A user name and password are credentials of a body or a header: in the address they would stay in histories and in the
 // logs of proxies. The same request signs in with them in its form.
-// Does not prove: the terminal socket's ticket (/termws), which is in its address and good for minutes,
-// nor the links of mails and shares, whose token is the address.
+// Does not prove: the links of mails and shares, whose token is the address. A terminal's ticket in the address opens
+// nothing: moqui-host's tests/it/termws.rs.
 feature("v5.0.0-14.2.1: a password in the query string signs nobody in; in the body it does", {
     given() { needsFixtures("the user john.doe") },
     when() {

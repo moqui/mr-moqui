@@ -23,10 +23,12 @@
 //! stopping. The HTTP session is checked again each minute, so a logout closes the terminal too.
 //!
 //! `?session=<id>` attaches to a kept session the Terminal screen opened (plans/archive/Terminal-Fancy.md §5.3), one of
-//! the cookie's user's own: the first message is `{"type":"attach","cols","rows","have"}`, with how many of the
-//! session's bytes the page already drew, and the server answers `{"type":"attached",...}`, then the bytes, `state`
-//! changes and `ended`. The page acknowledges what it drew (`{"type":"ack","count"}`). The socket closing leaves the session; a
-//! logout closes the socket and leaves it too (D2). Input on the socket counts as use of the HTTP session.
+//! the cookie's user's own: the first message is `{"type":"attach","cols","rows","have","ticket"}`, with how many of the
+//! session's bytes the page already drew and, from a program signed in by a device key, its ticket of a recent sign-in
+//! (never in the address, which logs and proxies keep; ASVS 14.2.1), and the server answers `{"type":"attached",...}`,
+//! then the bytes, `state` changes and `ended`. The page acknowledges what it drew (`{"type":"ack","count"}`). The
+//! socket closing leaves the session; a logout closes the socket and leaves it too (D2). Input on the socket counts as
+//! use of the HTTP session.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -181,10 +183,6 @@ pub(crate) async fn upgrade(
                 session,
                 facts,
                 key_hash,
-                ticket: query
-                    .as_deref()
-                    .and_then(|query| query_value(query, "ticket"))
-                    .unwrap_or_default(),
                 observe: query
                     .as_deref()
                     .and_then(|query| query_value(query, "observe"))
@@ -259,8 +257,6 @@ struct Opened {
     facts: Facts,
     /// The hash of the device key the socket signed in with, which it is rechecked by; none for a session cookie's.
     key_hash: Option<String>,
-    /// A ticket of a recent sign-in, from `confirm#TerminalUser`.
-    ticket: String,
     /// `observe=1`: to watch the session, not type in it (plans/archive/Terminal-Fancy2.md §4.4).
     observe: bool,
     /// The listener the upgrade request came over (`OnListener`), which a session of its own says its calls came over
@@ -406,18 +402,24 @@ fn parse_attach(text: &str) -> Option<AttachAsk> {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         max_history: value.get("maxHistory").and_then(serde_json::Value::as_u64),
+        ticket: value
+            .get("ticket")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
 /// An attach: the page's size and what it drew; for a thread terminal (plans/archive/Terminal-Fancy2.md §4.7) whether to start
-/// an ended one again, and the most history it wants replayed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// an ended one again, and the most history it wants replayed; a ticket of a recent sign-in, from `confirm#TerminalUser`.
+#[derive(Debug, PartialEq, Eq)]
 struct AttachAsk {
     cols: u16,
     rows: u16,
     have: Option<u64>,
     restart: bool,
     max_history: Option<u64>,
+    ticket: String,
 }
 
 /// Whether the page looks at the session: `{"type":"view","visible":true}`.
@@ -475,7 +477,6 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         session,
         facts,
         key_hash,
-        ticket,
         observe,
         listener,
     } = opened;
@@ -507,21 +508,6 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     }
     #[cfg(all(feature = "devtools", unix))]
     let facts_for_restart = facts.clone();
-    // an attach to a running command line or shell is worth as much as a new one: asked again (§8.2)
-    if kept.kind != Kind::Apps {
-        let attach = Attach {
-            session_id: &session_id,
-            by_key,
-            ticket: &ticket,
-            username: &username,
-            viewer,
-        };
-        if let Err(refusal) = may_attach(&factory, &attach, kept.kind, facts).await {
-            tracing::info!("{label}: attach refused: {refusal:?}");
-            close(&mut socket, refusal.code()).await;
-            return;
-        }
-    }
     let first = match first_message(&mut socket, &mut shutdown, parse_attach).await {
         Ok(Some(first)) => first,
         Ok(None) => {
@@ -539,7 +525,23 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         have,
         restart,
         max_history,
+        ticket,
     } = first;
+    // an attach to a running command line or shell is worth as much as a new one: asked again (§8.2)
+    if kept.kind != Kind::Apps {
+        let attach = Attach {
+            session_id: &session_id,
+            by_key,
+            ticket: &ticket,
+            username: &username,
+            viewer,
+        };
+        if let Err(refusal) = may_attach(&factory, &attach, kept.kind, facts).await {
+            tracing::info!("{label}: attach refused: {refusal:?}");
+            close(&mut socket, refusal.code()).await;
+            return;
+        }
+    }
     // a thread terminal whose program ended, asked to start again: under the same id, its history first (§4.7)
     #[cfg(all(feature = "devtools", unix))]
     let kept = if restart && kept.kind == Kind::Thread && kept.info().ended.is_some() && !viewer {
