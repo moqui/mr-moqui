@@ -272,7 +272,7 @@ fn a_count_of_a_filtered_field_is_of_the_records_the_filter_lets_through() {
             let rows = facade.find(view).unwrap().condition(condition).list().unwrap();
             let counts: Vec<String> = rows
                 .iter()
-                .map(|row| moqui_lib::object::to_plain_string(&row.get("productCount").unwrap()))
+                .map(|row| moqui_lib::object::to_plain_string(row.get("productCount").unwrap()))
                 .collect();
             assert_eq!(counts, ["2"], "{view}");
         }
