@@ -1170,6 +1170,67 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
 }
 
+/// From a request a status that a flow has is not cleared, by an update or a store, and stays; a blank for a record that
+/// has none, a status in no flow and a call outside a request are written as given.
+#[test]
+fn a_request_does_not_clear_a_status_of_a_flow() {
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let entity = "moqui.service.message.SystemMessage";
+    let mut transition = facade.make_value("moqui.basic.StatusFlowTransition").unwrap();
+    for (name, value) in [
+        ("statusFlowId", "Default"),
+        ("statusId", "SmsgConsuming"),
+        ("toStatusId", "SmsgConsumed"),
+    ] {
+        transition.set(name, Value::string(value));
+    }
+    transition.create(&facade).unwrap();
+    let write = |verb: &str, id: &str, status: Value| {
+        let params = BTreeMap::from([
+            ("systemMessageId".to_string(), Value::string(id)),
+            ("statusId".to_string(), status),
+        ]);
+        super::sync_checked(&format!("{verb}#{entity}"), &params, &super::CallOptions::default())
+    };
+    let status_of = |id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("systemMessageId", Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+            .get("statusId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Message")),
+            bytes::Bytes::new(),
+        );
+        for (id, status) in [("DONE", "SmsgConsumed"), ("LOOSE", "SmsgLoose"), ("NONE", "")] {
+            write("create", id, Value::string(status)).unwrap();
+        }
+        for verb in ["update", "store"] {
+            let refused = write(verb, "DONE", Value::string("")).expect_err("the status stays");
+            assert!(refused.to_string().contains("not cleared"), "{refused}");
+            ctx.message().clear_errors();
+            assert_eq!(status_of("DONE").as_deref(), Some("SmsgConsumed"));
+            write(verb, "DONE", Value::string("SmsgConsumed")).unwrap();
+            write(verb, "NONE", Value::string("")).unwrap();
+        }
+        write("update", "LOOSE", Value::string("")).unwrap();
+        assert_eq!(status_of("LOOSE"), None);
+    }
+    write("update", "DONE", Value::Null).unwrap();
+    assert_eq!(status_of("DONE"), None);
+}
+
 /// A parameter for a record takes one that was found, alone, in a list or as an entry of a map, from a screen or a
 /// request; what else is given for it is as if it were not given, and the service finds the record. A service passes
 /// another what it has.

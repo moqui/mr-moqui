@@ -2364,9 +2364,10 @@ fn run_entity(
         }
     }
     let mut status_out = BTreeMap::new();
+    let posted = call.from_request && !call.trusted_load;
     match verb {
         "update" => {
-            check_status(facade, noun, &record, pk_names, parameters, &mut status_out)?;
+            check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)?;
             record.update(facade)?
         }
         "create" => {
@@ -2382,7 +2383,7 @@ fn run_entity(
             {
                 // Java's store checks status with one uncached read. A missing row is created
                 // directly; other stores choose create/update through EntityValue.refresh.
-                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out)? {
+                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)? {
                     record.create_or_update(facade)?;
                 } else {
                     record.create(facade)?;
