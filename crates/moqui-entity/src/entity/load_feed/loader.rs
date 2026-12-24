@@ -496,16 +496,8 @@ pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record:
 /// written; what depends on a record's key is asked as it is written ([`refuse_account_identity`]).
 fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptions) -> Result<(), Error> {
     let full_name = canonical_name(facade, &record.entity).unwrap_or_else(|_| record.entity.clone());
-    if is_restricted_entity(facade, &full_name) {
-        return Err(Error::new(format!(
-            "Entity {full_name} is not allowed in this data load"
-        )));
-    }
-    // a package this load does not take (a sync partner's: the service jobs, which run with authorization off)
-    if options
-        .refused_packages
-        .iter()
-        .any(|package| full_name.starts_with(&format!("{package}.")))
+    if is_restricted_entity(facade, &full_name)
+        || (options.from_sync_partner && crate::entity::sensitive::is_replica_refused(facade, &full_name))
     {
         return Err(Error::new(format!(
             "Entity {full_name} is not allowed in this data load"
@@ -547,8 +539,9 @@ pub fn take_kept_accounts() -> Vec<String> {
 
 /// Refuses a `UserAccount` record that sets an identity field to a value other than the stored one, when the account it
 /// names is there. `fields` are the record's as it is written, its key filled from the records it is in and from the
-/// load's defaults: one that still names no account is a new one. With [`LoadOptions::keep_account_identity`] the record
-/// gets the stored values instead.
+/// load's defaults: one that still names no account is a new one, and so is one of which nothing but the key is known
+/// ([`is_unnamed_account`]). With [`LoadOptions::keep_account_identity`] the record loses its identity fields instead, so
+/// the account keeps its own.
 pub(super) fn refuse_account_identity(
     facade: &EntityFacade,
     options: &LoadOptions,
@@ -576,27 +569,45 @@ pub(super) fn refuse_account_identity(
         .use_cache(false)
         .disable_authz()
         .one()?;
-    let Some(stored) = stored else {
+    let Some(stored) = stored.filter(|stored| !is_unnamed_account(stored)) else {
         return Ok(());
     };
     let text = |value: Option<&Value>| value.map(to_plain_string).unwrap_or_default();
-    let changed: Vec<&'static str> = set
-        .into_iter()
-        .filter(|field| text(fields.get(*field)) != text(stored.get(field)))
-        .collect();
-    let Some(field) = changed.first() else {
-        return Ok(());
-    };
+    let changed = set
+        .iter()
+        .find(|field| text(fields.get(**field)) != text(stored.get(field)));
     if !options.keep_account_identity {
-        return Err(Error::new(format!(
-            "The {field} of an existing {full_name} is not allowed in this data load"
-        )));
+        return match changed {
+            Some(field) => Err(Error::new(format!(
+                "The {field} of an existing {full_name} is not allowed in this data load"
+            ))),
+            None => Ok(()),
+        };
     }
-    for field in changed {
-        fields.insert(Arc::from(field), stored.get(field).cloned().unwrap_or(Value::Null));
+    if changed.is_some() {
+        KEPT_ACCOUNTS.with(|kept| kept.borrow_mut().push(user_id));
     }
-    KEPT_ACCOUNTS.with(|kept| kept.borrow_mut().push(user_id));
+    fields.retain(|name, _| !set.contains(&&**name));
     Ok(())
+}
+
+/// Whether a stored account has nothing it could sign in with or be known by, and was not closed: the row a load makes for
+/// an account that another record names before the account's own record comes ([`crate::entity::fk`]).
+fn is_unnamed_account(stored: &EntityValue) -> bool {
+    let empty = |field: &str| stored.get(field).is_none_or(moqui_lib::object::is_empty);
+    [
+        "username",
+        "canonicalUsername",
+        "emailAddress",
+        "externalUserId",
+        "publicKey",
+        "currentPassword",
+        "partyId",
+        "terminateDate",
+    ]
+    .iter()
+    .all(|field| empty(field))
+        && stored.get("disabled").map(to_plain_string).as_deref() != Some("Y")
 }
 
 /// Whether no generic write takes the entity of this name, or of the noun of a `verb#noun` service name

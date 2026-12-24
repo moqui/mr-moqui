@@ -104,9 +104,9 @@ pub struct LoadOptions {
     /// fields are written, rather than the load refused: a sync whose source signs accounts out and counts their failed
     /// logins goes on. [`take_kept_accounts`] answers which accounts did.
     pub keep_account_identity: bool,
-    /// With `restrict_sensitive_entities`, also refuse every entity of these packages: a sync partner's load refuses
-    /// `moqui.service.job`, whose jobs run with authorization off (SEC-DAT-08).
-    pub refused_packages: Vec<String>,
+    /// With `restrict_sensitive_entities`, also refuse what a sync partner's data does not write
+    /// ([`is_replica_refused`](crate::entity::sensitive::is_replica_refused)), such as a service job (SEC-DAT-08).
+    pub from_sync_partner: bool,
     /// Java `csvEntityName`: the entity or service of a CSV text with no entity line.
     pub csv_entity_name: Option<String>,
     /// Java `csvFieldNames`: the fields of a CSV text with no header line.
