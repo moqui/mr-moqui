@@ -76,7 +76,11 @@ class SimCallActivity : Activity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.action == ACTION_ANSWER) SimCallStore.answer()
+        if (intent != null && intent.action == ACTION_ANSWER) {
+            // once, and for the call it names alone: the screen keeps its intent, and is made again with it
+            intent.action = Intent.ACTION_MAIN
+            SimCallStore.answer(intent.getStringExtra(EXTRA_CALL))
+        }
         render()
     }
 
@@ -196,7 +200,7 @@ class SimCallActivity : Activity() {
         column.addView(LinearLayout(this), LinearLayout.LayoutParams(1, 0, 1f))
         if (controls.pickSim) column.addView(sims(call))
         else if (keypad && controls.keypad) column.addView(keys(call)) else column.addView(grid(controls))
-        column.addView(actions(controls))
+        column.addView(actions(controls, SimCallStore.id(call)))
         setContentView(column)
     }
 
@@ -312,8 +316,8 @@ class SimCallActivity : Activity() {
         return panel
     }
 
-    /** The ring's Decline, Reply and Answer, or the call's End. */
-    private fun actions(controls: SimCallRules.Controls): View {
+    /** The ring's Decline, Reply and Answer (of the call shown, [id]), or the call's End. */
+    private fun actions(controls: SimCallRules.Controls, id: String?): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -324,7 +328,7 @@ class SimCallActivity : Activity() {
         fun add(view: View) = row.addView(view, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(8), 0, dp(8), 0) })
         if (controls.decline) add(button(getString(R.string.simdialer_decline), red) { SimCallStore.decline(null) })
         if (controls.reply) add(button(getString(R.string.simdialer_reply), Color.rgb(44, 54, 70)) { reply() })
-        if (controls.answer) add(button(getString(R.string.simdialer_answer), green) { SimCallStore.answer() })
+        if (controls.answer) add(button(getString(R.string.simdialer_answer), green) { SimCallStore.answer(id) })
         if (controls.end) add(button(getString(R.string.simdialer_end), red) { SimCallStore.end() })
         return row
     }
@@ -400,22 +404,24 @@ class SimCallActivity : Activity() {
     companion object {
         private const val TAG = "moqui-phone"
         const val ACTION_ANSWER = "org.moqui.simdialer.ANSWER"
+        private const val EXTRA_CALL = "org.moqui.simdialer.CALL"
 
-        /** The call screen, answering the ringing call when [answer]. */
-        fun intent(context: Context, answer: Boolean): Intent = Intent(context, SimCallActivity::class.java)
-            .setAction(if (answer) ACTION_ANSWER else Intent.ACTION_MAIN)
+        /** The call screen, answering the call [answer] ([SimCallStore.id]) if it rings; null: only shown. */
+        fun intent(context: Context, answer: String?): Intent = Intent(context, SimCallActivity::class.java)
+            .setAction(if (answer != null) ACTION_ANSWER else Intent.ACTION_MAIN)
+            .putExtra(EXTRA_CALL, answer)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** The shell's call bar (Rust's `sim_dial` with `{open: "callScreen"}`): the screen, when there is a call. */
         @JvmStatic
         fun show(context: Context) {
-            if (SimCallStore.calls.isNotEmpty()) open(context.applicationContext, false)
+            if (SimCallStore.calls.isNotEmpty()) open(context.applicationContext)
         }
 
         /** Open the call screen. */
-        fun open(context: Context, answer: Boolean) {
+        fun open(context: Context) {
             try {
-                context.startActivity(intent(context, answer))
+                context.startActivity(intent(context, null))
             } catch (err: Exception) {
                 Log.w(TAG, "The call screen did not open: ${err.message}")
             }
