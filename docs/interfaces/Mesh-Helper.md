@@ -86,7 +86,7 @@ mr-moqui to the helper, each with its `id`:
 |---|---|---|
 | `hello` | `protocol`, `min_protocol`, `client`, `client_version` | `hello`, or `error` `version` |
 | `get_identity` | | `identity` |
-| `send_direct` | `to` (an address), `text`, `want_ack` | `accepted` once the radio took it; with `want_ack`, a `delivery` later |
+| `send_direct` | `to` (an address), `text`, `want_ack`, `public_key` (whose radio it is for) | `accepted` once the radio took it; with `want_ack`, a `delivery` later |
 | `send_channel` | `channel` (an index or a name), `text` | `accepted` |
 | `set_name` | `name`, `short_name` | `accepted` |
 | `set_position` | `lat`, `lon`, `alt_m`, `precision_m`, `at` | `accepted` |
@@ -120,7 +120,12 @@ The helper to mr-moqui:
   it with. A channel's message, and a direct message under a channel's shared key, is never `pkc`: anyone on the
   channel can claim its sender. mr-moqui takes a sender as verified (plans/archive/Chat-Mesh.md §4.5) only from a `pkc`
   message whose `public_key` is a registered address's, over a trusted link: verification binds to that key, never to
-  a lookup of `from` in the radio's contacts, and a node number alone is never an identity.
+  a lookup of `from` in the radio's contacts, and a node number alone is never an identity. Verified is what a command
+  needs; a post or a follow takes the `pkc` message's key over any link, so on an untrusted one it is the link's word
+  ([Chat-Mesh](Chat-Mesh.md#the-line)).
+- **A `send_direct` with a `public_key` is for that key's holder**, not for whoever has the address now: the helper
+  encrypts it to that key, and answers `unknown_node` when it knows another key for the node, or none. mr-moqui gives
+  it for each text to a registered address, and sends nothing to a node once it is reported with another key.
 - **A `delivery` is final** for its send: one per `send_direct` with `want_ack`, after its `accepted`.
 
 ## Values

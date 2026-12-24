@@ -1695,8 +1695,9 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
-/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
-/// the accounts and the sessions ended.
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
+/// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
+/// Returns the accounts and the sessions ended.
 ///
 /// # Errors
 ///
@@ -1746,7 +1747,35 @@ pub fn end_every_session(
             Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
         }
     }
+    end_every_password_standing(facade);
     Ok((accounts, ended))
+}
+
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and the rest go on.
+fn end_every_password_standing(facade: &EntityFacade) {
+    let accounts = match facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.select_field("userId").list())
+    {
+        Ok(accounts) => accounts,
+        Err(err) => {
+            tracing::error!(error = %err, "the accounts were not read, so the end of their access was not kept");
+            return;
+        }
+    };
+    let now = super::login::now_value();
+    for account in accounts.iter() {
+        let Some(user_id) = account.get("userId").cloned() else {
+            continue;
+        };
+        let ended = facade.find(USER_ACCOUNT).and_then(|find| {
+            find.eq("userId", user_id.clone())
+                .update_all([("accessEndedDate".to_string(), now.clone())])
+        });
+        if let Err(err) = ended {
+            tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+        }
+    }
 }
 
 fn end_sessions_using(
@@ -1796,6 +1825,13 @@ fn end_sessions_using(
         visit_set.insert(id);
     }
     let every = visit_ids.is_none();
+    // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
+    crate::service::web_push::forget_sessions(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // the sessions: those this node holds live (an eventual flush may not have written them yet) and the rows
     let mut ids: BTreeSet<String> = lock_sessions(factory)
         .sessions
@@ -1866,6 +1902,49 @@ fn end_sessions_using(
         publish_session_end(facade, &ended_ids, None);
     }
     Ok(ended_ids.len())
+}
+
+/// The browsers whose sessions a limit ended (`absolute-hours`, `max-per-user`) get no more pushes, as when their user ends
+/// one ([`end_sessions_using`]); one that only sat idle does not come here. A visit that goes on in another session keeps
+/// them: the two ids a re-authentication gives are sessions of one visit ([`renew_id`]).
+fn end_pushes_of(factory: &ExecutionContextFactory, facade: &EntityFacade, ended: &[Columns]) {
+    for columns in ended {
+        let (Some(user_id), Some(visit_id)) = (&columns.user_id, &columns.visit_id) else {
+            continue;
+        };
+        match visit_goes_on(factory, facade, visit_id) {
+            Ok(true) => {}
+            Ok(false) => {
+                let visits = BTreeSet::from([visit_id.clone()]);
+                crate::service::web_push::forget_sessions(facade, user_id, Some(&visits), None);
+            }
+            Err(err) => tracing::error!("the sessions of an ended session's visit were not read: {err}"),
+        }
+    }
+}
+
+/// Whether a session of the visit is there, on this server or in its row, but for an old id about to end ([`MOVING`]).
+fn visit_goes_on(factory: &ExecutionContextFactory, facade: &EntityFacade, visit_id: &str) -> Result<bool, Error> {
+    if lock_sessions(factory).sessions.values().any(|live| {
+        !live.retired && live.columns.visit_id.as_deref() == Some(visit_id) && moving(&live.attributes).is_none()
+    }) {
+        return Ok(true);
+    }
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("visitId", Value::string(visit_id))
+        .list()
+        .map_err(Error::from)?;
+    let moves = |row: &EntityValue| {
+        row.get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .is_some_and(|attributes| moving(&attributes).is_some())
+    };
+    let goes_on = rows.iter().any(|row| !moves(row));
+    Ok(goes_on)
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again. With
@@ -3145,6 +3224,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     let mut expired = false;
     let mut stale = false;
     let mut over = None;
+    let mut limited = None;
     let retired = {
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
@@ -3159,6 +3239,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
             {
                 expired = true;
                 let spent = is_spent(&live.columns, &live.attributes, now, absolute);
+                limited = spent.then(|| live.columns.clone());
                 table.sessions.remove(id);
                 if spent {
                     table.note_limited(id, BY_HOURS);
@@ -3197,6 +3278,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     if expired {
         let _claim = FlushClaim::wait(factory, id);
         delete_session_row(&facade, id)?;
+        end_pushes_of(factory, &facade, limited.as_slice());
         return Ok(false);
     }
     let Some(row) = read_row(&facade, id)? else {
@@ -3208,6 +3290,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         delete_session_row(&facade, id)?;
         if spent {
             lock_sessions(factory).note_limited(id, BY_HOURS);
+            end_pushes_of(factory, &facade, &[base_from_row(&row)?.columns]);
         }
         return Ok(false);
     }
@@ -3394,6 +3477,8 @@ fn end_oldest_over(
         same.extend(moved_from(&session.attributes));
     });
     let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    let mut visits: BTreeMap<String, String> = BTreeMap::new();
+    let current_visit = visit_id_now();
     for row in facade
         .find(HTTP_SESSION)
         .map_err(Error::from)?
@@ -3415,6 +3500,11 @@ fn end_oldest_over(
             before.extend(moved_from(&attributes).map(|old| (id.to_string(), old)));
             let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
             others.insert(id.to_string(), used.unwrap_or(0));
+            visits.extend(
+                row.get("visitId")
+                    .and_then(Value::as_str)
+                    .map(|visit| (id.to_string(), visit.to_string())),
+            );
         }
     }
     for (id, live) in &lock_sessions(factory).sessions {
@@ -3422,6 +3512,7 @@ fn end_oldest_over(
             others.remove(id);
         } else if live.columns.user_id.as_deref() == Some(user_id) {
             others.insert(id.clone(), live.last_access);
+            visits.extend(live.columns.visit_id.clone().map(|visit| (id.clone(), visit)));
             same.extend(moved_from(&live.attributes));
             before.extend(moved_from(&live.attributes).map(|old| (id.clone(), old)));
         }
@@ -3443,6 +3534,17 @@ fn end_oldest_over(
     }
     if !ended.is_empty() {
         tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
+        let columns: Vec<Columns> = ended
+            .iter()
+            .filter_map(|id| visits.remove(id))
+            .filter(|visit| current_visit.as_ref() != Some(visit))
+            .map(|visit| Columns {
+                user_id: Some(user_id.to_string()),
+                visit_id: Some(visit),
+                ..Columns::default()
+            })
+            .collect();
+        end_pushes_of(factory, facade, &columns);
         publish_session(facade, serde_json::json!({ "sessionIds": ended, "endedBy": BY_COUNT }));
     }
     Ok(())
@@ -3535,15 +3637,17 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
     }
     let now = now_millis();
     let listening = factory.webapp_scripts().has_listeners();
-    let (purge, spent) = {
+    let (purge, spent, limited) = {
         let mut table = lock_sessions(factory);
         let mut expired = Vec::new();
         let mut spent = Vec::new();
+        let mut limited = Vec::new();
         table.sessions.retain(|id, live| {
             let past = !live.retired && is_spent(&live.columns, &live.attributes, now, absolute);
             let ends = past || is_idle(live.last_access, now, timeout);
             if past {
                 spent.push(id.clone());
+                limited.push(live.columns.clone());
             }
             if ends && listening {
                 expired.push(id.clone());
@@ -3559,7 +3663,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         if purge {
             table.last_purge = now;
         }
-        (purge, spent)
+        (purge, spent, limited)
     };
     let Some(facade) = factory.entity() else {
         return Ok(());
@@ -3571,6 +3675,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         }
     }
     if !spent.is_empty() {
+        end_pushes_of(factory, &facade, &limited);
         publish_session(&facade, serde_json::json!({ "sessionIds": spent, "endedBy": BY_HOURS }));
     }
     let Some(timeout) = timeout.filter(|_| purge) else {

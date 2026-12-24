@@ -242,6 +242,10 @@ pub struct SendDirect {
     /// Whether to ask the recipient for an acknowledgement: a `delivery` with this command's id follows.
     #[serde(default)]
     pub want_ack: bool,
+    /// The public key the text is for (hex): the helper encrypts to it, or refuses with `unknown_node` when the node's
+    /// key is another or not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
 }
 
 /// A message on a channel; the radio or the helper adds our name as the network does.
@@ -921,6 +925,7 @@ impl Check for ClientHello {
 impl Check for SendDirect {
     fn check(&self) -> Result<(), &'static str> {
         address(&self.to)?;
+        public_key(self.public_key.as_ref())?;
         text(&self.text)
     }
 }

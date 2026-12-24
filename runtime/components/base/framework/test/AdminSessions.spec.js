@@ -30,6 +30,8 @@ const visit = n => "SPEC_SES_VISIT_" + n
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
+    // setFields leaves who made it to the create
+    if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
     row.create()
 }
 const one = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz().one()
@@ -129,6 +131,20 @@ spec({
             passwordHash: "y", createdDate: ec.user.nowTimestamp})
         make("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SELF_SSH", userId: selfId, fingerprint: "SHA256:specself",
             publicKey: "ssh-ed25519 AAAA specself", fromDate: ec.user.nowTimestamp})
+        // a mesh radio linked to each of three accounts
+        for (const [n, id, userId] of [[1, "TARGET", targetId], [2, "SELF", selfId], [3, "OTHER", sealedId]])
+            make("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_" + id, userId, networkEnumId: "MnMeshCore",
+                externalKey: "f1a2b" + n + "0".repeat(58),
+                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp})
+        // what the target made: an ingest key, a room's invite link and a call link; and what it set that others use
+        make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST", userId: targetId, source: "spec",
+            createdDate: ec.user.nowTimestamp, revoked: "N"})
+        make("moqui.resource.GitWebhook", {webhookId: "SPEC_SES_WEBHOOK", url: "https://hooks.example.com/build/main?team=spec",
+            createdByUserId: targetId})
+        make("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK", tokenHash: "spec-ses-link", name: "Spec meeting",
+            ownerUserId: targetId, policyEnumId: "ClpLobby", createdDate: ec.user.nowTimestamp})
+        make("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE", name: "Spec own bridge", typeEnumId: "CbtGroupMe",
+            adapterName: "groupme", statusId: "CbsNotConnected", ownerUserId: targetId})
         // the target's credentials and an agent trigger that runs as the target
         make("moqui.security.UserLoginKey", {
             loginKey: "SPEC_SES_KEY_HASH",
@@ -170,6 +186,13 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
             ["moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}],
+            ["moqui.chat.ChatAddress", {userId: targetId}],
+            ["moqui.chat.ChatAddress", {userId: selfId}],
+            ["moqui.chat.ChatAddress", {userId: sealedId}],
+            ["moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}],
+            ["moqui.resource.GitWebhook", {webhookId: "SPEC_SES_WEBHOOK"}],
+            ["moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}],
+            ["moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}],
             ["moqui.agent.AgentMcpOAuthGrant", {userId: targetId}],
             ["moqui.call.SipDeviceState", {sipDeviceId: "SPEC_SES_PHONE"}],
             ["moqui.call.SipDevice", {sipDeviceId: "SPEC_SES_PHONE"}],
@@ -296,6 +319,14 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SSH"}).thruDate != null
         one("moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}).paused == "Y"
         one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y"
+        // its radio is unlinked, another account's is not, and what it made ends
+        revoked.revokedCounts.meshRadios == 1 && one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).thruDate != null
+        one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
+        revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
+        revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null
+        // its chat bridge and its webhook go on, and the answer names them, the webhook by its host
+        revoked.leftList.map(row => row.kind + " " + row.name).sort().join() == "chatBridge Spec own bridge,gitWebhook hooks.example.com"
+        one("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}).statusId == "CbsNotConnected"
         // the operator's own sessions are untouched
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null
     }
@@ -303,7 +334,7 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
 
 // SEC-WEB-06: the account Security page's "sign out everywhere and end my keys and app passwords", self-service with no
 // permission, needs a sign-in in the last five minutes; then every session of the account ends (hasLoggedOut, so this
-// one too at its next request) with its login keys and app passwords, and its SSH keys and other accounts are left.
+// one too at its next request) with its login keys, app passwords and mesh radios, and its SSH keys and other accounts are left.
 feature("revoke#OwnAccess signs the account out everywhere and ends its keys and app passwords after a recent sign-in", {
     when() {
         const stale = as(self, () => invoke(S + "revoke#OwnAccess"))
@@ -321,12 +352,14 @@ feature("revoke#OwnAccess signs the account out everywhere and ends its keys and
         staleKept
         done.error == "" && done.failedKinds.length == 0
         done.revokedCounts.sessions == 2 && done.revokedCounts.loginKeys == 1 && done.revokedCounts.appPasswords == 1
+        done.revokedCounts.meshRadios == 1 && one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_SELF"}).thruDate != null
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_7"}) == null
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_8"}) == null
         one("moqui.security.UserLoginKey", {loginKey: "SPEC_SES_SELF_KEY"}).thruDate != null
         one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_SES_SELF_APP"}).revokedDate != null
         one("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SELF_SSH"}).thruDate == null
         one("moqui.security.UserAccount", {userId: selfId}).hasLoggedOut == "Y"
+        one("moqui.security.UserAccount", {userId: selfId}).accessEndedDate != null
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null
     }
 })

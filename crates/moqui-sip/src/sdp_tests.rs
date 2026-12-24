@@ -70,6 +70,22 @@ fn a_trunk_offering_opus_first_gets_opus_and_video_is_refused() {
 }
 
 #[test]
+fn a_leg_that_takes_public_media_addresses_settles_with_one_and_is_held() {
+    let ours = LocalMedia {
+        public_only: true,
+        ..local(1, false)
+    };
+    let at = |address: &str| format!("v=0\r\nc=IN IP4 {address}\r\nm=audio 4000 RTP/AVP 0\r\n");
+    let settled = accept(&ours, &parse(&at("1.1.1.1")).unwrap()).unwrap();
+    assert_eq!(settled.remote, "1.1.1.1:4000".parse().unwrap());
+    let (_, settled) = answer(&parse(&at("1.1.1.1")).unwrap(), &ours).unwrap();
+    assert_eq!(settled.direction, Direction::SendRecv);
+    // the old form of a hold
+    let (_, held) = answer(&parse(&at("0.0.0.0")).unwrap(), &ours).unwrap();
+    assert_eq!(held.direction, Direction::RecvOnly);
+}
+
+#[test]
 fn security_is_never_downgraded() {
     let plain = offer(&local(20_000, false));
     assert_eq!(

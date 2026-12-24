@@ -293,8 +293,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - <a id="calls"></a>**Calls.** Video and audio calls with one person or several, and a chat room's call, which rings
   its members. New call in Calls, or Voice call and Video call in a room's header (in the tray's Chat tab, its menu): a
   direct room calls the person, a group room's call rings its members, who can also join it from the room while it
-  lasts, and an encrypted room's call
-  is end-to-end encrypted. A call rings in every tab of the callee, with Answer, Answer with
+  lasts, and an encrypted room's call is end-to-end encrypted. Someone who leaves the room, or is taken out of it, leaves
+  its call too, and joins again only as a member again. A call rings in every tab of the callee, with Answer, Answer with
   audio only, Decline and Decline with a message (a few ready texts, or your own, sent to the caller in your direct room)
   in the ring bar, and by Web Push on a device whose page is closed. On a phone the call takes the whole screen: the
   other person's picture for a voice call, their video with yours in a corner for a video call, and mute, speaker (where

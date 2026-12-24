@@ -898,6 +898,8 @@ fn revoke_device_key(
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);
         crate::user::stop_key_location_shares(&key, &user_id);
+        // the command key it made for a mesh radio ends
+        super::mesh_admin::forget_device_key(facade, &key);
         // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         crate::user::revoke_key_app_passwords(facade, &key);
     }

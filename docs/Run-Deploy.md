@@ -869,6 +869,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/agent@url`, `calls/agent@token`, `calls/agent@token-file` | empty | The agent bridge of voice agents in calls ([Call-Agent](interfaces/Call-Agent.md)): `local:` for the built-in speech worker (options as a query, `local:?hear=barge`), or an external worker's `ws://` URL and its bearer token (a secret) or a file with it |
 | `calls/agent@local-legs` | `1` | The most voice agent legs on the built-in speech worker (`local:`) one node runs at once; a further one is refused `busy` ([Call-Agent](interfaces/Call-Agent.md#the-built-in-worker)) |
 | `calls/agent@services` | empty | A comma list of the services an agent user's `moqui.call.agentService` preference may name; empty asks no agent to join a call ([Call-Agent](interfaces/Call-Agent.md)) |
+| `calls/agent@event-services` | empty | A comma list of the services an app's agent may name for its events (`join#AgentLeg` `eventService`), besides those of `calls/agent@services`; another is refused ([Call-Agent](interfaces/Call-Agent.md)) |
 | `calls/presenter@enabled` | `false` | Whether a call's host may add Assist as a presenter ([Assist, Presenter](ai/Assist.md#presenter-in-a-call)) |
 | `calls/presenter@worker-urls`, `calls/presenter@token`, `calls/presenter@token-file` | empty | The browser workers this node dials (`ws://` URLs, comma separated) and their bearer token (a secret) or a file with it; empty starts a child worker on this machine, for development |
 | `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at, also for Assist's [screenshots](ai/Assist.md#screenshots) with the presenter off (empty: this server's own port on `localhost`, HTTPS unless that listener is off; set it behind a proxy that ends TLS); the sessions a child worker runs at once |
@@ -885,6 +886,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `chat@sim-send-wait-hours` | `72` | A text sent from another device into a synced SIM room that the phone has not sent in this many hours fails (`phoneUnreachable`), and the user may send it again ([SIM](interfaces/SIM.md#out)) |
 | `chat@jmp-self-service` | `true` | Whether users connect the texts of their own JMP number in Settings, Chat ([SMS, JMP](interfaces/SMS.md#jmp)); `false` leaves it to an administrator |
 | `chat@jmp-client-node-max` | `50` | The JMP numbers whose JID is on another server (`sms-jmp-client`) one node signs in to at once ([SMS, JMP](interfaces/SMS.md#jmp)) |
+| `chat@jmp-sip-hosts` | `auth.bandwidth.com` | The host names, comma separated, that a SIP account answered over a JID on another server (`sms-jmp-client`) may be at, one of them or a name under it, to become the number's trunk ([SIP, JMP](interfaces/SIP.md#jmp-not-yet-verified)); a voice administrator adds a trunk at any other host |
 | `chat/mesh@tcp-public-hosts` | `false` | Whether a mesh radio's TCP host may be any address; `false` keeps it to loopback and private addresses, as a TCP companion radio has no authentication and anyone on its network can use it ([Chat-Mesh](interfaces/Chat-Mesh.md#radios)) |
 | `chat/mesh@admin-commands` | `off` | Commands from a bridged sender, a registered mesh address ([Chat-Commands, Admin over a mesh](tools/Chat-Commands.md#admin-over-a-mesh)): `off` none, `registered` the registered commands only, `admin` also the command line's commands and `assist` inside an unlocked admin session (said in the log at start); any other value is `off`, logged as an error |
 | `chat/mesh@admin-session-minutes`, `chat/mesh@confirm-seconds` | `10`, `60` | How long an admin session a registered address unlocked lasts, and how long a changing command over a mesh waits for its confirmation number |
@@ -1173,7 +1175,8 @@ a change of the conf file holds from the next reload, for the sessions that are 
 
 At a limit the session ends on every server of the cluster: the next request is answered as one of nobody, so a page goes to the
 sign-in page and comes back after it, an open socket or stream closes at its next check, and what a form held and had not sent is
-lost. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
+lost. Its browser gets no notifications while closed until the next sign-in there, where one that ended for want of use still
+does. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
 that ended for want of use is not told apart from an old cookie.
 
 **What the absolute limit counts from**: the sign-in itself (a password with its second factor, an identity provider, a key). A
@@ -1441,6 +1444,9 @@ screen does not edit this seed job's schedule.
   together with `pg_combinebackup`: the full, then each incremental in order up to the one restored (each names its
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
+  A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
+  one, run `revoke#AllAccess` before the server is opened, with a `kindList` without `jobs` and `agents` when there was no
+  incident ([Incident-Response](security/Incident-Response.md#during-an-incident)), and disable again the accounts closed since.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
@@ -2036,7 +2042,7 @@ operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a vers
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
 next use, and a radio's kept key within a minute) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
 key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
-an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
+an emergency of `session` (or of `all`) also ends every session and the SSH connections signed in by a password, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
 later rotations: `seal.json` keeps each signing purpose's floor.
@@ -2352,6 +2358,19 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    `EvrPending` is kept, not deleted, since event registrations may refer to it; with Mantle, loading its seed data
    again gives the row its own description back.
+
+   Since late December 2026 an app whose voice agent names a service for its events (`eventService` of
+   `join#AgentLeg`) lists it in `calls/agent@event-services`, or the agent does not join
+   ([Call-Agent](interfaces/Call-Agent.md)). With a paired node's calls on an edge or all-in-one node the service is one
+   of the `delegate` elements of `edge` on both, and both load the seed data again: it grants `_EDGE_` the end of an
+   agent's leg (`EdgeSetupData.xml`).
+   Hold music and prompt folders that a paired node's conf names (`calls@hold-music-location`,
+   `calls/queue@prompt-location`) are set alike in the edge node's, which plays only what its own conf names and the
+   paired node's uploads.
+
+   Since late December 2026 the pages where a person changes their own password offer "Also end my keys, app passwords,
+   connected AI clients and mesh radios" ticked: a person who wants to keep them unticks it. A caller of
+   `update#Password` or of REST that leaves `endCredentials` out still ends none.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

@@ -176,7 +176,9 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
     if let Some(review) = outcome.get("review").and_then(Json::as_str) {
         return format!("The user reviewed your change set in the editor and saved it: {review}.");
     }
-    let changes = approval.changes();
+    // the changes the agent proposed, not what the form posts beside them
+    let mut changes = approval.changes();
+    changes.retain(|change| change.origin.is_empty());
     let mut values: Vec<String> = Vec::new();
     let mut edited = false;
     if let Some(saved) = outcome.get("values").and_then(Json::as_object) {

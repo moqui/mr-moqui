@@ -53,8 +53,8 @@
 //! Internet mode (`internet`, `smtp-server@internet`; the MTA in moqui on port 25, plans/archive/Edge-Node.md §5.4 E5b) takes mail from
 //! any address, with STARTTLS on by default and per-address limits (`max-connections-per-ip`,
 //! `connections-per-minute`, 421 past them), and hourly limits (`internet-messages-per-hour`,
-//! `internet-bytes-per-hour`) on the messages stored from each client address (IPv6 by its /64) and from each envelope
-//! sender, whichever is reached first: a `MAIL` that would go past one is answered 451 4.7.1 (SEC-MAIL-07). Mail counts
+//! `internet-bytes-per-hour`) on the messages brought by each client address (IPv6 by its /64), stored or refused once
+//! their data was read, and on those stored from each envelope sender, whichever is reached first: a `MAIL` that would go past one is answered 451 4.7.1 (SEC-MAIL-07). Mail counts
 //! as its sender's when SPF passed for it, and else as that sender's from the client's network ([`sender_key`]). One
 //! network's connections are at most a quarter of `max-connections` ([`NETWORK_SHARE`]), and a connection names an
 //! accepted recipient within [`INTERNET_IDLE`]. After the data and before the answer it checks SPF, DKIM, DMARC and ARC
@@ -934,7 +934,7 @@ impl Hourly {
         None
     }
 
-    /// Count a message of `size` bytes stored at `now`.
+    /// Count a message of `size` bytes at `now`.
     fn charge(&mut self, now: Instant, size: u64) {
         self.expire(now);
         match self.0.back_mut() {
@@ -1103,10 +1103,18 @@ fn sender_refusal(
     by_sender.map(|why| format!("<{}>: {why}", clip(key)))
 }
 
-/// Count a stored message of `size` bytes against its client address and its envelope sender (`proven` when SPF passed
-/// for it, [`sender_key`]): once, however many recipients it had.
-fn charge_hourly(
-    per_ip: &std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
+/// Count a message of `size` bytes against its client address, whatever it is answered: it was read, and is checked.
+fn charge_address(per_ip: &std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>, ip: IpAddr, size: u64) {
+    moqui_lib::sync::lock(per_ip)
+        .entry(limit_key(ip))
+        .or_default()
+        .hour
+        .charge(Instant::now(), size);
+}
+
+/// Count a stored message of `size` bytes against its envelope sender (`proven` when SPF passed for it, [`sender_key`]):
+/// once, however many recipients it had.
+fn charge_sender(
     per_sender: &std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
     ip: IpAddr,
     mail_from: &str,
@@ -1114,11 +1122,6 @@ fn charge_hourly(
     size: u64,
 ) {
     let now = Instant::now();
-    moqui_lib::sync::lock(per_ip)
-        .entry(limit_key(ip))
-        .or_default()
-        .hour
-        .charge(now, size);
     let Some(key) = sender_key(mail_from, (!proven).then_some(ip)) else {
         return;
     };
@@ -1502,7 +1505,7 @@ struct Session<'a, B> {
     transaction: Option<Transaction>,
     errors: usize,
     messages: usize,
-    /// The bytes of the messages stored on this connection.
+    /// The bytes of the messages brought on this connection, stored or refused.
     message_bytes: usize,
     accepted: usize,
     refused: usize,
@@ -2111,8 +2114,15 @@ impl<B: Backend> Session<'_, B> {
         self.reply(&lines.join("\r\n")).await
     }
 
-    /// The end of `DATA` or the last `BDAT`: store the message (none when it was over the limit) and answer.
+    /// The end of `DATA` or the last `BDAT`: store the message (none when it was over the limit) and answer. It counts
+    /// toward the connection's messages and, in internet mode, its address's hour, stored or not.
     async fn finish_message(&mut self, transaction: Transaction, raw: Option<Vec<u8>>) -> Result<(), End> {
+        let read = raw.as_ref().map_or(self.config().max_message, Vec::len);
+        self.messages += 1;
+        self.message_bytes = self.message_bytes.saturating_add(read);
+        if self.config().internet.is_some() {
+            charge_address(&self.shared.per_ip, self.client_ip, read as u64);
+        }
         let Some(raw) = raw else {
             tracing::warn!(
                 "SMTP session {} refused a message from <{}>: larger than smtp-server max-message-size ({} bytes)",
@@ -2213,11 +2223,8 @@ impl<B: Backend> Session<'_, B> {
                     }
                 }
                 if failed.len() < transaction.recipients.len() {
-                    self.messages += 1;
-                    self.message_bytes = self.message_bytes.saturating_add(size);
                     if self.config().internet.is_some() {
-                        charge_hourly(
-                            &self.shared.per_ip,
+                        charge_sender(
                             &self.shared.per_sender,
                             self.client_ip,
                             &transaction.mail_from,

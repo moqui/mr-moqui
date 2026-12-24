@@ -252,6 +252,9 @@ pub struct PendingWrite {
     /// only this flag. (A form with a file field has no `prefilled`, as the session does not see a file chosen.)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_changes: bool,
+    /// What it posts besides `changes`, each with where it comes from: its card shows them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub posted: Vec<PostedValue>,
 }
 
 impl PendingWrite {
@@ -270,6 +273,45 @@ pub struct FieldChange {
     pub label: String,
     pub original: String,
     pub proposed: String,
+}
+
+/// A value a held write posts that is not one of its changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostedValue {
+    /// The request name.
+    pub field: String,
+    pub label: String,
+    /// Empty for a password.
+    pub value: String,
+    pub origin: PostedOrigin,
+}
+
+/// Where a posted value comes from that the agent did not change on the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PostedOrigin {
+    /// The page's address has a parameter of its name, so whoever opened the page may have given it.
+    Address,
+    /// A password that was typed: only that, never its value.
+    Password,
+    /// A hidden field of the form, or a parameter of the button or link pressed.
+    #[default]
+    Hidden,
+    /// A field of the form, as the page had it.
+    AsItWas,
+}
+
+impl PostedOrigin {
+    /// As a card's row names it ([`crate::approval::ChangeRow::origin`]).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PostedOrigin::Address => "address",
+            PostedOrigin::Password => "password",
+            PostedOrigin::Hidden => "hidden",
+            PostedOrigin::AsItWas => "asItWas",
+        }
+    }
 }
 
 /// A field that changed on the server since its write was proposed.

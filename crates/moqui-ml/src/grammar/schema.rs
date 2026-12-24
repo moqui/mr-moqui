@@ -76,16 +76,29 @@ pub(crate) enum Node {
 /// required ones take the first.
 pub(crate) const MAX_REQUIRED: usize = 64;
 
+/// The kinds of JSON Schema's `type`.
+const KINDS: usize = 7;
+
+/// The most nodes a grammar has: some thousands of tools of 64 properties each.
+const MAX_NODES: usize = 500_000;
+
 #[derive(Debug, Default)]
 pub(crate) struct Nodes {
     pub(crate) list: Vec<Node>,
-    /// Why the schema cannot be held (an object of more than [`MAX_REQUIRED`] required properties), set by a compile.
+    /// Why the schema cannot be held (an object of more than [`MAX_REQUIRED`] required properties, more than [`MAX_NODES`]
+    /// nodes), set by a compile.
     pub(crate) refused: Option<String>,
 }
 
 impl Nodes {
     fn add(&mut self, node: Node) -> NodeId {
-        self.list.push(node);
+        if self.list.len() < MAX_NODES {
+            self.list.push(node);
+        } else {
+            // refused: the id is of a node that is never matched
+            self.refused
+                .get_or_insert_with(|| format!("a schema of more than {MAX_NODES} parts"));
+        }
         (self.list.len() - 1) as NodeId
     }
 
@@ -133,11 +146,14 @@ impl Nodes {
         let node = match s.get("type") {
             Some(Json::String(kind)) => self.typed(kind, s, depth),
             Some(Json::Array(kinds)) => {
-                let alts: Vec<NodeId> = kinds
-                    .iter()
-                    .filter_map(Json::as_str)
-                    .map(|kind| self.typed(kind, s, depth))
-                    .collect();
+                // each kind once: a repeated one says nothing more, and would compile its parts again
+                let mut distinct: Vec<&str> = Vec::new();
+                for kind in kinds.iter().filter_map(Json::as_str) {
+                    if !distinct.contains(&kind) && distinct.len() < KINDS {
+                        distinct.push(kind);
+                    }
+                }
+                let alts: Vec<NodeId> = distinct.into_iter().map(|kind| self.typed(kind, s, depth)).collect();
                 match alts.len() {
                     0 => self.add(Node::Any(ANY_DEPTH)),
                     1 => alts[0],
