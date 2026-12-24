@@ -94,16 +94,18 @@ fn the_same_phone_username_in_two_domains_stays_apart() {
         ("local-2".to_string(), "sip.two.example".to_string()),
         ("local-3".to_string(), String::new()),
     ];
-    let one = phone_key("desk", &Owner::paired("local-1"), &pairings);
-    let two = phone_key("desk", &Owner::paired("local-2"), &pairings);
+    let key =
+        |owner: &Owner, dedicated: bool, pairings: &[(String, String)]| phone_key("desk", owner, dedicated, pairings);
+    let one = key(&Owner::paired("local-1"), false, &pairings);
+    let two = key(&Owner::paired("local-2"), false, &pairings);
     assert_ne!(one, two);
-    assert_eq!(one, moqui_sip::ua::aor_key("desk", Some("sip.one.example")));
-    assert_eq!(phone_key("desk", &Owner::Own, &pairings), "desk");
-    assert_eq!(
-        phone_key("desk", &Owner::paired("local-3"), &pairings),
-        "desk",
-        "a pairing with no domain registers in the edge node's own realm"
-    );
+    assert_eq!(one, Some(moqui_sip::ua::aor_key("desk", Some("sip.one.example"))));
+    assert_eq!(key(&Owner::Own, false, &pairings), Some("desk".to_string()));
+    // a pairing with no domain has phones in a dedicated edge node's own realm, while it is the only one
+    let no_domain = Owner::paired("local-3");
+    assert_eq!(key(&no_domain, true, &pairings[2..]), Some("desk".to_string()));
+    assert_eq!(key(&no_domain, true, &pairings), None);
+    assert_eq!(key(&no_domain, false, &pairings[2..]), None);
 }
 
 #[test]

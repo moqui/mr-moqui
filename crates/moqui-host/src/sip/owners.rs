@@ -162,15 +162,23 @@ pub(crate) fn realm_owner(realm: &str, own: &str, dedicated: bool, pairings: &[(
 
 /// The engine's key of the phone `username` of `owner` among the registrar's bindings: a pairing's phone registered
 /// in its own domain is keyed by the domain, as the registrar keys the bindings of a device realm
-/// (`moqui_sip::ua::aor_key`), so two pairings' phones of one username stay apart; the server's own, and a phone in
-/// a dedicated edge node's own realm, by the username alone.
-pub(crate) fn phone_key(username: &str, owner: &Owner, pairings: &[(String, String)]) -> String {
-    let domain = owner
-        .node()
-        .and_then(|node| pairings.iter().find(|(paired, _)| paired == node))
-        .map(|(_, domain)| domain.as_str())
-        .filter(|domain| !domain.is_empty());
-    moqui_sip::ua::aor_key(username, domain)
+/// (`moqui_sip::ua::aor_key`), so two pairings' phones of one username stay apart; the server's own by the username
+/// alone. A pairing with no domain has phones here only in a dedicated edge node's own realm, while it is the only
+/// pairing ([`realm_owner`]): by the username alone too, else none.
+pub(crate) fn phone_key(
+    username: &str,
+    owner: &Owner,
+    dedicated: bool,
+    pairings: &[(String, String)],
+) -> Option<String> {
+    let Some(node) = owner.node() else {
+        return Some(moqui_sip::ua::aor_key(username, None));
+    };
+    let (_, domain) = pairings.iter().find(|(paired, _)| paired == node)?;
+    if !domain.is_empty() {
+        return Some(moqui_sip::ua::aor_key(username, Some(domain)));
+    }
+    (dedicated && pairings.len() == 1).then(|| moqui_sip::ua::aor_key(username, None))
 }
 
 /// The engine's configuration from the server's own (`own`, `get#EngineConfig`'s answer, `None` on a dedicated edge
