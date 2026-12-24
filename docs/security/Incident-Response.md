@@ -38,17 +38,17 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
    - Once unsealed again, or on a server that must keep serving: `org.moqui.admin.IdentityServices.revoke#AllAccess`
      (ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, with a sign-in in the last five minutes) ends every
      session, login, API and device key, app password, SSH key, SIP device, linked mesh radio (with its command key), XMPP FAST token, shared-device credential,
-     PASS delegation, CI runner, pool and job token, Monitor ingest key, share and chat invite link, and call link and
-     guest, and pauses every agent trigger and service job. Open SSH connections, by key or by password and the
-     caller's own too, close within a minute, and browsers get no more pushes; the browser session that asks stays. It
+     PASS delegation, CI runner, pool and job token, Monitor ingest key, share and chat invite link, call link and
+     guest, and what was mailed or handed out and not used yet (reset passwords, codes, invitations), and pauses every
+     agent trigger and service job. Open SSH connections, by key or by password and the caller's own too, close within a minute, and browsers get no more pushes; the browser session that asks stays. It
      answers the jobs it paused, to resume after. It leaves account passwords and second factors: an attacker who knows
      a password signs in again, so reset those of the accounts the incident touched (a new password also ends the
      account's sessions and its SSH connections by password).
    - `revoke#AccountAccess` ends one account's (ADMIN_IDENTITY_MANAGE and a recent sign-in): its sessions (with SSH
      connections by password and browser pushes), login, API and device keys, app passwords, SSH keys, SIP devices,
      linked mesh radios, XMPP FAST tokens, the shared devices that open as it, its PASS delegations and Monitor ingest
-     keys, and the file share, chat invite and call links it made; and it pauses the agent triggers that run as it. It
-     ends none of what the account set that others may use, and names it in its answer (`leftList`) to decide on:
+     keys, the file share, chat invite and call links it made, and what was mailed or handed out for it and not used yet;
+     and it pauses the agent triggers that run as it. It ends none of what the account set that others may use, and names it in its answer (`leftList`) to decide on:
      repository push mirrors and webhooks, its own chat bridges, and the shared devices it registered for other
      accounts. CI tokens name no account, so only `revoke#AllAccess` ends them, and it touches no service job.
    - `revoke#OwnAccess` is the person's own "sign out everywhere": their sessions (SSH connections by password and
