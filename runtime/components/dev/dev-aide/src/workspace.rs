@@ -301,6 +301,7 @@ impl Context {
         let path = &resolved.path;
         root.worktree_of.is_none()
             && (path.file_name().is_some_and(|name| name == "MoquiConf.xml")
+                || path.join("MoquiConf.xml").is_file()
                 || confine::hidden_below_full(path, self.factory.runtime_dir())
                 || moqui_core::context::conf_reload::view::files(&self.factory).is_ok_and(|files| {
                     let real = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
@@ -2235,6 +2236,10 @@ mod tests {
         context.asks = true;
         assert!(asked(&context, &root, "shop/MoquiConf.xml"));
         assert!(!asked(&context, &root, "shop/component.xml"));
+        assert!(!asked(&context, &root, "shop"), "a directory without one");
+        std::fs::create_dir_all(dir.join("shop")).unwrap();
+        std::fs::write(dir.join("shop/MoquiConf.xml"), "<moqui-conf/>").unwrap();
+        assert!(asked(&context, &root, "shop"), "a component's directory");
         root.worktree_of = Some("main".into());
         assert!(!asked(&context, &root, "shop/MoquiConf.xml"), "a worktree");
         std::fs::remove_dir_all(&dir).unwrap();

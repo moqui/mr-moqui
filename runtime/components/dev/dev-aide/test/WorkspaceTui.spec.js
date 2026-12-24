@@ -407,9 +407,9 @@ feature("Save mine over it writes the text the conflict kept over the disk's", {
 feature("a person who writes conf signed in a moment ago, whatever writes it; the terminal takes the password with the save", {
     when() {
         const rootId = rootOf().id
-        const conf = "shop/MoquiConf.xml"
-        const tell = (name, params) => {
-            const out = ws(name, {rootId, ...params})
+        const conf = "shop/MoquiConf.xml", SCREENS = "org.moqui.devaide.ScreenServices."
+        const tell = (name, params, services = WS) => {
+            const out = ec.service.sync().name(services + name).parameters({rootId, ...params}).call() || {}
             const told = ec.message.hasError() ? ec.message.getErrorsString() : ""
             ec.message.clearErrors()
             return {out, told}
@@ -428,8 +428,8 @@ feature("a person who writes conf signed in a moment ago, whatever writes it; th
             rename: tell("rename#Path", {path: conf, to: "shop/kept.xml"}),
             remove: tell("delete#Path", {path: "shop"}),
             // as a screen, which no rule says the file is
-            moveScreen: tell("move#Screen", {path: "shop/notes.xml", to: "store/MoquiConf.xml"}),
-            removeScreen: tell("remove#Screen", {path: conf, confirm: "true"}),
+            moveScreen: tell("move#Screen", {path: "shop/notes.xml", to: "store/MoquiConf.xml"}, SCREENS),
+            removeScreen: tell("remove#Screen", {path: conf, confirm: "true"}, SCREENS),
             replace: tell("replace#Files", {query: "moqui-conf", replacement: "other",
                 files: JSON.stringify([{path: conf, hash: ws("get#File", {rootId, path: conf}).hash, matches: [0]}])})
         }
