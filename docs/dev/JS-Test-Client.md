@@ -108,8 +108,9 @@ Against `./moq run` (the dev conf) the specs that pass on any conf pass, and two
   `MOQUI_CONF`.
 
 From another machine, copy the binary and the component's `test/client` directory (a checkout is simplest) and pass
-`--server https://<host>`, with `--insecure` for a self-signed certificate. The specs read only their own component's
-files.
+`--server https://<host>`, with `--insecure` for a self-signed certificate. A server on the dev or the load test conf
+listens on its own machine only until
+[`http-bind` opens it](../Run-Deploy.md#develop-on-your-machine). The specs read only their own component's files.
 
 ### `--serve`
 
