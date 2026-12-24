@@ -2866,8 +2866,8 @@ fn sandboxed(headers: &[(String, String)]) -> bool {
 /// The security headers of the conf an answer made outside the screen chain lacks (a route of the host, a refusal before
 /// the router; [`finish_response`] has seen to a screen's): the `screen-render` headers but `Cache-Control`, which says
 /// how an answer may be kept, and `screen-secure` when `https` to a `host` not under `localhost`, each only where
-/// `present` has none. An answer's own policy without `frame-ancestors` is given one, as the second value: that policy,
-/// to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
+/// `present` has none. An answer's own policy is given `frame-ancestors` where it has none, and `webapp@csp-append`'s
+/// directives (where violations are reported), as the second value: that policy, to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
 /// and a file's sandbox would be lost.
 #[must_use]
 pub fn missing_security_headers(
@@ -2887,10 +2887,22 @@ pub fn missing_security_headers(
     if https && !is_localhost(host) {
         apply_conf_headers(Some(factory), "screen-secure", &mut headers, true);
     }
-    let framed = own_policy && status != 304 && frame_ancestors_of_own_policy(&mut headers);
-    let policy = framed
-        .then(|| headers.iter().find(|(name, _)| is_policy(name)).map(|(_, value)| value.clone()))
-        .flatten();
+    let append = factory.webapp_setting("webroot", "csp-append");
+    let policy = if own_policy && status != 304 {
+        // several policies of one answer are one header, with a comma
+        let policies = |headers: &[(String, String)]| -> Vec<String> {
+            let found = headers.iter().filter(|(name, _)| is_policy(name));
+            found.map(|(_, value)| value.clone()).collect()
+        };
+        let own = policies(&headers);
+        append_csp(&mut headers, &append);
+        frame_ancestors_of_own_policy(&mut headers);
+        Some(policies(&headers))
+            .filter(|now| *now != own)
+            .map(|now| now.join(", "))
+    } else {
+        None
+    };
     let mut added = headers.split_off(had);
     added.retain(|(name, _)| {
         !(name.eq_ignore_ascii_case("cache-control")
@@ -2898,28 +2910,28 @@ pub fn missing_security_headers(
             || (no_opener_policy && name.eq_ignore_ascii_case(OPENER_POLICY)))
     });
     if !own_policy && status != 304 {
-        append_csp(&mut added, &factory.webapp_setting("webroot", "csp-append"));
+        append_csp(&mut added, &append);
     }
     (added, policy)
 }
 
 /// An answer's own policy that says nothing of frames (a user's file in its sandbox, an application's print page) gets
 /// `frame-ancestors 'self'`: the word of the `X-Frame-Options: sameorigin` sent with it, for the browsers that go by the
-/// policy. Only the first policy header; whether it changed.
-fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) -> bool {
+/// policy. Only the first policy header.
+fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) {
     let policies = || {
         headers
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
     };
     if policies().any(|(_, value)| value.to_ascii_lowercase().contains("frame-ancestors")) {
-        return false;
+        return;
     }
     let Some((_, value)) = headers
         .iter_mut()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
     else {
-        return false;
+        return;
     };
     let kept = value.trim().trim_end_matches(';').trim_end();
     *value = if kept.is_empty() {
@@ -2927,7 +2939,6 @@ fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) -> bool {
     } else {
         format!("{kept}; frame-ancestors 'self'")
     };
-    true
 }
 
 /// `webapp@csp-append`'s directives added to the response's `Content-Security-Policy` (each policy, with a semicolon),

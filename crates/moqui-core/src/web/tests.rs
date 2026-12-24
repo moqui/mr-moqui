@@ -1156,8 +1156,8 @@ fn what_a_signed_in_user_is_answered_loads_in_no_other_sites_page() {
     assert!(of(Some("U1"), &[("Cache-Control", "no-cache")], true).is_empty());
 }
 
-/// ASVS 3.4.7: a deployment that gives `webapp@csp-append` a `report-uri` has it in the policy of a screen's answer, of one
-/// with a policy of its own, and of a route outside the screens.
+/// ASVS 3.4.7: a deployment that gives `webapp@csp-append` a `report-uri` has it in the policy of a screen's answer and of
+/// a route outside the screens (the Assist canvas's frame), each with a policy of its own too, and once.
 #[test]
 fn a_deployments_report_address_is_in_every_kind_of_answers_policy() {
     let context = crate::context::ExecutionContextFactory::test_context_with_conf(
@@ -1177,12 +1177,29 @@ fn a_deployments_report_address_is_in_every_kind_of_answers_policy() {
         let request = super::WebRequest::new("GET", "/apps");
         policy(super::finish_response(context.factory(), &request, response, false).headers)
     };
-    let route = policy(
-        super::missing_security_headers(context.factory(), false, "erp.example.com", "/health", 200, Vec::new()).0,
-    );
+    let route = |status: u16, own: &[(&str, &str)]| {
+        super::missing_security_headers(context.factory(), false, "erp.example.com", "/x", status, pairs(own))
+    };
     let own = screen(&[("Content-Security-Policy", "default-src 'self'")]);
     assert!(own.starts_with("default-src 'self'; "), "{own}");
-    for policy in [screen(&[]), own, route] {
+    let frame = "sandbox allow-scripts; frame-ancestors 'self';";
+    let (added, own_of_route) = route(200, &[("content-security-policy", frame)]);
+    let own_of_route = own_of_route.expect("the route's policy, with the address");
+    assert!(own_of_route.starts_with("sandbox allow-scripts; frame-ancestors 'self'; "));
+    assert!(added
+        .iter()
+        .all(|(name, _)| !name.eq_ignore_ascii_case("Content-Security-Policy")));
+    // a screen's answer goes through both: it is left as the first made it
+    assert_eq!(route(200, &[("content-security-policy", &own_of_route)]).1, None);
+    // two policies of one answer stay two, and a 304 is given none
+    let two = [
+        ("content-security-policy", frame),
+        ("content-security-policy", "img-src 'self'"),
+    ];
+    let both = route(200, &two).1.unwrap();
+    assert!(both.contains("'self'; report-uri https://reports.example.com/csp, img-src 'self'; report-uri https://"));
+    assert_eq!(route(304, &two).1, None);
+    for policy in [screen(&[]), own, own_of_route, policy(route(200, &[]).0)] {
         assert!(
             policy.contains("; report-uri https://reports.example.com/csp"),
             "{policy}"
