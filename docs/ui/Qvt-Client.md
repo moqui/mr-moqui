@@ -434,8 +434,8 @@ once per page load:
 - `shell` are theme values of the user's theme for `STT_INTERNAL_QUASAR`, found as a render finds a theme (the user's `UserScreenTheme`, a
   group's, the type's `enumCode`, a `DEFAULT` theme of the type) and `DEFAULT_QUASAR` when there is none. They are sent here and not in
   `moqui-config`. `STRT_TRAY_TODAY`, `STRT_TRAY_CHAT`, `STRT_TRAY_NOTIFICATIONS`, `STRT_TRAY_DIALER` (the tray's Call tab, which counts the missed calls), `STRT_QUICK_CREATE`, `STRT_MAIL_SCREEN` and
-  `STRT_MESSAGES_SCREEN` (the screens the header's Mail and Messages counts link to) and `STRT_CALLS_SCREEN` (the missed calls
-  count, `calls`, shown below 600 px only while there are some) are screen paths under the apps root; `STRT_CHATTER_SCREEN` and `STRT_RECORD_FILES_SCREEN` are subscreen
+  `STRT_MESSAGES_SCREEN` (the header has one button for mail and messages: it opens the Mail screen, and the Messages screen only when no Mail
+  screen is set) and `STRT_CALLS_SCREEN` (the missed calls, whose count is `calls`) are screen paths under the apps root; `STRT_CHATTER_SCREEN` and `STRT_RECORD_FILES_SCREEN` are subscreen
   names that every app root mounts (`Chatter`, `RecordFiles`), loaded as `<current app root>/<name>?recordEntity=&recordId=` so the app's
   authorization applies (R5).
 - `recordScreens` are, for `chatterScreen` and `recordFilesScreen` of the theme, that subscreen of the app root (`/qapps/<app>/<name>`)
@@ -561,8 +561,8 @@ latest counts). The header, left to right (IronStone style-guide ยง2.2, design ย
   - *Call* counts the missed calls (`calls`) when `shell.callsScreen` is set. While there are some, the Call tab starts with a Missed calls
     link to that screen. Without a Call tab the button is a link to the screen (`m-counter-calls`).
   - *Narrow windows.* Below 800 px Today, Alerts and Chat are one tray button (`m-counter-tray`, the Alerts icon) whose badge is their sum and
-    that opens the tray on its last tab (its tabs switch). Below 600 px Call is there only while there are missed calls, and the app
-    title gives way to the launcher.
+    that opens the tray on its last tab (its tabs switch). Below 600 px Call is there only while there are missed calls, or
+    where Call is the tray's only tab, and the app title gives way to the launcher.
   - Badges are `shellCounts.today`, `notifications`, `chat`, `calls`, `email` and `messages` (a number, or a map's `total`); `updates` has no
     badge. Without an Alerts tab the notify-history menu stays. The screen history is the palette's Recent while the server lists no recent
     record.
@@ -572,8 +572,11 @@ latest counts). The header, left to right (IronStone style-guide ยง2.2, design ย
 
 **Tray** (`m-shell-tray`, id `m-tray`): the drawer at the right, a `q-page-sticky` at the right of the canvas, inside the
 `q-page-container`, over the screen; the full width below 600 px. From 600 px its left border is dragged for its width as the left drawer's
-right border is (`moqui.traySizes`: 360 to 720 px and at most two thirds of the window, 400 by default), kept as `QUASAR_TRAY_WIDTH` once it is
-let go. The border is a focusable separator: the arrow keys move it 16 px a press. A handheld screen, and the tray undocked as a window, have no
+right border is (`moqui.traySizes`: 360 to 720 px, 400 by default), kept as `QUASAR_TRAY_WIDTH` once it is
+let go. It is at most two thirds of the page's space between the docked drawers (the menu's, Assist's), which `m-shell-tray` measures
+(`trayRoom`), but not under 360 px for that: in a space narrower than 360 px it lies over the menu's drawer too, and where the window has not
+even that beside Assist it is narrower, so that its border stays in reach. The width kept is the user's own, and comes back with the room.
+The border is a focusable separator: the arrow keys move it 16 px a press. A handheld screen, and the tray undocked as a window, have no
 border to drag. A tab per tray screen of the theme; each is an `m-dynamic-container` of its link (as `/apps/...`) mounted on
 its first opening and then kept, so its state lasts across navigation. The root keeps the open state, the tab and each tab's scroll (also in
 `sessionStorage`, for a reload). Esc and the close button close it. On the notification socket, `shellCounts` sets the badges and reloads the
@@ -581,7 +584,8 @@ open tab; `todayItems` reloads Today, a `chatRoom:` topic Chat, and `notificatio
 the tab's content until the new one is there (`m-dynamic-container.reload`). While the socket is down the counts are fetched every five
 minutes (`/shellCounts`) and the open tab reloaded. **A tab's screen that refreshes itself**: when the component the tab loaded has a
 `shellRefresh()` method, the tray calls it instead of mounting the screen again (`m-dynamic-container.shellRefresh`), so what it shows stays (an
-open chat room, a half-typed text); a `.qvue` tray screen that listens to the chat store refreshes its lists there. A tab's screen loads in its
+open chat room, a half-typed text or number, the focus); a `.qvue` tray screen that listens to the chat store refreshes its lists there, and
+the Dialer reads its recent numbers again. A tab's screen loads in its
 best client mode, so a `STRT_TRAY_*` value names a `.qvue` screen without the extension. **Undock this tab** (`#m-tray-undock`, in
 the strip; not below 600 px nor on a handheld screen) makes the current tab a float of kind `tray` (400 by 560, its label
 and count badge) and takes it out of the strip; each tab floats on its own, and the root's `trayFloating` and

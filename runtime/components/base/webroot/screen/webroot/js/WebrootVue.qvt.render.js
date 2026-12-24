@@ -15753,7 +15753,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "c8cca68d", make: function (Vue) {
+        "m-shell-tray": { hash: "785abc82", make: function (Vue) {
             const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -15800,7 +15800,7 @@
                                   tabindex: "0",
                                   "aria-label": _ctx.$root.labels.resizeTray,
                                   "aria-valuenow": _ctx.$root.trayWidthShown,
-                                  "aria-valuemin": _ctx.moqui.traySizes.min,
+                                  "aria-valuemin": Math.min(_ctx.moqui.traySizes.min, _ctx.$root.trayWidthMax),
                                   "aria-valuemax": _ctx.$root.trayWidthMax,
                                   title: _ctx.$root.labels.resizeTray,
                                   onPointerdown: _ctx.$root.trayResizeStart,

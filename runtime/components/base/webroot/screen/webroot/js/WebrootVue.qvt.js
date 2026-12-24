@@ -7555,7 +7555,8 @@
     // drag to under snap makes it the rail (miniWidth wide); dragged past snap again, the rail opens at min or more.
     moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260, share: 1 / 2 };
     // Those of the drawer at the right, the tray (m-shell-tray): no rail, no narrower than its four tabs fit in, and at most two
-    // thirds of the window, so it has its default width from 600 px on (below that it is as wide as the window).
+    // thirds of the page's space (the root's trayWidthFor), so in a window with no docked drawer it has its default width from
+    // 600 px on (below that it is as wide as the window).
     moqui.traySizes = { min: 360, max: 720, width: 400, share: 2 / 3 };
     const drawerMax = (viewport, sizes) => {
         const view = Number(viewport) > 0 ? Number(viewport) : 0;
@@ -12339,7 +12340,7 @@
                 '<teleport :to="groupTarget || \'body\'" :disabled="!groupTarget">' +
                 '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap" :style="ownWidth ? {width: $root.trayWidthShown + \'px\'} : undefined">' +
                     '<div v-if="canResize" class="m-drawer-resize m-tray-resize" :class="{\'m-drawer-resize-active\': $root.trayResizing}" role="separator" aria-orientation="vertical" tabindex="0"' +
-                            ' :aria-label="$root.labels.resizeTray" :aria-valuenow="$root.trayWidthShown" :aria-valuemin="moqui.traySizes.min" :aria-valuemax="$root.trayWidthMax" :title="$root.labels.resizeTray"' +
+                            ' :aria-label="$root.labels.resizeTray" :aria-valuenow="$root.trayWidthShown" :aria-valuemin="Math.min(moqui.traySizes.min, $root.trayWidthMax)" :aria-valuemax="$root.trayWidthMax" :title="$root.labels.resizeTray"' +
                             ' @pointerdown="$root.trayResizeStart" @keydown="$root.trayResizeKey"></div>' +
                     '<div class="row items-center no-wrap q-pl-xs">' +
                         '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps :inline-label="$root.trayDockedTabs.length < 4" narrow-indicator align="left"' +
@@ -12385,6 +12386,14 @@
                 const container = this.containers[key];
                 if (container && container.shellRefresh) container.shellRefresh();
                 else if (container && container.reload) container.reload();
+            },
+            // the page's space, which its padding leaves beside the docked drawers (the root's trayRoom)
+            measureRoom(canvas) {
+                const style = root.getComputedStyle(canvas), box = canvas.getBoundingClientRect();
+                const right = Math.round(box.right - (parseFloat(style.paddingRight) || 0));
+                const width = Math.max(0, right - Math.round(box.left + (parseFloat(style.paddingLeft) || 0)));
+                const known = this.$root.trayRoom;
+                if (box.width && !(known && known.width === width && known.right === right)) this.$root.trayRoom = { width, right };
             }
         },
         watch: {
@@ -12397,8 +12406,19 @@
                 was.filter((key) => key && is.indexOf(key) < 0).concat(is.filter((key) => key && was.indexOf(key) < 0)).forEach((key) => this.restoreScroll(key));
             }
         },
-        mounted() { this.$root.shellTray = this; },
-        unmounted() { if (this.$root.shellTray === this) this.$root.shellTray = null; }
+        mounted() {
+            this.$root.shellTray = this;
+            const canvas = root.document.getElementById("m-canvas");
+            if (!canvas || !root.ResizeObserver) return;
+            this.measureRoom(canvas);
+            // its content box, so a drawer that opens, shuts or is dragged is told too
+            this.roomObserver = markRaw(new root.ResizeObserver(() => this.measureRoom(canvas)));
+            this.roomObserver.observe(canvas);
+        },
+        unmounted() {
+            if (this.roomObserver) this.roomObserver.disconnect();
+            if (this.$root.shellTray === this) this.$root.shellTray = null;
+        }
     });
 
     // The quick-create frame (design §1.5): the screen of a + menu kind in a dialog, with the screen context as parameters
@@ -12929,6 +12949,9 @@
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 // the tray's width (QUASAR_TRAY_WIDTH), and while its border is dragged
                 trayWidth: moqui.drawerWidth(config.trayWidth, 0, moqui.traySizes), trayResizing: false, trayResizeTimer: null, trayResizeFrom: 0,
+                // the page's space between the docked drawers, which the tray lies over: its width, and its right end from the
+                // window's left edge; m-shell-tray measures it, null before that
+                trayRoom: null,
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
                 recordWalk: recordWalk.load(),
@@ -13325,7 +13348,9 @@
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
-                    const tab = this.trayTabs.some((t) => t.key === detail.tab) ? detail.tab
+                    // a count's key is its tab's, but for the missed calls, which the Call tab counts
+                    const asked = detail.tab === "calls" ? "dialer" : detail.tab;
+                    const tab = this.trayTabs.some((t) => t.key === asked) ? asked
                         : this.trayDockedTabs.some((t) => t.key === this.trayTab) ? this.trayTab : (this.trayDockedTabs[0] || {}).key;
                     if (!this.trayOpen) this.browseOpenedTray = true;
                     if (tab) this.openTray(tab);
@@ -13753,14 +13778,27 @@
             },
             // the tray's left border, as the left drawer's right one: dragged, or 16 px a press of the arrow keys on it; the width
             // is within moqui.traySizes and saved once the pointer is let go or the keys stop
-            trayResizeTo(width) { this.trayWidth = moqui.drawerWidth(Math.max(1, width), this.$q.screen.width, moqui.traySizes); },
+            trayResizeTo(width, from) {
+                const next = this.trayWidthFor(Math.max(1, width));
+                // held at the widest there is room for now, a wider one of the user's stays theirs
+                this.trayWidth = next === this.trayWidthMax && from > next ? from : next;
+            },
+            // The tray's width in the room it has, for the user's own width: at most two thirds of the page's space between the
+            // docked drawers (Assist's at the right, the menu at the left), but not under its least width for that: in a space
+            // narrower than that it lies over the menu's drawer too. Where the window has no room for even that beside Assist
+            // it is narrower, with 8 px left of it, so its left border can be held.
+            trayWidthFor(width) {
+                const room = this.trayRoom;
+                if (!room) return moqui.drawerWidth(width, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes);
+                return Math.min(moqui.drawerWidth(width, Math.max(1, room.width), moqui.traySizes), Math.max(0, room.right - 8));
+            },
             trayResizeSave(from) { if (from !== this.trayWidth) this.setPreference("QUASAR_TRAY_WIDTH", String(this.trayWidth)); },
             trayResizeStart(event) {
                 if (event.button !== 0) return;
                 const right = event.currentTarget.closest(".m-tray").getBoundingClientRect().right;
                 const from = this.trayWidth;
                 this.trayResizing = true;
-                this.dragDrawerBorder(event, (x) => this.trayResizeTo(right - x), () => {
+                this.dragDrawerBorder(event, (x) => this.trayResizeTo(right - x, from), () => {
                     this.trayResizing = false;
                     this.trayResizeSave(from);
                 });
@@ -13769,7 +13807,7 @@
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault();
                 const from = this.trayResizeFrom || this.trayWidth;
-                this.trayResizeTo(this.trayWidthShown + (event.key === "ArrowLeft" ? 16 : -16));
+                this.trayResizeTo(this.trayWidthShown + (event.key === "ArrowLeft" ? 16 : -16), from);
                 this.trayResizeFrom = from;
                 clearTimeout(this.trayResizeTimer);
                 this.trayResizeTimer = setTimeout(() => {
@@ -14041,8 +14079,9 @@
             // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
             leftWidthShown() { return moqui.drawerWidth(this.leftWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
             leftWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
-            trayWidthShown() { return moqui.drawerWidth(this.trayWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes); },
-            trayWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes); },
+            // the tray's, in the room it has now (trayWidthFor): trayWidth is the user's own, which comes back with the room
+            trayWidthShown() { return this.trayWidthFor(this.trayWidth); },
+            trayWidthMax() { return this.trayWidthFor(Number.MAX_SAFE_INTEGER); },
             shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
@@ -14108,7 +14147,7 @@
             // the button is that one's. Call counts the missed calls, which the tray's Call tab links to (missedCalls); without
             // that tab the button links to them itself. Below 800 px Today, Alerts and Chat are one tray button (key tray, any: it
             // opens the tray on its last tab, whose tabs switch) with their counts summed, and below 600 px Call is there only while
-            // there are missed calls, so a phone header does not overflow. The updates count has no button: the Alerts tab shows it.
+            // there are missed calls (or where no other button opens the tray), so a phone header does not overflow. The updates count has no button: the Alerts tab shows it.
             shellIndicatorList() { return moqui.shellIndicators.list(); },
             headerCounters() {
                 const tab = (key) => this.trayTabs.find((one) => one.key === key);
@@ -14133,7 +14172,7 @@
                     if (chat) second.push(trayButton(chat));
                 }
                 const missed = !!this.missedCalls;
-                if ((dialer || values.callsScreen) && (!phone || missed)) {
+                if ((dialer || values.callsScreen) && (!phone || missed || (dialer && !folded.length))) {
                     second.push(dialer ? trayButton(dialer, missed ? dialer.label + ", " + counted(labels.missedCalls, "calls") : "")
                         : link("calls", "sym_o_phone_missed", labels.missedCalls, values.callsScreen, ["calls"]));
                 }

@@ -634,6 +634,14 @@ test("the header's buttons: Today, Alerts, a divider, Chat, Call, and one for ma
     vm.shellCounts = {};
     assert.deepEqual(brief(vm.headerCounters), ["tray", "| mail /qapps/Comms/Inbox"]);
     assert.equal(vm.missedCalls, null);
+    // where Call is the drawer's only tab no other button opens it, so it stays
+    assert.deepEqual(brief(shown({ trayToday: null, trayNotifications: null, trayChat: null })), ["dialer", "mail /qapps/Comms/Inbox"]);
+    // the desktop app's browser opens the drawer by the key of the count pressed: the missed calls are the Call tab's
+    shown();
+    vm.onBrowse({ detail: { column: true, tab: "calls" } });
+    assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "dialer"]);
+    vm.onBrowse({ detail: { column: false } });
+    assert.equal(vm.trayOpen, false);
 });
 
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {

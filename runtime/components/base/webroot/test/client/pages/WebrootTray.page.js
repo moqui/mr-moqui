@@ -16,8 +16,11 @@ const reloads = [];
 const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
 const host = document.createElement("div");
 document.body.appendChild(host);
+// the drawers docked beside the page, as the menu's and Assist's: their widths, 0 for one that is shut
+const beside = Vue.reactive({ left: 0, right: 0 });
 const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs}, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header>' +
+        '<q-drawer v-for="side in [\'left\', \'right\']" :key="side" :side="side" :model-value="beside[side] > 0" :width="beside[side] || 100" :breakpoint="0"></q-drawer>' +
         '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayTabs.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
 app.use(Quasar);
 Object.keys(qvt.components).forEach((name) => app.component(name, qvt.components[name]));
@@ -29,6 +32,7 @@ app.component("m-dynamic-container", {
     template: '<div :id="id"><input class="m-test-draft" v-model="draft"><div v-for="n in 60" :key="n" style="height:24px">Row {{n}}</div></div>'
 });
 app.config.globalProperties.moqui = moqui;
+app.config.globalProperties.beside = beside;
 const vm = app.mount(host);
 vm.shellData = { apps: [], shell: { trayToday: "/qapps/Hub/Panel/Today", trayChat: "/qapps/Mail/Panel/Chat", trayNotifications: "/qapps/Hub/Panel/Notifications" }, counts: {} };
 vm.shellCounts = { chat: 2 };
@@ -125,6 +129,66 @@ test("its left border is dragged or moved by the arrow keys for its width, kept 
         assert.equal(width(), 392);
     } finally {
         moqui.request = request;
+        vm.trayWidth = 400;
+        vm.closeTray();
+        await settle();
+    }
+});
+
+test("beside docked drawers it is as wide as the page's space lets it, its border in reach, and the user's width comes back", async () => {
+    const saved = [];
+    const request = moqui.request;
+    moqui.request = (url, options) => { saved.push(options.params.preferenceValue); return Promise.resolve({}); };
+    const view = document.documentElement.clientWidth;
+    const border = () => $("#m-tray .m-tray-resize");
+    const box = () => { const rect = $("#m-tray").getBoundingClientRect(); return { left: Math.round(rect.left), width: Math.round(rect.width) }; };
+    // drawers of these widths, once the page's space has followed them
+    const dock = async (left, right) => {
+        Object.assign(beside, { left, right });
+        for (let i = 0; i < 100 && !(vm.trayRoom && vm.trayRoom.right === view - right && vm.trayRoom.width === view - right - left); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await settle();
+        assert.deepEqual(Object.assign({}, vm.trayRoom), { width: view - right - left, right: view - right });
+    };
+    const drag = async (by) => {
+        const x = box().left;
+        for (const [type, at] of [["pointerdown", x], ["pointermove", x + by], ["pointerup", x + by]]) {
+            border().dispatchEvent(new PointerEvent(type, { pointerId: 6, pointerType: "mouse", button: 0, clientX: at, clientY: 300, bubbles: true, cancelable: true }));
+        }
+        await settle();
+    };
+    try {
+        vm.trayWidth = 640;
+        vm.openTray("today");
+        await dock(0, 0);
+        assert.deepEqual(box(), { left: view - 640, width: 640 });
+        // a drawer at the right that leaves 600: two thirds of that
+        await dock(0, view - 600);
+        assert.deepEqual(box(), { left: 200, width: 400 });
+        assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map((name) => border().getAttribute(name)), ["360", "400", "400"]);
+        // dragged wider than there is room for, the user's width stays; dragged narrower, that is the user's
+        await drag(-150);
+        assert.deepEqual([box().width, vm.trayWidth, saved.length], [400, 640, 0]);
+        await dock(0, 0);
+        assert.equal(box().width, 640, "the room is back, and so is the width");
+        // the menu's drawer takes of the page's space too; with less than its least width there it lies over that drawer
+        await dock(300, view - 600);
+        assert.deepEqual(box(), { left: 240, width: 360 });
+        assert.ok($("#m-tray").contains(document.elementFromPoint(270, 300)), "over the menu's drawer, not under it");
+        // no room in the window for its least width: narrower, its border still in the window
+        await dock(0, view - 300);
+        assert.deepEqual(box(), { left: 8, width: 292 });
+        assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map((name) => border().getAttribute(name)), ["292", "292", "292"]);
+        const at = border().getBoundingClientRect();
+        assert.equal(document.elementFromPoint(at.left + at.width / 2, 300), border());
+        assert.deepEqual([vm.trayWidth, saved.length], [640, 0]);
+        await dock(0, view - 600);
+        await drag(20);
+        assert.deepEqual([box().width, vm.trayWidth, saved], [380, 380, ["380"]]);
+    } finally {
+        moqui.request = request;
+        await dock(0, 0);
         vm.trayWidth = 400;
         vm.closeTray();
         await settle();
