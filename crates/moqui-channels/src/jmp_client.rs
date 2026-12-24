@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_core::service::chat_bridge::{
-    BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, FetchedMedia,
+    of_open_accounts, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, FetchedMedia,
 };
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
@@ -309,6 +309,10 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         jmp::capabilities(bridge)
     }
 
+    fn signs_in_as_owner(&self) -> bool {
+        true
+    }
+
     /// Check the config, and run this node's coordinator, which takes the bridge's lease and its session.
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         Login::of(bridge)?;
@@ -498,7 +502,7 @@ impl Coordinator {
     }
 }
 
-/// The client bridges not disabled.
+/// The client bridges neither disabled nor held: a person's own is held while their account here is closed.
 fn client_bridges(facade: &EntityFacade) -> Result<Vec<BridgeInfo>, moqui_lib::error::Error> {
     let rows = facade
         .find("moqui.chat.ChatBridge")?
@@ -506,7 +510,7 @@ fn client_bridges(facade: &EntityFacade) -> Result<Vec<BridgeInfo>, moqui_lib::e
         .disable_authz()
         .list()?;
     let mut bridges = Vec::new();
-    for row in rows.values() {
+    for row in &of_open_accounts(facade, rows.into_values())? {
         let id = row.get("chatBridgeId").map(to_plain_string).unwrap_or_default();
         if row.get("statusId").map(to_plain_string).as_deref() == Some("CbsDisabled") {
             continue;

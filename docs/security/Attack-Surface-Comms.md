@@ -897,7 +897,7 @@ webhook has no signature: its proof is a secret in the URL's query.
   keeps the HTTP client's error as the delivery's `lastError`, and `get#EventDeliveries` answers it as `error` to
   any reader of the room (`get#Timeline` gives each message's `delivery`): the text is `HTTP POST <scheme://host/path>
   failed`, and the path of a Twilio or Sinch send holds the account SID or project id. The delivery worker gives each bridge's
-  work to one of a few threads, fewer of them for one person's bridges and for those that answer slowly
+  work to one of a few threads, fewer of them for one person's bridges, for all persons' together and for those that answer slowly
   (`chat_bridge_jobs.rs`), as an iMessage or JMP bridge calls a server its owner chose, which may take its time. An adapter that
   refused its `start` is tried again after a wait, and `deliver_head` holds a bridge's rows while the bridge is not
   started, as for a disabled bridge or a missing adapter. An answer of a person's own Mac has a longest size, a

@@ -216,7 +216,7 @@ touched.
 | Chat invite links | - | Yes | Yes | Refused | - | - | - |
 | Agents that run as the account | - | Paused | Paused | Refused | - | - | - |
 | CI pool, runner and job tokens; service jobs | - | - | Yes; jobs paused | - | - | - | - |
-| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause | - | - | - |
+| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause; own chat bridges are held | - | - | - |
 | Kiosk badge | - | - | - | - | - | - | Yes |
 | A contact's access to a customer or supplier | - | - | - | Refused | - | - | With the relationship |
 | Passwords and second factors | - | - | - | Refused | The password, and mailed ones | - | - |
@@ -233,7 +233,9 @@ Who runs each, and what to do besides:
   rotate the keys and end the keys at other services.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
-  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`.
+  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`. The person's own chat
+  bridges (GroupMe, iMessage, a JMP account elsewhere) are held, not ended: they are signed out within about a minute,
+  with what they sign in with kept, and go on by themselves when the account is opened again.
 - **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.

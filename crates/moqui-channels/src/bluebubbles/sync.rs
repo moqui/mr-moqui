@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::{framework_thread, ExecutionContextFactory};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
-use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
+use moqui_core::service::chat_bridge::{note_status, of_open_accounts, BridgeInfo};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
@@ -712,11 +712,13 @@ impl Coordinator {
                     Condition::not_equals("statusId", Value::string("CbsDisabled")),
                 ]))
                 .select_field("chatBridgeId")
+                .select_field("ownerUserId")
                 .select_field("statusId")
                 .select_field("lastError")
                 .select_field("lastUpdatedStamp")
                 .disable_authz()
                 .list()
+                .and_then(|rows| of_open_accounts(facade, rows.into_values()))
         }) {
             Ok(rows) => rows,
             Err(error) => {
@@ -725,14 +727,10 @@ impl Coordinator {
             }
         };
         let mut state = lock(&self.state);
-        let listed: HashSet<String> = rows
-            .values()
-            .iter()
-            .filter_map(|row| text(row, "chatBridgeId"))
-            .collect();
+        let listed: HashSet<String> = rows.iter().filter_map(|row| text(row, "chatBridgeId")).collect();
         state.known.retain(|id, _| listed.contains(id));
         let mut candidates: Vec<String> = Vec::new();
-        for row in rows.values() {
+        for row in &rows {
             let Some(id) = text(row, "chatBridgeId") else { continue };
             let stamp = text(row, "lastUpdatedStamp");
             let fresh = state

@@ -109,6 +109,8 @@ pub const BACKOFF: [i64; 6] = [5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600
 pub const MAX_ATTEMPTS: i64 = 8;
 /// The rows of one mapping a round sends at most, so one busy mapping does not hold the others up.
 const PER_MAPPING: usize = 20;
+/// The last error of a bridge that is held while the account of the person whose bridge it is is closed ([`note_held`]).
+const HELD: &str = "held: the account of the person whose bridge this is is closed";
 /// How often the worker looks without being woken, while bridges exist.
 const SWEEP: Duration = Duration::from_secs(60);
 
@@ -405,6 +407,11 @@ pub trait ChatBridgeAdapter: Send + Sync {
     /// knows the outcome of): then a [`Self::start`] that succeeds does not mark the bridge connected. The default is
     /// false.
     fn keeps_status(&self) -> bool {
+        false
+    }
+    /// Whether a bridge with an owner signs in to its network with that person's own account: it is held while their
+    /// account here is closed, its session signed out, and goes on when the account is opened again.
+    fn signs_in_as_owner(&self) -> bool {
         false
     }
     /// Disconnect it (disabled, or the server stopping).
@@ -975,6 +982,8 @@ struct WorkerState {
     cleaned: Option<i64>,
     /// When the provider's contents were last swept ([`provider::sweep_contents`]).
     contents_cleaned: Option<i64>,
+    /// The room a bridge's last job sent for when its time was up: the next one begins after it ([`in_turn`]).
+    last_rooms: HashMap<String, String>,
 }
 
 /// A start an adapter refused.
@@ -1230,12 +1239,16 @@ fn renew_leases(factory: &ExecutionContextFactory, facade: &EntityFacade) {
 }
 
 /// The bridges, as a round reads them.
-fn read_bridges(worker: &Worker, facade: &EntityFacade) -> Result<BTreeMap<String, Bridge>, LibError> {
+fn read_bridges(
+    factory: &ExecutionContextFactory,
+    worker: &Worker,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Bridge>, LibError> {
     let rows = facade.find(BRIDGE)?.disable_authz().list()?;
-    let bridges: BTreeMap<String, Bridge> = rows
-        .values()
-        .iter()
-        .map(Bridge::of)
+    let mut bridges: Vec<Bridge> = rows.values().iter().map(Bridge::of).collect();
+    note_held(factory, facade, &mut bridges)?;
+    let bridges: BTreeMap<String, Bridge> = bridges
+        .into_iter()
         .map(|bridge| (bridge.info.chat_bridge_id.clone(), bridge))
         .collect();
     if !bridges.is_empty() {
@@ -1244,12 +1257,67 @@ fn read_bridges(worker: &Worker, facade: &EntityFacade) -> Result<BTreeMap<Strin
     Ok(bridges)
 }
 
-/// The mappings with a pending row, by their bridge.
-fn pending_mappings(facade: &EntityFacade) -> Result<BTreeMap<String, BTreeSet<String>>, LibError> {
+/// Note which of `bridges` are held: those that sign in with their person's own account
+/// ([`ChatBridgeAdapter::signs_in_as_owner`]) while that person's account here is closed.
+fn note_held(factory: &ExecutionContextFactory, facade: &EntityFacade, bridges: &mut [Bridge]) -> Result<(), LibError> {
+    let mut own: Vec<&mut Bridge> = bridges
+        .iter_mut()
+        .filter(|bridge| {
+            !bridge.owner.is_empty()
+                && adapter_of(factory, facade, &bridge.info).is_some_and(|adapter| adapter.signs_in_as_owner())
+        })
+        .collect();
+    if own.is_empty() {
+        return Ok(());
+    }
+    let closed = crate::user::closed_accounts(facade, own.iter().map(|bridge| bridge.owner.clone()).collect())?;
+    for bridge in &mut own {
+        bridge.held = closed.contains(&bridge.owner);
+    }
+    Ok(())
+}
+
+/// Whether the bridge of `row` takes part in nothing now: disabled, or held. One whose person's account cannot be read
+/// does not either.
+fn is_stopped(factory: &ExecutionContextFactory, facade: &EntityFacade, row: &EntityValue) -> bool {
+    let mut bridge = [Bridge::of(row)];
+    if let Err(error) = note_held(factory, facade, &mut bridge) {
+        tracing::error!(
+            "the account of the person of chat bridge {} was not read: {error}",
+            bridge[0].info.chat_bridge_id
+        );
+        return true;
+    }
+    bridge[0].stopped()
+}
+
+/// The bridges of `rows` (with their `ownerUserId`) but those whose person's account is closed: what an adapter that
+/// signs in with its person's own account ([`ChatBridgeAdapter::signs_in_as_owner`]) keeps a session for.
+///
+/// # Errors
+///
+/// When the accounts cannot be read.
+pub fn of_open_accounts(facade: &EntityFacade, rows: Vec<EntityValue>) -> Result<Vec<EntityValue>, LibError> {
+    let owner = |row: &EntityValue| text_of(row, "ownerUserId").unwrap_or_default();
+    let owners: BTreeSet<String> = rows.iter().map(owner).filter(|owner| !owner.is_empty()).collect();
+    if owners.is_empty() {
+        return Ok(rows);
+    }
+    let closed = crate::user::closed_accounts(facade, owners)?;
+    Ok(rows.into_iter().filter(|row| !closed.contains(&owner(row))).collect())
+}
+
+/// The mappings with a pending row, by their bridge: every bridge's, or `bridge_id`'s.
+fn pending_mappings(
+    facade: &EntityFacade,
+    bridge_id: Option<&str>,
+) -> Result<BTreeMap<String, BTreeSet<String>>, LibError> {
     let mut mappings: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let rows = facade
-        .find(DELIVERY)?
-        .eq("statusId", Value::string(PENDING))
+    let mut find = facade.find(DELIVERY)?.eq("statusId", Value::string(PENDING));
+    if let Some(bridge_id) = bridge_id {
+        find = find.eq("chatBridgeId", Value::string(bridge_id));
+    }
+    let rows = find
         .select_field("chatBridgeId")
         .select_field("chatRoomBridgeId")
         .disable_authz()
@@ -1288,17 +1356,17 @@ fn work_waiting(factory: &ExecutionContextFactory, facade: &EntityFacade, worker
 /// Returns an error when the bridges or the deliveries cannot be read.
 fn give_out(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Result<(), LibError> {
     let worker = worker(factory);
-    let bridges = read_bridges(&worker, facade)?;
+    let bridges = read_bridges(factory, &worker, facade)?;
     if !bridges.is_empty() {
         work_waiting(factory, facade, &worker, now_millis());
     }
-    let pending = pending_mappings(facade)?;
+    let pending = pending_mappings(facade, None)?;
     {
         let state = lock(&worker.state);
         let mut jobs = lock(&worker.jobs);
         for (id, bridge) in &bridges {
             let started = state.started_bridges.contains(id);
-            if started == (bridge.status == "CbsDisabled") || pending.contains_key(id) {
+            if started == bridge.stopped() || bridge.held_unsaid() || pending.contains_key(id) {
                 jobs.ask(id, &bridge.owner);
             }
         }
@@ -1317,7 +1385,7 @@ fn start_threads(factory: &Arc<ExecutionContextFactory>, worker: &Worker) {
         job
     } {
         let weak = Arc::downgrade(factory);
-        let id = first.bridge_id.clone();
+        let job = first.clone();
         let started = factory.spawn_background("moqui-chat-send", move || {
             let mut next = Some(first);
             while let Some(job) = next.take() {
@@ -1333,10 +1401,8 @@ fn start_threads(factory: &Arc<ExecutionContextFactory>, worker: &Worker) {
             }
         });
         if let Err(error) = started {
-            tracing::error!("chat bridge {id} is not worked yet: {error}");
-            let mut jobs = lock(&worker.jobs);
-            jobs.done(&id, Duration::ZERO, false);
-            jobs.next_for_thread();
+            tracing::error!("chat bridge {} waits for a thread: {error}", job.bridge_id);
+            lock(&worker.jobs).not_started(job);
             return;
         }
     }
@@ -1381,22 +1447,49 @@ fn work_bridge(
         .disable_authz()
         .one()?
         .map(|row| Bridge::of(&row));
+    let bridge = match bridge {
+        Some(bridge) => {
+            let mut read = [bridge];
+            note_held(factory, facade, &mut read)?;
+            let [bridge] = read;
+            Some(bridge)
+        }
+        None => None,
+    };
     let clock = Clock(None);
     if let Some(bridge) = &bridge {
         let start_due = lock(&worker.state)
             .refused_starts
             .get(bridge_id)
             .is_none_or(|refused| refused.next <= clock.now() || refused.bridge != bridge.info);
-        if start_due || bridge.status == "CbsDisabled" {
+        if start_due || bridge.stopped() {
             let at = Instant::now();
             lifecycle(factory, facade, &worker, bridge, clock.now());
             worked.longest = at.elapsed();
         }
     }
-    let mappings = pending_mappings(facade)?.remove(bridge_id).unwrap_or_default();
+    let mappings = pending_mappings(facade, Some(bridge_id))?
+        .remove(bridge_id)
+        .unwrap_or_default();
+    let last = lock(&worker.state).last_rooms.remove(bridge_id);
+    let mappings = in_turn(mappings, last.as_deref());
     let until = Instant::now() + JOB_TIME;
-    deliver_mappings(factory, facade, bridge.as_ref(), &mappings, clock, Some(until), worked);
+    let cut_at = deliver_mappings(factory, facade, bridge.as_ref(), &mappings, clock, Some(until), worked);
+    if let Some(room) = cut_at {
+        lock(&worker.state).last_rooms.insert(bridge_id.to_string(), room);
+    }
     Ok(())
+}
+
+/// `mappings` in the order a job works them: from the one after `last`, where the job before ran out of time, round to
+/// it, so each room has its turn however much waits in the others.
+fn in_turn(mappings: BTreeSet<String>, last: Option<&str>) -> Vec<String> {
+    let Some(last) = last else {
+        return mappings.into_iter().collect();
+    };
+    let (before, after): (Vec<String>, Vec<String>) =
+        mappings.into_iter().partition(|mapping| mapping.as_str() <= last);
+    after.into_iter().chain(before).collect()
 }
 
 /// What a bridge's work did.
@@ -1422,7 +1515,7 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
 
 fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clock) -> Result<RoundReport, LibError> {
     let worker = worker(factory);
-    let bridges = read_bridges(&worker, facade)?;
+    let bridges = read_bridges(factory, &worker, facade)?;
     for (id, bridge) in &bridges {
         if lock(&worker.jobs).begin(id) {
             lifecycle(factory, facade, &worker, bridge, clock.now());
@@ -1433,36 +1526,49 @@ fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clo
         work_waiting(factory, facade, &worker, clock.now());
     }
     let mut worked = Worked::default();
-    for (id, mappings) in pending_mappings(facade)? {
+    for (id, mappings) in pending_mappings(facade, None)? {
         if !lock(&worker.jobs).begin(&id) {
             worked.report.waiting += mappings.len();
             continue;
         }
+        let mappings = in_turn(mappings, None);
         deliver_mappings(factory, facade, bridges.get(&id), &mappings, clock, None, &mut worked);
         lock(&worker.jobs).done(&id, Duration::ZERO, false);
+    }
+    // a bridge asked for meanwhile waits for a thread, which the worker starts
+    if is_started(factory) && !lock(&worker.jobs).is_empty() {
+        wake(factory);
     }
     Ok(worked.report)
 }
 
 /// Send the due rows of a bridge's `mappings`, each worked from its oldest, until `until`; `bridge` is none for rows
-/// whose bridge is gone.
+/// whose bridge is gone. The answer is the mapping last sent for when the time was up.
 fn deliver_mappings(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
     bridge: Option<&Bridge>,
-    mappings: &BTreeSet<String>,
+    mappings: &[String],
     clock: Clock,
     until: Option<Instant>,
     worked: &mut Worked,
-) {
+) -> Option<String> {
     let node = node_id(factory);
+    let mut last = None;
     for mapping in mappings {
         for sent in 0..=PER_MAPPING {
-            let stopping = factory.is_shutting_down();
-            if sent == PER_MAPPING || stopping || until.is_some_and(|until| Instant::now() >= until) {
-                worked.more |= !stopping;
+            if factory.is_shutting_down() {
+                return None;
+            }
+            if until.is_some_and(|until| Instant::now() >= until) {
+                worked.more = true;
+                return last;
+            }
+            if sent == PER_MAPPING {
+                worked.more = true;
                 break;
             }
+            last = Some(mapping.clone());
             let at = Instant::now();
             let step = oldest_pending(facade, mapping).and_then(|row| match row {
                 Some(row) => deliver_head(factory, facade, bridge, &row, &node, clock).map(Some),
@@ -1488,6 +1594,7 @@ fn deliver_mappings(
             }
         }
     }
+    None
 }
 
 fn oldest_pending(facade: &EntityFacade, mapping: &str) -> Result<Option<EntityValue>, LibError> {
@@ -1504,18 +1611,25 @@ fn oldest_pending(facade: &EntityFacade, mapping: &str) -> Result<Option<EntityV
         .cloned())
 }
 
-/// Start an active bridge's adapter on this node once (stop a disabled one), keeping its status: not connected with
-/// the error when its adapter is missing or will not start.
+/// Start an active bridge's adapter on this node once (stop a disabled or held one), keeping its status: not connected
+/// with the error when its adapter is missing or will not start, or the bridge is held.
 fn lifecycle(factory: &ExecutionContextFactory, facade: &EntityFacade, worker: &Worker, bridge: &Bridge, now: i64) {
     let (info, status, last_error) = (&bridge.info, bridge.status.as_str(), bridge.last_error.as_deref());
     let started = lock(&worker.state).started_bridges.contains(&info.chat_bridge_id);
     let adapter = adapter_of(factory, facade, info);
-    if status == "CbsDisabled" {
+    if bridge.stopped() {
         if started {
             if let Some(adapter) = adapter {
                 adapter.stop(&info.chat_bridge_id);
             }
             lock(&worker.state).started_bridges.remove(&info.chat_bridge_id);
+        }
+        if bridge.held_unsaid() {
+            tracing::info!(
+                "chat bridge {} is held: its person's account is closed",
+                info.chat_bridge_id
+            );
+            set_status(facade, &info.chat_bridge_id, "CbsNotConnected", Some(HELD), now);
         }
         return;
     }
@@ -1663,6 +1777,8 @@ struct Bridge {
     last_error: Option<String>,
     /// The person whose bridge it is; empty for the deployment's.
     owner: String,
+    /// It signs in with its person's own account, and theirs here is closed ([`note_held`]).
+    held: bool,
     sends_per_minute: Option<u32>,
 }
 
@@ -1673,8 +1789,21 @@ impl Bridge {
             status: text_of(row, "statusId").unwrap_or_default(),
             last_error: text_of(row, "lastError"),
             owner: text_of(row, "ownerUserId").unwrap_or_default(),
+            held: false,
             sends_per_minute: int_of(row, "sendsPerMinute").and_then(|n| u32::try_from(n).ok()),
         }
+    }
+
+    /// Nothing is sent and no session is kept: disabled, or held.
+    fn stopped(&self) -> bool {
+        self.held || self.status == "CbsDisabled"
+    }
+
+    /// Held, and its status does not say so yet.
+    fn held_unsaid(&self) -> bool {
+        self.held
+            && self.status != "CbsDisabled"
+            && (self.status != "CbsNotConnected" || self.last_error.as_deref() != Some(HELD))
     }
 }
 
@@ -1708,13 +1837,7 @@ fn deliver_head(
         return Ok(Step::Hold);
     }
     let bridge_id = text_of(row, "chatBridgeId").unwrap_or_default();
-    let Some(Bridge {
-        info,
-        status,
-        sends_per_minute,
-        ..
-    }) = bridge
-    else {
+    let Some(bridge) = bridge else {
         finish(
             facade,
             &delivery_id,
@@ -1727,15 +1850,17 @@ fn deliver_head(
         )?;
         return Ok(Step::Done);
     };
-    // a disabled bridge, or one whose start failed this round (its settings are refused, SEC-COM-88), holds its rows
-    if status == "CbsDisabled" || !lock(&worker.state).started_bridges.contains(&bridge_id) {
+    let info = &bridge.info;
+    // a disabled or held bridge, or one whose start failed this round (its settings are refused, SEC-COM-88), holds its
+    // rows
+    if bridge.stopped() || !lock(&worker.state).started_bridges.contains(&bridge_id) {
         return Ok(Step::Hold);
     }
     let Some(adapter) = adapter_of(factory, facade, info) else {
         return Ok(Step::Hold);
     };
     let caps = adapter.capabilities(info);
-    let limit = sends_per_minute.unwrap_or(caps.sends_per_minute);
+    let limit = bridge.sends_per_minute.unwrap_or(caps.sends_per_minute);
     if limit > 0 {
         let mut state = lock(&worker.state);
         let sends = state.sends.entry(bridge_id.clone()).or_default();
