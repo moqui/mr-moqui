@@ -332,6 +332,33 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
     }
 })
 
+// As the user's page and the account lifecycle call it: with a new transaction asked for, each kind commits on its own.
+feature("what revoke#AccountAccess ended stays ended and is counted, whatever becomes of the caller's transaction", {
+    when() {
+        const createdDate = ec.user.nowTimestamp
+        make("moqui.security.UserAppPassword", {appPasswordId: "SPEC_SES_APP_2", userId: targetId, name: "Spec second mail",
+            passwordHash: "spec-ses-2", createdDate})
+        make("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SSH_2", userId: targetId, fingerprint: "SHA256:spec2",
+            publicKey: "ssh-ed25519 AAAA spec2", fromDate: createdDate})
+        return as(operator, () => {
+            confirm()
+            const began = ec.transaction.begin(null)
+            try {
+                return ec.service.sync().name(S + "revoke#AccountAccess").requireNewTransaction(true)
+                    .parameters({userId: targetId, kindList: ["appPasswords", "sshKeys"], reason: "Device lost"}).call()
+            } finally {
+                ec.transaction.rollback(began, "Spec caller rolled back", null)
+            }
+        })
+    },
+    then({revokedCounts, failedKinds}) {
+        failedKinds.length == 0
+        revokedCounts.appPasswords == 1 && revokedCounts.sshKeys == 1
+        one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_SES_APP_2"}).revokedDate != null
+        one("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SSH_2"}).thruDate != null
+    }
+})
+
 // SEC-WEB-06: the account Security page's "sign out everywhere and end my keys and app passwords", self-service with no
 // permission, needs a sign-in in the last five minutes; then every session of the account ends (hasLoggedOut, so this
 // one too at its next request) with its login keys, app passwords and mesh radios, and its SSH keys and other accounts are left.

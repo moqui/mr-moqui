@@ -839,9 +839,9 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   the edge node's registrar takes that pairing's phones in it, so its Hello and offer name it as the realm the local
   node makes verifiers for; the same username in two domains rings each its own phone. A domain two pairings name is
   refused. A local node that names no domain registers in the edge node's own `sip-server@domain`, which works while it is
-  the only one paired. A number's fallback is read from its owner's copy, and a message the engine recorded is queued
-  to the pairing whose call it was, also after a restart (its spool sidecar names the pairing). Each offer lists only
-  that pairing's trunks.
+  the only one paired; a phone that registered there before its local node had a domain still rings. A number's fallback
+  is read from its owner's copy, and a message the engine recorded is queued to the pairing whose call it was, also after
+  a restart (its spool sidecar names the pairing). Each offer lists only that pairing's trunks.
 - **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
   takes no call signaling. Before an edge cluster ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the SRV
   records and each member's `sip-server@public-address` are at the edge members' own addresses, with their SIP and RTP ports
