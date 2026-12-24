@@ -306,25 +306,25 @@ feature("one's own name, locale and username are one's own to change; an adminis
         ec.user.logoutUser()
         signIn(ADMIN)
         // an end date with seconds, which a form shows and posts without them
-        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*", requirePasswordChange: "N"})
+        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*.*.*.*", requirePasswordChange: "N"})
         const decided = account()
         ec.user.logoutUser()
         signIn(OTHER)
         // the user's form posts what it shows beside what the user changed
         const own = call("update#UserAccount", {userId: OTHER, locale: "en_GB", timeZone: "Europe/London", username: "credguard.spec.other2",
-            terminateDate: "2099-12-31 17:30", ipAllowed: "*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
+            terminateDate: "2099-12-31 17:30", ipAllowed: "*.*.*.*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
         const changed = account()
         ec.user.logoutUser()
         signIn(ADMIN)
         const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
-        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*"})
+        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*.*.*.*"})
         call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
         const restored = account()
         return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
     },
     then({byAdmin, decided, own, changed, back, ownByAdmin, restored, username}) {
         byAdmin.errors == ""
-        decided.ipAllowed == "*"
+        decided.ipAllowed == "*.*.*.*"
         own.errors == ""
         changed.locale == "en_GB"
         changed.username == "credguard.spec.other2"
