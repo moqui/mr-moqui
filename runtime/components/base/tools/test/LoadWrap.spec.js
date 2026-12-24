@@ -204,6 +204,7 @@ feature("a DATABASE_ADMIN user's wrapped snapshot import restores a privileged-g
             })
             // the snapshot of the memberships, by an administrator who may take a full backup
             ec.user.internalLoginUser("john.doe")
+            signedInAgo()
             ec.service.sync().name("org.moqui.impl.EntityServices.export#EntityDataSnapshot").parameters({
                 entitiesToInclude: ["moqui.security.UserGroupMember"], baseFilename: "SpecLoadWrapSnapshot" }).call()
             ec.entity.find("moqui.security.UserGroupMember").condition("userId", snapUser).deleteAll()

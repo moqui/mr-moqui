@@ -410,14 +410,15 @@ along with this software (see the LICENSE.md file). If not, see
             .job(eecaOperation, jobName, serviceName, originalValue)</script></actions>
     </eeca>
     <!-- Who gives a job that imports a data snapshot its schedule, its service or a parameter decides what the schedule then
-        writes with nobody to ask, so they are asked for the recent sign-in the import itself asks for, whatever screen, tool or
-        service writes the rows (docs/security/Recent-Auth.md; service/recent_auth.rs assert_job_change, by the list a job's
-        start asks by). Nobody signed in, as a seed load or the server, is not asked, nor is a write of another job. -->
-    <eeca id="SnapshotImportJob" entity="moqui.service.job.ServiceJob"
+        writes with nobody to ask, and of one that exports a snapshot or backs up the database what leaves it, so they are
+        asked for the recent sign-in the service itself asks for, whatever screen, tool or service writes the rows
+        (docs/security/Recent-Auth.md; service/recent_auth.rs assert_job_change, by the list a job's start asks by). Nobody
+        signed in, as a seed load or the server, is not asked, nor is a write of another job. -->
+    <eeca id="RecentAuthJob" entity="moqui.service.job.ServiceJob"
             on-create="true" on-update="true" on-delete="true" run-before="true">
         <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)</script></actions>
     </eeca>
-    <eeca id="SnapshotImportJobParameter" entity="moqui.service.job.ServiceJobParameter"
+    <eeca id="RecentAuthJobParameter" entity="moqui.service.job.ServiceJobParameter"
             on-create="true" on-update="true" on-delete="true" run-before="true">
         <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)</script></actions>
     </eeca>

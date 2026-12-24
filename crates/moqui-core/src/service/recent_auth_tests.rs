@@ -86,9 +86,10 @@ fn a_scheduled_import_is_not_asked() {
     assert!(errors.contains("none-such.zip"), "{errors}");
 }
 
-/// The start of a job asks by the service it runs, however that is written, and only for what imports a snapshot.
+/// The start of a job asks by the service it runs, however that is written, and only for what imports or exports a snapshot or
+/// backs up the database.
 #[test]
-fn a_person_is_asked_at_the_start_of_the_jobs_that_import_a_snapshot() {
+fn a_person_is_asked_at_the_start_of_the_jobs_that_ask() {
     let ctx = ExecutionContextFactory::test_context_in("", ServicePools::idle(), crate::context::framework_dir());
     ctx.factory().set_entity(crate::testing::open());
     let _entered = ctx.enter();
@@ -101,7 +102,9 @@ fn a_person_is_asked_at_the_start_of_the_jobs_that_import_a_snapshot() {
     assert!(asked(&IMPORT.replace('#', ""), ""));
     assert!(asked(WRAP, "snapshot"));
     assert!(!asked(WRAP, "data"));
-    assert!(!asked("org.moqui.impl.EntityServices.export#EntityDataSnapshot", ""));
+    assert!(asked("org.moqui.impl.EntityServices.export#EntityDataSnapshot", ""));
+    assert!(asked("org.moqui.impl.ServerServices.backup#EmbeddedDatabase", ""));
+    assert!(!asked("org.moqui.impl.EntityServices.get#Entity", ""));
     let _authz = ctx.disable_authz();
     assert!(!asked(IMPORT, ""), "nobody is signed in");
     let facade = ctx.factory().entity().unwrap();

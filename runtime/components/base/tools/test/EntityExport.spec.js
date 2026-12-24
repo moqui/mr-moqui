@@ -75,6 +75,7 @@ feature("a snapshot is named by what it holds, and a full one is its holders'", 
         const made = ["SpecSnapPart.zip", "SpecSnapPart-partial.zip", "SpecSnapFull.zip", "SpecSnapFull-partial.zip"]
         const exportAs = (username, baseFilename) => {
             ec.user.internalLoginUser(username)
+            signedInAgo()
             const was = ec.artifactExecution.disableAuthz()
             try {
                 ec.service.sync().name("org.moqui.impl.EntityServices.export#EntityDataSnapshot")
@@ -125,6 +126,7 @@ feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
         } finally { if (!was) ec.artifactExecution.enableAuthz() }
         const importAs = (username) => {
             ec.user.internalLoginUser(username)
+            signedInAgo()
             try {
                 ec.service.sync().name("org.moqui.impl.EntityServices.import#EntityDataSnapshot")
                     .parameters({zipFilename: "NoSuchSpecSnapshot.zip"}).disableAuthz().call()

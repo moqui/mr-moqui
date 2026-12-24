@@ -60,7 +60,7 @@ pub(crate) const ALERT_WEBHOOK_PROPERTY: &str = "database-backup@alert-webhook";
 const MESSAGE_TYPE: &str = "moqui.service.message.SystemMessageType";
 const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 /// This service, as a `ServiceJob` names it.
-const SERVICE_NAME: &str = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase";
+pub(super) const SERVICE_NAME: &str = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase";
 /// The parameters that say where the archives go: their directory and their mirror. Choosing them takes a copy of the
 /// whole database (password hashes, every organization's records) off the server, the download the sealed
 /// `ADMIN_BACKUP_DOWNLOAD` gates (plans/archive/Security-Review-Medium.md SEC-TLS-83).

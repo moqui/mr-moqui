@@ -93,6 +93,7 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const others = {blockJson: outsider.blockJson, errors: ec.message.getErrorsString()}
         ec.message.clearErrors()
         assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         call("calcClose", {roomId}, "post")
         const closed = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
         return {opened, sheet, cells, texts, tooMany, exported, others, closed, preview}
@@ -226,6 +227,7 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = ec.resource.script("component://tools/template/CalcGrid.js").access()
         assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         // the screen's terminal render, its list and a sheet, is crates/moqui-host's monitor_tui test's
         ec.message.clearErrors()
         return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}

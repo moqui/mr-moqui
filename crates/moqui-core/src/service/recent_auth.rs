@@ -227,14 +227,16 @@ impl Drop for StartConfirmed {
 
 /// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
 /// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
-/// entity, by itself and between dropping the foreign keys and making them. Another job whose service calls one of these
-/// is refused there when a person started it.
+/// entity, by itself and between dropping the foreign keys and making them; its export and a database backup, which take
+/// every record. Another job whose service calls one of these is refused there when a person started it.
 const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
     (
         "moqui.tools.DatabaseLoadServices.run#LoadWrap",
         Some(("loadKind", "snapshot")),
     ),
+    ("org.moqui.impl.EntityServices.export#EntityDataSnapshot", None),
+    (super::backup::SERVICE_NAME, None),
 ];
 
 /// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
@@ -301,8 +303,8 @@ pub(crate) fn job_asks(
         .any(|service| asked_at_start(service, &before) || asked_at_start(service, &after)))
 }
 
-/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `SnapshotImportJob*`, whatever screen,
-/// tool or service writes it): a person who makes, changes or removes one that imports a snapshot is asked for the recent
+/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `RecentAuthJob*`, whatever screen, tool or
+/// service writes it): a person who makes, changes or removes one of [`ASKED_AT_JOB_START`] is asked for the recent
 /// sign-in its start asks for ([`check_job_start`]), as the schedule then runs it with nobody to ask. Authorization off
 /// does not answer for a signed-in person, as at the start; with nobody signed in (a seed or install load, the server's own
 /// writes) nobody is asked. The arguments are [`job_asks`]'s.
