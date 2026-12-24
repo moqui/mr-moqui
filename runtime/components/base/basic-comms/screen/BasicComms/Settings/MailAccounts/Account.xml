@@ -40,20 +40,20 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="fix"/>
     <parameter name="runTest"/>
 
-    <transition name="signOut">
+    <transition name="signOut" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.revoke#OAuthSignIn" in-map="{emailAccountId:emailAccountId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Signed out: the account waits for a new sign-in</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="savePassword">
+    <transition name="savePassword" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
                 mailPassword:mailPassword, passwordOnly:true}"/>
         <actions><set field="runTest" value="Y"/></actions>
         <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="saveServers">
+    <transition name="saveServers" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
                 storeKind:storeKind, storeSecurity:storeSecurity, storeHost:storeHost, storePort:storePort,
                 smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername, mailPassword:mailPassword,
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="saveOptions">
+    <transition name="saveOptions" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountOptions" in-map="{emailAccountId:emailAccountId, accountName:accountName,
                 syncWindowDays:(syncWindowDays == 'all' ? '' : (syncWindowDays ?? null)), recordFilingEnumId:recordFilingEnumId,
                 accountKindEnumId:(accountKindEnumId || null)}"/>
@@ -71,14 +71,14 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a folder's use (Sent, Drafts, Archive, Spam, Trash or a folder of its own) and whether the sync reads it -->
-    <transition name="saveFolder">
+    <transition name="saveFolder" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailFolder" out-map="folderOut"
                 in-map="{emailFolderId:emailFolderId, folderKindEnumId:(folderKindEnumId || null), subscribed:(subscribed || null)}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${folderOut?.formerFolderDeleted ? 'Folder saved; the empty one kept only here for it is gone' : 'Folder saved'}</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="addMembers">
+    <transition name="addMembers" method="post">
         <actions><script><![CDATA[
             if (!memberUserIds) { ec.message.addValidationError(null, 'memberUserIds', null, ec.l10n.localize('Choose who to add'), null); return }
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.save#AccountOptions').parameters({emailAccountId: emailAccountId,
@@ -89,46 +89,46 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="setMemberPermission">
+    <transition name="setMemberPermission" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.add#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId,
                 permissionEnumId:permissionEnumId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="removeMember">
+    <transition name="removeMember" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="leaveAccount">
+    <transition name="leaveAccount" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:ec.user.userId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">You left the account</message></if></actions>
         <default-response url="../List"/>
         <error-response url="."/>
     </transition>
-    <transition name="sendTestMessage">
+    <transition name="sendTestMessage" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.send#AccountTestMessage" in-map="{emailAccountId:emailAccountId}" out-map="testMessageOut"/>
         <actions><script>if (!ec.message.hasError() &amp;&amp; testMessageOut?.resultText) ec.message.addMessage(testMessageOut.resultText, testMessageOut.sent ? 'success' : 'danger')</script></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="syncNow">
+    <transition name="syncNow" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.sync#UserAccounts" in-map="{emailAccountId:emailAccountId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Syncing now; new mail shows in the Inbox as it arrives</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="pause">
+    <transition name="pause" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:true}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="resume">
+    <transition name="resume" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:false}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="importMail">
+    <transition name="importMail" method="post">
         <actions><script><![CDATA[
             if (!mailFile) { ec.message.addValidationError(null, 'mailFile', null, ec.l10n.localize('Choose a .eml or .mbox file'), null); return }
             if (!emailFolderId) { ec.message.addValidationError(null, 'emailFolderId', null, ec.l10n.localize('Choose the folder'), null); return }
@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="removeAccount">
+    <transition name="removeAccount" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.delete#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 deleteLocalCopies:(deleteLocalCopies == 'Y')}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${deleteLocalCopies == 'Y' ? 'Account removed; its mail here is being deleted' : 'Account removed; its mail is kept here'}</message></if></actions>
@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a mailbox delivered here: its quota, set by a mail administrator (update#EmailAccount, SEC-MAIL-07); in GB, empty
         for the server's default -->
-    <transition name="saveQuota">
+    <transition name="saveQuota" method="post">
         <actions><script><![CDATA[
             const text = String(quotaGb ?? '').trim()
             if (text !== '' && !(Number(text) > 0)) { ec.message.addValidationError(null, 'quotaGb', null, ec.l10n.localize('A number of GB, or empty for the default'), null); return }
@@ -164,14 +164,14 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a plain imap or pop3 store's sign-in without TLS when the server offers no STARTTLS or STLS (storeAllowPlain): a mail
         administrator's to allow (update#EmailAccount refuses others), with the password entered again, since it changes how the
         password is sent (SEC-MAIL-84) -->
-    <transition name="savePlainSignIn">
+    <transition name="savePlainSignIn" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 storeAllowPlain:(storeAllowPlain == 'Y' ? 'Y' : 'N'), mailPassword:(mailPassword || null), refuseClearing:['mailPassword']}"/>
         <actions><if condition="!ec.message.hasError()"><set field="runTest" value="Y"/></if></actions>
         <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term}" out-map="found"/>
             <script>ec.web.sendJsonResponse(Array.from(found.userList || []).filter((user) =&gt; user.value !== ec.user.userId).map((user) =&gt; ({value: user.value, label: user.label})))</script>

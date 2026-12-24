@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="emailAccountId"/>
 
-    <transition name="storeReply">
+    <transition name="storeReply" method="post">
         <actions>
             <script><![CDATA[
                 // TUI rich-text fields are read-only and omitted from its submit. An explicit empty value still clears.
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="turnOff">
+    <transition name="turnOff" method="post">
         <actions><script><![CDATA[
             const current = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailOutOfOffice').parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return

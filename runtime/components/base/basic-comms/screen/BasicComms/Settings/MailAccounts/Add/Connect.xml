@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="oauthProvider"/>
     <parameter name="delivery"/>
 
-    <transition name="saveConnection">
+    <transition name="saveConnection" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" out-map="saveOut" in-map="{emailAccountId:emailAccountId,
                 emailAddress:emailAddress, displayName:displayName, accountKindEnumId:accountKindEnumId, storeKind:storeKind, storeSecurity:storeSecurity,
                 storeHost:storeHost, storePort:storePort, smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername,
