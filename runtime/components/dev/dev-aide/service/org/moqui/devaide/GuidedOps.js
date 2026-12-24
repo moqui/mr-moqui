@@ -1043,7 +1043,10 @@ function sectionXml(spec) {
 function transitionXml(spec) {
     return plainXml(
         "transition",
-        [["name", spec.transition]],
+        [
+            ["name", spec.transition],
+            ["method", "post"]
+        ],
         plainXml("service-call", [
             ["name", spec.service],
             ["in-map", "true"]

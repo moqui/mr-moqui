@@ -26,17 +26,17 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="artifact"/>
     <parameter name="tab"/>
 
-    <transition name="saveBuffer">
+    <transition name="saveBuffer" method="post">
         <actions><script>ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').save('service:' + String(artifact || '').replace(/^service:/, ''))</script></actions>
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="saveMine">
+    <transition name="saveMine" method="post">
         <actions><script>ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').save('service:' + String(artifact || '').replace(/^service:/, ''), [{rootId, path}])</script></actions>
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="takeDisk">
+    <transition name="takeDisk" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').discard('service:' + String(artifact || '').replace(/^service:/, ''), {rootId, path})
             ec.message.addMessage(ec.l10n.localize("The disk's text is back; the other staged files stay"), 'info')
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="discardBuffer">
+    <transition name="discardBuffer" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').discard('service:' + String(artifact || '').replace(/^service:/, ''))
             ec.message.addMessage(ec.l10n.localize('The unsaved changes are discarded'), 'info')
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the service a SECA rule calls: the index's services by name, and the name typed when the index has none of it -->
-    <transition name="serviceChoices" read-only="true">
+    <transition name="serviceChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'service', limit: 20}).call() || {}
@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the edits: each builds its operations (GuidedOps.js) and stages them on the service's file -->
-    <transition name="updateSettings">
+    <transition name="updateSettings" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="overview"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="overview"/></error-response>
     </transition>
-    <transition name="addParameter">
+    <transition name="addParameter" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></error-response>
     </transition>
-    <transition name="editParameter">
+    <transition name="editParameter" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
@@ -118,7 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></error-response>
     </transition>
-    <transition name="removeParameter">
+    <transition name="removeParameter" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="parameters"/></error-response>
     </transition>
-    <transition name="addSeca">
+    <transition name="addSeca" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
@@ -142,7 +142,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- Try (9.4): the in-parameters typed, run in the sim or for real; the result kept in the session for this page -->
-    <transition name="runTry">
+    <transition name="runTry" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const ops = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedOps.js')
@@ -171,7 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></error-response>
     </transition>
-    <transition name="saveSpec">
+    <transition name="saveSpec" method="post">
         <actions><script><![CDATA[
             const serviceName = String(artifact || '').replace(/^service:/, '')
             let result = null
@@ -189,7 +189,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></error-response>
     </transition>
-    <transition name="runSpec">
+    <transition name="runSpec" method="post">
         <actions><script><![CDATA[
             const serviceName = String(artifact || '').replace(/^service:/, '')
             let spec = null
@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="try"/></error-response>
     </transition>
-    <transition name="runSnippet">
+    <transition name="runSnippet" method="post">
         <actions><script><![CDATA[
             const serviceName = String(artifact || '').replace(/^service:/, '')
             const body = String(ec.web.secureRequestParameters.snippetBody || snippetBody || '')

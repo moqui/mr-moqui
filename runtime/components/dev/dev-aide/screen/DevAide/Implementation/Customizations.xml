@@ -22,9 +22,9 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: dev-aide:outline/Customizations -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Customization" default-menu-index="5">
-    <transition name="refs"><default-response url="../../Artifacts/Refs"/></transition>
-    <transition name="convert"><default-response url="."/></transition>
-    <transition name="acceptConversion"><service-call name="org.moqui.devaide.ArtifactServices.convert#DbForm" out-map="converted"/>
+    <transition name="refs" method="get"><default-response url="../../Artifacts/Refs"/></transition>
+    <transition name="convert" method="get"><default-response url="."/></transition>
+    <transition name="acceptConversion" method="post"><service-call name="org.moqui.devaide.ArtifactServices.convert#DbForm" out-map="converted"/>
         <actions><if condition="converted.path"><message type="success">Wrote ${converted.path} and deleted DbForm ${formId}</message></if></actions>
         <default-response url="."/><error-response url="." parameter-map="{convertFormId: formId}"/></transition>
 

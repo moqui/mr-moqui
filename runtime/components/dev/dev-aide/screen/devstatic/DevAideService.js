@@ -428,7 +428,7 @@
             calledService(name) {
                 if (!name || this.called[name] !== undefined) return;
                 this.called[name] = null;
-                this.ctx.get("serviceView", { serviceName: name }).then((answer) => {
+                this.ctx.post("serviceView", { serviceName: name }).then((answer) => {
                     this.called[name] = ((answer.view && answer.view.service && answer.view.service.inParameters) || []).map((parameter) => parameter);
                 }, () => { this.called[name] = []; });
             }
@@ -589,7 +589,7 @@
                 this.name = name;
                 this.values = devAide.store.get(this.storageKey) || {};
                 const files = this.overFiles();
-                const asked = files.length ? this.ctx.post("serviceView", { serviceName: name, files: JSON.stringify(files) }) : this.ctx.get("serviceView", { serviceName: name });
+                const asked = this.ctx.post("serviceView", files.length ? { serviceName: name, files: JSON.stringify(files) } : { serviceName: name });
                 return asked.then((answer) => { this.view = answer.view; this.error = ""; }, (error) => { this.error = pure.errorText(error); });
             },
             pickService(entry) { this.load(this.prefixOf() + "." + entry); },

@@ -211,7 +211,7 @@
         return xml("container-box", [["name", name]], xml("box-header", [["title", spec.title || name]]) + "<box-body></box-body>");
     };
     // Add button (11.2): a transition that calls a service, and a link to it.
-    ops.transitionXml = (spec) => xml("transition", [["name", spec.transition]], xml("service-call", [["name", spec.service], ["in-map", "true"]]) +
+    ops.transitionXml = (spec) => xml("transition", [["name", spec.transition], ["method", "post"]], xml("service-call", [["name", spec.service], ["in-map", "true"]]) +
         "<default-response url=\".\"/>");
     ops.linkXml = (spec) => xml("link", [["url", spec.transition], ["text", spec.text], ["btn-type", "primary"]]);
     // the transition's place in a screen file: before its actions and widgets

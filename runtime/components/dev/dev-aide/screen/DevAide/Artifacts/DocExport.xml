@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: dev-aide:outline/ArtifactSearch -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Export docs" default-menu-index="6">
-    <transition name="exportDocs">
+    <transition name="exportDocs" method="post">
         <actions>
             <service-call name="org.moqui.devaide.DocServices.export#ArtifactDocs" out-map="exported" in-map="{rootId: rootId,
                 path: path || 'autodoc', kinds: kinds || '', components: components || '', packages: packages || '',

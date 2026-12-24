@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="filter"/>
     <parameter name="component"/>
     <parameter name="kind"/>
-    <transition name="edit"><default-response url="../Edit"/></transition>
+    <transition name="edit" method="get"><default-response url="../Edit"/></transition>
 
     <actions>
         <service-call name="org.moqui.devaide.EntityServices.list#Entities" out-map="found"

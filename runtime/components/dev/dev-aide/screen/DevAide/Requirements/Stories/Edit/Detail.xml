@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition-include name="storyChoices" location="component://dev-aide/template/HempTransitions.xml"/>
 
-    <transition name="setDetail">
+    <transition name="setDetail" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('set#HempActivityDetail', {component, rootId, story, hash, activityId, detail: detail || ''})
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url=".."/>
         <error-response url=".."/>
     </transition>
-    <transition name="createDetail">
+    <transition name="createDetail" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const created = lib.write('create#HempStory', {component, rootId, title: detailTitle || '', name: detailName || ''})

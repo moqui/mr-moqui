@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the story saved with the one change; a refusal or the save's problems shown; Trace opens the
                 Artifact Browser on the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:post"/>
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
             <link type="designs" ref="story/GatherRequirements#axxjj"/>
             <link type="designs" ref="story/GatherRequirements#a5fnj"/>
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the activities on the clipboard; copied or moved to a story of this or another component below a
                 row of it, a moved activity keeping its id and every link and tag to it rewritten; made a detailed story
                 that a new high-level activity names; or deleted, an activity left as its tombstone</response>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:post"/>
             <link type="designs" ref="story/GatherRequirements#a08v4"/>
             <link type="designs" ref="story/GatherRequirements#av2ln"/>
             <link type="designs" ref="story/GatherRequirements#ajs4m"/>

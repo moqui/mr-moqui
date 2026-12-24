@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="view"/>
 
-    <transition name="updateCase">
+    <transition name="updateCase" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempBusinessCase', {component, rootId, hash: hash || '', title: caseTitle || '', description: caseDescription || ''})
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
-    <transition name="setNarrative">
+    <transition name="setNarrative" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('set#HempNarrative', {component, rootId, hash: hash || '', title, text: text || ''})
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a new section: a title the case has already is refused, where set#HempNarrative would replace that section's text -->
-    <transition name="addNarrative">
+    <transition name="addNarrative" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const wanted = String(title || '').trim()
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a section's title changed: set#HempNarrative given no text leaves the section's text as it is -->
-    <transition name="renameNarrative">
+    <transition name="renameNarrative" method="post">
         <actions><script><![CDATA[
             const wanted = String(newTitle || '').trim()
             if (!wanted) ec.message.addError('Give the section a title')
@@ -69,14 +69,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeNarrative">
+    <transition name="removeNarrative" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('remove#HempNarrative', {component, rootId, hash: hash || '', title})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createObjective">
+    <transition name="createObjective" method="post">
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the objective')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
-    <transition name="updateObjective">
+    <transition name="updateObjective" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempObjective', {component, rootId, hash: hash || '', itemId, text: text || '', priority: priority || ''})
@@ -94,14 +94,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
