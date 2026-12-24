@@ -49,7 +49,9 @@ at each release ([Before a release](docs/Build-Test.md#before-a-release)).
 a yanked version fails it, and [deny.toml](deny.toml) ignores none. `./moq deny-apps` does the same for the desktop and
 mobile apps' own targets. `./moq audit-js` checks the npm lock files and the libraries that are copied into the
 repository. `./moq release-audit` runs all three before a release. `./moq advisories` lists what the first two find with
-the day that is each one's goal, and what is past it; nightly jobs ([ci.xml](ci.xml)) run it and `cargo deny`. `./moq outdated-js` lists newer
+the day that is each one's goal, and what is past it; nightly jobs ([ci.xml](ci.xml)) run it, `cargo deny` and
+`./moq audit-js`, which fails on any advisory from the night the registry has it, since the registry gives no day of
+publication to count from. `./moq outdated-js` lists newer
 versions of the JavaScript libraries; `./moq update-js` takes one that is at least 14 days old, and with `--security` a
 newer one that fixes a vulnerability.
 

@@ -80,12 +80,20 @@ along with this software (see the LICENSE.md file). If not, see
         </job>
         <!-- the published advisories against the crates, which change with no commit of ours: any fails the first job, on
              the night it is published; the second lists each with the day that is its patching goal and fails, to remind the
-             maintainers, when one is past it. Not on a push. The bundled programs and the git forks are in no check -->
+             maintainers, when one is past it; the third fails on any against the JavaScript libraries, whose registry gives
+             no day to count from. Not on a push. The bundled programs and the git forks are in no check -->
         <job name="advisories" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="cargo deny --features moqui-ml-helper/vulkan check advisories sources"/>
         </job>
         <job name="advisory-goals" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="./moq advisories"/>
+        </job>
+        <job name="js-advisories" image="moqui-build" pool="linux" timeout-minutes="30">
+            <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
+            <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
+            <!-- it reads the version of a library that is copied into a built file -->
+            <step run="./moq build-js"/>
+            <step run="./moq audit-js"/>
         </job>
     </pipeline>
 
