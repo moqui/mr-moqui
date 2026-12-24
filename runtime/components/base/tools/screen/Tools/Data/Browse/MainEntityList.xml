@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Entities" default-menu-index="1">
 
-    <transition name="find"><default-response url="../AutoFind"/></transition>
+    <!-- any method: the form posts it and each name of the list links to it -->
+    <transition name="find" method="any"><default-response url="../AutoFind"/></transition>
 
     <actions>
         <set field="allEntityList" from="ec.entity.getAllEntitiesInfo(orderByField || 'fullEntityName', null, false, false).filter(info => !info.deprecated)"/>

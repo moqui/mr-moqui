@@ -17,9 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Entities" default-menu-index="1">
 
-    <transition name="find"><default-response url="../../Data/Grid"/></transition>
-    <transition name="detail"><default-response url="../Entity"/></transition>
-    <transition name="autoScreen"><default-response url="../../Data/Browse/AutoFind"/></transition>
+    <transition name="find" method="get"><default-response url="../../Data/Grid"/></transition>
+    <transition name="detail" method="get"><default-response url="../Entity"/></transition>
+    <transition name="autoScreen" method="get"><default-response url="../../Data/Browse/AutoFind"/></transition>
     <transition-include name="selectDatabase" location="component://tools/template/DatabaseParts.xml"/>
     <transition name="checkTables" method="post" begin-transaction="false" authz-action="all">
         <actions><script><![CDATA[
