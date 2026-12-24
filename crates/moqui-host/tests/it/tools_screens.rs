@@ -385,12 +385,7 @@ fn every_tools_screen_renders_in_html_for_an_admin(gate: &crate::common::Gate) {
     );
     // A data document's view is an entity to the data grid: its rows (with a condition) show its row.
     let source = r#"{"type":"entity","entityName":"DataDocument.GateDoc","conditions":{"enumId":"GATE_ENUM"}}"#;
-    let (_, doc) = post(
-        address,
-        &john,
-        "/Tools/Data/Grid/gridRows",
-        &[("sourceJson", source)],
-    );
+    let (_, doc) = post(address, &john, "/Tools/Data/Grid/gridRows", &[("sourceJson", source)]);
     assert!(
         doc.contains("Gate enum") && doc.contains("GATE_ENUM / Gate enum") && !doc.contains("\"errors\" : \""),
         "{doc}"

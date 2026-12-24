@@ -465,11 +465,7 @@ fn drive_tools(link: &HostLink) {
         link.clone(),
     );
     view.run_requests();
-    assert!(
-        view.session().path().ends_with("Tables"),
-        "{}",
-        view.session().path()
-    );
+    assert!(view.session().path().ends_with("Tables"), "{}", view.session().path());
     assert!(
         view.session().message().contains("enumeration: "),
         "{}",
