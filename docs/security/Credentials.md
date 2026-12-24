@@ -48,13 +48,14 @@ where a credential is signed with one of them and stored nowhere.
 **After a restore** the database is as it was at the backup. A credential ended since then is good again until its own
 end date, an account closed since is open again, and an old password is the password again; a credential made since is
 unknown. What lives minutes, as a web session without use does, is mostly over by itself. So before a restored server is
-opened, run `revoke#AllAccess`, close the accounts closed since, and end by hand what that service leaves
-([Ending access](#ending-access)). When there was no incident, give it a `kindList` without `jobs` and `agents`, which
-it would pause.
+opened, run `moqui operator end-links` ([Ending access](#ending-access)), which also works with the server stopped, with
+`--keys`, `--apps` and `--phones` when keys may have been ended since the backup. Then close the accounts closed since,
+and end by hand what the command names as left.
 
 **A copy of the database** with the same seal, such as a test system made from production, takes the credentials of the
-original, and signs in at the outside services as the original does. Run `revoke#AllAccess` on the copy and take the
-outside services' keys out of it before it reaches a network. Without the seal the encrypted fields do not open. A
+original, and signs in at the outside services as the original does. Before the copy's server first starts, run `moqui
+operator end-links --keys --apps --phones --agents --jobs --reason TEXT` on it, and take the outside services' keys out
+of it before it reaches a network. Without the seal the encrypted fields do not open. A
 **backup** holds the fields as they are stored and no key, and a credential ended today is still in yesterday's backup.
 
 ## People and their devices
@@ -216,7 +217,12 @@ touched.
 | Chat invite links | - | Yes | Yes | Refused | - | - | - |
 | What was mailed or handed out and not used yet: reset passwords, sign-in codes, registration links, app codes, staff and site invitations | - | Yes | Yes | Yes; when an end date passes they are refused, but open invitations stay | The reset passwords | - | When the account is closed with it |
 | Agents that run as the account | - | Paused | Paused | Refused | - | - | - |
-| CI pool, runner and job tokens; service jobs | - | - | Yes; jobs paused | - | - | - | - |
+| CI pool, runner and job tokens, a deployment's fetch token; service jobs | - | - | Yes; jobs paused | - | - | - | - |
+| Pairing codes of edge nodes, instances and shared devices; one-use tokens of a sign-in between servers | - | - | Yes | - | - | - | - |
+| Links to one record of an application (orders, quotes, invoices, returns, cases, surveys, reservations, a queue's form), with the codes, downloads and payment return keys made for one | - | - | Yes | - | - | - | - |
+| Guest location links; file addresses over XMPP; published calendars; a project's request form; reply addresses of a forum; theme previews | - | - | Yes | - | - | - | - |
+| Turn tokens of outside chat members; addresses for the updates of an A2A task | - | - | Yes | - | - | - | - |
+| Unsubscribe links and mail preferences; ticket codes; edge and instance links | - | - | - | - | - | - | - |
 | Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause; own chat bridges are held | - | - | - |
 | Kiosk badge | - | - | - | - | - | - | Yes |
 | A contact's access to a customer or supplier | - | - | - | Refused | - | - | With the relationship |
@@ -230,8 +236,18 @@ Who runs each, and what to do besides:
   access the administrator lacks is refused. `kindList` narrows it, and one credential can be named alone. It does not
   close the account. Decide on what its answer names as left.
 - **`revoke#AllAccess`** is for an incident, a restore or a copy. It is run as a service, with `ADMIN_IDENTITY_MANAGE`
-  and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. After it, follow [Incident response](Incident-Response.md):
-  rotate the keys and end the keys at other services.
+  and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. With `countOnly` it answers how many of each kind it would
+  end and writes nothing. After it, follow [Incident response](Incident-Response.md):
+  rotate the keys and end the keys at other services. What the applications gave out is ended by a rule of each component on
+  `end#ComponentLinks`, an internal service: a component with links of its own adds one, with
+  `org/moqui/admin/GivenLinks.js`.
+- **`moqui operator end-links`** does the same on the server's own machine, with no sign-in: for the operators who
+  may use its [operator socket](../Run-Deploy.md#sealed-start), or, with the server stopped, for the user who owns the
+  runtime's files. With no option it ends the sessions, the sign-ins on PASS sites and what was handed out: file, chat and call links, codes,
+  invitations, links to one record, the other links and the tokens of outside agents. `--keys` adds login and device keys, SSH keys, ingest keys and CI tokens;
+  `--apps` app passwords and XMPP tokens; `--phones` phones, radios and shared devices; `--agents` and `--jobs` pause
+  those. `--dry-run` counts and changes nothing. `--reason` is required and is kept with the run. It prints what it
+  leaves, with the option for each kind that was not asked for. A kind that fails is named, the others go on, and the command ends with exit status 1.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
   alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`. The person's own chat
@@ -247,6 +263,12 @@ Who runs each, and what to do besides:
 All three services ask for a recent sign-in, end each kind by itself, and name a kind that failed in `failedKinds`: run
 them again for it.
 
-**Ended one by one**, by no command above: links to one record (portal, calendar, request form, mail), the account's
-vault memberships, which a manager of each vault removes, voicemail PINs, edge and instance links, machine access to
-vaults, inbound bridge settings, and every key this server keeps for another service.
+The run of the last two is on the audit log with its counts and reason, and on the security event log with its counts,
+with no link or code in either.
+
+**Ended one by one**, by no command above: the account's vault memberships, which a manager of each vault removes,
+voicemail PINs, edge and instance links, machine access to vaults, the secrets with which other systems call this
+server (message remotes, bridges, webhooks, PASS clients), and every key this server
+keeps for another service. Unsubscribe links stay on purpose, since mail that was sent must go on working, and ticket
+codes, whose holders paid for them. An address that is signed and stored nowhere ends by itself within hours, or with a
+rotation of its key.

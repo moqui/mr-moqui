@@ -1,16 +1,13 @@
 // What was mailed or handed out for an account and lets its holder in later: reset passwords, codes and links. They were given
 // for the account as it was then, so they end when it is closed, when its email address changes and when its access is
 // revoked (UserServices end#IssuedAccess, the UserAccountIssuedAccess rule of Security.eecas.xml). An application ends its own
-// with a rule on that service, as Mantle its invitations (Party.secas.xml). What signs in on its own (sessions, keys, app
+// with a rule on that service, as Mantle its invitations (Party.secas.xml). Those of every account at once are
+// admin/GivenLinks.js's. What signs in on its own (sessions, keys, app
 // passwords, devices) is revoke#AccountAccess's.
 const ACCOUNT = "moqui.security.UserAccount"
 const now = () => ec.user.nowTimestamp
 const timeOf = value => (value == null ? null : ec.user.timestampMillis(value))
-// the rows of one account, or of every one when userId is null
-const of = (entity, userId) => {
-    const find = ec.entity.find(entity)
-    return userId ? find.condition("userId", userId) : find
-}
+const of = (entity, userId) => ec.entity.find(entity).condition("userId", userId)
 const enders = {
     // the last reset password mailed (one with no date is not taken) and those mailed before it
     resetPasswords: userId =>
@@ -37,8 +34,8 @@ const enders = {
 }
 // end#IssuedAccess: each kind on its own, so one that fails, which is logged and named, keeps no other.
 function end(p) {
-    const userId = p.allAccounts ? null : p.userId
-    if (!userId && !p.allAccounts) throw new Error("Name the account")
+    const userId = p.userId
+    if (!userId) throw new Error("Name the account")
     const endedCounts = {}
     const failedKinds = []
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -48,7 +45,7 @@ function end(p) {
                 endedCounts[kind] = Number(ender(userId)) || 0
             } catch (error) {
                 failedKinds.push(kind)
-                ec.logger.error("The " + kind + " of " + (userId || "every account") + " were not ended: " + (error?.message || error))
+                ec.logger.error("The " + kind + " of " + userId + " were not ended: " + (error?.message || error))
             }
     } finally {
         if (!wasDisabled) ec.artifactExecution.enableAuthz()

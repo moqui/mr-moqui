@@ -527,9 +527,7 @@ along with this software (see the LICENSE.md file). If not, see
             service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
             that fails is logged and named in failedKinds.</description>
         <in-parameters>
-            <parameter name="userId"><description>The account; needed unless allAccounts.</description></parameter>
-            <parameter name="allAccounts" type="Boolean" default="false"><description>Of every account, as in the containment
-                of an incident.</description></parameter>
+            <parameter name="userId" required="true"/>
             <parameter name="emailAddress"><description>The address they were mailed to, when it is no longer the
                 account's.</description></parameter>
             <parameter name="invitations" type="Boolean" default="true"><description>Also the invitations others sent to the
@@ -540,7 +538,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedKinds" type="List"><parameter name="kind"/></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
-            .end({userId, allAccounts}))</script></actions>
+            .end({userId}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">

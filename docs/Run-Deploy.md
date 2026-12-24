@@ -1469,8 +1469,11 @@ screen does not edit this seed job's schedule.
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
   A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
-  one, run `revoke#AllAccess` before the server is opened, with a `kindList` without `jobs` and `agents` when there was no
-  incident ([Incident-Response](security/Incident-Response.md#during-an-incident)), and disable again the accounts closed since.
+  one, before the server is opened, run `moqui operator end-links --keys --apps --phones --reason TEXT` and disable again
+  the accounts closed since. With no option it ends sessions, links, codes and invitations only, and a key, app password
+  or phone that was ended since the backup goes on working. The options cost people new keys, app passwords and phone
+  registrations ([ending what was given out](#ending-what-was-given-out) says which). On a copy made for a test server
+  add `--agents --jobs` too, which pauses both.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
@@ -1836,7 +1839,8 @@ another user when that one is not there, or `--socket PATH`; it reads no conf fo
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one. When a server answers, the command goes to it,
+the listeners) act on a running server and say that they need one, but `end-links`, which works on the stopped
+server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
@@ -1872,6 +1876,7 @@ moqui operator listeners                 # each listener: state, address, since 
 moqui operator surface                   # the role report: build, listeners, integrations, key files, privileged accounts
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
+moqui operator end-links --reason TEXT   # end every session, link, code and invitation (--dry-run counts them)
 ```
 
 **The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and
@@ -2021,6 +2026,38 @@ the process. The unit takes the socket from `moqui-operator.socket` and sets `Li
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
 read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
+
+#### Ending what was given out
+
+A restored or copied database takes the links, codes and sessions it held when the backup was made. `moqui operator
+end-links` ends them for every account at once. What it ends by default, what each option adds and what it leaves is in
+[Credentials](security/Credentials.md#ending-access), and it prints the last itself. Count first, then run it:
+
+```sh
+moqui operator end-links --dry-run --reason "restored the backup of Monday"
+moqui operator end-links --keys --apps --phones --reason "restored the backup of Monday"
+```
+
+After a restore give the three options: the backup brings back every key, app password and device that was ended since it
+was made. Each ends them for everybody, also those that were never revoked, so tell people before:
+
+| Option | Ends | What it costs |
+|---|---|---|
+| none | Sessions, sign-ins on PASS sites, links, codes, invitations | Everybody signs in again in the browser; links that were sent are sent again |
+| `--keys` | Login and device keys with MCP connections, SSH keys, ingest keys, CI tokens | The desktop and mobile apps sign in again, scripts and agents need new keys, SSH and git users add their key again, a monitored server is silent until it has a new ingest key, and CI runners are registered again |
+| `--apps` | App passwords, XMPP sign-in tokens | Mail, calendar, contacts and chat programs need a new app password |
+| `--phones` | SIP phones, mesh radios, shared devices | Desk phones are set up again and ring nobody until then, radios are linked again, and shared screens and kiosks are registered again |
+| `--agents`, `--jobs` | Pauses agents, and every service job | Nothing runs on its own until it is resumed: for a copy or an incident, not for a restored server that goes on working |
+
+- **On a running server** it goes over the operator socket and runs there.
+- **With the server stopped**, as after `moqui load-save`, run it in the runtime's directory as the user who owns
+  `runtime/db`. It starts what it needs in its own process: no listener, no job, no search, and nothing is sent out. The
+  seal must open: by itself, or with the passphrase or shares given at the terminal. On the embedded database a server
+  that is started meanwhile refuses to start and says why; start it again when the command has ended.
+- **It never opens a database that is in use.** The embedded database must be stopped with its server. A database of its own
+  server (Postgres or MySQL) is refused while anything else is connected to it as the same user, or while a server has
+  said within the last three minutes that it lives.
+- **A kind that fails** is named, the others go on, and the exit status is 1: the log names each row. Run it again.
 
 #### Memory encryption
 
@@ -3404,9 +3441,13 @@ are in its seal, so keep the recovery bundle (`moqui operator export-seal FILE`,
 beside the backups. On a real server, by hand: put the bundle on the second machine's clean runtime (`moqui operator
 init --from FILE`, then `moqui operator unseal --recovery`), with the dumps (and the age identity, for sealed ones),
 stop its server, `moqui load-save runtime/db/embedded <moqui-...dump>` (`--identity <file>` for a sealed one; the
-content dump of the same name beside it is restored too), start it, and open the repositories, an issue, the forum and a
-pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
-index the data again on the second instance. Another component's drill names its own specs:
+content dump of the same name beside it is restored too), run
+`moqui operator end-links --keys --apps --phones --agents --jobs --reason "restore drill"`, start it, and open the
+repositories, an issue, the forum and a pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
+index the data again on the second instance. The options cost nobody anything in a drill, as the second instance is a
+copy; after a real restore take the first three, which end the keys, app passwords and phones that work again and make
+people set theirs up anew ([Ending what was given out](#ending-what-was-given-out)). Another component's drill names its
+own specs:
 `scripts/restore-drill.sh <component> <source-spec> <check-spec>`.
 
 **Not built**: code search, and a file system or S3-like store behind the content blobs (F12 and F11 of

@@ -741,7 +741,10 @@ function attachmentUrls(p) {
   const files = Array.from(find('moqui.chat.ChatAttachment').condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq)
     .orderBy('chatAttachmentId').list())
   for (const file of files) {
-    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+    // an address that was ended (admin/GivenLinks.js) keeps its row, so the next one is another
+    const ended = find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', file.chatAttachmentId).condition('tokenHash', 'like', 'ended-%').count()
+    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId + (ended ? ':' + ended : '')))
+      .replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
     const tokenHash = ec.user.singleUseCodeHash(token)
     if (!find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).count()) {
       const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')

@@ -633,20 +633,24 @@ const heldRows = {
 }
 
 // End the rows of a kind of heldRows, of userId or of every account (null); onError gets a row's failure, and with none it is
-// thrown. The number ended.
-function endHeldRows(kind, userId, onError) {
+// thrown. The number ended, or with countOnly how many it would end, writing nothing.
+function endHeldRows(kind, userId, onError, countOnly = false) {
     let ended = 0
     for (const [entity, ownerField, live, set] of heldRows[kind])
-        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError)
+        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError, countOnly)
     return ended
 }
 
 // Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written is given
-// to onError and the rest go on, or with none thrown. The number ended.
-function endRows(entity, conditions, live, set, onError) {
+// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written.
+function endRows(entity, conditions, live, set, onError, countOnly = false) {
     let ended = 0
     for (const row of rows(entity, conditions)) {
         if (!live(row)) continue
+        if (countOnly) {
+            ended++
+            continue
+        }
         try {
             for (const [field, value] of Object.entries(set)) row.set(field, value)
             row.update()
@@ -694,14 +698,14 @@ function leftOfAccount(userId) {
     return left
 }
 
-// What was mailed or handed out for the account, or for every one (null), and lets its holder in later: reset passwords,
+// What was mailed or handed out for the account and lets its holder in later (of every account: GivenLinks.js): reset passwords,
 // codes, verification links and the invitations of an application's own rule (UserServices end#IssuedAccess, which ends each on
 // its own; one that failed is given to onError, or with none thrown). The number ended.
 function endIssuedAccess(userId, onError) {
     const out = ec.service
         .sync()
         .name("org.moqui.impl.UserServices.end#IssuedAccess")
-        .parameters(userId ? {userId} : {allAccounts: true})
+        .parameters({userId})
         .disableAuthz()
         .call()
     if (!out) throw new Error("What was issued for the account was not ended")
@@ -831,19 +835,19 @@ function revokeAccountAccess(p) {
 
 // body in a transaction of its own when none is in place (the revoke services begin none), so a failed write rolls back
 // that body alone and throws; inside a caller's transaction it runs in that one, and the caller owns the outcome.
-const onItsOwn = (message, body) =>
-    ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(null, message, body)
+const onItsOwn = (message, body, seconds = null) =>
+    ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(seconds, message, body)
 
 // One kind of access ended by body, on its own (onItsOwn), with the messages held before set aside: an error that a called
 // service leaves fails this kind, and neither the kinds after it nor the audit row.
-function endKind(message, body) {
+function endKind(message, body, seconds = null) {
     ec.message.pushErrors()
     try {
         return onItsOwn(message, () => {
             const ended = body()
             if (ec.message.hasError()) throw new Error(ec.message.errorsString)
             return ended
-        })
+        }, seconds)
     } finally {
         ec.message.clearErrors()
         ec.message.popErrors()
@@ -960,9 +964,14 @@ function revokeOwnAccess(p) {
 // sign-in too), sshKeys, sipDevices, meshRadios (the radios linked to accounts, with their command keys and the link codes
 // not used yet), fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's delegated sessions),
 // ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
-// (file share links and chat invite links), callLinks (call links and guests), issuedAccess (what was mailed or handed out
-// for an account and lets its holder in later: reset passwords, codes, links, invitations), agents (every trigger paused
-// with its job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
+// (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
+// job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
+// And what was given to someone and is no account's key (GivenLinks.js, and each component's own by a rule on
+// end#ComponentLinks): issuedAccess (what was mailed or handed out and lets its holder in later: reset passwords, codes,
+// verification links, invitations; of one account end#IssuedAccess ends it), portalLinks (links to one record of an
+// application), otherLinks (guest location links, file addresses over XMPP, an application's published calendars and the like)
+// and mcpTokens (turn tokens of outside chat members, addresses for a task's updates).
+const givenKinds = ["issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
 const allAccessKinds = [
     "sessions",
     "loginKeys",
@@ -977,34 +986,40 @@ const allAccessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
-    "issuedAccess",
+    ...givenKinds,
     "agents",
     "jobs"
 ]
+// The seconds one kind may take: a large database has many rows of one.
+const ALL_ACCESS_SECONDS = 1800
 
 // Every browser's push subscription but the asking session's, also of an account no session row names. A native app's
 // registration ends with its device key.
-function endBrowserPushes(me) {
+function endBrowserPushes(me, notEnded) {
     const devices = find(WEB_PUSH, {}).selectFields("webPushSubscriptionId,userId,visitId,pushProviderEnumId").list()
     for (const row of Array.from(devices)) {
         if ((row.pushProviderEnumId || "PushWeb") !== "PushWeb") continue
-        if (row.userId === me && row.visitId && row.visitId === ec.user.visitId) continue
+        if (me && row.userId === me && row.visitId && row.visitId === ec.user.visitId) continue
         try {
             row.delete()
         } catch (error) {
-            ec.logger.error("revoke#AllAccess: a browser's pushes to " + row.userId + " were not ended: " + error.message)
+            notEnded("a browser's pushes to " + row.userId + " were not ended", error)
         }
     }
 }
 
-// partFailed(name, error): a part of a kind that failed, whose others ended and stay ended
-function endEverywhere(kind, me, pausedJobNames, partFailed) {
+// One kind for every account but the session that asks (me, null for the operator's command, which has none): the number
+// ended, or with countOnly how many it would end, writing nothing. What could not be ended is given to notEnded(what, error)
+// and the rest go on.
+function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
     const now = ec.user.nowTimestamp
-    const logged = (entity, error) => ec.logger.error("revoke#AllAccess: a row of " + entity + " was not ended: " + error.message)
-    const endAll = (entity, live, set) => endRows(entity, {}, live, set, logged)
-    if (Object.hasOwn(heldRows, kind)) return endHeldRows(kind, null, logged)
-    if (kind === "issuedAccess") return endIssuedAccess(null, partFailed)
+    const logged = (entity, error) => notEnded("a row of " + entity + " was not ended", error)
+    const endAll = (entity, live, set) => endRows(entity, {}, live, set, logged, countOnly)
+    if (Object.hasOwn(heldRows, kind)) return endHeldRows(kind, null, logged, countOnly)
     if (kind === "sessions") {
+        if (countOnly)
+            return Array.from(find(SESSION, {}).selectFields("sessionId,userId,visitId").list())
+                .filter(row => row.userId && !(me && row.userId === me && row.visitId === ec.user.visitId)).length
         let ended = 0
         const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
         for (const userId of users) {
@@ -1012,21 +1027,22 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
             try {
                 ended += Number(UserSecurityChecks.endUserSessions(userId, null))
             } catch (error) {
-                ec.logger.error("revoke#AllAccess: the sessions of " + userId + " were not ended: " + error.message)
+                notEnded("the sessions of " + userId + " were not ended", error)
             }
         }
         // the caller's own other visits; the one asking is kept
-        const others = rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId)
+        const others = me ? rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId) : []
         if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
         // the caller too is signed out of an SSH connection by password, as one by key is (sshKeys)
         endAll(ACCOUNT, row => row.userId !== me, {hasLoggedOut: "Y", accessEndedDate: now})
-        find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now})
-        endBrowserPushes(me)
+        if (me) find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now})
+        endBrowserPushes(me, notEnded)
         return ended
     }
     if (kind === "loginKeys") {
+        if (countOnly) return endedKeyCount(rows(LOGIN_KEY, {}).filter(before("thruDate")).map(row => row.loginKey), liveMcpGrants({}))
         const grants = endMcpGrants({}, () => true, (grant, error) =>
-            ec.logger.error("revoke#AllAccess: an MCP OAuth grant of " + grant.userId + " was not revoked: " + error.message)
+            notEnded("an MCP OAuth grant of " + grant.userId + " was not revoked", error)
         )
         const ended = []
         for (const row of rows(LOGIN_KEY, {}).filter(before("thruDate"))) {
@@ -1036,7 +1052,7 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
                 endKeyUses(row.loginKey, row.userId)
                 ended.push(row.loginKey)
             } catch (error) {
-                ec.logger.error("revoke#AllAccess: a login key of " + row.userId + " was not ended: " + error.message)
+                notEnded("a login key of " + row.userId + " was not ended", error)
             }
         }
         return endedKeyCount(ended, grants)
@@ -1045,7 +1061,9 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
     if (kind === "sshKeys") return endAll(SSH_KEY, before("thruDate"), {thruDate: now})
     if (kind === "sipDevices") {
         let ended = 0
-        const users = new Set(rows(SIP_DEVICE, {}).filter(unset("revokedDate")).map(row => row.userId).filter(Boolean))
+        const phones = rows(SIP_DEVICE, {}).filter(unset("revokedDate"))
+        if (countOnly) return phones.length
+        const users = new Set(phones.map(row => row.userId).filter(Boolean))
         for (const userId of users) {
             try {
                 const out = ec.resource
@@ -1053,12 +1071,13 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
                     .execute("revokeUserDevices", {userId, sipDeviceId: null})
                 ended += Number(out.revokedCount || 0)
             } catch (error) {
-                ec.logger.error("revoke#AllAccess: the phones of " + userId + " were not revoked: " + error.message)
+                notEnded("the phones of " + userId + " were not revoked", error)
             }
         }
         return ended
     }
     if (kind === "meshRadios") {
+        if (countOnly) return rows(MESH_ADDRESS, {thruDate: null}).filter(row => row.userId).length
         let ended = 0
         const mesh = ec.resource.script("component://framework/service/org/moqui/chat/Mesh.js")
         const users = new Set(
@@ -1071,7 +1090,7 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
             try {
                 ended += Number(mesh.execute("revokeUserAddresses", {userId}).revokedCount || 0)
             } catch (error) {
-                ec.logger.error("revoke#AllAccess: the mesh radios of " + userId + " were not unlinked: " + error.message)
+                notEnded("the mesh radios of " + userId + " were not unlinked", error)
             }
         }
         return ended
@@ -1084,7 +1103,12 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
                 row => !!row.registrationTokenHash && before("registrationTokenExpireDate")(row),
                 {registrationTokenExpireDate: now}
             ) +
-            endAll("moqui.resource.GitJobRun", row => !!row.tokenHash && before("tokenExpireDate")(row), {tokenExpireDate: now})
+            endAll("moqui.resource.GitJobRun", row => !!row.tokenHash && before("tokenExpireDate")(row), {tokenExpireDate: now}) +
+            endAll(
+                "moqui.resource.GitDeployment",
+                row => !!row.fetchTokenHash && before("fetchTokenExpireDate")(row),
+                {fetchTokenExpireDate: now}
+            )
         )
     if (kind === "callLinks")
         return (
@@ -1105,13 +1129,17 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
     if (kind === "jobs") {
         let ended = 0
         for (const job of rows("moqui.service.job.ServiceJob", {}).filter(row => row.paused !== "Y")) {
+            if (countOnly) {
+                ended++
+                continue
+            }
             try {
                 job.set("paused", "Y")
                 job.update()
                 pausedJobNames.push(job.jobName)
                 ended++
             } catch (error) {
-                ec.logger.error("revoke#AllAccess: job " + job.jobName + " was not paused: " + error.message)
+                notEnded("job " + job.jobName + " was not paused", error)
             }
         }
         return ended
@@ -1119,9 +1147,62 @@ function endEverywhere(kind, me, pausedJobNames, partFailed) {
     throw new Error("Unknown access kind " + kind)
 }
 
+// What the components gave out of a kind, by their rules on end#ComponentLinks, on its own as a kind is.
+function endOfComponents(kind, notEnded, countOnly) {
+    const out = ec.service.sync().name("org.moqui.admin.IdentityServices.end#ComponentLinks").parameters({kind, countOnly})
+        .disableAuthz().call() || {}
+    if (Number(out.failedCount || 0)) notEnded(out.failedCount + " links of a component were not ended", new Error("see the log"))
+    return Number(out.endedCount || 0)
+}
+
+// Each of the kinds for every account, on its own and in a transaction of its own, so the counts are what committed: one that
+// fails, or a part of it, is logged and named in failed, and the others still end. With countOnly nothing is written, the
+// audit row neither. by says who asked, for the log; accountId is the account of the audit row.
+function endAllAccess({me, kinds, countOnly, reason, by, accountId}) {
+    const counts = {}
+    const failed = []
+    const pausedJobNames = []
+    const given = ec.resource.script("component://framework/service/org/moqui/admin/GivenLinks.js")
+    for (const kind of kinds) {
+        const notEnded = (what, error) => {
+            ec.logger.error("revoke#AllAccess: " + what + " (" + kind + "): " + error.message)
+            if (!failed.includes(kind)) failed.push(kind)
+        }
+        const end = body => {
+            try {
+                counts[kind] = (counts[kind] || 0) + endKind("revoke#AllAccess: " + kind + " not revoked", body, ALL_ACCESS_SECONDS)
+                return true
+            } catch (error) {
+                notEnded("not revoked", error)
+                return false
+            }
+        }
+        if (givenKinds.includes(kind)) {
+            end(() => {
+                const own = given.endOwn(kind, countOnly)
+                if (own.failedCount) notEnded(own.failedCount + " rows were not ended", new Error("see the log"))
+                return own.endedCount
+            })
+            end(() => endOfComponents(kind, notEnded, countOnly))
+        } else {
+            const paused = []
+            if (end(() => endEverywhere(kind, me, paused, notEnded, countOnly))) pausedJobNames.push(...paused)
+        }
+    }
+    const summary = accessSummary(counts, failed)
+    if (countOnly) {
+        ec.logger.info("revoke#AllAccess counted by " + by + ", nothing ended: " + summary)
+        return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
+    }
+    UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
+    ec.logger.warn("revoke#AllAccess by " + by + ": " + summary)
+    onItsOwn("revoke#AllAccess: the audit row was not written", () => accessEvidence(accountId, "allAccess", summary, reason))
+    return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
+}
+
 // revoke#AllAccess: needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the caller's sign-in in the
-// last five minutes (require#RecentAuth). Each kind on its own: one that fails is named and the others still end. One
-// audit row (the counts, never a credential), and a security event for the alert outside the server.
+// last five minutes (require#RecentAuth), to count too. One audit row (the counts, never a credential), and a security
+// event for the alert outside the server.
 function revokeAllAccess(p) {
     const me = signedInUser()
     for (const permission of [IDENTITY_MANAGE, "ADMIN_IDENTITY_GLOBAL"])
@@ -1131,31 +1212,34 @@ function revokeAllAccess(p) {
     const kinds = Array.from(p.kindList || allAccessKinds)
         .map(text)
         .filter(kind => allAccessKinds.includes(kind))
-    const counts = {}
-    const failed = []
-    const pausedJobNames = []
-    // each kind in a transaction of its own, so the counts are what committed
-    for (const kind of kinds) {
-        const paused = []
-        const partFailed = (name, error) => {
-            ec.logger.error("revoke#AllAccess: " + name + " (" + kind + ") not revoked: " + error.message)
-            if (!failed.includes(kind)) failed.push(kind)
-        }
-        try {
-            counts[kind] = endKind("revoke#AllAccess: " + kind + " not revoked", () => endEverywhere(kind, me, paused, partFailed))
-            pausedJobNames.push(...paused)
-        } catch (error) {
-            ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)
-            failed.push(kind)
-        }
-    }
-    const summary = accessSummary(counts, failed)
-    UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
-    ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
-    onItsOwn("revoke#AllAccess: the audit row was not written", () =>
-        accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
-    )
-    return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
+    return endAllAccess({
+        me,
+        kinds,
+        countOnly: p.countOnly === true,
+        reason: text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)",
+        by: ec.user.username,
+        accountId: me
+    })
+}
+
+// What `moqui operator end-links` runs (crates/moqui-host/src/operator/end_links.rs): the operator socket's access, or that of
+// the runtime's own files, is the authorization, so it is for a run with no signed-in user and no service calls it.
+function endAccessByOperator(p) {
+    if (ec.user.userId) throw new Error("Only the operator's command ends access this way: use revoke#AllAccess")
+    const reason = text(p.reason)
+    if (!reason) throw new Error("Give the reason")
+    const kinds = Array.from(p.kindList || []).map(text)
+    const unknown = kinds.filter(kind => !allAccessKinds.includes(kind))
+    if (unknown.length || !kinds.length) throw new Error(unknown.length ? "Unknown kinds: " + unknown.join(", ") : "Name the kinds to end")
+    const by = "moqui operator (uid " + text(p.uid) + ")"
+    return endAllAccess({
+        me: null,
+        kinds: allAccessKinds.filter(kind => kinds.includes(kind)),
+        countOnly: p.countOnly === true,
+        reason: (by + ": " + reason).slice(0, 255),
+        by,
+        accountId: "_NA_"
+    })
 }
 
 // check#AdministrationPath: for a caller who reads access or identities; the answer is a reason, never an error.
@@ -1180,7 +1264,8 @@ const operations = {
     accountCredentials,
     revokeAccountAccess,
     revokeOwnAccess,
-    revokeAllAccess
+    revokeAllAccess,
+    endAccessByOperator
 }
 ;({
     administrationPath,

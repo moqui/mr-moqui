@@ -16,7 +16,6 @@
 
 mod options;
 
-use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -126,23 +125,17 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
 }
 
 /// EmbeddedCluster normally adopts live postmasters. A snapshot must have a stopped cluster to itself.
-/// The lock also excludes a second importer while the first is starting PostgreSQL.
-fn offline(cluster: &Path) -> Result<File, Error> {
+/// The lock also keeps another importer, and a server that is started, from the cluster while this one runs.
+fn offline(cluster: &Path) -> Result<embedded::OfflineLock, Error> {
     let data = cluster.join("data");
-    if !data.join("PG_VERSION").is_file() || data.join("postmaster.pid").try_exists().unwrap_or(true) {
-        return Err(Error::new(
-            "Import requires a stopped, seeded embedded PostgreSQL target",
-        ));
+    let refused = || Error::new("Import requires a stopped, seeded embedded PostgreSQL target");
+    if !data.join("PG_VERSION").is_file() {
+        return Err(refused());
     }
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(cluster.join(".snapshot-lock"))
-        .map_err(|err| Error::new("Cannot open import lock").with_source(err))?;
-    lock.try_lock()
-        .map_err(|_| Error::new("Target already has an importer"))?;
+    let lock = embedded::lock_offline(cluster)?;
+    if data.join("postmaster.pid").try_exists().unwrap_or(true) {
+        return Err(refused());
+    }
     Ok(lock)
 }
 

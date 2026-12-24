@@ -1006,8 +1006,8 @@ moqui operator <command> [--socket PATH | --files]
     (systemd/moqui-operator.socket, or moqui operator bind in a container), else for a user other than root
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
-    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root and
-    export-seal; the others say they need the running server. --files asks for the files, and is refused
+    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
+    export-seal and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1077,6 +1077,20 @@ moqui operator <command> [--socket PATH | --files]
                              ci-runner; SSH's tui, sftp, git, shell: the names listeners prints), its switch
                              alone, with no --port, --host, --access or --now; --service-value picks what turns
                              it on (true, or dev for agentws)
+    end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT
+                             End what was given out, for every account at once: after a restore, on a copy of a
+                             database, or in an incident (docs/security/Credentials.md, Ending access). Sessions,
+                             share, call and chat links, links to one record, codes, invitations, published
+                             calendars, request forms and the tokens of outside agents. --keys adds login and
+                             device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
+                             tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
+                             --jobs every job. It prints what it leaves, with the option for each kind not
+                             asked for. --dry-run counts and changes nothing. The run is on the audit log with
+                             its counts and reason, and on the security log with its counts; a kind that fails
+                             is named, the others go on, and the exit status is 1.
+                             With the server stopped it works on the database itself, with no listener, no job
+                             and nothing sent out, and is refused while anything else uses that database; on the
+                             embedded one a server that is started meanwhile refuses to start
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user
@@ -1088,6 +1102,7 @@ moqui operator <command> [--socket PATH | --files]
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
   moqui operator listener HTTPS off --service dav --reason \"incident 12\"
+  moqui operator end-links --dry-run --reason \"restored last night's backup\"
 ";
 
 const VAULT: &str = "\
@@ -1466,7 +1481,8 @@ pub fn command_usage(command: &str) -> Error {
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
-             [--no-persist] [--socket PATH | --files]"
+             [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
+             [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

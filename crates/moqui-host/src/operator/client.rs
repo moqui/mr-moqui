@@ -325,6 +325,21 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["end-links", options @ ..] => {
+            let answer = to.call(end_links_request(options)?)?;
+            let (lines, failed) = end_links_lines(&answer);
+            for line in lines {
+                println!("{line}");
+            }
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::new(format!(
+                    "Not done, or not all of it: {}. The log names each; run it again for these once the cause is gone.",
+                    failed.join(", ")
+                )))
+            }
+        }
         ["export-seal", path] => {
             let answer = to.call(json!({"command": "export-seal"}))?;
             write_private(Path::new(path), answer["bundle"].as_str().unwrap_or_default())?;
@@ -385,6 +400,152 @@ fn listener_request(name: &str, state: &str, options: &[&str]) -> Result<Value, 
         request[field] = Value::String((*given).to_string());
     }
     Ok(request)
+}
+
+/// What `end-links` ends with no option, by the kinds of `revoke#AllAccess`: what was handed out and is no program's or
+/// device's key.
+const LINK_KINDS: &[&str] = &[
+    "sessions",
+    "passDelegations",
+    "shareLinks",
+    "callLinks",
+    "issuedAccess",
+    "portalLinks",
+    "otherLinks",
+    "mcpTokens",
+];
+
+/// What each option of `end-links` adds.
+const ADDED_KINDS: &[(&str, &[&str])] = &[
+    ("--keys", &["loginKeys", "sshKeys", "ingestKeys", "ciTokens"]),
+    ("--apps", &["appPasswords", "fastTokens"]),
+    ("--phones", &["sipDevices", "meshRadios", "deviceCredentials"]),
+    ("--agents", &["agents"]),
+    ("--jobs", &["jobs"]),
+];
+
+/// The kinds as a person reads them.
+const KIND_NAMES: &[(&str, &str)] = &[
+    ("sessions", "Sessions"),
+    ("passDelegations", "Sign-ins on PASS sites"),
+    ("shareLinks", "File share links and chat invitations"),
+    ("callLinks", "Call links and guests"),
+    ("issuedAccess", "Mailed passwords, codes and invitations"),
+    ("portalLinks", "Links to one record (orders, invoices, quotes, cases)"),
+    (
+        "otherLinks",
+        "Location links, published calendars, request forms, forum replies",
+    ),
+    ("mcpTokens", "Turn tokens and update addresses of outside agents"),
+    ("loginKeys", "Login and device keys, and MCP grants"),
+    ("sshKeys", "SSH keys"),
+    ("ingestKeys", "Monitor ingest keys"),
+    ("ciTokens", "CI runner and deployment tokens"),
+    ("appPasswords", "App passwords"),
+    ("fastTokens", "Fast sign-in tokens"),
+    ("sipDevices", "Phones"),
+    ("meshRadios", "Mesh radios"),
+    ("deviceCredentials", "Shared devices"),
+    ("agents", "Agent triggers and runs"),
+    ("jobs", "Service jobs (paused)"),
+];
+
+/// What `end-links` leaves as it was whatever its options, printed after it and after the kinds not asked for.
+const LEFT_AS_IT_WAS: &[&str] = &[
+    "passwords, second factors and voicemail PINs",
+    "the keys of outside services kept here: change them at their providers",
+    "secrets shared with other systems, in both directions: message remotes, bridges, webhooks, PASS clients",
+    "the members of a vault, machine access to one, and what a device keeps of an open vault (24 hours at most)",
+    "the links of edge nodes, managed instances and cluster members",
+    "ticket codes and kiosk badges",
+    "unsubscribe links and mail preferences in mail that was sent",
+    "addresses that are signed and not kept: they end by themselves within hours, or with `moqui operator rotate`",
+    "accounts and access closed after the backup was made: they are open again and are closed by hand",
+];
+
+/// The request of `end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT`.
+fn end_links_request(options: &[&str]) -> Result<Value, Error> {
+    let usage = || crate::usage::command_usage("operator");
+    let mut kinds = LINK_KINDS.to_vec();
+    let mut reason = "";
+    let mut dry_run = false;
+    let mut words = options.iter();
+    while let Some(option) = words.next() {
+        if *option == "--dry-run" {
+            dry_run = true;
+        } else if *option == "--reason" {
+            reason = words.next().ok_or_else(usage)?.trim();
+        } else {
+            let (_, added) = ADDED_KINDS.iter().find(|(name, _)| name == option).ok_or_else(usage)?;
+            kinds.extend(
+                added
+                    .iter()
+                    .filter(|kind| !kinds.contains(kind))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    if reason.is_empty() {
+        return Err(Error::new(
+            "give the reason, which is kept with the change: --reason TEXT",
+        ));
+    }
+    Ok(json!({"command": "end-links", "kinds": kinds, "dry_run": dry_run, "reason": reason}))
+}
+
+/// The answer of `end-links` as it is printed: a line for each kind with how many ended (or would), the jobs that were
+/// paused, and what stays, the kinds of the options that were not given first; and the kinds that failed, or a part of
+/// them, as a person reads them.
+fn end_links_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
+    let dry_run = answer["dryRun"] == Value::Bool(true);
+    let ended = &answer["ended"];
+    let named = |kind: &str| {
+        KIND_NAMES
+            .iter()
+            .find(|(name, _)| *name == kind)
+            .map_or_else(|| kind.to_string(), |(_, text)| (*text).to_string())
+    };
+    let texts = |list: &Value| -> Vec<String> { list.as_array().into_iter().flatten().map(text_of).collect() };
+    let failed = texts(&ended["failedKinds"]);
+    let mut lines = vec![if dry_run {
+        "Would end (nothing was changed):".to_string()
+    } else {
+        "Ended:".to_string()
+    }];
+    let counts = ended["revokedCounts"].as_object();
+    for (kind, _) in KIND_NAMES {
+        if let Some(count) = counts.and_then(|counts| counts.get(*kind)) {
+            let part = if failed.iter().any(|name| name == kind) {
+                " (not all)"
+            } else {
+                ""
+            };
+            lines.push(format!("  {}: {}{part}", named(kind), text_of(count)));
+        }
+    }
+    let paused = texts(&ended["pausedJobNames"]);
+    if !paused.is_empty() {
+        lines.push(format!("Paused jobs, to resume after: {}", paused.join(", ")));
+    }
+    lines.push("Not ended by this command:".to_string());
+    // a kind that was asked for has a count or is named as failed
+    for (option, kinds) in ADDED_KINDS {
+        let left: Vec<String> = kinds
+            .iter()
+            .filter(|kind| counts.is_none_or(|counts| !counts.contains_key(**kind)))
+            .filter(|kind| !failed.iter().any(|name| name == *kind))
+            .map(|kind| named(kind).trim_end_matches(" (paused)").to_string())
+            .collect();
+        if !left.is_empty() {
+            lines.push(format!("  not asked for, add {option}: {}", left.join("; ")));
+        }
+    }
+    lines.extend(LEFT_AS_IT_WAS.iter().map(|text| format!("  {text}")));
+    if !dry_run {
+        lines.push("A copy of the database made before this still holds what it ended here.".to_string());
+    }
+    (lines, failed.iter().map(|kind| named(kind)).collect())
 }
 
 /// The text of `value`, or empty for none, with any control character shown as `?`: a row's cause or error carries

@@ -14,7 +14,7 @@
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
 //! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
-//! and `listeners` and
+//! `end-links` ([`super::end_links`]), and `listeners` and
 //! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
 //! and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and
@@ -29,6 +29,7 @@ use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, Rota
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use super::end_links::{self, Ask};
 use super::peer::Access;
 
 /// A request as it arrives. No `Debug`: it carries passphrases and shares, which are moved out of the parsed JSON
@@ -70,11 +71,14 @@ struct Request {
     confirm_public_http: bool,
     confirm_dependents: bool,
     persist: bool,
+    /// `end-links`: what to end, or why the request does not say it.
+    end_links: Option<Result<Ask, String>>,
 }
 
 impl Request {
     fn parse(line: &str) -> Result<Self, String> {
         let mut value: Value = serde_json::from_str(line).map_err(|err| format!("not a request: {err}"))?;
+        let end_links = (value["command"] == "end-links").then(|| Ask::of(&value).map_err(|err| err.to_string()));
         let mut text = |name: &str| match value.get_mut(name).map(Value::take) {
             Some(Value::String(text)) => Some(text),
             _ => None,
@@ -130,6 +134,7 @@ impl Request {
             confirm_public_http: value["confirm_public_http"] == Value::Bool(true),
             confirm_dependents: value["confirm_dependents"] == Value::Bool(true),
             persist: value["persist"] != Value::Bool(false),
+            end_links,
         })
     }
 }
@@ -314,6 +319,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "end-links" => {
+            let ask = request
+                .end_links
+                .unwrap_or_else(|| Err("name the kinds to end".to_string()))
+                .map_err(Error::new)?;
+            end_links::serving(&serving(keeper)?, &ask, uid).map_err(|err| Error::new(err.to_string()))
+        }
         "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
