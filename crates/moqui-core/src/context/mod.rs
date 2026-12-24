@@ -62,8 +62,9 @@ pub use resource::version_author;
 pub(crate) use resource::{apply_changes_each, last_change_by_stat, tree_size_by_walk};
 pub(crate) use resource::{scheme_of, split_version};
 pub use resource::{
-    with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, Opened, ResourceChange,
-    ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat, ResourceVersion, VersionAuthor,
+    with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, EntitySlot, Opened,
+    ResourceChange, ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat, ResourceVersion,
+    VersionAuthor,
 };
 pub use save_location::{report_save_location_problem, report_save_roots, DEFAULT_REPORT_SAVE_ROOTS};
 

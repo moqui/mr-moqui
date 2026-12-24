@@ -728,7 +728,7 @@ fn a_foobar_search_form_puts_bar_rank_equal_and_from_in_the_query() {
             .unwrap();
         let texts = result.find.query_texts();
         result.find.list().unwrap();
-        let sql = texts.lock().unwrap_or_else(|err| err.into_inner()).join("\n");
+        let sql = texts.list().join("\n");
         let upper = sql.replace(['"', '`'], "").to_ascii_uppercase();
         assert!(upper.contains(needle), "{upper}");
     }
