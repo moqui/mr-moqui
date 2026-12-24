@@ -80,7 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0117" userGroupId="ADMIN" userPermissionId="MONITOR_PRIVATE_NETWORK" fromDate="0" thruDate="1265184000000"/>
     <!-- Admin's writes (framework SecurityTypeData.xml, AgentTypeData.xml): group grants and memberships, which would undo this
         lock-down, accounts across organizations, backups and their downloads, connections and their credentials, imports and
-        exports, instance settings, jobs and recovery actions, and the agents' instance Constitution -->
+        exports, instance settings, jobs and recovery actions, the agents' instance Constitution, and custom fields every
+        record shows (a required one would stop the other visitors' saves) -->
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0004" userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_MANAGE" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0015" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0014" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_GLOBAL" fromDate="0" thruDate="1265184000000"/>
@@ -91,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0021" userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_MANAGE" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0017" userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_MANAGE" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0013" userGroupId="ADMIN" userPermissionId="ADMIN_CONSTITUTION_GLOBAL" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_CUSTOM_FIELD_ADMIN" userGroupId="ADMIN" userPermissionId="CUSTOM_FIELD_ADMIN" fromDate="0" thruDate="1265184000000"/>
     <!-- the agents' models, endpoints and keys, and saving skills; chat bridges and phone trunks (outside services); CI runner pools
         and their tokens; eval runs, which cost money; other visitors' browser session replays and push devices; and mail accounts
         hosted here -->
