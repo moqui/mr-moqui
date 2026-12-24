@@ -870,6 +870,9 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
                 <field name="city"><default-field>
                     <text-line prefix="${'@'}" disabled="true" default-transition="getCity"><depends-on field="orgId"/></text-line>
                 </default-field></field>
+                <field name="about"><default-field>
+                    <text-area default-transition="getCity" parameter-map="{kind:'about'}"><depends-on field="orgId"/></text-area>
+                </default-field></field>
                 <field name="total"><default-field>
                     <display dynamic-transition="getTotal" parameter-map="{currency:'USD'}"><depends-on field="orgId"/></display>
                 </default-field></field>
@@ -888,6 +891,7 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
             <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field></form-single>
             <dynamic-dialog id="Dd" button-text="Open" transition="dlg"/>
             <dynamic-dialog id="Dt" button-text="Open" title="Edit It" transition="dlg"/>
+            <dynamic-dialog id="Di" button-text="" icon="sym_o_edit" tooltip="Edit the entry" transition="dlg"/>
         </widgets></screen>"#,
         BTreeMap::new(),
     );
@@ -912,6 +916,11 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
     assert!(city.get("defaultParameters").is_none(), "{city}");
     assert_eq!(city["prefix"], json!("@"));
     assert_eq!(city["disabled"], json!(true));
+    let about = &field_named(&doc, "about")["w"];
+    assert_eq!(about["kind"], json!("textArea"));
+    assert!(about["defaultUrl"].as_str().unwrap().ends_with("getCity"), "{about}");
+    assert_eq!(about["dependsOn"], json!({"orgId": "orgId"}));
+    assert_eq!(about["defaultParameters"], json!({"kind": "about"}));
     let total = &field_named(&doc, "total")["w"];
     assert_eq!(total["kind"], json!("display"));
     assert_eq!(total["text"], json!("12"));
@@ -951,6 +960,8 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
         .collect();
     assert_eq!(dialogs[0]["title"], json!("Open"));
     assert_eq!(dialogs[1]["title"], json!("Edit It"));
+    // an icon is no name in a terminal: its tooltip is
+    assert_eq!(dialogs[2]["button"], json!("Edit the entry"));
     let model = client_model(&body);
     let kinds: Vec<String> = client_nodes(&model)
         .iter()

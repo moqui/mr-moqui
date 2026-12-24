@@ -230,13 +230,9 @@ pub(crate) fn capabilities(bridge: &BridgeInfo) -> Capabilities {
 }
 
 /// Whether number `number` is routed to user `user_id`.
+#[cfg(feature = "jmp-client")]
 pub(crate) fn routed_to(facade: &EntityFacade, number: &str, user_id: &str) -> Result<bool, LibError> {
-    Ok(routed_user(facade, number)?.is_some_and(|routed| routed == user_id))
-}
-
-/// The user number `number` is routed to.
-fn routed_user(facade: &EntityFacade, number: &str) -> Result<Option<String>, LibError> {
-    Ok(routing_of(facade, number)?.0)
+    Ok(routing_of(facade, number)?.0.is_some_and(|routed| routed == user_id))
 }
 
 /// The user number `number` is routed to, and the bridge its texts go through.

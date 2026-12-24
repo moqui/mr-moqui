@@ -64,7 +64,7 @@ try {
         const $open = $h.fieldOpen("bio", $title, false, "", false);
         sri.pushContext();
         try {
-            $h.textArea({"name":"text-area","attrs":{"rows":"4","editor-type":"html"},"parent":{"name":"default-field","attrs":{"tooltip":"About you"},"parent":{"name":"field","attrs":{"name":"bio"},"parent":{"name":"form-single","attrs":{"name":"Everything","map":"fv"}}}}});
+            $h.textArea({"name":"text-area","attrs":{"rows":"4","editor-type":"html","default-transition":"fill"},"children":[{"name":"depends-on","attrs":{"field":"firstName"}}],"parent":{"name":"default-field","attrs":{"tooltip":"About you"},"parent":{"name":"field","attrs":{"name":"bio"},"parent":{"name":"form-single","attrs":{"name":"Everything","map":"fv"}}}}});
         } finally {
             sri.popContext();
         }
