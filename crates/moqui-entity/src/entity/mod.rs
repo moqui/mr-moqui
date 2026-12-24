@@ -39,6 +39,7 @@ mod facade;
 mod find;
 mod fk;
 pub mod info;
+mod json_index;
 mod meta;
 mod meta_compare;
 mod params;

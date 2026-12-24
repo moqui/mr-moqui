@@ -1514,8 +1514,8 @@ impl ExecutionContext {
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
-    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (a
-    /// login as another user drops it) and with nothing on the artifact stack (a frame already there keeps the
+    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (the
+    /// narrowing is that user's) and with nothing on the artifact stack (a frame already there keeps the
     /// authorization it was decided with; it is set anyway and an error logged). An origin without a narrowing, one
     /// whose narrowing is empty (a user who turned nothing off), and `None` leave the session's narrowing as it is
     /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing

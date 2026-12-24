@@ -240,6 +240,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>
             if (eecaOperation != "update" || filterMap != originalValue?.filterMap)
                 UserSecurityChecks.assertStoredExpression(filterMap, "EntityFilter.filterMap")
+            if (eecaOperation != "update" || writeMap != originalValue?.writeMap)
+                UserSecurityChecks.assertStoredExpression(writeMap, "EntityFilter.writeMap")
         </script></actions>
     </eeca>
     <eeca id="EntityFilterSetScript" entity="moqui.security.EntityFilterSet"

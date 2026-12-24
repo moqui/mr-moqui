@@ -93,14 +93,14 @@ pub fn get_field_options(state: &RenderState, widget: &NodeLit) -> Result<Vec<(S
     Ok(options.into_iter().collect())
 }
 
-/// Render `transition` as a test render from the root screen of `state`, with `parameters`, as the widget's browser
-/// would ask for it. The caller checks its dependencies first and reads the response its own way.
+/// Render `transition`, the attribute as the screen writes it, as a test render from the root screen of `state`, with
+/// `parameters`, as the widget's browser would ask for it. The caller checks its dependencies first and reads the response its own way.
 fn render_transition(
     state: &RenderState,
     transition: &str,
     parameters: moqui_lib::object::ValueMap,
 ) -> Result<crate::screen::screen_test::TestRender, Error> {
-    let url = crate::screen::urls::build_url(state, transition)?;
+    let url = crate::screen::urls::build_url(state, &crate::screen::urls::url_attribute(transition)?)?;
     let root = state
         .url_info
         .path_defs

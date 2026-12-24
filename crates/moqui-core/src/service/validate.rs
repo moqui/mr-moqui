@@ -18,6 +18,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, Weak};
 
+use moqui_db::json_field::CUSTOM_FIELDS;
 use moqui_lib::object::{
     basic_convert, convert_checked, decimal_compare, decimal_eq, is_empty, regex_full_match, to_plain_string, Value,
 };
@@ -568,7 +569,8 @@ pub fn auto_entity_name(def: &ServiceDef, auto: &AutoParams) -> Result<String, E
     Ok(entity_name)
 }
 
-/// The parameters `auto-parameters` makes from the fields of `entity`.
+/// The parameters `auto-parameters` makes from the fields of `entity`. Its custom fields are not among them: a service
+/// that takes `customFields` declares it, and so checks what is in it (docs/data/Custom-Fields.md).
 pub fn auto_fields(
     auto: &AutoParams,
     entity: &moqui_db::model::EntityDefinition,
@@ -608,7 +610,7 @@ pub fn auto_fields(
             Include::NonPk => !is_pk,
             Include::All => true,
         };
-        if !take || auto.exclude.iter().any(|excluded| excluded == name) {
+        if !take || name == CUSTOM_FIELDS || auto.exclude.iter().any(|excluded| excluded == name) {
             continue;
         }
         params.push(ParamDef {

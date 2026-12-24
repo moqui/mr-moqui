@@ -2782,11 +2782,12 @@
         return { options: [], selected: undefined };
     };
 
-    // Click to edit with the popup editor of Quasar. The text shows as the element named by label-type, and an empty one as the
-    // placeholder (display-if-empty), so there is something to click. The widget type is textarea or text-line; select (the
-    // options given, or loaded from load-url when the editor opens; value is the current key, else the option whose label is
-    // the text); date or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url and no select the
-    // current value is fetched when the editor opens.
+    // Click to edit, or Enter on it. The text shows as the element named by label-type, and an empty one as the placeholder
+    // (display-if-empty), so there is something to click. The widget type is textarea or text-line; select (the options given,
+    // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
+    // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
+    // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
+    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved).
     component("m-editable", {
         name: "mEditable",
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
@@ -2802,63 +2803,76 @@
                 const match = (this.options || []).find((option) => String(option.label) === text);
                 current = match ? String(match.value) : text;
             }
-            return { shown: this.labelValue || "", current, editValue: "", saving: false, loadedOptions: null, loadingOptions: false };
+            return { shown: this.labelValue || "", current, editValue: "", startValue: "", mayClear: false, saving: false, loadedOptions: null, loading: false };
         },
         computed: {
             isEmpty() { return !String(this.shown || "").replace(/<[^>]*>/g, "").trim(); },
             isDate() { return this.widgetType === "date" || this.widgetType === "date-time"; },
             dateMask() { return this.widgetType === "date-time" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD"; },
+            clearLabel() { return moqui.l10n ? moqui.l10n.localize("Clear") : "Clear"; },
             selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
         },
         template:
-            '<component :is="labelType" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}" :title="tooltip">' +
+            '<component :is="labelType" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
+                ' :title="saving ? indicator : tooltip" :aria-busy="saving" tabindex="0" role="button">' +
                 '<span v-if="isEmpty" class="m-muted m-editable-placeholder" v-text="placeholder || tooltip"></span><span v-else v-html="shown"></span>' +
-                '<q-popup-edit v-model="editValue" buttons :label-set="submit" :label-cancel="cancel" @before-show="beforeShow" @save="save" v-slot="scope">' +
-                    '<q-select v-if="widgetType === \'select\'" v-model="scope.value" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
-                        ' :loading="saving || loadingOptions" class="m-editable-select"></q-select>' +
+                '<q-menu ref="editor" cover class="q-popup-edit" @before-show="beforeShow">' +
+                    '<q-select v-if="widgetType === \'select\'" v-model="editValue" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
+                        ' :loading="loading" class="m-editable-select"></q-select>' +
                     '<div v-else-if="isDate" class="row no-wrap q-gutter-sm m-editable-date">' +
-                        '<q-date v-model="scope.value" :mask="dateMask" minimal flat></q-date>' +
-                        '<q-time v-if="widgetType === \'date-time\'" v-model="scope.value" :mask="dateMask" format24h flat></q-time>' +
+                        '<q-date v-model="editValue" :mask="dateMask" minimal flat></q-date>' +
+                        '<q-time v-if="widgetType === \'date-time\'" v-model="editValue" :mask="dateMask" format24h flat></q-time>' +
                     '</div>' +
-                    '<q-input v-else v-model="scope.value" dense autofocus :type="widgetType === \'textarea\' ? \'textarea\' : \'text\'" :loading="saving" @keyup.enter="widgetType === \'textarea\' ? null : scope.set()"></q-input>' +
-                '</q-popup-edit>' +
+                    '<q-input v-else v-model="editValue" dense autofocus :type="widgetType === \'textarea\' ? \'textarea\' : \'text\'" :loading="loading"' +
+                        ' @keyup.enter="widgetType === \'textarea\' ? null : save(editValue)"></q-input>' +
+                    '<div class="q-popup-edit__buttons row justify-center no-wrap">' +
+                        '<q-btn v-if="mayClear && startValue" flat color="primary" :label="clearLabel" @click="save(\'\')"></q-btn>' +
+                        '<q-btn flat color="primary" :label="cancel" v-close-popup></q-btn>' +
+                        '<q-btn flat color="primary" :label="submit" :disable="loading" @click="save(editValue)"></q-btn>' +
+                    '</div>' +
+                '</q-menu>' +
             '</component>',
         methods: {
+            // the value the editor starts from, and whether it may be cleared
+            start(value, mayClear) {
+                this.editValue = this.startValue = value === null || value === undefined ? "" : String(value);
+                this.mayClear = mayClear === true;
+            },
             beforeShow() {
-                if (this.widgetType === "select") {
-                    this.editValue = this.current;
-                    if (!this.loadUrl || !this.loadUrl.length) return;
-                    this.loadingOptions = true;
-                    const params = Object.assign({ currentValue: this.current }, this.loadParameters);
-                    moqui.request(this.loadUrl, { method: "POST", params, accept: "application/json" }).then((result) => {
-                        this.loadingOptions = false;
-                        const loaded = moqui.editableOptions(result.json);
-                        this.loadedOptions = loaded.options;
-                        if (loaded.selected !== undefined) this.editValue = loaded.selected;
-                    }, (err) => { this.loadingOptions = false; moqui.handleAjaxError(err); });
-                    return;
-                }
-                // the label may hold markup, the editor starts from the text
-                this.editValue = this.isEmpty ? "" : moqui.htmlDecode(String(this.shown).replace(/<br\s*\/?>/gi, "\n"));
+                this.start(this.current);
                 if (!this.loadUrl || !this.loadUrl.length) return;
-                const params = Object.assign({ currentValue: this.editValue }, this.loadParameters);
+                this.loading = true;
+                const params = Object.assign({ currentValue: this.current }, this.loadParameters);
                 moqui.request(this.loadUrl, { method: "POST", params, accept: "application/json,text/plain" }).then((result) => {
+                    this.loading = false;
                     const json = result.json;
+                    if (this.widgetType === "select") {
+                        const loaded = moqui.editableOptions(json);
+                        this.loadedOptions = loaded.options;
+                        if (loaded.selected !== undefined) this.start(loaded.selected);
+                        return;
+                    }
                     const value = json !== undefined ? (Array.isArray(json) ? json[0] : json) : result.text;
-                    if (value !== undefined && value !== null) this.editValue = moqui.isPlainObject(value) ? (value.value !== undefined ? value.value : value.label) : String(value);
-                }, moqui.handleAjaxError);
+                    if (moqui.isPlainObject(value)) this.start(value.value !== undefined ? value.value : value.label, value.allowEmpty);
+                    else if (value !== undefined && value !== null) this.start(value);
+                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
             },
             save(value) {
+                this.$refs.editor.hide();
                 const text = value === null || value === undefined ? "" : String(value);
-                const params = Object.assign({ parameterName: this.parameterName }, this.urlParameters, { [this.parameterName]: text });
+                if (text === this.startValue) return;
+                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
                 moqui.request(this.url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     this.current = text;
+                    const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
-                    this.shown = moqui.htmlEncode(option ? option.label : text).replace(/\n/g, "<br>");
-                    if (result.json) moqui.notifyMessages(result.json.messageInfos, result.json.errors);
+                    const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
+                    this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
+                    if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
+                    if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params } }));
                 }, (err) => { this.saving = false; moqui.handleAjaxError(err); });
             }
         }
@@ -4827,12 +4841,10 @@
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;
-                Promise.all([
-                    moqui.loadScript("/libs/marked/marked.umd.min.js", null, () => !!root.marked),
-                    moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
-                ]).then(() => {
-                    const html = root.marked.parse(this.local || "");
-                    this.previewHtml = root.DOMPurify.sanitize(html);
+                // as m-markdown shows the saved text
+                loadMarkdown().then(() => {
+                    const md = moqui.markdown;
+                    this.previewHtml = md.sanitize(root.DOMPurify, md.render(root.marked, this.local, { mermaid: false }).html);
                 }, (err) => console.error(err));
             }
         }
@@ -9324,13 +9336,15 @@
             out.external = out.kind === "external";
             return out;
         },
-        // {html, outline}: the markdown with heading ids and resolved links, tables in their containers; not cleaned yet (sanitize)
+        // {html, outline, linkClasses}: the markdown with heading ids and resolved links, tables in their containers; not cleaned
+        // yet (sanitize, which keeps linkClasses, what the resolver gave its links)
         render(marked, text, options) {
             const md = moqui.markdown;
             const opts = options || {};
             const prefix = opts.headingPrefix === undefined || opts.headingPrefix === null ? "md-" : String(opts.headingPrefix);
             const used = new Set();
             const outline = [];
+            const linkClasses = [];
             const instance = new marked.Marked({ gfm: true });
             instance.use({
                 renderer: {
@@ -9348,7 +9362,10 @@
                         const link = md.resolve(token.href, opts, { text: mdDecode(inner) });
                         let attrs = ' href="' + mdAttr(link.href) + '"';
                         if (token.title || link.title) attrs += ' title="' + mdAttr(link.title || token.title) + '"';
-                        if (link.className) attrs += ' class="' + mdAttr(link.className) + '"';
+                        if (link.className) {
+                            attrs += ' class="' + mdAttr(link.className) + '"';
+                            linkClasses.push(...String(link.className).split(/\s+/));
+                        }
                         if (link.kind === "external") attrs += ' target="_blank" rel="noopener noreferrer"';
                         else if (link.kind === "anchor") attrs += ' data-md-anchor="' + mdAttr(prefix + md.slug(decodeURIComponent(link.href.slice(1)))) + '"';
                         else if (link.kind === "path") attrs += " data-md-link";
@@ -9379,12 +9396,30 @@
                 html = instance.parser(tokens).replace(/<table>/g, '<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">')
                     .replace(/<\/table>/g, "</table></div>");
             } catch (err) { console.warn("m-markdown: the text did not render", err); html = "<pre>" + mdAttr(text) + "</pre>"; }
-            return { html, outline };
+            return { html, outline, linkClasses };
         },
-        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel, heading ids and the data
-        // attributes of the links stay
-        sanitize(purify, html) {
-            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
+        // the classes the renderer writes; a code block's language and highlighting names stay too
+        ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
+        // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
+        // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
+        // a #part link finds it and it is never an id of the page.
+        sanitize(purify, html, options) {
+            const opts = options || {};
+            const prefix = opts.headingPrefix || "md-";
+            const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
+            const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            Array.from(fragment.querySelectorAll("[class], [id]")).forEach((el) => {
+                const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
+                if (classes.length) el.setAttribute("class", classes.join(" "));
+                else el.removeAttribute("class");
+                const id = el.getAttribute("id");
+                if (id && !id.startsWith(prefix)) el.setAttribute("id", prefix + moqui.markdown.slug(id));
+            });
+            const box = root.document.createElement("div");
+            box.appendChild(fragment);
+            return box.innerHTML;
         }
     };
 
@@ -9435,7 +9470,7 @@
                     const md = moqui.markdown;
                     const out = md.render(root.marked, text, { basePath: this.basePath, resolveLink: this.resolveLink, headingPrefix: this.headingPrefix, stripTitle: this.stripTitle, wikiLinks: this.wikiLinks, mermaid: this.mermaid });
                     this.failed = false;
-                    this.html = md.sanitize(root.DOMPurify, out.html);
+                    this.html = md.sanitize(root.DOMPurify, out.html, { headingPrefix: this.headingPrefix, linkClasses: out.linkClasses });
                     this.$emit("outline", out.outline);
                     this.$nextTick(() => {
                         this.drawDiagrams(text);

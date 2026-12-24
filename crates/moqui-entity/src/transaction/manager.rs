@@ -626,6 +626,21 @@ impl TransactionManager {
         result
     }
 
+    /// [`Self::with_reserve`], and the connection is closed instead of going back to the pool, however `body` ends, a
+    /// panic included. For one that takes what a session holds, such as a session lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_reserve`].
+    pub fn with_reserve_closed_after<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        let mut pooled = self.inner.pool.checkout_reserve()?;
+        pooled.discard_on_return();
+        self.hand_out(pooled.conn(), body)
+    }
+
     /// Parks the enlisted client on the frame, off the free list. Returns `false` when nothing is active. The linked
     /// managers suspend their frames too. An open stream stays open on the parked client, as a Java cursor stays open
     /// on its connection while a nested transaction runs on another: its iterator reads only in its own frame (the
@@ -895,6 +910,12 @@ impl TransactionManager {
         self.has_active()
     }
 
+    /// Whether this thread has any transaction open on this manager or one linked with it, a suspended one included: its
+    /// connection holds the locks and the snapshot it has until it ends.
+    pub fn any_open(&self) -> bool {
+        self.depth() > 0 || self.linked().iter().any(|other| other.depth() > 0)
+    }
+
     /// When the active transaction began, in epoch milliseconds, as Java's `getCurrentTransactionStartTime`: every
     /// write in one transaction stamps `lastUpdatedStamp` with it. `None` with no transaction in place.
     pub fn start_time_millis(&self) -> Option<i64> {
@@ -905,6 +926,29 @@ impl TransactionManager {
     /// `None` when no frame is active, including when the top frame is suspended.
     pub fn frame_token(&self) -> Option<u64> {
         self.with_frames(|frames| active(frames).map(|frame| frame.deadline_token))
+    }
+
+    /// An id of the active transaction, the same in each of its joins, and different from every other transaction's on
+    /// every server and after a restart; with none active, one no other call is given. It is random bits taken once in
+    /// the life of the process and [`Self::frame_token`], so the database is not asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the system gives no random bytes.
+    pub fn transaction_id(&self) -> Result<String, Error> {
+        static PROCESS: OnceLock<String> = OnceLock::new();
+        let process = match PROCESS.get() {
+            Some(process) => process,
+            None => {
+                let mut bytes = [0_u8; 11];
+                getrandom::fill(&mut bytes).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
+                PROCESS.get_or_init(|| moqui_lib::codec::hex_encode(&bytes))
+            }
+        };
+        let number = self
+            .frame_token()
+            .unwrap_or_else(|| NEXT_DEADLINE.fetch_add(1, Ordering::Relaxed));
+        Ok(format!("{process}-{number:x}"))
     }
 
     /// Ends the innermost `begin` on this manager and, when it began the frames, ends them on the linked managers:

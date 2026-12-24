@@ -9,7 +9,7 @@ The confs of one node are here:
 
 | File | For |
 |---|---|
-| `MoquiDevConf.xml` | Development (`./moq run`) |
+| `MoquiDevConf.xml` | Development (`./moq run`), on this machine only |
 | `MoquiProductionConf.xml` | One production server (`./moq run-production`, and an archive's `MoquiConf.xml`) |
 | `MoquiDemoConf.xml` | A public demo server |
 | `MoquiLoadTestConf.xml` | Load tests |

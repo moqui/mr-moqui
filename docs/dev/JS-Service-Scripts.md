@@ -160,7 +160,7 @@ member tables are in [JS-Core-API](JS-Core-API.md).
 |---|---|
 | `ec.service.sync().name(n).parameters(map).call()` | Run now, on this thread. Returns the results map |
 | `ec.service.async().name(n).parameters(map).call()` | Run on a service worker. `callFuture()` returns a future with `isDone()` and `get()` |
-| `ec.service.special().name(n).parameters(map).registerOnCommit()` | Run when the current transaction commits, or `registerOnRollback()` when it rolls back |
+| `ec.service.special().name(n).parameters(map).registerOnCommit()` | Run when the current transaction commits, or `registerOnRollback()` when it rolls back. `runOnCommit()` runs it on this thread right after the commit, with its messages for the caller |
 | `ec.service.job(jobName).parameters(map).run()` | Run a `ServiceJob` now |
 
 ```js

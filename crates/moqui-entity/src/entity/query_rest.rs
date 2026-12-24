@@ -2272,6 +2272,8 @@ fn scalar_string(value: &Value, iso: bool) -> String {
     }
     match value {
         Value::Bytes(bytes) => STANDARD.encode(bytes),
+        // a json field's document
+        Value::Map(_) => moqui_lib::json::to_json(value).to_string(),
         other => to_plain_string(other),
     }
 }

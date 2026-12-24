@@ -78,7 +78,56 @@ pub(crate) struct AuthzCache {
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
+/// What narrows a user's authority in a session, of their [`AuthzCache`]: what they turned off for agents and what the
+/// narrow credential they signed in by withholds. It is of one user.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Narrowing {
+    withheld: Option<Arc<Withheld>>,
+    floor: Option<Arc<Withheld>>,
+    floor_scope: Option<String>,
+    floor_added: std::collections::BTreeSet<String>,
+}
+
+impl Narrowing {
+    /// The narrowing that withholds `withheld`, by a narrow credential of `floor_scope` when there is one: what
+    /// [`Narrowing::carried`] gave, on the context of the work it was carried with.
+    pub(crate) fn of(withheld: Option<Arc<Withheld>>, floor_scope: Option<String>) -> Self {
+        let floor = floor_scope.as_deref().map(super::withhold::credential_floor);
+        Self {
+            withheld,
+            floor: floor.map(Arc::new),
+            floor_scope,
+            floor_added: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// What is withheld, the credential's scope included, and that scope.
+    pub(crate) fn carried(&self) -> (Option<&Arc<Withheld>>, Option<&str>) {
+        (self.withheld.as_ref(), self.floor_scope.as_deref())
+    }
+}
+
 impl AuthzCache {
+    /// Nothing read yet, narrowed by `narrowing`: what a login of its user starts from.
+    fn narrowed(narrowing: Narrowing) -> Self {
+        Self {
+            withheld: narrowing.withheld,
+            floor: narrowing.floor,
+            floor_scope: narrowing.floor_scope,
+            floor_added: narrowing.floor_added,
+            ..Self::default()
+        }
+    }
+
+    fn narrowing(&self) -> Narrowing {
+        Narrowing {
+            withheld: self.withheld.clone(),
+            floor: self.floor.clone(),
+            floor_scope: self.floor_scope.clone(),
+            floor_added: self.floor_added.clone(),
+        }
+    }
+
     /// Keep the earliest of `dates`, each a start or end of a membership, and the one noted before.
     pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
         for date in dates {
@@ -664,6 +713,11 @@ struct Merged {
 #[derive(Clone, Default)]
 pub(crate) struct Memory {
     pub(crate) authz: AuthzCache,
+    /// The narrowed users this context has worked for, beside its own user: those signed in before on it, and in a scope
+    /// of its own ([`super::system`]) or async work the ones it was made for, each with what narrowed them. An internal
+    /// login of one of them here is as narrow ([`set_user`]). A sign-in with a credential drops it
+    /// ([`forget_narrowed_callers`]); no web session stores it, so a request starts with none.
+    narrowed_callers: Vec<(String, Narrowing)>,
     user_id: Option<String>,
     username: Option<String>,
     visit_id: Option<String>,
@@ -734,6 +788,28 @@ impl Memory {
     /// The session's user, for the thread's activity mirror (`context/activity.rs`).
     pub(crate) fn user_id(&self) -> Option<&str> {
         self.user_id.as_deref()
+    }
+
+    /// The narrowed users this session works or worked for: its own, when narrowed, and those before them. What a scope
+    /// made from it is for ([`Memory::enter_scope`]), and what it keeps when its user changes ([`set_user`]).
+    pub(crate) fn narrowed_callers(&self) -> Vec<(String, Narrowing)> {
+        let own = self
+            .user_id
+            .iter()
+            .map(|user_id| (user_id.clone(), self.authz.narrowing()));
+        let outer = self.narrowed_callers.iter();
+        own.chain(
+            outer
+                .filter(|(user_id, _)| self.user_id.as_ref() != Some(user_id))
+                .cloned(),
+        )
+        .filter(|(_, narrowing)| narrowing.withheld.is_some() || narrowing.floor.is_some())
+        .collect()
+    }
+
+    /// This session is of a scope, or of async work, made for `narrowed_callers`.
+    pub(crate) fn enter_scope(&mut self, narrowed_callers: Vec<(String, Narrowing)>) {
+        self.narrowed_callers = narrowed_callers;
     }
 }
 
@@ -1709,8 +1785,9 @@ fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<Strin
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
-/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
-/// the accounts and the sessions ended.
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
+/// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
+/// Returns the accounts and the sessions ended.
 ///
 /// # Errors
 ///
@@ -1761,7 +1838,35 @@ pub fn end_every_session(
         }
     }
     publish_sessions_of(factory, facade, None);
+    end_every_password_standing(facade);
     Ok((accounts, ended))
+}
+
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and the rest go on.
+fn end_every_password_standing(facade: &EntityFacade) {
+    let accounts = match facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.select_field("userId").list())
+    {
+        Ok(accounts) => accounts,
+        Err(err) => {
+            tracing::error!(error = %err, "the accounts were not read, so the end of their access was not kept");
+            return;
+        }
+    };
+    let now = super::login::now_value();
+    for account in accounts.iter() {
+        let Some(user_id) = account.get("userId").cloned() else {
+            continue;
+        };
+        let ended = facade.find(USER_ACCOUNT).and_then(|find| {
+            find.eq("userId", user_id.clone())
+                .update_all([("accessEndedDate".to_string(), now.clone())])
+        });
+        if let Err(err) = ended {
+            tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+        }
+    }
 }
 
 fn end_sessions_using(
@@ -1811,6 +1916,13 @@ fn end_sessions_using(
         visit_set.insert(id);
     }
     let every = visit_ids.is_none();
+    // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
+    crate::service::web_push::forget_sessions(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // the sessions: those this node holds live (an eventual flush may not have written them yet) and the rows
     let mut ids: BTreeSet<String> = lock_sessions(factory)
         .sessions
@@ -1889,6 +2001,49 @@ fn end_sessions_using(
         publish_session(facade, body);
     }
     Ok(ended_ids.len())
+}
+
+/// The browsers whose sessions a limit ended (`absolute-hours`, `max-per-user`) get no more pushes, as when their user ends
+/// one ([`end_sessions_using`]); one that only sat idle does not come here. A visit that goes on in another session keeps
+/// them: the two ids a re-authentication gives are sessions of one visit ([`renew_id`]).
+fn end_pushes_of(factory: &ExecutionContextFactory, facade: &EntityFacade, ended: &[Columns]) {
+    for columns in ended {
+        let (Some(user_id), Some(visit_id)) = (&columns.user_id, &columns.visit_id) else {
+            continue;
+        };
+        match visit_goes_on(factory, facade, visit_id) {
+            Ok(true) => {}
+            Ok(false) => {
+                let visits = BTreeSet::from([visit_id.clone()]);
+                crate::service::web_push::forget_sessions(facade, user_id, Some(&visits), None);
+            }
+            Err(err) => tracing::error!("the sessions of an ended session's visit were not read: {err}"),
+        }
+    }
+}
+
+/// Whether a session of the visit is there, on this server or in its row, but for an old id about to end ([`MOVING`]).
+fn visit_goes_on(factory: &ExecutionContextFactory, facade: &EntityFacade, visit_id: &str) -> Result<bool, Error> {
+    if lock_sessions(factory).sessions.values().any(|live| {
+        !live.retired && live.columns.visit_id.as_deref() == Some(visit_id) && moving(&live.attributes).is_none()
+    }) {
+        return Ok(true);
+    }
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("visitId", Value::string(visit_id))
+        .list()
+        .map_err(Error::from)?;
+    let moves = |row: &EntityValue| {
+        row.get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .is_some_and(|attributes| moving(&attributes).is_some())
+    };
+    let goes_on = rows.iter().any(|row| !moves(row));
+    Ok(goes_on)
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again. With
@@ -2748,34 +2903,30 @@ pub fn remove_screen_last_parameters(to_saved: bool) {
 
 /// A new login starts a new session view: the cached authorization data is dropped, and the CSRF token when the user is
 /// another (one who signs in again keeps the token of the pages that are open, [`renew_id`]).
+///
+/// What narrows a user stays with them (user/withhold.rs), so a service that works as another user, or as none, and then
+/// signs its caller in again does not widen the credential or the agent run it works for. A login again as the session's
+/// user keeps it, and so does a login as a user who was signed in here before, or for whom the scope
+/// ([`super::system`]) or the async work this context runs was made, whoever was signed in between. Any other login is
+/// whole, and so is one with a credential, which first drops what is kept of others ([`forget_narrowed_callers`]).
 pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
-        // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
-        // would widen an agent run that logs its user in again
-        let (withheld, floor, floor_scope, floor_added) = if session.user_id.as_deref() == Some(user_id) {
-            (
-                session.authz.withheld.take(),
-                session.authz.floor.take(),
-                session.authz.floor_scope.take(),
-                std::mem::take(&mut session.authz.floor_added),
-            )
+        let narrowing = if session.user_id.as_deref() == Some(user_id) {
+            session.authz.narrowing()
         } else {
-            (None, None, None, std::collections::BTreeSet::new())
-        };
-        if session.user_id.as_deref() != Some(user_id) {
             ExecutionContext::with_current(|ctx| ctx.spec_login(user_id));
             session.csrf_token = None;
-        }
+            session.narrowed_callers = session.narrowed_callers();
+            let mut callers = session.narrowed_callers.iter();
+            callers
+                .find(|(caller, _)| caller == user_id)
+                .map(|(_, narrowing)| narrowing.clone())
+                .unwrap_or_default()
+        };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
-        session.authz = AuthzCache {
-            withheld,
-            floor,
-            floor_scope,
-            floor_added,
-            ..AuthzCache::default()
-        };
+        session.authz = AuthzCache::narrowed(narrowing);
         session.login_key_kind = None;
         session.login_key_id = None;
         session.device_key = None;
@@ -2784,6 +2935,13 @@ pub fn set_user(user_id: &str, username: &str) {
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
+}
+
+/// Drop what narrowed the users this context worked for before ([`Memory::narrowed_callers`]): a sign-in with a
+/// credential of its own (a password, a key, an identity provider) starts whole, narrowed by that credential alone.
+#[doc(hidden)]
+pub fn forget_narrowed_callers() {
+    with_session(|session| session.narrowed_callers.clear());
 }
 
 /// Note the kind of login key the user just signed in with ([`super::login::LoginKeyKind`]).
@@ -2879,7 +3037,8 @@ pub(crate) fn set_visit(visit_id: &str, visitor_id: &str) {
 }
 
 /// Clears the user and the anonymous flag. Visit ids and screen state stay. The CSRF token and
-/// cached authorization data go, so a later login cannot reuse them.
+/// cached authorization data go, so a later login cannot reuse them. What narrowed the user is kept for an internal login
+/// of them ([`set_user`]).
 pub fn clear_login() {
     ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
     with_session(|session| {
@@ -2891,6 +3050,7 @@ pub fn clear_login() {
         } else if session.attributes.remove(SIGNED_IN).is_some() && session.bound_id.is_some() {
             session.dirty_json.insert(SIGNED_IN.to_string());
         }
+        session.narrowed_callers = session.narrowed_callers();
         session.user_id = None;
         session.username = None;
         session.anonymous = false;
@@ -3045,6 +3205,7 @@ pub struct Identity {
     time_zone: Option<String>,
     csrf_token: Option<String>,
     authz: AuthzCache,
+    narrowed_callers: Vec<(String, Narrowing)>,
     pre_authc: Option<Json>,
     pre_authc_username: Option<Json>,
     factor_required: Option<Json>,
@@ -3074,6 +3235,7 @@ pub fn identity() -> Identity {
         time_zone: session.time_zone.clone(),
         csrf_token: session.csrf_token.clone(),
         authz: session.authz.clone(),
+        narrowed_callers: session.narrowed_callers.clone(),
         pre_authc: session.attributes.get(super::pre_authc::PRE_AUTHC).cloned(),
         pre_authc_username: session.attributes.get(super::pre_authc::PRE_AUTHC_USERNAME).cloned(),
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
@@ -3101,6 +3263,7 @@ pub fn restore_identity(identity: &Identity) {
         session.time_zone.clone_from(&identity.time_zone);
         session.csrf_token.clone_from(&identity.csrf_token);
         session.authz = identity.authz.clone();
+        session.narrowed_callers.clone_from(&identity.narrowed_callers);
         session.login_key_kind = identity.login_key_kind;
         session.login_key_id.clone_from(&identity.login_key_id);
         session.device_key.clone_from(&identity.device_key);
@@ -3241,6 +3404,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     let mut expired = false;
     let mut stale = false;
     let mut over = None;
+    let mut limited = None;
     let retired = {
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
@@ -3255,6 +3419,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
             {
                 expired = true;
                 let spent = is_spent(&live.columns, &live.attributes, now, absolute);
+                limited = spent.then(|| live.columns.clone());
                 table.sessions.remove(id);
                 if spent {
                     table.note_limited(id, BY_HOURS);
@@ -3293,6 +3458,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     if expired {
         let _claim = FlushClaim::wait(factory, id);
         delete_session_row(&facade, id)?;
+        end_pushes_of(factory, &facade, limited.as_slice());
         return Ok(false);
     }
     let Some(row) = read_row(&facade, id)? else {
@@ -3304,6 +3470,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         delete_session_row(&facade, id)?;
         if spent {
             lock_sessions(factory).note_limited(id, BY_HOURS);
+            end_pushes_of(factory, &facade, &[base_from_row(&row)?.columns]);
         }
         return Ok(false);
     }
@@ -3490,6 +3657,8 @@ fn end_oldest_over(
         same.extend(moved_from(&session.attributes));
     });
     let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    let mut visits: BTreeMap<String, String> = BTreeMap::new();
+    let current_visit = visit_id_now();
     for row in facade
         .find(HTTP_SESSION)
         .map_err(Error::from)?
@@ -3511,6 +3680,11 @@ fn end_oldest_over(
             before.extend(moved_from(&attributes).map(|old| (id.to_string(), old)));
             let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
             others.insert(id.to_string(), used.unwrap_or(0));
+            visits.extend(
+                row.get("visitId")
+                    .and_then(Value::as_str)
+                    .map(|visit| (id.to_string(), visit.to_string())),
+            );
         }
     }
     for (id, live) in &lock_sessions(factory).sessions {
@@ -3518,6 +3692,7 @@ fn end_oldest_over(
             others.remove(id);
         } else if live.columns.user_id.as_deref() == Some(user_id) {
             others.insert(id.clone(), live.last_access);
+            visits.extend(live.columns.visit_id.clone().map(|visit| (id.clone(), visit)));
             same.extend(moved_from(&live.attributes));
             before.extend(moved_from(&live.attributes).map(|old| (id.clone(), old)));
         }
@@ -3539,6 +3714,17 @@ fn end_oldest_over(
     }
     if !ended.is_empty() {
         tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
+        let columns: Vec<Columns> = ended
+            .iter()
+            .filter_map(|id| visits.remove(id))
+            .filter(|visit| current_visit.as_ref() != Some(visit))
+            .map(|visit| Columns {
+                user_id: Some(user_id.to_string()),
+                visit_id: Some(visit),
+                ..Columns::default()
+            })
+            .collect();
+        end_pushes_of(factory, facade, &columns);
         publish_session(facade, serde_json::json!({ "sessionIds": ended, "endedBy": BY_COUNT }));
     }
     Ok(())
@@ -3644,15 +3830,17 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
     }
     let now = now_millis();
     let listening = factory.webapp_scripts().has_listeners();
-    let (purge, spent) = {
+    let (purge, spent, limited) = {
         let mut table = lock_sessions(factory);
         let mut expired = Vec::new();
         let mut spent = Vec::new();
+        let mut limited = Vec::new();
         table.sessions.retain(|id, live| {
             let past = !live.retired && is_spent(&live.columns, &live.attributes, now, absolute);
             let ends = past || is_idle(live.last_access, now, timeout);
             if past {
                 spent.push(id.clone());
+                limited.push(live.columns.clone());
             }
             if ends && listening {
                 expired.push(id.clone());
@@ -3668,7 +3856,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         if purge {
             table.last_purge = now;
         }
-        (purge, spent)
+        (purge, spent, limited)
     };
     let Some(facade) = factory.entity() else {
         return Ok(());
@@ -3680,6 +3868,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         }
     }
     if !spent.is_empty() {
+        end_pushes_of(factory, &facade, &limited);
         publish_session(&facade, serde_json::json!({ "sessionIds": spent, "endedBy": BY_HOURS }));
     }
     let Some(timeout) = timeout.filter(|_| purge) else {

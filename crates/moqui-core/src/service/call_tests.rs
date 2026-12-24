@@ -1168,6 +1168,17 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     let err = super::sync_checked(&format!("update#{entity}"), &back, &super::CallOptions::default()).unwrap_err();
     assert!(err.to_string().contains("Status change not allowed"), "{err}");
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
+    // a row the user does not find has no status to change
+    ctx.message().clear_errors();
+    let absent = BTreeMap::from([
+        ("systemMessageId".to_string(), Value::string("M2")),
+        ("statusId".to_string(), Value::string("SmsgConfirmed")),
+    ]);
+    let err = super::sync_checked(&format!("update#{entity}"), &absent, &super::CallOptions::default()).unwrap_err();
+    assert!(
+        err.to_string().contains("Tried to update a value that does not exist"),
+        "{err}"
+    );
 }
 
 /// From a request a status that a flow has is not cleared, by an update or a store, and stays; a blank for a record that
@@ -1621,6 +1632,26 @@ fn remote_rest_in_sim_mode_errors_before_a_socket() {
     assert!(sync("ping#Remote", &BTreeMap::new()).unwrap().is_empty());
     let text = ctx.message().errors().join("\n");
     assert!(text.contains("sim mode is active"), "{text}");
+}
+
+/// A service checks what it takes: an entity's custom fields are no parameter unless it declares them, another json field
+/// is one. An implicit entity-auto service takes them.
+#[test]
+fn auto_parameters_leave_out_the_custom_fields() {
+    let path = write_fixture(
+        "auto-custom",
+        r#"<services><service verb="take" noun="Custom">
+                <in-parameters><auto-parameters entity-name="moqui.test.TestCustom"/></in-parameters>
+            </service></services>"#,
+    );
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let def = crate::service::define::find("take#Custom").expect("registered");
+    let params = super::validate::declared_in(&def, Some(&facade)).unwrap();
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    assert_eq!(names, ["testId", "testMedium", "extraMap", "lastUpdatedStamp"]);
+    assert_eq!(params[2].java_type, "Map");
 }
 
 #[test]

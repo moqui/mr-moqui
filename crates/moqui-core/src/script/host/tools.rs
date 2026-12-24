@@ -424,7 +424,8 @@ macro_rules! tools_js {
         };
     };
 
-    // Java's `ServiceCallSpecial`: a service run asynchronously when the transaction in place commits or rolls back.
+    // Java's `ServiceCallSpecial`: a service run asynchronously when the transaction in place commits or rolls back; and, with
+    // runOnCommit, on this thread as soon as it has committed.
     ec.service.special = function () {
         let name = null;
         const parameters = {};
@@ -435,8 +436,9 @@ macro_rules! tools_js {
             },
             parameters: (map) => { Object.assign(parameters, map || {}); return special; },
             parameter: (key, value) => { parameters[key] = value; return special; },
-            registerOnCommit: () => host.registerServiceOnEnd(name, parameters, true),
-            registerOnRollback: () => host.registerServiceOnEnd(name, parameters, false),
+            registerOnCommit: () => host.registerServiceOnEnd(name, parameters, "commit"),
+            registerOnRollback: () => host.registerServiceOnEnd(name, parameters, "rollback"),
+            runOnCommit: () => host.registerServiceOnEnd(name, parameters, "commitHere"),
         };
         return special;
     };
@@ -1278,7 +1280,7 @@ static METHODS: &[Method] = &[
     method!(
         "tools",
         "registerServiceOnEnd",
-        [Text, Value, Bool],
+        [Text, Value, Text],
         register_service_on_end
     ),
     method!("tools", "getKnownServiceNames", [], get_known_service_names),
@@ -3358,15 +3360,20 @@ fn shared_keys(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 fn register_service_on_end(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use crate::service::call::OnEnd;
     let name = call.text_or_empty(0);
     let parameters = call.value_or_null(1);
-    let on_commit = call.bool(2).unwrap_or_default();
+    let when = match call.text(2) {
+        Some("commit") => OnEnd::Commit,
+        Some("commitHere") => OnEnd::CommitHere,
+        _ => OnEnd::Rollback,
+    };
     let parameters = match parameters {
         Value::Map(map) => map.into_iter().collect(),
         _ => std::collections::BTreeMap::new(),
     };
     Ok(Ret::from(
-        crate::service::call::register_on_end(&name, &parameters, on_commit)
+        crate::service::call::register_on_end(&name, &parameters, when)
             .map_err(|err| HostError::Lib(moqui_lib::error::Error::new(err.message())))?,
     ))
 }

@@ -2099,6 +2099,8 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
+        // and the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
+        crate::service::mesh_admin::forget_device_key(&facade, &hashed);
         // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         revoke_key_app_passwords(&facade, &hashed);
     }
@@ -2191,6 +2193,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     old.update(&facade)?;
     // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
+    // and the command key it made for a mesh radio, which ends with it
+    crate::service::mesh_admin::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
     // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
@@ -3153,6 +3157,11 @@ fn finish_login(
             update_user(facade, &user_id, &fields)?;
         }
         drop_stamps_of_others(&user_id);
+        // a credential of its own signs its user in whole, whoever this context worked for before; an internal login has
+        // none, and a narrowed user stays as narrow as they were here
+        if credential != Credential::Internal {
+            session::forget_narrowed_callers();
+        }
         let before = session::current_user_id().ok().flatten().filter(|id| !id.is_empty());
         session::set_user(&user_id, &username);
         // since when the session is signed in, for the absolute limit: Login as goes on from its user's own sign-in

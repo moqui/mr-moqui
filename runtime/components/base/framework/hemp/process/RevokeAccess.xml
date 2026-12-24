@@ -26,10 +26,13 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.end#AccountFileLinks"/>
     <trigger>An administrator, or the user, ends an account's access.</trigger>
     <step id="tjbn7"><text>Take each kind of access on its own: sessions on every server, login keys, app passwords,
-        SSH keys, desk phones, agents that run as the user.</text></step>
-    <step id="t2uia"><text>End it; when one kind fails, name it and end the others.</text></step>
+        SSH keys, desk phones, linked mesh radios, the account's other tokens, the file, invite and call links it made,
+        agents that run as the user.</text></step>
+    <step id="t2uia"><text>End it; when one kind fails, name it and end the others. Name what the account set that others
+        may use and that goes on: repository mirrors and webhooks, chat bridges, shared devices of other
+        accounts.</text></step>
     <step id="tsl1c"><text>When users end their own, leave their SSH keys and phones.</text></step>
     <step id="tq6fw"><text>List the public file links the account made that are open, and end one or all of them when
-        asked: they go on working when the account is disabled, where its call links stop.</text></step>
+        asked: they go on working when the account is only disabled, where its call links stop.</text></step>
     <step id="ti4lm"><text>Record who ended what.</text></step>
 </process-outline>

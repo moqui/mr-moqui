@@ -66,6 +66,29 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="score" function="sum" entity-alias="T2"/>
         <alias name="barRank" entity-alias="T2"/>
     </view-entity>
+    <!-- a json field: its keys in finds and views, merge updates, the audit log and the optimistic lock
+        (docs/data/Custom-Fields.md; the checks are moqui_entity::testing::json_fields) -->
+    <entity entity-name="TestCustom" package="moqui.test" custom-fields="true">
+        <field name="testId" type="id" is-pk="true"/>
+        <field name="testMedium" type="text-medium"/>
+        <field name="extraMap" type="json"/>
+    </entity>
+    <entity entity-name="TestCustomLocked" package="moqui.test" custom-fields="true" optimistic-lock="true">
+        <field name="testId" type="id" is-pk="true"/>
+    </entity>
+    <view-entity entity-name="TestCustomView" package="moqui.test">
+        <member-entity entity-alias="TC" entity-name="moqui.test.TestCustom"/>
+        <alias-all entity-alias="TC"/>
+        <alias name="customFields" entity-alias="TC"/>
+        <alias name="severity" entity-alias="TC" field="customFields.severity"/>
+        <alias name="weight" entity-alias="TC" field="customFields.weight:number-decimal"/>
+    </view-entity>
+    <view-entity entity-name="TestCustomCount" package="moqui.test">
+        <member-entity entity-alias="TC" entity-name="moqui.test.TestCustom"/>
+        <alias name="severity" entity-alias="TC" field="customFields.severity"/>
+        <alias name="testCount" entity-alias="TC" field="testId" function="count"/>
+        <alias name="weightTotal" entity-alias="TC" field="customFields.weight:number-decimal" function="sum"/>
+    </view-entity>
     <!-- an encrypted field, and a view of it whose own key is not an alias but the field it is joined on
         (plans/archive/Sealed-Secrets.md §3.2: a v2 value is read with the primary key it is bound to) -->
     <entity entity-name="TestSecret" package="moqui.test">
