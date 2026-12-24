@@ -207,6 +207,17 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredExpression(attachmentLocation, "EmailTemplateAttachment.attachmentLocation")
         </script></actions>
     </eeca>
+    <!-- a stored message's file is one the mail store or an app keeps: a row that named another place, such as a file of the
+        server's disk, would be sent, exported and downloaded with the message -->
+    <eeca id="EmailMessageAttachmentPlace" entity="moqui.basic.email.EmailMessageAttachment"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script><![CDATA[
+            const place = String(attachmentLocation ?? "")
+            if (place && (eecaOperation != "update" || place != originalValue?.attachmentLocation)
+                    && (!place.startsWith("dbresource://") || place.split("/").some((part) => part === "." || part === "..")))
+                throw new Error(`The file of a mail message is not at ${place}: it is stored at dbresource://`)
+        ]]></script></actions>
+    </eeca>
     <eeca id="SystemMessageRemoteScript" entity="moqui.service.message.SystemMessageRemote"
             on-create="true" on-update="true" run-before="true" get-original-value="true">
         <actions><script>

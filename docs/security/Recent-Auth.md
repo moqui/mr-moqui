@@ -102,8 +102,10 @@ about the jobs among its records. The SQL Runner (`SQL_RUNNER_WEB`) writes the t
 time an upload took to arrive does not count against its sign-in: it is measured from when the request came.
 
 The download of a snapshot asks in its transition, after `ADMIN_BACKUP_DOWNLOAD`: refused, it goes back to the page, which says
-why. The file is served nowhere else in production: `/resources`, for `ADMIN`, reads a server directory only on an instance
-that is not production. Making a snapshot and deleting one do not ask.
+why. No other page or mail gives the file in production: `/resources`, for `ADMIN`, reads a server directory only on an
+instance that is not production, and an email attaches by location only a component's file or, for a stored message, one at
+`dbresource://` ([Mail](Attack-Surface-Mail.md#send-services)). Who may run any code on the server (`SSH_SHELL`), or signs in
+to its host as its own user, reads it as any other file there. Making a snapshot and deleting one do not ask.
 
 ## In the browser
 
