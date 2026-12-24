@@ -75,7 +75,7 @@ The bridge's settings (`configJson`; a user's own bridge has the defaults, an ad
 | `maxRooms` | 200 | The most rooms the bridge makes (groups, Topics and conversations together) |
 | `maxDirectRooms` | 50 | The most direct conversations among them, so the groups the owner joins come before strangers' messages |
 | `syncMinutes` | 60 | How often the catch-up runs while connected |
-| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins) |
+| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins). Bridges on one account share the provider's limit |
 | `maxImageBytes` | 10 MB | The largest picture sent |
 | `maxInboundMediaBytes` | 20 MiB | The largest picture or video fetched |
 | `catchUpPageSize`, `catchUpPages` | 100, 5 | The messages a catch-up reads per page, and the pages a room per run |

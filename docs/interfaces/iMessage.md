@@ -97,7 +97,7 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
 | `syncMinutes` | 5 | How often the catch-up and the Mac's health check run |
 | `backfillDays` | 30 | How far back a new bridge's first catch-ups go |
 | `maxRooms` | 200 | The most rooms the bridge makes |
-| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins) |
+| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins). Bridges on one account share the provider's limit |
 | `maxInboundMediaBytes` | 50 MiB | The largest file fetched from the Mac (100 MB at most) |
 | `readReceipts` | `false` | Mark a chat read on the Mac when the owner reads it here (Apple then sends their read receipt where their Apple ID does) |
 | `lanHttp` | `false` | An administrator's: the Mac is on this server's network, over http to its private address |
