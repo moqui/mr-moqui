@@ -344,6 +344,40 @@ fn lint_of_a_clean_file_succeeds() {
     dispatch(["lint", &path.display().to_string()]).unwrap();
 }
 
+/// The services of a crate that is not linked are read, and lint has one line for them and no failure.
+#[test]
+fn lint_notes_the_services_of_a_crate_that_is_not_linked() {
+    let dir = std::env::temp_dir().join(format!("moqui-lint-crate-{}", std::process::id()));
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("elsewhere.xml");
+    std::fs::write(
+        &path,
+        r#"<services>
+                <service verb="get" noun="One" type="rust" location="not_linked_here::service::get_one"/>
+                <service verb="get" noun="Two" type="rust" location="not_linked_here::service::get_two"/>
+            </services>"#,
+    )
+    .unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+    let framework = runtime.join("components/base/framework");
+    let options = moqui_core::context::BootOptions {
+        artifacts_only: true,
+        ..moqui_core::context::BootOptions::default()
+    };
+    let factory =
+        moqui_core::context::ExecutionContextFactory::boot_with_options(&runtime, &framework, options).unwrap();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let (failures, notes) = moqui_core::service::check_with_notes(&[path]).unwrap();
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("not_linked_here") && notes[0].contains("2 service(s)"),
+        "{notes:?}"
+    );
+}
+
 #[test]
 fn lint_with_no_path_loads_configured_files() {
     // Framework services are not all JavaScript yet, so this may fail. It must not panic.
