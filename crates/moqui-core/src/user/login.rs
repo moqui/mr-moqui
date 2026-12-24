@@ -451,9 +451,7 @@ fn old_password_proof(user_id: &str, old_password: &str, given: &str) -> Result<
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
     }
-    if legacy_hash(&account) {
-        password::burn_verify(old_password);
-    }
+    burn_rest(&account, old_password);
     if password_ok(&account, old_password)? {
         return Ok(Some(Proof::Password));
     }
@@ -732,11 +730,9 @@ enum Checked {
 
 /// The password and post-password checks of [`check_password_login`].
 fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, now: i64) -> Result<Checked, Error> {
-    // A legacy hash checks in microseconds; the argon2 burn keeps it as slow as an unknown user, so
-    // the time does not tell which usernames exist.
-    if legacy_hash(account) {
-        password::burn_verify(password);
-    }
+    // A legacy hash checks in microseconds, and one made at a lower cost sooner than one at the conf's; the rest of the
+    // work keeps each as slow as an unknown user, so the time does not tell which usernames exist.
+    burn_rest(account, password);
     if !password_ok(account, password)? {
         let user_id = text_field(account, "userId");
         if !user_id.is_empty() {
@@ -3201,9 +3197,7 @@ fn reauth_password(user_id: &str, password: &str) -> Result<(), Error> {
         }
         LoginCheck::wait(user_id);
     };
-    if legacy_hash(&account) {
-        password::burn_verify(password);
-    }
+    burn_rest(&account, password);
     if !password_ok(&account, password)? {
         increment_failed(&facade, user_id)?;
         return Err(Error::new(INVALID_LOGIN));
@@ -3698,6 +3692,15 @@ fn link_visit(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     visit.set("userId", Value::string(user_id));
     visit.update(facade)?;
     Ok(())
+}
+
+/// What the check of `password` against the account's stored hash takes less than one at the conf's cost.
+fn burn_rest(account: &EntityValue, password: &str) {
+    password::burn_rest(
+        password,
+        &text_field(account, "currentPassword"),
+        &text_field(account, "passwordHashType"),
+    );
 }
 
 fn legacy_hash(account: &EntityValue) -> bool {
