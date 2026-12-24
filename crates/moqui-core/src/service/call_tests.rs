@@ -1170,6 +1170,83 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
 }
 
+/// A parameter for a record takes one that was found, alone, in a list or as an entry of a map, from a screen or a
+/// request; what else is given for it is as if it were not given, and the service finds the record. A service passes
+/// another what it has.
+#[test]
+fn a_parameter_for_a_record_takes_one_that_was_found() {
+    let (facade, ctx) = seeded_context(&[("R1", "one"), ("R2", "two")]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let path = write_fixture(
+        "record-parameters",
+        r#"<services><service verb="check" noun="Records"><in-parameters>
+                <parameter name="testId"/><parameter name="record" type="EntityValue"/>
+                <parameter name="records" type="EntityList"/>
+                <parameter name="listed" type="List"><parameter name="one" type="org.moqui.entity.EntityValue"/></parameter>
+                <parameter name="given" type="Map"><parameter name="record" type="EntityValue"/><parameter name="note"/></parameter>
+            </in-parameters></service></services>"#,
+    );
+    let (defs, failures) = super::super::define::definitions_in(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let clean = |fields: &[(&str, Value)], outside: bool| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::validate::clean(&defs[0], std::borrow::Cow::Owned(params), Some(&facade), outside).unwrap()
+    };
+    let found = facade.find("moqui.test.TestEntity").unwrap().list().unwrap();
+    let object = |value| Value::Object(moqui_lib::object::HostObject(value));
+    let record = object(Arc::new(Mutex::new(found.values()[0].clone())));
+    let list = object(Arc::new(found.clone()));
+    let entry = |record: Value| {
+        let entries = [
+            ("record".to_string(), record),
+            ("note".to_string(), Value::string("kept")),
+        ];
+        Value::Map(entries.into_iter().collect())
+    };
+    let kept = clean(
+        &[
+            ("testId", Value::string("R1")),
+            ("record", record.clone()),
+            ("records", list),
+            ("listed", Value::List(vec![record.clone(), record.clone()])),
+            ("given", entry(record.clone())),
+        ],
+        true,
+    );
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    let Some(Value::Map(given)) = kept.get("given") else {
+        panic!("{kept:?}")
+    };
+    assert!(matches!(given.get("record"), Some(Value::Object(_))), "{given:?}");
+    for other in [
+        Value::string("R1"),
+        Value::Bool(true),
+        entry(Value::Null),
+        Value::List(vec![Value::string("R1")]),
+        Value::List(vec![record.clone(), Value::string("R1")]),
+    ] {
+        let fields = [
+            ("testId", Value::string("R1")),
+            ("record", other.clone()),
+            ("records", other.clone()),
+            ("listed", other.clone()),
+            ("given", entry(other.clone())),
+        ];
+        let taken = clean(&fields, true);
+        assert_eq!(taken.keys().collect::<Vec<_>>(), ["given", "testId"], "{other:?}");
+        let Some(Value::Map(given)) = taken.get("given") else {
+            panic!("{taken:?}")
+        };
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["note"], "{other:?}");
+    }
+    let within = clean(&[("record", entry(Value::Null))], false);
+    assert!(matches!(within.get("record"), Some(Value::Map(_))), "{within:?}");
+}
+
 /// The framework's staged SystemMessage status (`SmsgStaged`, ServiceEntities.xml): a staged message goes to Consuming
 /// and back, or is cancelled, and goes nowhere else (Commerce F162).
 #[test]

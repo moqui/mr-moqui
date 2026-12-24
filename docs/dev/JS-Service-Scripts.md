@@ -57,8 +57,8 @@ service sees its own parameters and nothing of its caller (`IsolatedContext`, as
   given, and still converts the declared ones.
 - **A parameter for a record takes a record.** One declared `type="EntityValue"` (or `EntityList`, or a list of them)
   saves a service the find its caller has made. In a call that comes from no service (a transition, REST, an agent's
-  tool) it takes only an entity value that was found; a map or a list of maps there is dropped with a warning in the
-  log, and the service finds the record itself.
+  tool) it takes only an entity value that was found, or a list of them; anything else there (a map, an ID, a list of
+  either) is dropped with a warning in the log, and the service finds the record itself.
 - **An entity-auto call writes related records too.** A map, or a list of maps, under the name of a relationship
   the entity declares is stored with it, when that is `mutable` (a type many one is unless it says not, a type one only
   when it says so). An entity that only its own services write (a user's groups and login keys, for one) is refused
