@@ -9,8 +9,9 @@
 //   secret as an authenticator app does (a code works once, and a sign-in takes the next step's). The maker is in ADMIN
 //   as well, for the entity REST, and DEPLOY_TEST_ROWS lets the group view the instance, action and run rows there,
 //   which no artifact group of the framework has (System's screens read them). Both in
-//   DEPLOY_TEST_ADMIN (INSTANCE_ADMIN and VAULT_ADMIN, sealed permissions, granted here with authorization off as a data
-//   load grants them), which is the environment's approver group too;
+//   DEPLOY_TEST_ADMIN (INSTANCE_ADMIN and VAULT_ADMIN), which is the environment's approver group too. The accounts, the
+//   group and its grants are the data file test/data/InstanceDeployTestData.xml: a sealed permission is granted by a load
+//   of a data file or by its holder, not by authorization off;
 // - the environment deploytest: its operational vault deploytest-vault (the spec makes the vault, with that id, in its
 //   members' clients), a required pipeline release, a single-person deploy, an automatic unseal by transit;
 // - the component repository mr-home (https://github.com/moqui/mr-home, a public one with a component and no code: a
@@ -30,6 +31,7 @@
 const MR_HOME_URL = "https://github.com/moqui/mr-home.git"
 const MR_HOME_COMMIT = "d3c054c2b4fa3da83ce009df0ec3fb14dca7e82f"
 const GROUP = "DEPLOY_TEST_ADMIN"
+const TEST_DATA = "component://framework/test/data/InstanceDeployTestData.xml"
 // username, password, factor id, the TOTP secret (base32 of 20 bytes; InstanceDeploy.spec.js holds the same)
 const USERS = [
     ["deploy.maker", "Saffron-quartz-51!", "DEPLOY_TEST_MAKER", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
@@ -55,37 +57,17 @@ function put(entity, fields) {
 spec({
     setupSpec() {
         sys(() => {
-            put("moqui.security.UserGroup", { userGroupId: GROUP, description: "InstanceDeploy: instance and vault admins" })
-            for (const permission of ["INSTANCE_ADMIN", "VAULT_ADMIN"]) {
-                if (one("moqui.security.UserGroupPermission", { userGroupId: GROUP, userPermissionId: permission }) == null) {
-                    put("moqui.security.UserGroupPermission", { userGroupId: GROUP, userPermissionId: permission, fromDate: ec.user.nowTimestamp })
-                }
-            }
+            const failures = []
+            ec.entity.makeDataLoader().location(TEST_DATA).load([], failures)
+            if (failures.length) throw new Error(`Could not load ${TEST_DATA}: ${failures.map((failure) => failure.reason).join("; ")}`)
             for (const [username, password, factorId, secret] of USERS) {
-                const existing = one("moqui.security.UserAccount", { username })
-                const userId = existing != null ? existing.userId : call("org.moqui.impl.UserServices.create#UserAccount",
-                    { username, newPassword: password, newPasswordVerify: password, userFullName: username }).userId
-                const account = one("moqui.security.UserAccount", { userId })
+                const account = one("moqui.security.UserAccount", { username })
                 account.setFields({ currentPassword: ec.user.hashPassword(password), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N",
                     requirePasswordChange: "N", disabled: "N", successiveFailedLogins: 0, disabledDateTime: null }, true, null, null)
                 account.update()
-                put("moqui.security.UserAuthcFactor", { factorId, userId, factorTypeEnumId: "UafTotp", factorOption: secret,
+                put("moqui.security.UserAuthcFactor", { factorId, userId: account.userId, factorTypeEnumId: "UafTotp", factorOption: secret,
                     fromDate: ec.user.nowTimestamp, thruDate: null, needsValidation: "N" })
-                // the maker reads the rows over entity REST, which ADMIN reaches; the rows themselves are in no artifact
-                // group (System's screens read them), so DEPLOY_TEST_ROWS below lets this group view them
-                for (const group of username == "deploy.maker" ? [GROUP, "ADMIN"] : [GROUP]) {
-                    if (one("moqui.security.UserGroupMember", { userId, userGroupId: group }) == null) {
-                        put("moqui.security.UserGroupMember", { userId, userGroupId: group, fromDate: ec.user.nowTimestamp })
-                    }
-                }
             }
-            put("moqui.security.ArtifactGroup", { artifactGroupId: "DEPLOY_TEST_ROWS", description: "InstanceDeploy: the rows it reads" })
-            for (const entity of ["moqui.server.instance.AppInstance", "moqui.server.instance.InstanceAction", "moqui.resource.GitPipelineRun"]) {
-                put("moqui.security.ArtifactGroupMember", { artifactGroupId: "DEPLOY_TEST_ROWS", artifactName: entity, artifactTypeEnumId: "AT_ENTITY",
-                    nameIsPattern: "N", inheritAuthz: "N" })
-            }
-            put("moqui.security.ArtifactAuthz", { artifactAuthzId: "DEPLOY_TEST_ROWS_VIEW", userGroupId: GROUP, artifactGroupId: "DEPLOY_TEST_ROWS",
-                authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW" })
             put("moqui.server.instance.InstanceEnvironment", { environmentId: "deploytest", environmentName: "InstanceDeploy acceptance",
                 environmentTypeEnumId: "IetDemo", vaultId: "deploytest-vault", approverUserGroupId: GROUP, requiredPipeline: "release",
                 singlePersonDeploy: "Y", machineAccess: "N", unsealPolicyEnumId: "IupAutomatic", unsealMethod: "transit" })
@@ -106,12 +88,16 @@ feature("the InstanceDeploy rows are there, and its users sign in with a passwor
     when() {
         return sys(() => ({
             users: USERS.map(([username, , factorId]) => ({ account: one("moqui.security.UserAccount", { username }), factor: one("moqui.security.UserAuthcFactor", { factorId }) })),
+            permissions: Array.from(ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", GROUP).list()).map((row) => row.userPermissionId),
+            members: Array.from(ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).list()).map((row) => row.userId),
             environment: one("moqui.server.instance.InstanceEnvironment", { environmentId: "deploytest" }),
             run: one("moqui.resource.GitPipelineRun", { pipelineRunId: "deploytest-release" }),
         }))
     },
-    then({ users, environment, run }) {
+    then({ users, permissions, members, environment, run }) {
         users.every((user) => user.account != null && user.account.disabled == "N" && user.factor != null && user.factor.thruDate == null)
+        permissions.sort().join() == "INSTANCE_ADMIN,VAULT_ADMIN"
+        users.every((user) => members.includes(user.account.userId))
         environment.vaultId == "deploytest-vault"
         run.statusId == "GciSuccess"
     },

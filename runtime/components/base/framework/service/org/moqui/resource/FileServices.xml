@@ -2952,9 +2952,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (now.reasonCode === 'preparing') { state = 'preparing'; return }
             if (now.reasonCode !== 'notReady') { state = 'unavailable'; reasonCode = now.reasonCode ?? 'failed'; message = now.message ?? null; return }
             if (!start) { state = 'notReady'; return }
-            // made on a service worker, never in this request; one job however many ask (get#MediaVariant's variants)
-            ec.service.async().name('org.moqui.media.MediaServices.get#MediaVariant').parameters(Object.assign({queueWaitSeconds: 30}, variant))
-                .disableAuthz().call()
+            // made on a service worker, never in this request; one job however many ask (get#MediaVariant's variants). The worker
+            // runs it as the user with authorization on, so it is given the drive and path, whose access it checks, not the location
+            ec.service.async().name('org.moqui.media.MediaServices.get#MediaVariant')
+                .parameters({queueWaitSeconds: 30, driveId: driveId, path: path, preset: variant.preset}).call()
             state = 'preparing'
         ]]></script></actions>
     </service>
