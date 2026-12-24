@@ -1595,8 +1595,8 @@
             Object.keys(merged).forEach((key) => {
                 const value = merged[key];
                 if (value === null || value === undefined || value === "" || key === "moquiSessionToken") return;
-                if (Array.isArray(value)) value.forEach((item) => pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(item)));
-                else pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+                if (Array.isArray(value)) value.forEach((item) => pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(item))));
+                else pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(value)));
             });
             return pairs.join("&");
         },
@@ -3171,8 +3171,8 @@
     const appendFormValue = (formData, key, value, set) => {
         if (Array.isArray(value)) value.forEach((item) => appendFormValue(formData, key, item, false));
         else if (root.Blob && value instanceof root.Blob) formData.append(key, value);
-        else if (set) formData.set(key, value === null || value === undefined ? "" : value);
-        else formData.append(key, value === null || value === undefined ? "" : value);
+        else if (set) formData.set(key, value === null || value === undefined ? "" : moqui.sentNumber(value));
+        else formData.append(key, value === null || value === undefined ? "" : moqui.sentNumber(value));
     };
 
     // whether a transition's answer carries errors or validation errors

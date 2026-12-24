@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use moqui_lib::codec::{fnv1a, fnv1a_extend};
+use moqui_lib::format;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
@@ -691,6 +692,25 @@ fn send_json(body: serde_json::Value, extra: Vec<(String, String)>) {
     );
 }
 
+/// `value` as the package has it ([`script::template::unwrap_json`]). The page cannot tell a decimal, which is text there,
+/// from a code or a name, so a link or a form it makes sends the text as it is: the text is the one to send
+/// ([`crate::l10n::sent_text`]), `1.2340` for 1.234 where the user's locale would read that as 1,234.
+fn package_json(value: &Value) -> serde_json::Value {
+    let may_have_decimal = matches!(
+        value,
+        Value::Decimal(_) | Value::List(_) | Value::Map(_) | Value::Object(_)
+    );
+    let locale = if may_have_decimal {
+        crate::l10n::locale()
+    } else {
+        String::new()
+    };
+    if !format::groups_with_point(&locale) {
+        return script::template::unwrap_json(value);
+    }
+    script::template::unwrap_json_with(value, &|number| format::sent_decimal(number.to_string(), &locale))
+}
+
 /// The context as plain JSON: an entity value is its map, a decimal a string, and what has no plain form (a find, a file) is left out.
 fn unwrap_context() -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
@@ -701,7 +721,7 @@ fn unwrap_context() -> serde_json::Map<String, serde_json::Value> {
         {
             continue;
         }
-        out.insert(key, script::template::unwrap_json(&value));
+        out.insert(key, package_json(&value));
     }
     out
 }
@@ -715,7 +735,7 @@ fn unwrap_map(map: &moqui_lib::object::ValueMap) -> serde_json::Value {
         {
             continue;
         }
-        out.insert(key.clone(), script::template::unwrap_json(value));
+        out.insert(key.clone(), package_json(value));
     }
     serde_json::Value::Object(out)
 }
@@ -826,7 +846,7 @@ fn single_form_extras(
                 match outcome {
                     Ok(()) => {
                         if let Some(value) = script::context_value(&target) {
-                            extras.insert(target, script::template::unwrap_json(&value));
+                            extras.insert(target, package_json(&value));
                         }
                     }
                     Err(err) => tracing::warn!("set {target} in field {field_name} of {name}: {err}"),
@@ -893,7 +913,7 @@ fn collect_widget(
 ) {
     match widget_text(state, widget) {
         Ok(Some((key, value))) => {
-            out.insert(key, script::template::unwrap_json(&value));
+            out.insert(key, package_json(&value));
         }
         Ok(None) => {}
         Err(error) => tracing::error!(%error, form = form_name, field = field_name, "field text unavailable"),
@@ -1315,7 +1335,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         for (suffix, header) in PAGE_SUFFIXES.iter().zip(PAGE_HEADERS) {
             let key = format!("{}{suffix}", instance.list_name);
             if let Some(value) = script::context_value(&key) {
-                body.insert(key, script::template::unwrap_json(&value));
+                body.insert(key, package_json(&value));
                 headers.push((header.to_string(), moqui_lib::object::to_plain_string(&value)));
             }
         }
@@ -1329,7 +1349,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         for suffix in HEADER_SUFFIXES {
             let key = format!("{field_name}{suffix}");
             if let Some(value) = script::context_value(&key).filter(|value| !value.is_null()) {
-                body.insert(key, script::template::unwrap_json(&value));
+                body.insert(key, package_json(&value));
             }
         }
     }
@@ -1383,8 +1403,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
     }
     for key in ["orderByField", "pageIndex", "pageSize", "formListFindId"] {
         if let Some(value) = script::context_value(key).filter(|value| !value.is_null()) {
-            body.entry(key.to_string())
-                .or_insert_with(|| script::template::unwrap_json(&value));
+            body.entry(key.to_string()).or_insert_with(|| package_json(&value));
         }
     }
     // Lookups of the widgets in the columns, in the scope of the screen.

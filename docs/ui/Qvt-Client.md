@@ -1016,8 +1016,9 @@ locale: given `65,000` it shows an empty field. So for that:
   the page sends a number input's `1.234` as `1.2340` (`moqui.sendNumbers` of `MoquiLib.js`, for `m-form` and `m-form-link`;
   `sentNumber` of `moqui-html.js`; the terminal client's `sent_number`).
 - A hidden value and a link parameter that is a decimal is written the same way on the server, `1.2340` where a dot groups
-  digits (`l10n::sent_text`; a macro passes `sent` to `sri.getFieldValuePlainString`). A decimal's text in a script, or in the
-  data of a server-static screen, is only text: a link the browser makes there sends it as it is.
+  digits (`l10n::sent_text`; a macro passes `sent` to `sri.getFieldValuePlainString`). So is a decimal in the data of a
+  server-static screen (`package_json` in `statics.rs`), whose links and forms the browser makes: there it is text, which
+  the page cannot tell from a code. A number the page has as a number is written so as it is sent (`moqui.sentNumber`).
 
 A form's number text is read by the user's locale wherever it goes: a service parameter, an entity-auto service with no
 parameters of its own (`form_number` in `service/call.rs`), and a find form. In a JSON body an entity-auto service reads a

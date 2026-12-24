@@ -339,6 +339,11 @@ pub fn sent_decimal(plain: String, locale: &str) -> String {
     }
 }
 
+/// Whether [`sent_decimal`] changes any number in `locale`: whether it groups digits with a `.`.
+pub fn groups_with_point(locale: &str) -> bool {
+    separators(locale).0.contains('.')
+}
+
 /// A number written for `locale`, as Java's `BigDecimalValidator` reads it: the locale's grouping separator (or a
 /// space) is dropped and its decimal separator is the point. A leading `-` or `+` is the sign. None for text that is
 /// not a number. Unlike Java, text that is a number only with a `.` before its fraction is that number where `.` groups

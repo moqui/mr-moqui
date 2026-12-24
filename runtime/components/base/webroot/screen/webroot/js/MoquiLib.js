@@ -182,7 +182,7 @@
                 const value = obj[key];
                 (Array.isArray(value) ? value : [value]).forEach((item) => {
                     if (item === null || item === undefined) return;
-                    parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(item));
+                    parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(moqui.sentNumber(item)));
                 });
             });
             return parts.join("&");
@@ -308,6 +308,8 @@
                 if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
             });
         },
+        // A value as a request sends it: a number (not a text) of a script or of a screen's data written as sendNumbers writes one.
+        sentNumber: (value) => (moqui.decimalSeparator !== "." && typeof value === "number" && /^-?\d{1,3}\.\d{3}$/.test(String(value)) ? value + "0" : value),
         // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
         // it groups with a space in de_AT and pt_PT, and gives none for 1000.5 in Spanish. Without that file, the browser's.
         setNumberSeparators: (locale) => {

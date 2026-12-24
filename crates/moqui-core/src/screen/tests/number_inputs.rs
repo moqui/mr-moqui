@@ -241,8 +241,9 @@ const RECORD: &str = r##"<screen require-authentication="false"STATIC>
         <service-call name="update#moqui.test.TestEntity"/>
         <default-response type="none"/>
     </transition>
-    <actions><script>fieldValues = {testId: 'N1', testNumberDecimal: toDecimal('65000'), testNumberInteger: 65000,
-        testCurrencyAmount: toDecimal('2.345'), testCurrencyPrecise: toDecimal('1.234'), testNumberFloat: 7.125}</script></actions>
+    <actions client-context="parts"><script>fieldValues = {testId: 'N1', testNumberDecimal: toDecimal('65000'), testNumberInteger: 65000,
+        testCurrencyAmount: toDecimal('2.345'), testCurrencyPrecise: toDecimal('1.234'), testNumberFloat: 7.125}
+        parts = [{weight: toDecimal('1.234'), code: '1.234'}]</script></actions>
     <widgets>
         <form-single name="Record" transition="save">
             <field name="testId"><default-field><hidden/></default-field></field>
@@ -370,5 +371,13 @@ fn a_server_static_form_shows_and_sends_its_numbers_as_the_other_modes_do() {
             .collect();
         texts.sort_unstable();
         assert_eq!(texts, expected, "{locale}: {package}");
+        // a link of the page is made of the data's own text, at any depth, where a code that looks like a number stays as it is
+        let sent = if locale == "de-DE" { "1.2340" } else { "1.234" };
+        let given = &package["fieldValues"];
+        assert_eq!(given["testCurrencyPrecise"], sent, "{locale}: {package}");
+        assert_eq!(given["testNumberDecimal"], "65000", "{locale}: {package}");
+        assert_eq!(given["testNumberFloat"], 7.125, "{locale}: {package}");
+        assert_eq!(package["parts"][0]["weight"], sent, "{locale}: {package}");
+        assert_eq!(package["parts"][0]["code"], "1.234", "{locale}: {package}");
     }
 }

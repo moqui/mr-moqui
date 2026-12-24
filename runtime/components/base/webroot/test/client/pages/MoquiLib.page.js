@@ -140,8 +140,11 @@ test("a number input's decimal of three places is sent with a zero after it wher
     const sent = () => { const data = new FormData(form); moqui.sendNumbers(form, data); return Object.fromEntries(data.entries()); };
     moqui.setNumberSeparators("de-DE");
     assert.deepEqual(sent(), { weight: "1.2340", amount: "65000.5", count: "65000", text: "1.234" });
+    // a number of a script or of a screen's data in a request's parameters; a text is a code or a name, sent as it is
+    assert.equal(moqui.objToSearch({ weight: 1.234, codes: ["1.234", 7.125], count: 65000, half: 0.5 }), "weight=1.2340&codes=1.234&codes=7.1250&count=65000&half=0.5");
     moqui.setNumberSeparators("en-US");
     assert.equal(sent().weight, "1.234");
+    assert.equal(moqui.objToSearch({ weight: 1.234 }), "weight=1.234");
 });
 
 test("the $mq global is the library, for the field rules the server writes", () => {
