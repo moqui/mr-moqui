@@ -461,11 +461,12 @@ from is posted with the others.
   null one, one with what the screen knows beforehand, or a copy, `Object.assign({}, task.getMap(), {workEffortId: null})`.
   **The map of a record that is there must have its key.** A form without it would post what it shows as new, over what
   someone else changed meanwhile, so saving it is refused with a fault of the form, and the log names the entity; so is a new
-  record whose service leaves out `isCreate`. Opening a record that has no value gives it none, and does not ask for it. A
-  field for some types of record shows and is required by the form's own type field when that is an input, else by the
-  record's type. The form also posts what its fields started from and the screen they were chosen for, in two hidden fields,
-  so the transition passes all of `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a
-  shared screen need not know where it is shown.
+  record whose service leaves out `isCreate`. A copy whose form shows a custom field as a `<display/>` of its own gives that
+  `also-hidden="false"`: it posts the value else, which is refused for a user who may not change the field. Opening a record
+  that has no value gives it none, and does not ask for it. A field for some types of record shows and is required by the
+  form's own type field when that is an input, else by the record's type. The form also posts what its fields started from
+  and the screen they were chosen for, in two hidden fields, so the transition passes all of `ec.web.parameters` on to its
+  service, as [above](#the-values-of-a-record), and one of a shared screen need not know where it is shown.
 - **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
   choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
   compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
@@ -488,6 +489,14 @@ whatever the widget shows.
 A label, a help text and an option are shown as written: nothing in them is run. The fields are added for each render, as
 who sees them is the user's; a form that gets none is the one its screen has, and costs what it did. In the qvt mode such a
 screen is not one with a static template.
+
+### Limits
+
+- **Choices that are no option.** In the html mode a form shows only the options of a field of several choices. A stored
+  value that is none of them, which only an import can bring, is lost when the form is saved. The other modes keep it.
+- **Documents of the audit log.** A field that is in a data document cannot be limited to groups. A document of the audit
+  log's own (`moqui.entity.EntityAuditLog`) does not name the field, so it does not stop the limit, and what its index took
+  in before the limit stays there until the document is indexed again. No document of the framework's is one.
 
 ## Tests
 

@@ -43,6 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-single>
         <form-single name="Copy" map="copied" transition=".">
             <field name="testTypeEnumId"><default-field><hidden/></default-field></field>
+            <field name="customFields.pieces" from="copied.customFields?.pieces"><default-field title="Pieces"><display also-hidden="false"/></default-field></field>
             <auto-fields-custom entity-name="moqui.test.TestCustomLocked" screen-path="customFieldsTest/Record"/>
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
         </form-single>
