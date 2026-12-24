@@ -2912,8 +2912,8 @@ along with this software (see the LICENSE.md file). If not, see
                 period or three by their class (docs/security/Key-Policy.md); 0 warns of none. Read at each view of the
                 screens.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rotate-due-keys" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Whether
-                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, as Rotate on System ›
-                Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
+                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, or that has sealed a
+                quarter of the values one key may, as Rotate on System › Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
                 job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
                 long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md

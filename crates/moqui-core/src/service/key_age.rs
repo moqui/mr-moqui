@@ -14,8 +14,8 @@
 
 //! The age of the server's keys and secrets against the policy (docs/security/Key-Policy.md "When each is replaced"):
 //! `org.moqui.admin.OperationServices.check#KeyAges`, the readiness provider `admin.keyAges`, warns of each key of the
-//! keyring and each secret the server keeps in its store that is past its age; `rotate#DueKeys`, a daily job, rotates
-//! the keyring's keys that are, while `seal@rotate-due-keys` is on (off as shipped). A secret given by the conf files,
+//! keyring and each secret the server keeps in its store that is past its age, and of an encryption key near the most values
+//! one key may seal; `rotate#DueKeys`, a daily job, rotates the keyring's keys that are either, while `seal@rotate-due-keys` is on (off as shipped). A secret given by the conf files,
 //! the environment or `seal.json` has no date the server knows, so nothing warns of it. Never a key or a value.
 
 use std::collections::BTreeMap;
@@ -104,6 +104,11 @@ fn overdue(purposes: &[serde_json::Value], kept: &[(String, i64)], now: i64, pol
     out
 }
 
+/// Whether the key the purpose is written under has sealed so many values that it is to be replaced, whatever its age.
+fn is_near_limit(purpose: &serde_json::Value) -> bool {
+    purpose["activeNearLimit"] == true
+}
+
 /// The keyring's purposes with their ages, as the Keys screen has them.
 fn purposes_of(ring: &keyring::Ring, now: i64, policy: i64) -> Result<Vec<serde_json::Value>, LibError> {
     let rows = keyring::inventory(&ring.keeper, &ring.facade).map_err(|err| LibError::new(err.message()))?;
@@ -115,7 +120,7 @@ fn localized(text: &str) -> String {
 }
 
 /// `check#KeyAges`, answering the readiness contract's checks and changing nothing: a warning `KEYS_OVERDUE` that names
-/// each key and secret past its age, else ready. Refuses (`PERMISSION_DENIED`) a caller with no `ADMIN_OPERATION_VIEW`.
+/// each key and secret past its age and each key near the most values one may seal, else ready. Refuses (`PERMISSION_DENIED`) a caller with no `ADMIN_OPERATION_VIEW`.
 fn check_key_ages(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -135,20 +140,40 @@ fn check_key_ages(
     let (now, policy) = (now_millis(), policy_days());
     let (late, message) = match keyring::ring() {
         None => (
-            Vec::new(),
+            false,
             localized("This server has no seal, so the age of its keys is not known"),
         ),
-        Some(_) if policy <= 0 => (Vec::new(), localized("No age is set (seal@key-rotation-days is 0)")),
         Some(ring) => {
             let kept = secrets::ages(&ring.facade).map_err(|err| LibError::new(err.message()))?;
-            let late = overdue(&purposes_of(&ring, now, policy)?, &kept, now, policy);
-            let names: Vec<String> = late.iter().map(|one| format!("{} ({})", one.name, one.days)).collect();
-            let message = if late.is_empty() {
-                localized("No key or secret the server keeps is past its age")
+            let purposes = purposes_of(&ring, now, policy)?;
+            let past: Vec<String> = overdue(&purposes, &kept, now, policy)
+                .iter()
+                .map(|one| format!("{} ({})", one.name, one.days))
+                .collect();
+            let near: Vec<&str> = purposes
+                .iter()
+                .filter(|purpose| is_near_limit(purpose))
+                .filter_map(|purpose| purpose["purpose"].as_str())
+                .collect();
+            let mut parts = Vec::new();
+            if !past.is_empty() {
+                parts.push(format!("{}: {}", localized("Past their age, in days"), past.join(", ")));
+            }
+            if !near.is_empty() {
+                parts.push(format!(
+                    "{}: {}",
+                    localized("Near the most values one key may seal"),
+                    near.join(", ")
+                ));
+            }
+            let message = if !parts.is_empty() {
+                parts.join(". ")
+            } else if policy <= 0 {
+                localized("No age is set (seal@key-rotation-days is 0)")
             } else {
-                format!("{}: {}", localized("Past their age, in days"), names.join(", "))
+                localized("No key or secret the server keeps is past its age")
             };
-            (late, message)
+            (!parts.is_empty(), message)
         }
     };
     let mut check = ValueMap::default();
@@ -156,14 +181,14 @@ fn check_key_ages(
     check.insert("title".to_string(), Value::string(localized("Age of keys and secrets")));
     check.insert(
         "state".to_string(),
-        Value::string(if late.is_empty() { "ready" } else { "warning" }),
+        Value::string(if late { "warning" } else { "ready" }),
     );
     check.insert(
         "reasonCode".to_string(),
-        if late.is_empty() {
-            Value::Null
-        } else {
+        if late {
             Value::string("KEYS_OVERDUE")
+        } else {
+            Value::Null
         },
     );
     check.insert("message".to_string(), Value::string(message));
@@ -174,11 +199,11 @@ fn check_key_ages(
     )]))
 }
 
-/// The purposes to rotate now: past the policy, and not already waiting for the members of a cluster.
+/// The purposes to rotate now: past the policy or near the most values one key may seal, and not already waiting for the members of a cluster.
 fn due(purposes: &[serde_json::Value]) -> Vec<String> {
     purposes
         .iter()
-        .filter(|purpose| purpose["overdue"] == true)
+        .filter(|purpose| purpose["overdue"] == true || is_near_limit(purpose))
         .filter(|purpose| {
             !purpose["versionList"]
                 .as_array()
@@ -191,7 +216,8 @@ fn due(purposes: &[serde_json::Value]) -> Vec<String> {
 }
 
 /// Rotates each purpose of `ring` that is [`due`] at `now` under a policy of `policy` days: those rotated, and those that
-/// failed.
+/// failed. A rotation that stopped once its version was written, which is then of today and not due, is finished first
+/// ([`keyring::finish`]).
 fn rotate_past(
     ring: &keyring::Ring,
     facade: &EntityFacade,
@@ -199,7 +225,18 @@ fn rotate_past(
     policy: i64,
 ) -> Result<(Vec<String>, Vec<String>), LibError> {
     let (mut rotated, mut failed) = (Vec::new(), Vec::new());
-    for purpose in due(&purposes_of(ring, now, policy)?) {
+    let purposes = purposes_of(ring, now, policy)?;
+    for purpose in purposes.iter().filter_map(|purpose| purpose["purpose"].as_str()) {
+        match keyring::finish(&ring.keeper, &ring.facade, purpose) {
+            Ok(None) => {}
+            Ok(Some(_)) => audit_rotation(facade, purpose, "a rotation that had stopped was finished"),
+            Err(err) => {
+                tracing::error!(error = %err, "the keyring's {purpose} key was not looked at for a rotation that stopped");
+                failed.push(purpose.to_string());
+            }
+        }
+    }
+    for purpose in due(&purposes) {
         match keyring::rotate(&ring.keeper, &ring.facade, &purpose, false) {
             Ok(done) => {
                 let how = if done.pending {
@@ -225,7 +262,7 @@ fn rotate_past(
 }
 
 /// `rotate#DueKeys`, the daily job: while `seal@rotate-due-keys` is on, each key of the keyring past
-/// `seal@key-rotation-days` is rotated as `rotate#Key` rotates it, never in an emergency. The job runs on one member of a
+/// `seal@key-rotation-days`, or near the most values one may seal, is rotated as `rotate#Key` rotates it, never in an emergency. The job runs on one member of a
 /// cluster; there the new version waits until every live member has loaded it (`keyring::rotate`), and a purpose
 /// that waits is left alone. One that fails is logged, told and tried again the next day; the others go on. Each is an
 /// audit row and a security event, and the administrators are told. A signed-in caller needs KEY_ROTATE.
@@ -256,11 +293,11 @@ fn rotate_due_keys(
 fn tell(rotated: &[String], failed: &[String]) {
     let mut parts = Vec::new();
     if !rotated.is_empty() {
-        parts.push(format!("Keys rotated at their age: {}", rotated.join(", ")));
+        parts.push(format!("Keys rotated, being due: {}", rotated.join(", ")));
     }
     if !failed.is_empty() {
         parts.push(format!(
-            "Keys past their age not rotated, see the log: {}",
+            "Keys that are due not rotated, see the log: {}",
             failed.join(", ")
         ));
     }

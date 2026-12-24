@@ -30,8 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the decrypt log is kept seal@secret-access-retention-days: older rows are deleted each night -->
     <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
             serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>
-    <!-- does nothing until seal@rotate-due-keys is on: then each key of the keyring past seal@key-rotation-days is rotated, and
-        the administrators are told -->
+    <!-- does nothing until seal@rotate-due-keys is on: then each key of the keyring past seal@key-rotation-days, or near
+        the most values one may seal, is rotated, and the administrators are told -->
     <moqui.service.job.ServiceJob jobName="rotate_DueKeys_daily" description="Rotate the keyring's keys past their age, when turned on"
             serviceName="org.moqui.admin.OperationServices.rotate#DueKeys" cronExpression="0 10 4 * * ?" paused="N"/>
     <moqui.security.user.NotificationTopic topic="KeyRotation" inboxEnumId="NinUpdates"

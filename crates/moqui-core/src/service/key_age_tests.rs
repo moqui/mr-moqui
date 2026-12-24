@@ -113,6 +113,15 @@ fn a_key_past_its_age_is_rotated_once_and_the_others_stay() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A key that has sealed about as many values as one may is due whatever its age, and one that is no longer written under is
+/// not, or it would be rotated each day.
+#[test]
+fn a_key_near_the_most_values_it_may_seal_is_due() {
+    let line = |active: bool| serde_json::json!({"purpose": "field", "overdue": false, "nearLimit": true, "activeNearLimit": active, "versionList": []});
+    assert_eq!(due(&[line(true)]), ["field"]);
+    assert!(due(&[line(false)]).is_empty());
+}
+
 /// A purpose whose rotation waits for the members of a cluster is not rotated again by the next run.
 #[test]
 fn a_pending_rotation_is_left_to_the_members() {
