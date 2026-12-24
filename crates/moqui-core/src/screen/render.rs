@@ -986,21 +986,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
 
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
-    let _frame = ContextFrame::push();
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
     // service call read
-    for (name, value) in job.parameters {
-        if name == "context" {
-            continue;
-        }
-        script::set_context_name(name, value.clone())?;
-    }
-    for (name, value) in &info.inline_parameters {
-        if name != "context" && !job.parameters.contains_key(name) {
-            script::set_context_name(name, Value::string(value))?;
-        }
-    }
+    let _frames = push_request_values(job, &info)?;
 
     if info.target_transition_name.is_some() {
         if job.screens_only {
@@ -2667,6 +2656,38 @@ fn set_all_parameters(info: &ScreenUrlInfo, transition: &TransitionDef) -> Resul
         }
     }
     Ok(())
+}
+
+/// The request's values in the context: those of a name that a screen on the path or the transition declares as a
+/// `parameter` are the screens', any other is the request's own until something sets it
+/// ([`script::RequestFrames`]).
+fn push_request_values(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<script::RequestFrames, Error> {
+    let mut sent = moqui_lib::object::ValueMap::default();
+    for (name, value) in job.parameters {
+        sent.insert(name.clone(), value.clone());
+    }
+    for (name, value) in &info.inline_parameters {
+        if !job.parameters.contains_key(name) {
+            sent.insert(name.clone(), Value::string(value));
+        }
+    }
+    let mut declared = moqui_lib::object::ValueMap::default();
+    if !sent.is_empty() {
+        let transition = info.transition(Some(job.method));
+        let parameters = info
+            .path_defs
+            .iter()
+            .flat_map(|def| def.parameters.iter())
+            .chain(info.target_screen.parameters.iter())
+            .chain(transition.iter().flat_map(|transition| transition.parameters.iter()));
+        // one with a from or a value is set when its screen runs
+        for parameter in parameters.filter(|parameter| parameter.from.is_none() && parameter.value.is_none()) {
+            if let Some(value) = sent.shift_remove(&parameter.name) {
+                declared.insert(parameter.name.clone(), value);
+            }
+        }
+    }
+    script::RequestFrames::push(sent, declared)
 }
 
 pub(super) fn parameter_value(parameter: &ParameterDef) -> Result<Option<Value>, Error> {
