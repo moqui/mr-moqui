@@ -1211,6 +1211,32 @@ fn webapp_root_url_keeps_a_root_screen_host_of_the_request() {
     }
 }
 
+/// ASVS 4.2.2: what a script says of the body's length and framing is left out of the response, which the server frames by
+/// the body it sends; a header of any other name is the script's.
+#[test]
+fn a_scripts_framing_headers_are_not_the_responses() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _web = crate::web::install(BTreeMap::new());
+    crate::web::set_request(Arc::new(WebRequest::new("GET", "/apps/file")), bytes::Bytes::new());
+    crate::script::run_script(
+        "const response = ec.web.response;
+        for (const [name, value] of [['Content-Length', '3'], ['transfer-encoding', 'chunked'], ['Connection', 'close'], ['Upgrade', 'x'], ['X-Kept', '1']]) {
+            response.setHeader(name, value);
+            response.addHeader(name, value);
+        }
+        response.write('the whole body')",
+    )
+    .unwrap();
+    let (_, headers, body, _) = crate::web::take_output();
+    assert_eq!(body, b"the whole body");
+    let named = |name: &str| headers.iter().filter(|(key, _)| key.eq_ignore_ascii_case(name)).count();
+    for framing in ["Content-Length", "Transfer-Encoding", "Connection", "Upgrade"] {
+        assert_eq!(named(framing), 0, "{framing}: {headers:?}");
+    }
+    assert_eq!(named("X-Kept"), 2, "{headers:?}");
+}
+
 #[test]
 fn script_send_error_follows_accept() {
     let context = ExecutionContextFactory::test_context();

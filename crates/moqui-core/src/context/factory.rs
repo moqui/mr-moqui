@@ -108,6 +108,7 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "same-origin-allow-popups",
         false,
     ),
+    ("screen-signed-in", "Cross-Origin-Resource-Policy", "same-origin", false),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (
@@ -525,7 +526,7 @@ impl ExecutionContextFactory {
         *write(&RUNNING) = Arc::downgrade(&factory);
         factory.pools.attach(&factory);
         // The host calls cluster::start after the entity facade is installed.
-        crate::outbound::install_hosts();
+        crate::outbound::install_conf();
         install_session_flush(&factory);
         crate::user::session::install_session_end(&factory);
         crate::live_settings::install(&factory);

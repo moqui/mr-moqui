@@ -126,6 +126,27 @@ feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but fo
     },
 })
 
+// What a signed-in user is answered names the pages that may show it as an image, a script or a style: this origin's alone,
+// so not a sibling subdomain's either, whose request has the SameSite=Lax cookie. The controls are what any site may show: a
+// static file, whoever asks, and an answer to no one signed in.
+// Does not prove: that a browser holds to it, which is its part; that an application marks its public files as public.
+feature("v5.0.0-3.5.8: what a signed-in user is answered loads in no page of another origin", {
+    when() {
+        const { username, password } = account()
+        const policy = (res) => res.headers("Cross-Origin-Resource-Policy").join(",")
+        const signedIn = session({ user: username, password })
+        return {
+            page: policy(signedIn.get("/qapps")), data: policy(signedIn.get("/qapps/clientConfig")),
+            dav: policy(session().request("PROPFIND", "/dav/")),
+            file: policy(signedIn.get("/js/MoquiLib.js")), stranger: policy(session().get("/Login")),
+        }
+    },
+    then({ page, data, dav, file, stranger }) {
+        page == "same-origin" && data == "same-origin" && dav == "same-origin"
+        file == "" && stranger == ""
+    },
+})
+
 // The policy of the shipped conf, in a browser. It opens the sign-in page and the signed-in shell's tools, which must break
 // none of it, then puts a script and a base element of another site in the page, which the browser must refuse and report.
 // The script's address answers nothing: the policy refuses it before any request.

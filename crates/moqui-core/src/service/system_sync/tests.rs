@@ -796,7 +796,7 @@ fn the_rest_sender_posts_the_text_with_an_hmac_header_and_reads_the_remote_id() 
 /// same rows with its host on the list do reach (the SFTP client is only made).
 #[test]
 fn a_row_that_allows_the_private_network_is_held_to_the_outbound_list() {
-    crate::outbound::install_hosts();
+    crate::outbound::install_conf();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();

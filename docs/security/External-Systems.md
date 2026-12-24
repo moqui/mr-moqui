@@ -29,7 +29,8 @@ A server whose request and service workers could want more connections than a po
 ## External systems
 
 "Default client" is `moqui_lib::http::RestClient`: 10 seconds to connect, 30 in all, 5 redirects on the same host, an
-answer of 16 MiB. "No" under "Tried again" means that the caller gets the error, and a person or a later job tries again.
+answer of 16 MiB, and with all of its kind at most `resource-facade@outbound-max-connections` (512) requests at once in a server, one
+more waiting up to 10 seconds for a place. "No" under "Tried again" means that the caller gets the error, and a person or a later job tries again.
 
 | System | At once | Connect; whole call | Tried again | When it is down |
 | --- | --- | --- | --- | --- |

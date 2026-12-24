@@ -151,7 +151,11 @@ pub(crate) async fn handle(
 }
 
 fn respond(state: &HttpState, answer: DavResponse) -> Response {
-    let mut response = Response::builder().status(answer.status);
+    // every answer is a signed-in user's: no page of another origin loads one, though a browser that was given the user's
+    // name and password for /dav sends them with such a load
+    let mut response = Response::builder()
+        .status(answer.status)
+        .header("Cross-Origin-Resource-Policy", "same-origin");
     for (name, value) in answer.headers {
         response = response.header(name, value);
     }

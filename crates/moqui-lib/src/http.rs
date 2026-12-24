@@ -47,6 +47,7 @@ use reqwest::header::{HeaderName, HeaderValue};
 use serde::Serialize;
 
 use crate::error::Error;
+use crate::outbound_limits::{self, HeldBody, Limits, Slot, Slots};
 use crate::sync::{lock, Abort};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -235,6 +236,10 @@ pub struct RestClient {
     /// The root certificates are the only ones trusted, not added to the system's.
     only_root_certificates: bool,
     client_identity: Option<ClientIdentity>,
+    /// The process's limits on what is sent, read at each request ([`crate::outbound_limits`]).
+    limits: fn() -> Limits,
+    /// The requests open now, which `limits` bounds.
+    slots: &'static Slots,
     transport: OnceLock<reqwest::blocking::Client>,
     /// The async client of [`open_abortable`](Self::open_abortable), with the same settings.
     abortable_transport: OnceLock<reqwest::Client>,
@@ -329,6 +334,8 @@ impl RestClient {
             root_certificates: None,
             only_root_certificates: false,
             client_identity: None,
+            limits: outbound_limits::installed,
+            slots: &outbound_limits::OPEN,
             transport: OnceLock::new(),
             abortable_transport: OnceLock::new(),
         }
@@ -521,8 +528,9 @@ impl RestClient {
         let shown = redacted(&url);
         // An address in the URL is not resolved, so the resolver does not see it.
         deny_literal(self.guard, &url)?;
+        let _slot = self.admit(&url, &request.headers, || false)?;
         let mut builder = client.request(method.as_reqwest(), &url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -587,10 +595,11 @@ impl RestClient {
         }
         deny_literal(self.guard, &request.url)?;
         let client = self.transport()?;
+        let slot = self.admit(&request.url, &request.headers, || false)?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -610,7 +619,7 @@ impl RestClient {
             status,
             headers,
             length: response.content_length(),
-            reader: Box::new(response),
+            reader: held(response, slot),
         })
     }
 
@@ -637,10 +646,11 @@ impl RestClient {
         deny_literal(self.guard, &request.url)?;
         let runtime = abortable_runtime()?;
         let client = self.abortable_transport(runtime)?;
+        let slot = self.admit(&request.url, &request.headers, || abort.is_aborted())?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -671,12 +681,15 @@ impl RestClient {
             status,
             headers,
             length,
-            reader: Box::new(AbortableBody {
-                response: Some(response),
-                chunk: bytes::Bytes::new(),
-                abort: abort.clone(),
-                runtime: runtime.clone(),
-            }),
+            reader: held(
+                AbortableBody {
+                    response: Some(response),
+                    chunk: bytes::Bytes::new(),
+                    abort: abort.clone(),
+                    runtime: runtime.clone(),
+                },
+                slot,
+            ),
         })
     }
 
@@ -708,10 +721,11 @@ impl RestClient {
         }
         deny_literal(self.guard, &request.url)?;
         let client = self.transport()?;
+        let slot = self.admit(&request.url, &request.headers, || false)?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         let body = match length {
@@ -733,8 +747,19 @@ impl RestClient {
             status,
             headers,
             length: response.content_length(),
-            reader: Box::new(response),
+            reader: held(response, slot),
         })
+    }
+
+    /// What a request passes before anything is connected for it: the limits on its size, then a place among the requests
+    /// open at once, waited for as long as a connection would be, unless `stopped`.
+    fn admit(&self, url: &str, headers: &[(String, String)], stopped: impl Fn() -> bool) -> Result<Slot, Error> {
+        let limits = (self.limits)();
+        let shown = redacted(url);
+        limits.check_size(url, headers, &shown)?;
+        self.slots
+            .take(limits.max_connections, self.connect_timeout, stopped)
+            .map_err(|err| Error::new(format!("HTTP request to {shown} not sent")).with_source(err))
     }
 
     fn call(&self, method: Method, url: impl Into<String>) -> Call<'_> {
@@ -894,6 +919,14 @@ impl Call<'_> {
             max_response_bytes: self.max_response_bytes,
         })
     }
+}
+
+/// `body` with its request's place among those open, given back when the caller is done with it.
+fn held(body: impl std::io::Read + Send + 'static, slot: Slot) -> Box<dyn std::io::Read + Send> {
+    Box::new(HeldBody {
+        body: Box::new(body),
+        _slot: slot,
+    })
 }
 
 /// Follow up to `max` redirects over the same or a safer scheme, and only to the same host unless `any_host`. A
@@ -1307,6 +1340,15 @@ impl std::future::Future for Lookup {
 }
 
 pub use crate::net::internal_address;
+
+/// The headers of a request as they are sent: without those that frame its body, which the client writes from the body it
+/// has. One a caller gave would be sent as it is, and a length that is not the body's lets the rest of the connection be
+/// read as another request (OWASP ASVS 4.2.2).
+fn sent_headers(headers: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
+    headers.iter().filter(|(name, _)| {
+        !name.eq_ignore_ascii_case("content-length") && !name.eq_ignore_ascii_case("transfer-encoding")
+    })
+}
 
 fn has_content_type(headers: &[(String, String)]) -> bool {
     headers

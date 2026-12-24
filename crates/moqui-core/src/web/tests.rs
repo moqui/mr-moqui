@@ -1123,6 +1123,71 @@ fn an_answer_outside_the_screens_gets_the_security_headers_it_lacks() {
     }
 }
 
+/// ASVS 3.5.8: what a signed-in user is answered loads in no page of another origin, unless the answer says otherwise; an
+/// answer anyone may have, and one asked with no sign-in, load as they did.
+#[test]
+fn what_a_signed_in_user_is_answered_loads_in_no_other_origins_page() {
+    let context = headers_context();
+    let policy = |user: Option<&str>, own: &[(&str, &str)]| -> Vec<String> {
+        let mut response = super::WebResponse::new(200, Vec::new());
+        response.headers = pairs(own);
+        response.http_log.user_id = user.map(str::to_string);
+        let request = super::WebRequest::new("GET", "/apps/file");
+        super::finish_response(context.factory(), &request, response, false)
+            .headers
+            .into_iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("Cross-Origin-Resource-Policy"))
+            .map(|(_, value)| value)
+            .collect()
+    };
+    assert_eq!(policy(Some("U1"), &[]), ["same-origin"]);
+    assert_eq!(
+        policy(Some("U1"), &[("Cache-Control", "private, no-store")]),
+        ["same-origin"]
+    );
+    assert_eq!(
+        policy(Some("U1"), &[("cross-origin-resource-policy", "cross-origin")]),
+        ["cross-origin"]
+    );
+    assert!(policy(Some("U1"), &[("Cache-Control", "max-age=60, must-revalidate, public")]).is_empty());
+    assert!(policy(None, &[]).is_empty());
+}
+
+/// ASVS 3.4.7: a deployment that gives `webapp@csp-append` a `report-uri` has it in the policy of a screen's answer, of one
+/// with a policy of its own, and of a route outside the screens.
+#[test]
+fn a_deployments_report_address_is_in_every_kind_of_answers_policy() {
+    let context = crate::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" csp-append="report-uri https://reports.example.com/csp"/></webapp-list></moqui-conf>"#,
+    );
+    let policy = |headers: Vec<(String, String)>| {
+        let mut found = headers
+            .into_iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("Content-Security-Policy"));
+        let policy = found.next().map(|(_, value)| value).unwrap_or_default();
+        assert!(found.next().is_none(), "one policy");
+        policy
+    };
+    let screen = |own: &[(&str, &str)]| {
+        let mut response = super::WebResponse::new(200, Vec::new());
+        response.headers = pairs(own);
+        let request = super::WebRequest::new("GET", "/apps");
+        policy(super::finish_response(context.factory(), &request, response, false).headers)
+    };
+    let route = policy(
+        super::missing_security_headers(context.factory(), false, "erp.example.com", "/health", 200, Vec::new()).0,
+    );
+    let own = screen(&[("Content-Security-Policy", "default-src 'self'")]);
+    assert!(own.starts_with("default-src 'self'; "), "{own}");
+    for policy in [screen(&[]), own, route] {
+        assert!(
+            policy.contains("; report-uri https://reports.example.com/csp"),
+            "{policy}"
+        );
+        assert!(policy.contains("frame-ancestors"), "{policy}");
+    }
+}
+
 /// ASVS 3.4.6: a user's file in its sandbox says who may frame it, as its `X-Frame-Options` did, on both ways out; a
 /// browser takes no sandboxed page with an opener policy, so it has none.
 #[test]

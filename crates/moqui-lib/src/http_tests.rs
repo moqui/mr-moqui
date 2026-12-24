@@ -597,3 +597,138 @@ fn an_abortable_open_closes_its_connection_once_aborted() {
         .open_abortable(open_request("http://127.0.0.1:9/"), &abort)
         .is_err_and(|err| err.message().contains("was aborted")));
 }
+
+/// A server on loopback that answers one request with `hello` and gives what it was sent, head and body.
+fn recording() -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let (send, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut got = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        while let Ok(read) = std::io::Read::read(&mut stream, &mut buffer) {
+            if read == 0 {
+                break;
+            }
+            got.extend_from_slice(&buffer[..read]);
+        }
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello",
+        );
+        let _ = send.send(String::from_utf8_lossy(&got).into_owned());
+    });
+    (url, sent)
+}
+
+/// OWASP ASVS 4.2.2: the length a request says is its body's, whatever length or framing a caller's headers give; its other
+/// headers are sent.
+#[test]
+fn a_callers_framing_headers_are_not_sent() {
+    let framing = |url: &str| OpenRequest {
+        headers: vec![
+            ("Content-Length".to_string(), "1".to_string()),
+            ("transfer-encoding".to_string(), "chunked".to_string()),
+            ("X-Kept".to_string(), "yes".to_string()),
+        ],
+        body: Some(bytes::Bytes::from_static(b"12345")),
+        ..open_request(url)
+    };
+    type Send = fn(&RestClient, OpenRequest);
+    let ways: [(&str, Send); 3] = [
+        ("open", |client, request| drop(client.open(request).unwrap())),
+        ("open_abortable", |client, request| {
+            let abort = Abort::new(|| false);
+            drop(client.open_abortable(request, &abort).unwrap());
+        }),
+        ("call", |client, request| {
+            let mut call = client.post(request.url).text("text/plain", "12345");
+            for (name, value) in request.headers {
+                call = call.header(name, value);
+            }
+            assert_eq!(call.send(false).unwrap().status(), 200);
+        }),
+    ];
+    for (way, send) in ways {
+        let (url, sent) = recording();
+        send(&RestClient::new(), framing(&url));
+        let sent = sent.recv_timeout(Duration::from_secs(5)).unwrap().to_ascii_lowercase();
+        assert_eq!(sent.matches("content-length:").count(), 1, "{way}: {sent}");
+        assert!(sent.contains("content-length: 5\r\n"), "{way}: {sent}");
+        assert!(!sent.contains("transfer-encoding"), "{way}: {sent}");
+        assert!(
+            sent.contains("x-kept: yes\r\n") && sent.ends_with("12345"),
+            "{way}: {sent}"
+        );
+    }
+}
+
+/// OWASP ASVS 4.2.5: a URL or headers over the limits fail with no connection made, and at the limit they are sent.
+#[test]
+fn a_url_or_headers_over_the_limits_are_not_sent() {
+    let mut client = RestClient::new();
+    client.limits = || Limits {
+        max_uri_length: 60,
+        max_header_bytes: 40,
+        max_connections: 0,
+    };
+    let request = |url: String, value: usize| OpenRequest {
+        headers: vec![("x".to_string(), "v".repeat(value))],
+        ..open_request(&url)
+    };
+    let padded = |url: &str, length: usize| format!("{url}{}", "a".repeat(length - url.len()));
+    // nothing listens there: a request that were sent would say it was refused
+    let refused = |url: String, value: usize| {
+        let err = client.open(request(url, value)).expect_err("too long");
+        err.message().to_string()
+    };
+    let text = refused(padded("http://127.0.0.1:9/?key=", 61), 39);
+    assert!(
+        text.contains("61 characters") && text.contains("outbound-max-uri-length"),
+        "{text}"
+    );
+    assert!(!text.contains("key="), "no query in the message: {text}");
+    let text = refused("http://127.0.0.1:9/".to_string(), 40);
+    assert!(
+        text.contains("41 bytes") && text.contains("outbound-max-header-bytes"),
+        "{text}"
+    );
+    let (url, sent) = recording();
+    assert_eq!(client.open(request(padded(&url, 60), 39)).unwrap().status, 200);
+    assert!(sent.recv_timeout(Duration::from_secs(5)).is_ok());
+    // with no limits, as in a program that installs none
+    let (url, _sent) = recording();
+    assert_eq!(
+        RestClient::new().open(request(padded(&url, 9000), 200)).unwrap().status,
+        200
+    );
+}
+
+/// OWASP ASVS 13.2.6: with as many requests open as may be, one more waits and then fails; a request counts until its body
+/// is dropped, and one that failed counts no more.
+#[test]
+fn a_request_past_the_most_open_at_once_waits_for_one_to_end() {
+    let mut client = RestClient::new().connect_timeout(Duration::from_millis(300));
+    client.limits = || Limits {
+        max_connections: 1,
+        ..Limits::default()
+    };
+    client.slots = Box::leak(Box::new(Slots::new()));
+    let answer = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello";
+    let port = serve(vec![answer.to_string(), answer.to_string(), answer.to_string()]);
+    let url = format!("http://127.0.0.1:{port}/");
+    assert!(client.get("http://127.0.0.1:9/").send(false).is_err());
+    let first = client.open(open_request(&url)).unwrap();
+    let err = client.get(&url).send(false).expect_err("one is open");
+    assert!(chain(&err).contains("outbound-max-connections"), "{}", chain(&err));
+    // it ends while the next waits
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        drop(first);
+    });
+    assert_eq!(client.get(&url).send(false).unwrap().status(), 200);
+    ends.join().unwrap();
+    assert_eq!(client.get(&url).send(false).unwrap().status(), 200);
+}

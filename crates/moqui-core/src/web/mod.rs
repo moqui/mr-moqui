@@ -2777,6 +2777,10 @@ pub fn finish_response(
         &mut response.headers,
     );
     append_csp(&mut response.headers, &factory.webapp_setting("webroot", "csp-append"));
+    // what a signed-in user is answered loads in no page of another origin; a public answer is the same for anyone
+    if response.http_log.user_id.is_some() && !publicly_cached(&response.headers) {
+        apply_conf_headers(Some(factory), "screen-signed-in", &mut response.headers, true);
+    }
     if own_policy {
         frame_ancestors_of_own_policy(&mut response.headers);
     }
@@ -2795,6 +2799,15 @@ pub fn finish_response(
 }
 
 const OPENER_POLICY: &str = "Cross-Origin-Opener-Policy";
+
+/// Whether an answer may be kept for anyone (`Cache-Control: public`), as a static file, a theme's or a shop's image may.
+fn publicly_cached(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        .flat_map(|(_, value)| value.split(','))
+        .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
+}
 
 fn has_header(headers: &[(String, String)], name: &str) -> bool {
     headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))

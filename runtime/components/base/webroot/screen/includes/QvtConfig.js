@@ -91,6 +91,8 @@ function build(ec, sri, options) {
         userAccount: { partyId: account.partyId || '', emailAddress: account.emailAddress || '', userFullName: account.userFullName || '' },
         appearance: appearance,
         preferences: preferences, moquiVersion: shownVersion(ec), quasar: quasarConfig,
+        // the longest path and query the server takes: the client sends a longer screen query as a body (moqui.uriTooLong)
+        maxUriLength: Number(ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection/requests@max-uri-length')) || 8192,
         avatarUrl: avatarList.length ? String(avatarList[0]) : '',
         qvt: { build: staticOnly ? 'runtime' : 'compiler', handles: staticOnly ? ['static-template'] : ['merged-fragment', 'static-template'] },
         // the shell (m-qapps-root): the theme's logo, title and attribution, the logout URL, and its labels in the user's language

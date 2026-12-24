@@ -1282,6 +1282,7 @@
         else if (modes.indexOf(jsExt) >= 0) { url += "." + jsExt; kind = jsExt; }
         else { url += "." + qvtExt; negotiate = !renderModes; }
         if (extraPath && extraPath.length > 0) url += "/" + extraPath;
+        const bareUrl = url;
         if (search && search.length > 0) url += "?" + search;
         // A client on the runtime build (no template compiler, no eval: a desktop client's shell, a page whose policy has no
         // unsafe-eval) cannot make a component of a .qvue or .qjs it has not bundled. One that handles bundled-qvue (a PASS
@@ -1309,6 +1310,12 @@
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
         if (hasBody) { options.method = "POST"; options.params = bodyParameters; }
+        // a query longer than the server takes in an address goes as the body: a screen reads its parameters from either
+        if (search && moqui.uriTooLong(url)) {
+            url = bareUrl;
+            options.method = "POST";
+            options.params = hasBody ? search + "&" + moqui.objToSearch(bodyParameters) : search;
+        }
         console.info("loadComponent " + url + (divId ? " id " + divId : ""));
 
         const done = (comp, cacheable) => {

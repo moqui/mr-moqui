@@ -138,10 +138,21 @@ pub trait HttpSender: Send + Sync {
 
 static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
 
-/// Have the guard against internal addresses hold what it covers to `resource-facade@outbound-hosts`, read as it is at
-/// each request.
-pub(crate) fn install_hosts() {
+/// Have the guard against internal addresses hold what it covers to `resource-facade@outbound-hosts`, and every request
+/// this process sends to the limits beside it, each read as it is at each request.
+pub(crate) fn install_conf() {
     moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
+    moqui_lib::outbound_limits::install(|| {
+        let limit = |name: &str| {
+            let text = crate::context::conf_env::setting(&format!("resource-facade@outbound-{name}"));
+            text.trim().parse().unwrap_or(0)
+        };
+        moqui_lib::outbound_limits::Limits {
+            max_uri_length: limit("max-uri-length"),
+            max_header_bytes: limit("max-header-bytes"),
+            max_connections: limit("max-connections"),
+        }
+    });
 }
 
 /// Use `sender` for every outbound call in this process.
@@ -758,7 +769,7 @@ mod http_tests {
     /// of the conf's is not held to it. With no list any public address is taken.
     #[test]
     fn a_request_under_the_guard_goes_only_to_a_listed_host() {
-        super::install_hosts();
+        super::install_conf();
         let refusal = |hosts: &str, url: &str, deny_internal| {
             let context = crate::context::ExecutionContextFactory::test_context_in(
                 &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
