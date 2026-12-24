@@ -1026,11 +1026,20 @@ fn service_results_lose_user_account_secrets_and_nulls() {
                         <parameter name="record" type="Map"/>
                         <parameter name="records" type="List"/>
                         <parameter name="user" type="Map"/>
+                        <parameter name="secret" type="Map"/>
+                        <parameter name="secrets" type="Map"/>
+                        <parameter name="made" type="Map"/>
+                        <parameter name="length" type="Integer"/>
                     </out-parameters>
                     <actions><script>
                         account = {userId: "U1", currentPassword: "hash", passwordSalt: "salt", note: null};
                         record = ec.entity.find("moqui.test.TestCustom").condition("testId", "LIMITED").one();
                         records = ec.entity.find("moqui.test.TestCustom").list();
+                        secret = ec.entity.find("moqui.test.TestSecret").condition("fooId", "S1").one();
+                        secrets = {rows: ec.entity.find("moqui.test.FooAndSecret").list()};
+                        made = ec.entity.makeValue("moqui.test.TestSecret");
+                        made.secretText = "value-made";
+                        length = secret.secretText.length;
                         user = ec.entity.find("moqui.security.UserAccount").condition("userId", "U4").one();
                         accounts = [{userId: "U2", resetPassword: "reset", passwordHashType: "SHA", note: null}];
                         nested = {party: {users: [{userId: "U3", passwordBase64: "b64", customFields: {shut: "value-for-few"}}], kept: null}, gone: null};
@@ -1047,6 +1056,21 @@ fn service_results_lose_user_account_secrets_and_nulls() {
     ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
     crate::testing::json_fields::limited_record(&facade);
+    facade.set_crypt(
+        crate::entity::crypto::CryptConfig {
+            pass: "MoquiDefaultPassword:CHANGEME".to_string(),
+            salt: "20201202".to_string(),
+            iterations: 10,
+            algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
+        },
+        Vec::new(),
+    );
+    create(&facade, "moqui.test.Foo", &[("fooId", "S1"), ("fooText", "seen")]);
+    create(
+        &facade,
+        "moqui.test.TestSecret",
+        &[("fooId", "S1"), ("secretText", "value-kept")],
+    );
     let user = [("userId", "U4"), ("username", "u4"), ("currentPassword", "kept-hash")];
     create(&facade, "moqui.security.UserAccount", &user);
     let failures = crate::service::lint(std::slice::from_ref(&service_path)).unwrap();
@@ -1065,6 +1089,14 @@ fn service_results_lose_user_account_secrets_and_nulls() {
     }
     let limited = crate::testing::json_fields::SHUT_VALUE;
     assert!(!answered.to_string().contains(limited), "{answered}");
+    // of an encrypted field, a view's alias of one and one only set, whether it is set, as entity REST; the script read it
+    assert_eq!(answered["secret"]["fooId"], "S1", "{answered}");
+    assert_eq!(answered["secrets"]["rows"][0]["fooText"], "seen", "{answered}");
+    for record in [&answered["secret"], &answered["secrets"]["rows"][0], &answered["made"]] {
+        assert_eq!(record["secretTextIsSet"], true, "{answered}");
+        assert!(record.get("secretText").is_none(), "{answered}");
+    }
+    assert_eq!(answered["length"], 10, "{answered}");
     let Value::Map(result) = &result else {
         panic!("service result {result:?}")
     };

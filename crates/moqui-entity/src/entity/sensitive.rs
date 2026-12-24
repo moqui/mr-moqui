@@ -674,6 +674,32 @@ pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -
     }
 }
 
+/// Whether [`GenericAccess::conceal`] leaves out or replaces a field of a record of `entity_name`, for one user or
+/// another; `customFields` and its keys are not counted: an answer has the map from no record
+/// ([`super::custom_fields::strip_custom_fields`]), and a record with keys selected by name says so
+/// ([`crate::entity::EntityValue::custom_field_keys`]).
+/// Kept for each entity until the definitions change, so an answer of an entity that hides nothing costs this lookup.
+#[must_use]
+pub fn hides_fields(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    // read before the definition, so what a changed one gave is not kept under the older count
+    let generation = super::derived::generation(facade);
+    if let Some(known) = facade.with_slot_read(HidesFields::default, |kept| kept.0.get(entity_name, generation)) {
+        return known;
+    }
+    let access = generic_access(facade, entity_name);
+    let hides = !access.secret.is_empty()
+        || !access.encrypted.is_empty()
+        || super::custom_fields::limits_other_fields(facade, entity_name);
+    facade.with_slot(HidesFields::default, |kept| {
+        kept.0.insert(entity_name, generation, hides)
+    });
+    hides
+}
+
+/// [`hides_fields`] by entity, for a facade slot.
+#[derive(Default)]
+struct HidesFields(super::derived::ByDefinition<bool>);
+
 fn restricted_definition(
     facade: &crate::entity::EntityFacade,
     entity: &moqui_db::model::EntityDefinition,

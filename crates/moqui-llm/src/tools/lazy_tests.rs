@@ -1216,6 +1216,17 @@ fn a_tool_keeps_the_custom_fields_the_user_does_not_see() {
     assert!(!read.to_string().contains(SHUT_VALUE), "{read}");
     assert_eq!(read["list"], json!([{"id": "1"}]));
 
+    // of a record's encrypted field the model reads whether it is set, and what undoes a call keeps the value
+    let made = moqui_core::script::eval_value(
+        "(() => { const made = ec.entity.makeValue('moqui.test.TestSecret'); made.fooId = 'S1'; made.secretText = 'value-made'; return made })()",
+    )
+    .unwrap();
+    let shown = json!({"fooId": "S1", "secretTextIsSet": true});
+    assert_eq!(super::lazy::shown_json(&made), shown);
+    let answered = BTreeMap::from([("rows".to_string(), Value::List(vec![made.clone()]))]);
+    assert_eq!(super::lazy::result_json(&answered)["rows"], json!([shown]));
+    assert_eq!(super::lazy::plain_json(&made)["secretText"], "value-made");
+
     let update = |fields: Json| {
         json!({"name": "custom_update", "parameters":
             {"testId": "LIMITED", "testMedium": "new", "customFields": fields}})

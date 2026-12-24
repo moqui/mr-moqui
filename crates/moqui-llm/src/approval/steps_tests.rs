@@ -122,16 +122,28 @@ fn a_step_answers_in_the_contract_shape() {
     assert_eq!(json["rows"][0]["action"], "create");
 }
 
-/// A read's out-parameters keep no host object other than entity values and lists, which become plain values.
+/// A read's out-parameters keep no host object other than entity values and lists, which become plain values, an
+/// encrypted field as whether it is set.
 #[test]
 fn a_read_result_keeps_plain_values_only() {
+    let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf/>");
+    context.factory().set_entity(moqui_core::testing::open());
+    let _entered = context.enter();
+    let secret = "(() => { const made = ec.entity.makeValue('moqui.test.TestSecret'); made.secretText = 'kept'; return made })()";
+    let secret = moqui_core::script::eval_value(secret).unwrap();
     let object = Value::Object(moqui_lib::object::HostObject::new(1_u8));
-    let shown = plain(Value::List(vec![
+    let read = Value::List(vec![
         map(&[("find", object.clone()), ("n", Value::I64(1))]),
         object,
-    ]));
+        secret,
+    ]);
+    let shown = plain(read, &mut AnswerReader::default());
     assert_eq!(
         shown,
-        Value::List(vec![map(&[("find", Value::Null), ("n", Value::I64(1))]), Value::Null])
+        Value::List(vec![
+            map(&[("find", Value::Null), ("n", Value::I64(1))]),
+            Value::Null,
+            map(&[("secretTextIsSet", Value::Bool(true))]),
+        ])
     );
 }

@@ -1018,6 +1018,17 @@ fn script_send_json_response_writes_the_web_slot() {
         sent,
         serde_json::json!({"loggedIn": true, "tasks": [{"id": 1}], "customFields": ["other"]})
     );
+
+    // of a record's encrypted field, whether it is set
+    let _web = crate::web::install(BTreeMap::new());
+    crate::script::run_script(
+        "const made = ec.entity.makeValue('moqui.test.TestSecret'); made.fooId = 'S1'; made.secretText = 'value-made'; \
+         ec.web.sendJsonResponse({rows: [made]})",
+    )
+    .unwrap();
+    let (_status, _headers, body, _sent) = crate::web::take_output();
+    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(sent, serde_json::json!({"rows": [{"fooId": "S1", "secretTextIsSet": true}]}));
 }
 
 /// SEC-RTE-90 and MD5-5: a JSON response whose request was refused (errors a script or service added, validation errors

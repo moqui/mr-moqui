@@ -35,6 +35,7 @@ use moqui_core::entity::cache::{self, SimChange};
 use moqui_core::entity::{fence, sim_step, EntityFacade};
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
+use moqui_core::script::AnswerReader;
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, run_steps)
@@ -283,25 +284,36 @@ fn run_read(facade: &EntityFacade, call: &SimCall, label: &str) -> Result<BTreeM
     if let Err(error) = savepoint.rollback() {
         tracing::error!("the read of {label} was not rolled back: {error}");
     }
-    ran.map(|out| out.into_iter().map(|(name, value)| (name, plain(value))).collect())
+    let mut reader = AnswerReader::default();
+    ran.map(|out| {
+        out.into_iter()
+            .map(|(name, value)| (name, plain(value, &mut reader)))
+            .collect()
+    })
 }
 
 /// A value without host objects, read while still in the sim: an entity value becomes a map of its fields and an
 /// entity list a list of them; any other object (a find, a handle) would read production once the sim is left, so it
-/// is dropped.
-fn plain(value: Value) -> Value {
+/// is dropped. Without the fields `reader` leaves out, as a map no longer says of which entity it is when the caller answers
+/// it; a `customFields` map is the caller's to read, and every answer leaves it out.
+fn plain(value: Value, reader: &mut AnswerReader) -> Value {
     match value {
         Value::Object(_) => {
-            if let Some(fields) = moqui_core::script::value_map(&value) {
-                Value::Map(fields.into_iter().map(|(key, item)| (key, plain(item))).collect())
+            if let Some(fields) = reader.map(&value) {
+                plain(Value::Map(fields), reader)
             } else if let Some(items) = moqui_core::script::value_items(&value) {
-                Value::List(items.into_iter().map(plain).collect())
+                plain(Value::List(items), reader)
             } else {
                 Value::Null
             }
         }
-        Value::List(items) => Value::List(items.into_iter().map(plain).collect()),
-        Value::Map(entries) => Value::Map(entries.into_iter().map(|(key, item)| (key, plain(item))).collect()),
+        Value::List(items) => Value::List(items.into_iter().map(|item| plain(item, reader)).collect()),
+        Value::Map(entries) => Value::Map(
+            entries
+                .into_iter()
+                .map(|(key, item)| (key, plain(item, reader)))
+                .collect(),
+        ),
         other => other,
     }
 }

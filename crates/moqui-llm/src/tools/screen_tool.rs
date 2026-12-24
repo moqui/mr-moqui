@@ -1343,7 +1343,7 @@ fn execute(
     };
     approval::finish(ctx, &grant.approval_id, ran.is_ok(), &result);
     if let Some(inverse) = ran.as_ref().ok().and_then(|ran| ran.inverse.as_ref()) {
-        if keep_inverse(ctx, facade, &name, &lazy::plain_json(inverse, 0)) {
+        if keep_inverse(ctx, facade, &name, &lazy::plain_json(inverse)) {
             ctx.events.emit(
                 "approval.takeBack",
                 json!({"approvalId": grant.approval_id, "toolCallId": ctx.call.tool_call_id, "takeBack": "open"}),

@@ -911,6 +911,13 @@ pub struct CustomFieldLimits {
     audit: Option<(EntityFacade, AuditNames)>,
 }
 
+/// Whether [`CustomFieldLimits`] of `entity_name` can hide a field of a record from some user, other than a key of the
+/// `customFields` map itself, which an answer leaves out whole ([`strip_custom_fields`]).
+pub(crate) fn limits_other_fields(facade: &EntityFacade, entity_name: &str) -> bool {
+    let whole = |(name, origin): &(String, Origin)| name == CUSTOM_FIELDS && matches!(origin, Origin::Document(_));
+    !origins(facade, entity_name, 0).iter().all(whole) || audit_names(facade, entity_name, 0).is_some()
+}
+
 impl CustomFieldLimits {
     #[must_use]
     pub fn of(facade: &EntityFacade, entity_name: &str) -> Self {
