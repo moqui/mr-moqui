@@ -25,7 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.login#User"/>
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.handle#Callback"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.notify#NewDeviceSignIn"/>
+    <link type="implements" artifact="eeca:component://framework/entity/Security.eecas.xml#UserLoginHistoryNotice"/>
     <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.note#SignIn"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.note#Change"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.write#Change"/>
     <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.send#AccountNotices"/>
     <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.run#AccountNotices"/>
     <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.send#ExpiryReminders"/>

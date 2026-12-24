@@ -29,4 +29,32 @@ const changed = (account, given) =>
         .filter(name => name !== "userId" && name !== "lastUpdatedStamp")
         .filter(name => given.containsKey(name) && !same(name, given.get(name), account.get(name)))
 
-;({profile, own, recovery, changed})
+// ----- the language and time zone of an account -----
+// Whether this server knows a time zone's name.
+function isZone(zone) {
+    try {
+        ec.l10n.format(new Date(0), "yyyy", null, String(zone))
+        return true
+    } catch (_) {
+        return false
+    }
+}
+// Why an account cannot have the time zone it is given, "" when it can: none, or one this server knows. What is stored
+// already stays, since a name may have come from a server that knows more of them.
+const zoneRefusal = (given, stored) =>
+    !given || String(given) === String(stored ?? "") || isZone(given) ? "" : ec.l10n.localize("Choose a time zone from the list: this server does not know the one given")
+// A worker with no user reads and writes as the account's user does. A zone or language it cannot use is left out: what a
+// person is told does not depend on it.
+function readAs(account) {
+    const zone = account?.timeZone
+    if (zone && !isZone(zone)) ec.logger.warn("The time zone of user " + account.userId + " is not known here; the server's is used")
+    ec.user.setTimeZone(zone && isZone(zone) ? zone : null)
+    try {
+        ec.user.setLocale(account?.locale || null)
+    } catch (error) {
+        ec.logger.warn("The language of user " + account.userId + " cannot be used: " + error.message)
+        ec.user.setLocale(null)
+    }
+}
+
+;({profile, own, recovery, changed, zoneRefusal, readAs})

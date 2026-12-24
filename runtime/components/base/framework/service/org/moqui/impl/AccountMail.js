@@ -21,22 +21,28 @@ const canMail = templates =>
         return !!text(template?.fromAddress) && !!text(server?.smtpHost) && server.disabled !== "Y"
     })
 // The addresses and phones that are shown to be the owner's: the account's address, one the owner verified, a factor that
-// was confirmed. Whoever holds the mailbox alone does not hold the others.
-function contacts(userId, at) {
+// was confirmed (open at that time, or with since at some time after it). Whoever holds the mailbox alone does not hold the
+// others. proven: the addresses without the account's own, which anybody who may change the account sets.
+function contacts(userId, at, since = at) {
     const account = accountOf(userId)
-    const factors = rows(FACTOR, {userId}).filter(factor => openAt(factor, at) && !factor.fromFactorId && factor.needsValidation !== "Y")
+    const inTime = factor => (toMillis(factor.fromDate) ?? -Infinity) <= at && (toMillis(factor.thruDate) ?? Infinity) > since
+    const factors = rows(FACTOR, {userId}).filter(factor => inTime(factor) && !factor.fromFactorId && factor.needsValidation !== "Y")
     const of = kind => factors.filter(factor => factor.factorTypeEnumId === kind).map(factor => text(factor.factorOption))
     const verified = rows("moqui.security.public.VerifiedAddress", {userId}).map(found => text(found.emailAddress))
+    const proven = [...verified, ...of("UafEmail")]
     return {
         account,
-        addresses: distinct([text(account?.emailAddress), ...verified, ...of("UafEmail")]),
+        addresses: distinct([text(account?.emailAddress), ...proven]),
+        proven: distinct(proven),
         phones: ec.user.loginRules.phoneCodes ? [...new Set(of("UafSms"))].filter(Boolean) : []
     }
 }
+// One mailbox and no list: a mail's To takes several with commas, and a field that anybody fills may hold them.
+const isAddress = address => /^[^\s,;:<>()[\]"\\@]+@[^\s,;:<>()[\]"\\@]+$/.test(address)
 // The addresses once each, whatever their case, the first first.
 function distinct(addresses) {
     const found = new Map()
-    for (const address of addresses) if (address && !found.has(address.toLowerCase())) found.set(address.toLowerCase(), address)
+    for (const address of addresses) if (isAddress(address) && !found.has(address.toLowerCase())) found.set(address.toLowerCase(), address)
     return Array.from(found.values())
 }
 function sendMail(emailTemplateId, toAddress, bodyParameters) {
@@ -57,4 +63,4 @@ function sendMail(emailTemplateId, toAddress, bodyParameters) {
     // a relay that did not take it is an outcome, not an error
     if (out?.deliveryOutcome) throw new Error("the mail was not sent (" + out.deliveryOutcome + (out.notSentReason ? ", " + out.notSentReason : "") + ")")
 }
-;({accountOf, closed, openAt, canMail, contacts, distinct, sendMail})
+;({accountOf, closed, openAt, canMail, contacts, isAddress, distinct, sendMail})

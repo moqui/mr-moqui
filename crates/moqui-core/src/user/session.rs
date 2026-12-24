@@ -4104,6 +4104,16 @@ fn binding_address() -> String {
         .unwrap_or_else(super::login::client_ip)
 }
 
+/// The client of the work a session is bound for, as a [`VISIT`] names it: its address and its user agent, empty where
+/// there is none. For what is kept of a request whose visit may be taken back with it (a failed login's history row).
+pub(super) fn request_client() -> [(&'static str, String); 2] {
+    let agent = VISIT_REQUEST.with(|slot| slot.borrow().as_ref().map(|request| cut(&request.user_agent, 255)));
+    [
+        ("clientIpAddress", binding_address()),
+        ("clientUserAgent", agent.unwrap_or_default()),
+    ]
+}
+
 fn ensure_visit(factory: &ExecutionContextFactory, visitor_cookie: Option<&str>) -> Result<(), Error> {
     if NO_VISIT.with(std::cell::Cell::get) || visit_id()?.is_some() {
         return Ok(());

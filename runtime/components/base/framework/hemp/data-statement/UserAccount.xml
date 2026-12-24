@@ -68,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
             is about to end, each with when it was told.</text>
         <link type="designs" ref="story/SignIn#a4vnc"/>
         <link type="implements" artifact="entity:moqui.security.AccountNotice"/>
+        <link type="implements" artifact="entity:moqui.security.AccountNoticeMail"/>
     </statement>
     <statement id="d9m4k">
         <text>User Account someone opens for themselves can be used only once their address is verified by a

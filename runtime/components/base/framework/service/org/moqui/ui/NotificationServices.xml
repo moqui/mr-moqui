@@ -451,9 +451,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (account.terminateDate && Number(ec.user.nowTimestamp) > Number(account.terminateDate)) return
             // not ec.user.internalLoginUser: that refuses an account whose password must be changed
             if (!ec.user.userId) {
-                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies
-                ec.user.setTimeZone(account.timeZone || null)
-                ec.user.setLocale(account.locale || null)
+                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies, as it
+                // does for one this server does not know
+                ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js').readAs(account)
             }
             // the job is not signed in as this user, so the hour is the preference row, not ec.user.getPreference
             if (!ignoreHour) {

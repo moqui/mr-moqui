@@ -4,22 +4,27 @@
 // - changes: a new password, username, email address or provider link, a second factor added or ended, a new key;
 // - endings: printed codes, tokens, keys and passwords that end soon.
 //
-// Everything comes here, is one row of moqui.security.AccountNotice and goes out by one template (ACCOUNT_NOTICE). The rules
-// of Security.eecas.xml write the row in the transaction of what happened (a sign-in attempt's: of its history row, which a
-// worker writes after the answer), so what is rolled back is not told and no request waits for a mail. A worker sends after
-// the commit, and the job run#AccountNotices what waits: a held notice, a mail that failed, one a stopped server left.
+// Everything comes here, is a row of moqui.security.AccountNotice and goes out by one template (ACCOUNT_NOTICE). The rules of
+// Security.eecas.xml say what changed; its row is written once the change is committed, in a transaction of its own, so what
+// is rolled back is not told and a notice that cannot be written undoes nothing. A sign-in attempt's is written with its
+// history row, which a worker writes after the answer, so no request waits for a mail. A worker sends, and the job
+// run#AccountNotices what waits: a held notice, a mail that failed, one a stopped server left.
 //
 // One mail of a kind goes to an account in a period; what follows waits, is counted, and goes out together at its end. The
-// rows are locked while that is decided, so it holds across the servers of a cluster.
+// account's row is locked while that is decided, so it holds across the servers of a cluster.
+//
+// Whoever may change an account chooses its address, its username and the names of its keys, so a mail is no way to send
+// words to others: addressesOf says who gets it and how often, named what is left of a name.
 //
 // A row, a mail and a log line never hold a password, a code or a key.
 const {find, one, rows, text, unique, toMillis, nowMillis, dayText} = ec.resource.script(
     "component://framework/service/org/moqui/ScriptLib.js"
 )
-const {accountOf, closed, canMail, contacts, distinct, sendMail} = ec.resource.script(
+const {accountOf, closed, canMail, contacts, isAddress, distinct, sendMail} = ec.resource.script(
     "component://framework/service/org/moqui/impl/AccountMail.js"
 )
 const NOTICE = "moqui.security.AccountNotice"
+const MAIL = "moqui.security.AccountNoticeMail"
 const HISTORY = "moqui.security.UserLoginHistory"
 const VISIT = "moqui.server.Visit"
 const SERVICES = "org.moqui.impl.AccountNoticeServices."
@@ -34,6 +39,13 @@ const DAY = 24 * HOUR
 const CODE_MILLIS = 10 * MINUTE
 // the most of these that wait at once: whoever has the password can ask for a code again and again
 const WAITING_MOST = 20
+// so many changes of a kind wait one by one; the last stands for those after them
+const CHANGES_HELD = 5
+// the most mails of a kind of change in a day, and to addresses not shown to be the owner's
+const CHANGE_MAILS = 4
+const NEW_ADDRESS_MAILS = 5
+// so long an address the account was given is not taken for its owner's
+const NEW_ADDRESS_DAYS = 30
 const MAIL_TRIES = 3
 const RETRY_MILLIS = 10 * MINUTE
 // Told rows are kept for the periods and the reminders sent, no longer: they name a former address.
@@ -56,6 +68,9 @@ const reminderDays = () =>
         .filter(days => days >= 1 && days <= REMINDER_DAYS_MOST)
         .sort((a, b) => a - b)
 
+// so long after a changed address the one before it is told of the other changes too; its rows are kept longer
+const priorDays = () => Math.min(atLeast("prior-address-days", 30, 0), KEEP_DAYS - 1)
+
 // ===== what there is to tell =====
 // A kind of a group: attempts are counted together and go to the account's address, changes are told one by one to every
 // address shown to be the owner's, reminders go the way of any notification and can be turned off.
@@ -68,7 +83,14 @@ const KINDS = {
     AnkLocked: {
         group: attempt,
         title: "Your account was locked for a while after wrong sign-in attempts",
-        advice: "If this was you, wait a few minutes and sign in again. If it was not, somebody is guessing: they did not get in, and you need not do anything."
+        says: "These attempts did not sign in.",
+        advice: "If this was you, wait a few minutes and sign in again. If it was not, somebody is guessing your password: set a new one if yours is short or used elsewhere."
+    },
+    AnkLockedInside: {
+        group: attempt,
+        title: "Your account was locked for a while after wrong passwords or codes in a session of yours",
+        says: "They came from a browser or program that is or was signed in to your account.",
+        advice: "If this was not you, somebody else may be using that session: sign out your other sessions, end the keys you do not know and set a new password."
     },
     AnkNoCode: {
         group: attempt,
@@ -117,6 +139,12 @@ const CREDENTIALS = {
         ends: "An access token of your account ends soon",
         ending: "Make a new access token in the settings of your account and put it wherever this one is used."
     },
+    // a key a program keeps, for one service
+    programKey: {
+        name: "Key of a program",
+        ends: "A program's key to your account ends soon",
+        ending: "Connect the program again before then, or have its administrator make a new key."
+    },
     mcp: {name: "Connection of an assistant"},
     password: {
         name: "Password",
@@ -128,35 +156,39 @@ const CREDENTIALS = {
 const OTHER_FACTOR = {ends: "A second factor of your account ends soon", ending: "Set up another second factor in the settings of your account."}
 
 // ===== noting =====
-// Writes that no caller's authorization decides: a rule runs as whoever made the change.
-function unchecked(body) {
-    const wasDisabled = ec.artifactExecution.disableAuthz()
-    try {
-        return body()
-    } finally {
-        if (!wasDisabled) ec.artifactExecution.enableAuthz()
-    }
-}
 function set(row, fields) {
     for (const [name, value] of Object.entries(fields)) row.set(name, value)
     row.update()
 }
-// after the commit, on a worker
-const later = userId => ec.service.special().name(SERVICES + "send#AccountNotices").parameters({userId}).registerOnCommit()
-function note(userId, noticeKindEnumId, fields) {
-    const eventDate = nowMillis()
-    const row = ec.entity.makeValue(NOTICE)
-    row.setFields({userId, noticeKindEnumId, eventDate, dueDate: eventDate, eventCount: 1, ...fields}, true, null, null)
+function add(entity, fields) {
+    const row = ec.entity.makeValue(entity)
+    row.setFields(fields, true, null, null)
     row.setSequencedIdPrimary()
     row.create()
+    return row
+}
+// after the commit, on a worker, as nobody: a worker that signs in as the account's user would need the name they had
+const later = userId =>
+    ec.artifactExecution.runAsSystem(() => ec.service.special().name(SERVICES + "send#AccountNotices").parameters({userId}).registerOnCommit())
+function note(userId, noticeKindEnumId, fields) {
+    const now = nowMillis()
+    add(NOTICE, {userId, noticeKindEnumId, eventDate: now, dueDate: now, eventCount: 1, ...fields})
     later(userId)
 }
 const untold = (userId, noticeKindEnumId) =>
     find(NOTICE, {userId, noticeKindEnumId}).condition("toldDate", "is-null", null).orderBy("eventDate,accountNoticeId")
-// When the last notice of a kind went to the account, if that is within the kind's period.
-function toldLately(userId, noticeKindEnumId) {
-    const last = toMillis(find(NOTICE, {userId, noticeKindEnumId}).orderBy("-toldDate").condition("toldDate", "is-not-null", null).limit(1).list()[0]?.toldDate)
-    return last != null && last + KINDS[noticeKindEnumId].group.period() > nowMillis() ? last : null
+// Until when a kind waits that went to the account within its period, null when it does not: a change also when it went out
+// as often as it may in a day.
+function heldUntil(userId, noticeKindEnumId) {
+    const now = nowMillis()
+    const {group} = KINDS[noticeKindEnumId]
+    const period = group.period()
+    const told = find(NOTICE, {userId, noticeKindEnumId}).condition("toldDate", ">", time(now - Math.max(period, DAY))).selectField("toldDate").orderBy("-toldDate")
+    const dates = unique(Array.from(told.list()).map(row => toMillis(row.toldDate)))
+    if (!dates.length) return null
+    const daily = group === change && dates.length >= CHANGE_MAILS ? dates[CHANGE_MAILS - 1] + DAY : 0
+    const until = Math.max(dates[0] + period, daily)
+    return until > now ? until : null
 }
 // An attempt of a kind that waits is counted in its row. The row is held for it: one that is being told is not counted in.
 function noteAttempt(userId, noticeKindEnumId, fields) {
@@ -164,11 +196,20 @@ function noteAttempt(userId, noticeKindEnumId, fields) {
     if (waiting) set(waiting, {...fields, eventCount: Number(waiting.eventCount || 1) + 1})
     else note(userId, noticeKindEnumId, fields)
 }
-const sameClient = (a, b) =>
-    !!a && !!b && !!text(a.clientIpAddress) && a.clientIpAddress === b.clientIpAddress && text(a.initialUserAgent) === text(b.initialUserAgent)
 const visitOf = visitId => (visitId ? one(VISIT, {visitId}) : null)
-// Of one visit, or of one browser started again.
-const sameWay = (visitId, otherId) => text(visitId) === text(otherId) || sameClient(visitOf(visitId), visitOf(otherId))
+// From where: of the visit, or what the row of an attempt has when its visit was taken back.
+function clientOf(row) {
+    const visit = visitOf(row.visitId)
+    return {visit, address: text(visit?.clientIpAddress || row.clientIpAddress), agent: text(visit?.initialUserAgent || row.clientUserAgent)}
+}
+const isKnown = client => !!client.address && !!client.agent
+// Of one visit, or of one browser started again. What names no visit and no client is like nothing else: a program's key
+// signs in so, and so does whoever tries a password from outside a browser.
+function sameWay(a, b) {
+    if (text(a.visitId) && text(a.visitId) === text(b.visitId)) return true
+    const [one, other] = [clientOf(a), clientOf(b)]
+    return isKnown(one) && isKnown(other) && one.address === other.address && one.agent === other.agent
+}
 // Whether a sign-in came after the right password of a notice, the same way. The history keeps one a minute of a visit, so
 // one from the minute before counts too. Asked when the notice is due: the rows of a password and of the code that follows
 // at once are written by two workers, in any order.
@@ -180,62 +221,115 @@ function isFinished(notice) {
         .condition("fromDate", "<=", time(from + CODE_MILLIS))
         .orderBy("-fromDate")
         .limit(100)
-    return Array.from(signIns.list()).some(row => sameWay(row.visitId, notice.visitId))
+    return Array.from(signIns.list()).some(row => sameWay(row, notice))
 }
 // note#SignIn, once an attempt's UserLoginHistory row is written.
 function noteSignIn(p) {
     const {userId, visitId} = p
     if (!enabled()) return {noted: false}
+    const from = {visitId, clientIpAddress: p.clientIpAddress, clientUserAgent: p.clientUserAgent}
     if (p.resultEnumId === "UlrCodeAsked") {
         if (untold(userId, "AnkNoCode").limit(WAITING_MOST).list().length < WAITING_MOST)
-            note(userId, "AnkNoCode", {visitId, dueDate: nowMillis() + CODE_MILLIS})
+            note(userId, "AnkNoCode", {...from, dueDate: nowMillis() + CODE_MILLIS})
         return {noted: true}
     }
     if (p.resultEnumId === "UlrLocked") {
-        // the wrong attempts were codes after a right password: that is what to tell, now
-        const waited = Array.from(untold(userId, "AnkNoCode").forUpdate(true).list()).filter(row => sameWay(row.visitId, visitId) && !isFinished(row))
+        const client = clientOf(from)
+        if (p.signedInSession === "Y" || (client.visit && client.visit.userId === userId)) {
+            noteAttempt(userId, "AnkLockedInside", from)
+            return {noted: true}
+        }
+        // the wrong attempts came after a right password, or may have: that is what to tell, now
+        const waited = Array.from(untold(userId, "AnkNoCode").forUpdate(true).list()).filter(
+            row => (sameWay(row, from) || !isKnown(client) || !isKnown(clientOf(row))) && !isFinished(row)
+        )
         for (const row of waited) set(row, {dueDate: nowMillis(), detail: "locked"})
         if (waited.length) later(userId)
-        else noteAttempt(userId, "AnkLocked", {visitId})
+        else noteAttempt(userId, "AnkLocked", from)
         return {noted: true}
     }
     if (p.successfulLogin !== "Y") return {noted: false}
     const failedCount = Number(p.failedBefore || 0)
     if (failedCount < atLeast("failures-before", 3, 1)) return {noted: false}
     // with one told lately this one waits, so a new device is still told on its own
-    const waits = toldLately(userId, "AnkAfterFailures") != null
-    noteAttempt(userId, "AnkAfterFailures", {visitId, failedCount})
+    const waits = heldUntil(userId, "AnkAfterFailures") != null
+    noteAttempt(userId, "AnkAfterFailures", {...from, failedCount})
     return {noted: !waits}
 }
 
-// Changes that nobody made to a way of signing in: seed data, an import, another server's sync. The recovery of a second
-// factor tells its own (FactorRecovery.js).
-const UNTOLD_IN = [
+// Changes that nobody made: seed data, an import, another server's sync.
+const LOADS = [
     "org.moqui.impl.EntitySyncServices.put#EntitySyncData",
     "org.moqui.impl.EntityServices.import#EntityDataSnapshot",
     "moqui.tools.DatabaseLoadServices.run#LoadWrap",
-    "component://tools/screen/Tools/Data/Load.xml/load",
-    "org.moqui.impl.FactorRecoveryServices.confirm#Enrolment"
+    "component://tools/screen/Tools/Data/Load.xml/load"
 ]
-const untoldHere = () =>
-    !enabled() ||
-    UserSecurityChecks.seedLoadRunning() ||
-    Array.from(ec.artifactExecution.getStack() || []).some(frame => UNTOLD_IN.includes(text(frame?.name)))
-// Whether anybody has used the account: until then a change is its setting up (its creation, a hiring, a registration, the
-// first sign-in through a provider). A row of its sign-ins says so; where none are kept, or no more, what it signs in with
-// does: a password that is no first one and older than a day, or a provider.
-function inUse(account) {
-    const {userId} = account
-    if (find(HISTORY, {userId, successfulLogin: "Y"}).condition("madeForEnumId", "is-null", null).limit(1).list().length) return true
-    if (find(VISIT, {userId}).limit(1).list().length) return true
-    if (text(ec.factory.getConfValue("user-facade/login@history-store")) === "false" || account.externalUserId) return true
-    return !!account.currentPassword && account.requirePasswordChange !== "Y" && (toMillis(account.passwordSetDate) ?? 0) < nowMillis() - DAY
+const isUnder = names => Array.from(ec.artifactExecution.getStack() || []).some(frame => names.includes(text(frame?.name)))
+const isLoading = () => UserSecurityChecks.seedLoadRunning() || isUnder(LOADS)
+// The recovery of a second factor tells its own (FactorRecovery.js).
+const untoldHere = () => !enabled() || isLoading() || isUnder(["org.moqui.impl.FactorRecoveryServices.confirm#Enrolment"])
+// A password that is not the first one and is older than a day.
+const hasOldPassword = (account, at) =>
+    !!account.currentPassword && account.requirePasswordChange !== "Y" && (toMillis(account.passwordSetDate) ?? 0) < at - DAY
+// Whether anybody had used the account before the change: until then it is its setting up (its creation, a hiring, a
+// registration, the first sign-in through a provider). A row of its sign-ins says so; where none are kept, or no more, what
+// it signs in with does. The visit and the sign-in the change is part of do not count.
+function wasInUse({userId, eventDate, visitId, isSetUp}) {
+    if (isSetUp || text(ec.factory.getConfValue("user-facade/login@history-store")) === "false") return true
+    const before = found => found.condition("fromDate", "<", time(eventDate)).limit(1).list().length > 0
+    if (before(find(HISTORY, {userId, successfulLogin: "Y"}).condition("madeForEnumId", "is-null", null))) return true
+    const visits = find(VISIT, {userId})
+    if (before(visitId ? visits.condition("visitId", "not-equals", visitId) : visits)) return true
+    // of a changed account the rule says it, by what the account was before
+    if (isSetUp != null) return false
+    const account = accountOf(userId)
+    return !!account && (!!account.externalUserId || hasOldPassword(account, eventDate))
 }
-// A change in the transaction that makes it: who made it when that was somebody else, and from where when it was not.
-function noteChange(userId, noticeKindEnumId, fields = {}) {
+// What a rule found changed, handed over to be written after the commit: who made it when that was somebody else, and from
+// where when it was not. Nothing is read or written here, in the transaction of the change: a statement that fails in it, or
+// waits for a lock, would take the change along. What goes wrong is logged, and the change goes on.
+function afterChange(userId, notices, more = {}) {
+    if (!notices.length || untoldHere()) return
     const me = ec.user.userId
     const byUserId = me && me !== userId ? me : null
-    note(userId, noticeKindEnumId, {byUserId, visitId: byUserId ? null : ec.user.visitId, ...fields})
+    ec.message.pushErrors()
+    try {
+        const change = {userId, eventDate: nowMillis(), byUserId, visitId: byUserId ? null : ec.user.visitId, notices, ...more}
+        ec.service.sync().name(SERVICES + "note#Change").parameters({change}).disableAuthz().call()
+        if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+    } catch (error) {
+        ec.logger.error("A changed sign-in detail of user " + userId + " was not noted: " + String(error?.message || error).split("\n")[0])
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+// note#Change: right after the commit, before the caller goes on, so that a server that stops a moment later still has it.
+function noteChange(change) {
+    ec.artifactExecution.runAsSystem(() => ec.service.special().name(SERVICES + "write#Change").parameters({change}).runOnCommit())
+    return {}
+}
+// write#Change
+function writeChange(changed) {
+    const {userId, eventDate, visitId, byUserId} = changed
+    if (!wasInUse(changed)) return {}
+    for (const {kind, clientId, once, ...said} of Array.from(changed.notices)) {
+        const name = clientId ? one("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: clientId})?.clientName : said.label
+        const label = kind === "AnkUsername" ? accountName(name) : named(name)
+        const fields = {eventDate, byUserId, visitId, ...said, label}
+        // printed codes come and go several at once
+        if (once && rows(NOTICE, {userId, noticeKindEnumId: kind, detail: said.detail}).some(row => toMillis(row.eventDate) > eventDate - MINUTE)) continue
+        if (untold(userId, kind).limit(CHANGES_HELD).list().length < CHANGES_HELD) {
+            note(userId, kind, fields)
+            continue
+        }
+        const held = untold(userId, kind).forUpdate(true).list()
+        const last = held[held.length - 1]
+        if (!last) note(userId, kind, fields)
+        // what was before the first of them stays
+        else set(last, {byUserId, visitId, eventCount: Number(last.eventCount || 1) + 1, ...(kind === "AnkKeyAdded" ? {detail: said.detail, label} : {})})
+    }
+    return {}
 }
 const given = (value, ...names) => names.some(name => value.isFieldGiven(name))
 // After an update of a UserAccount, whichever service or screen made it.
@@ -251,16 +345,12 @@ function accountChanged(value, before) {
         // a sign-in fills in the provider of an id that is linked already
         AnkProvider: changed("externalUserId") || (changed("externalAuthFlowId") && !!before.get("externalAuthFlowId"))
     }
+    const fields = {
+        AnkUsername: {label: text(before.get("username"))},
+        AnkEmail: {priorAddress: text(before.get("emailAddress")) || null}
+    }
     const found = Object.keys(kinds).filter(kind => kinds[kind])
-    if (!found.length || untoldHere()) return
-    unchecked(() => {
-        if (!inUse(before)) return
-        const fields = {
-            AnkUsername: {label: named(before.get("username"))},
-            AnkEmail: {priorAddress: text(before.get("emailAddress")) || null}
-        }
-        for (const kind of found) noteChange(before.get("userId"), kind, fields[kind])
-    })
+    afterChange(before.get("userId"), found.map(kind => ({kind, ...fields[kind]})), {isSetUp: !!before.get("externalUserId") || hasOldPassword(before, nowMillis())})
 }
 // After a second factor's row was made, changed or deleted. A code that was sent or used is no factor of its own.
 function factorChanged(value, before, operation) {
@@ -274,21 +364,12 @@ function factorChanged(value, before, operation) {
     const stood = operation === "delete" ? stands(after) : operation === "update" && stands(earlier)
     const standing = operation !== "delete" && stands(after)
     const replaced = stood && standing && given(value, "factorOption") && text(after("factorOption")) !== text(earlier("factorOption"))
-    if ((stood === standing && !replaced) || untoldHere()) return
-    const userId = after("userId")
+    if (stood === standing && !replaced) return
     const detail = after("factorTypeEnumId")
-    unchecked(() => {
-        const account = accountOf(userId)
-        if (!account || !inUse(account)) return
-        const kind = standing ? "AnkFactorAdded" : "AnkFactorEnded"
-        if (detail === "UafSingleUse") {
-            // printed codes come several at once, and end those before them
-            const lately = name => Array.from(untold(userId, name).list()).filter(row => row.detail === detail && toMillis(row.eventDate) > nowMillis() - MINUTE)
-            if (lately(kind).length) return
-            if (standing) for (const row of lately("AnkFactorEnded")) row.delete()
-        }
-        noteChange(userId, kind, {detail})
-    })
+    const once = detail === "UafSingleUse"
+    // new printed codes end those before them, and are what is told
+    if (once && !standing && isUnder(["org.moqui.impl.UserServices.create#SingleUseAuthcCodes"])) return
+    afterChange(after("userId"), [{kind: standing ? "AnkFactorAdded" : "AnkFactorEnded", detail, once}])
 }
 // A key somebody made for the account that signs in without its password. The key of a device is told as the sign-in of a new
 // device; one the server makes for itself, renews or gives for a session is nobody's new key (the rules leave those out).
@@ -296,35 +377,93 @@ const KEYS = {
     "moqui.security.UserAppPassword": row => (row.deviceLoginKey ? null : {detail: "appPassword:" + text(row.scope), label: row.name}),
     "moqui.security.UserSshKey": row => ({detail: "sshKey", label: row.description}),
     "moqui.security.UserLoginKey": row => ({detail: "loginKey:" + row.scope, label: row.description || row.deviceName}),
-    "moqui.agent.AgentMcpOAuthGrant": row => ({
-        detail: "mcp",
-        label: one("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: row.mcpOAuthClientId})?.clientName
-    })
+    "moqui.agent.AgentMcpOAuthGrant": row => ({detail: "mcp", clientId: row.mcpOAuthClientId})
 }
-// A name as somebody wrote it, in a mail of this server's: short, and with no address to follow.
-const named = value => text(value).replace(/\S*(:\/\/|www\.)\S*/gi, "...").slice(0, 60) || null
 function keyMade(value) {
-    if (untoldHere()) return
-    unchecked(() => {
-        const made = KEYS[value.getEntityName()](value)
-        const account = made && accountOf(value.userId)
-        if (account && inUse(account)) noteChange(value.userId, "AnkKeyAdded", {...made, label: named(made.label)})
-    })
+    const made = KEYS[value.getEntityName()](value)
+    if (made) afterChange(value.userId, [{kind: "AnkKeyAdded", ...made}])
 }
+// A name as somebody wrote it, in a mail of this server's: one line, short, and with nothing a reader could follow. What
+// looks like an address goes, a dot is no dot any more, so that no mail program makes a link of a host's name, and of the
+// other signs only a few stay.
+const named = value =>
+    text(value)
+        .normalize("NFKC")
+        .replace(/\S*(:\/|\/\/|www\.|@)\S*/gi, "\u2026")
+        .replace(/(?<=\S)\.(?=\S)/g, "\u00b7")
+        .replace(/[^\p{L}\p{M}\p{N}\-_'()\u2026\u00b7]+/gu, " ")
+        .trim()
+        .slice(0, 40) || null
+// Enough of an address for its owner to know it: the first letters, and what the domain ends with.
+function masked(address) {
+    const [, local, domain] = /^(.).*@(.).*$/u.exec(address) || []
+    if (!local) return ""
+    const end = /\.([a-z]{2,6})$/i.exec(address)
+    return local + "•••@" + domain + "•••" + (end ? "." + end[1] : "")
+}
+const accountName = username => (isAddress(text(username)) ? masked(text(username)) : named(username)) || ""
 
 // ===== telling =====
-// What is due of the account, in a transaction that holds its waiting rows: {group, notices, first, mail} for each mail. A
-// kind that was told within its period waits for the end of it.
+// Who gets a mail, {known, others}.
+//
+// known: addresses taken to be the owner's: one they verified or proved as a second factor, and the account's own when it
+// was not changed in NEW_ADDRESS_DAYS; when it was, the one it had before all of those changes, if it had one.
+// others: an address anybody who may change the account can have chosen: the present one, the one before the first change
+// of this mail, which was told last, and for some time the last two the account had for a day. They get no name the user gave
+// (shown), and together NEW_ADDRESS_MAILS mails a day.
+//
+// What an attempt or a reminder is about goes to the present address alone, a change to all.
+function addressesOf(account, group, notices) {
+    const {userId} = account
+    const now = nowMillis()
+    const since = days => now - days * DAY
+    const present = text(account.emailAddress)
+    const told = notices.filter(row => row.noticeKindEnumId === "AnkEmail")
+    const moves = rows(NOTICE, {userId, noticeKindEnumId: "AnkEmail"})
+        .map(row => ({id: row.accountNoticeId, at: toMillis(row.eventDate), address: text(row.priorAddress)}))
+        .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+    const recent = moves.filter(move => move.at > since(NEW_ADDRESS_DAYS))
+    const {proven} = contacts(userId, toMillis(notices[0].eventDate) - 1, Math.min(since(priorDays()), toMillis(notices[0].eventDate) - 1))
+    const settled = [...proven, recent.length ? recent[0].address : present]
+    const owned = new Set(settled.filter(Boolean).map(address => address.toLowerCase()))
+    const isOwned = address => owned.has(address.toLowerCase())
+    if (!group.everyAddress) return {known: distinct([present].filter(isOwned)), others: distinct([present].filter(address => !isOwned(address)))}
+    const kept = moves.filter(move => move.at > since(priorDays()))
+    const stood = kept.filter((move, at) => at > 0 && move.at - kept[at - 1].at >= DAY).slice(-2)
+    const lastTold = told.map(row => text(row.priorAddress)).slice(0, 1)
+    const wanted = distinct([...lastTold, ...kept.slice(0, 1).map(move => move.address), ...stood.map(move => move.address), ...proven, present])
+    return {known: wanted.filter(isOwned), others: wanted.filter(address => !isOwned(address))}
+}
+// The rows of a mail told now, one for each address. With nothing to send it with there is none, and no later try finds more.
+function mailsOf(account, group, notices) {
+    if (!canMail([TEMPLATE])) return []
+    const now = nowMillis()
+    const {known, others} = addressesOf(account, group, notices)
+    const lately = find(MAIL, {userId: account.userId, isNewAddress: "Y"}).condition("mailDate", ">", time(now - DAY)).count()
+    const left = Math.max(NEW_ADDRESS_MAILS - Number(lately), 0)
+    if (others.length > left) ec.logger.warn("User " + account.userId + " is told no more by mail today at an address that is not shown to be theirs")
+    const row = (emailAddress, isNewAddress) =>
+        add(MAIL, {toldWithId: notices[0].toldWithId, userId: account.userId, emailAddress, isNewAddress, mailDate: now, mailTries: 1, retryDate: now + RETRY_MILLIS})
+    const mails = [...known.map(address => row(address, "N")), ...others.slice(0, left).map(address => row(address, "Y"))]
+    if (mails.length) for (const notice of notices) set(notice, {mailDate: now})
+    return mails
+}
+// What is due of the account, in a transaction that holds the account's row and those of its notices, so that two workers do
+// not both decide it: {group, notices, first, mails} for each mail. A kind that was told within its period waits for the end of it. Each try is counted here, before it is made, so one that
+// goes wrong in any way ends after MAIL_TRIES.
 function claim(userId) {
     const now = nowMillis()
+    const account = find("moqui.security.UserAccount", {userId}).useCache(false).forUpdate(true).one()
     const waiting = Array.from(
         find(NOTICE, {userId}).condition("toldDate", "is-null", null).condition("dueDate", "<=", time(now)).orderBy("eventDate,accountNoticeId").forUpdate(true).list()
     )
-    const again = Array.from(find(NOTICE, {userId}).condition("retryDate", "<=", time(now)).orderBy("eventDate,accountNoticeId").forUpdate(true).list())
-    if (closed(accountOf(userId))) {
+    const again = Array.from(find(MAIL, {userId}).condition("retryDate", "<=", time(now)).orderBy("accountNoticeMailId").forUpdate(true).list())
+    const late = Array.from(find(NOTICE, {userId}).condition("mailDueDate", "<=", time(now)).orderBy("eventDate,accountNoticeId").forUpdate(true).list())
+    if (closed(account)) {
         // nobody signs in to it any more
         for (const row of waiting) row.delete()
         for (const row of again) set(row, {retryDate: null})
+        for (const row of late) set(row, {mailDueDate: null})
         return []
     }
     // a sign-in that got its code is nothing to tell
@@ -334,30 +473,34 @@ function claim(userId) {
     const due = []
     for (const kind of unique(open.map(row => row.noticeKindEnumId))) {
         const of = open.filter(row => row.noticeKindEnumId === kind)
-        const {group} = KINDS[kind]
-        const notices = group === attempt ? [together(of)] : of
-        const last = toldLately(userId, kind)
-        if (last == null) due.push(...notices)
-        else for (const row of notices) set(row, {dueDate: last + group.period()})
+        const notices = KINDS[kind].group === attempt ? [together(of)] : of
+        const until = heldUntil(userId, kind)
+        if (until == null) due.push(...notices)
+        else for (const row of notices) set(row, {dueDate: until})
     }
-    const mails = []
+    const told = []
     for (const group of unique(due.map(groupOf))) {
         const notices = due.filter(row => groupOf(row) === group)
-        const mail = group !== reminder && !lockMailsSpent(notices)
-        for (const row of notices) set(row, {toldDate: now, mailTries: mail ? 1 : 0, retryDate: mail ? now + RETRY_MILLIS : null})
-        mails.push({group, notices, first: true, mail})
+        const waits = notices.every(row => row.noticeKindEnumId === "AnkLocked") ? lockMailsWait(true) : ""
+        for (const row of notices) set(row, {toldDate: now, toldWithId: notices[0].accountNoticeId, mailDueDate: waits === "later" ? now : null})
+        // a reminder's mail is its topic's
+        told.push({group, notices, first: true, mails: group === reminder || waits ? [] : mailsOf(account, group, notices)})
     }
-    // a mail that failed goes out as it was: those told together
-    for (const toldDate of unique(again.map(row => toMillis(row.toldDate)))) {
-        const told = again.filter(row => toMillis(row.toldDate) === toldDate)
-        for (const group of unique(told.map(groupOf))) {
-            const notices = told.filter(row => groupOf(row) === group)
-            const tries = Number(notices[0].mailTries || 0) + 1
-            for (const row of notices) set(row, {mailTries: tries, retryDate: now + tries * RETRY_MILLIS})
-            mails.push({group, notices, first: false, mail: true})
+    if (late.length && !lockMailsWait(false))
+        for (const row of late) {
+            set(row, {mailDueDate: null})
+            told.push({group: attempt, notices: [row], first: false, mails: mailsOf(account, attempt, [row])})
         }
+    for (const toldWithId of unique(again.map(row => row.toldWithId))) {
+        const mails = again.filter(row => row.toldWithId === toldWithId)
+        for (const row of mails) {
+            const mailTries = Number(row.mailTries || 0) + 1
+            set(row, {mailTries, retryDate: mailTries < MAIL_TRIES ? now + mailTries * RETRY_MILLIS : null})
+        }
+        const notices = rows(NOTICE, {userId, toldWithId})
+        if (notices.length) told.push({group: groupOf(notices[0]), notices, first: false, mails})
     }
-    return mails
+    return told
 }
 // The waiting attempts of a kind as one row: the first, with the count of all and what the last one says.
 function together(attempts) {
@@ -367,21 +510,29 @@ function together(attempts) {
     set(first, {
         eventCount: attempts.reduce((sum, row) => sum + Number(row.eventCount || 1), 0),
         visitId: last.visitId,
+        clientIpAddress: last.clientIpAddress,
+        clientUserAgent: last.clientUserAgent,
         failedCount: last.failedCount,
         detail: attempts.some(row => row.detail === "locked") ? "locked" : null
     })
     for (const row of others) row.delete()
     return first
 }
-// Whoever guesses at many accounts locks each: past so many mails in an hour the notice is in the application alone, and the
-// relay is left to the other mails.
-function lockMailsSpent(notices) {
-    if (!notices.every(row => row.noticeKindEnumId === "AnkLocked")) return false
-    const most = atLeast("lock-mails-per-hour", 500, 0)
-    const sent = Number(find(NOTICE, {noticeKindEnumId: "AnkLocked"}).condition("mailedDate", ">", time(nowMillis() - HOUR)).count())
-    if (sent < most) return false
-    ec.logger.warn("Mails of locked accounts: " + sent + " in an hour, the most user-facade/account-notices@lock-mails-per-hour allows; more are told in the application alone")
-    return true
+// Whoever guesses at many accounts locks each: past so many mails in an hour the notice is in the application, and its mail
+// goes out as soon as the hour has room again, the longest waiting first; the relay is left to the other mails. "" when one
+// more may go now, "later", or "never" with none allowed.
+const lockMails = () => {
+    const sent = find(NOTICE, {noticeKindEnumId: "AnkLocked"}).condition("mailDate", ">", time(nowMillis() - HOUR)).count()
+    return {most: atLeast("lock-mails-per-hour", 500, 0), sent: Number(sent)}
+}
+const lateLocks = () => find(NOTICE, {noticeKindEnumId: "AnkLocked"}).condition("mailDueDate", "is-not-null", null)
+function lockMailsWait(isNew) {
+    const {most, sent} = lockMails()
+    if (!most) return "never"
+    // those that wait go before a new one
+    if (sent + (isNew ? Number(lateLocks().count()) : 0) < most) return ""
+    if (isNew) ec.logger.warn("Mails of locked accounts: the " + most + " an hour of user-facade/account-notices@lock-mails-per-hour are used; one more waits and is told in the application")
+    return "later"
 }
 
 // The site and the pages of the account's user: a component's answer for the people of its own sites
@@ -403,26 +554,24 @@ function siteOf(userId) {
     const topic = one("moqui.security.user.NotificationTopic", {topic: SECURITY_TOPIC})
     return {siteName: "", accountUrl: text(topic?.linkTemplate), resetUrl: "/Login"}
 }
-// The browser and system and the network of a visit, never its user agent or whole address (IdentityNewDevice.js).
-function clientOf(visitId) {
-    const visit = visitOf(visitId)
-    if (!visit) return {}
+// The browser and system and the network, never the user agent or the whole address (IdentityNewDevice.js).
+function placeOf(notice) {
+    const {visit, address, agent} = clientOf(notice)
     const {clientSummary} = ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
     const {network} = ec.resource.script("component://framework/service/org/moqui/admin/IdentityNewDevice.js")
     return {
-        device: text(visit.initialUserAgent) ? clientSummary(visit.initialUserAgent) : "",
-        network: unique([network(visit.clientIpAddress), visit.clientIpCity, visit.clientIpCountryGeoId]).join(", ")
+        device: agent ? clientSummary(agent) : "",
+        network: unique([network(address), visit?.clientIpCity, visit?.clientIpCountryGeoId]).join(", ")
     }
 }
-// Enough of an address for its owner to know it: the first letter and the domain.
-const masked = address => address.replace(/^(.)[^@]*@/, "$1•••@")
-// One notice as the mail shows it: {title, says, lines: [{label, value}], advice}.
-function shown(notice, account) {
+// One notice as the mail shows it: {title, says, lines: [{label, value}], advice}; without the names the user gave for an
+// address that is not shown to be theirs.
+function shown(notice, account, withNames) {
     const kind = KINDS[notice.noticeKindEnumId]
     const [credential, scope] = text(notice.detail).split(":")
-    const known = CREDENTIALS[credential]
+    const known = CREDENTIALS[credential === "loginKey" && scope !== "git" ? "programKey" : credential]
     const ends = groupOf(notice) !== reminder ? null : known?.ends ? known : OTHER_FACTOR
-    const client = clientOf(notice.visitId)
+    const from = placeOf(notice)
     const count = Number(notice.eventCount || 1)
     const provider = notice.noticeKindEnumId === "AnkProvider"
     const flow = provider && account.externalAuthFlowId ? one("moqui.security.sso.AuthFlow", {authFlowId: account.externalAuthFlowId}) : null
@@ -431,15 +580,15 @@ function shown(notice, account) {
         ["Times", count > 1 ? String(count) : ""],
         ["Wrong attempts before it", notice.failedCount ? String(notice.failedCount) : ""],
         ["What", known ? localize(known.name) + (scope ? " (" + scope + ")" : "") : ""],
-        [notice.noticeKindEnumId === "AnkUsername" ? "Username before" : "Name", text(notice.label)],
+        [notice.noticeKindEnumId === "AnkUsername" ? "Username before" : "Name", withNames ? text(notice.label) : ""],
         ["New address", notice.noticeKindEnumId === "AnkEmail" ? masked(text(account.emailAddress)) || localize("None") : ""],
         ["Provider", provider ? (account.externalUserId ? text(flow?.description) || localize("Another one") : localize("None")) : ""],
         ["Ends", ends ? dayText(notice.endDate) : ""],
-        ["Device", text(client.device)],
-        ["Network", text(client.network)],
+        ["Device", from.device],
+        ["Network", from.network],
         ["By", notice.byUserId ? localize("Another user, such as an administrator") : ""]
     ]
-    const says = [kind.says, notice.detail === "locked" ? "Several wrong codes were given, so the account was locked for a while." : null]
+    const says = [kind.says, notice.detail === "locked" ? "Wrong attempts followed, so the account was locked for a while." : null]
     return {
         title: localize(ends ? ends.ends : kind.title),
         says: says.filter(Boolean).map(localize).join(" "),
@@ -447,68 +596,71 @@ function shown(notice, account) {
         advice: localize(ends ? ends.ending : kind.advice || CHANGE_ADVICE)
     }
 }
-const failed = (userId, where, error) => ec.logger.error("A notice to user " + userId + " was not sent " + where + ": " + String(error?.message || error).split("\n")[0])
-// One mail with all of its notices, and one notification in the application.
-function tell(userId, {group, notices, first, mail}) {
-    const account = accountOf(userId)
-    if (account.locale) ec.user.setLocale(account.locale)
-    if (account.timeZone) ec.user.setTimeZone(account.timeZone)
-    const site = siteOf(userId)
-    const parts = notices.map(notice => shown(notice, account))
+const firstLine = error => String(error?.message || error).split("\n")[0]
+const failed = (userId, where, error) => ec.logger.error("A notice to user " + userId + " was not sent " + where + ": " + firstLine(error))
+// What a mail or the application shows of notices told together.
+function contentOf(account, group, notices, site, withNames) {
+    const parts = notices.map(notice => {
+        try {
+            return shown(notice, account, withNames)
+        } catch (error) {
+            // that it happened is told, whatever a detail of it holds
+            failed(account.userId, "with its details", error)
+            return {title: localize(KINDS[notice.noticeKindEnumId].title || "Several things you sign in with end soon"), says: "", lines: [], advice: localize(CHANGE_ADVICE)}
+        }
+    })
     // the same advice for several is said once, after the last
     parts.forEach((part, index) => {
         if (parts[index + 1]?.advice === part.advice) part.advice = ""
     })
     const what = parts.length === 1 ? parts[0].title : localize(group === reminder ? "Several things you sign in with end soon" : "How you sign in to your account was changed")
-    const title = site.siteName ? site.siteName + ": " + what : what
-    // with no password there is none to reset
-    const resetUrl = group !== reminder && account.currentPassword ? site.resetUrl : ""
-    const shownParts = {parts, siteName: site.siteName, username: text(account.username), accountUrl: site.accountUrl, resetUrl}
+    return {
+        title: site.siteName ? site.siteName + ": " + what : what,
+        parts,
+        siteName: site.siteName,
+        username: withNames ? accountName(account.username) : "",
+        accountUrl: site.accountUrl,
+        // with no password there is none to reset
+        resetUrl: group !== reminder && account.currentPassword ? site.resetUrl : ""
+    }
+}
+// One notification in the application, and one mail to each address, each on its own: what fails for one is logged and keeps
+// no other from being told.
+function tell(userId, {group, notices, first, mails}) {
+    const account = accountOf(userId)
+    ec.resource.script("component://framework/service/org/moqui/impl/AccountFields.js").readAs(account)
+    const site = siteOf(userId)
     if (first)
         try {
-            // a reminder's mail is its topic's, which the person may turn off; the others' is the one below
+            // a reminder's mail is its topic's, which the person may turn off; the others' are the ones below
+            const withNames = group !== reminder || !addressesOf(account, group, notices).others.length
+            const {title, ...content} = contentOf(account, group, notices, site, withNames)
             const message = ec.makeNotificationMessage().topic(group === reminder ? REMINDER_TOPIC : SECURITY_TOPIC).userIds([userId]).directOnly(true)
             if (site.siteName) message.link(site.accountUrl)
-            message.message({noticeText: title, ...shownParts}).send()
+            message.message({noticeText: title, ...content}).send()
         } catch (error) {
             failed(userId, "in the application", error)
         }
-    if (!mail) return
-    const addresses = group.everyAddress
-        ? // as they were before the change, and where the account moved to
-          distinct([...notices.map(notice => text(notice.priorAddress)), ...contacts(userId, toMillis(notices[0].eventDate) - 1).addresses])
-        : distinct([text(account.emailAddress)])
-    let taken = 0
-    if (addresses.length && canMail([TEMPLATE]))
-        for (const address of addresses) {
-            try {
-                sendMail(TEMPLATE, address, {title, ...shownParts})
-                taken++
-            } catch (error) {
-                failed(userId, "by mail", error)
-            }
+    for (const mail of mails)
+        try {
+            sendMail(TEMPLATE, mail.emailAddress, contentOf(account, group, notices, site, mail.isNewAddress !== "Y"))
+            ec.transaction.runRequireNew(null, "The mail of an account notice was not marked", () => set(one(MAIL, {accountNoticeMailId: mail.accountNoticeMailId}), {retryDate: null, mailedDate: nowMillis()}))
+        } catch (error) {
+            failed(userId, "by mail", error)
+            if (Number(mail.mailTries) >= MAIL_TRIES) ec.logger.error("The mail of a notice to one address of user " + userId + " was given up after " + MAIL_TRIES + " tries")
         }
-    // with nowhere to send it or nothing to send it with the application's is the only one, and no later try finds more
-    else return settle(notices, {retryDate: null})
-    if (taken) settle(notices, {retryDate: null, mailedDate: nowMillis()})
-    else if (Number(notices[0].mailTries) >= MAIL_TRIES) {
-        settle(notices, {retryDate: null})
-        ec.logger.error("The mail of a notice to user " + userId + " was given up after " + MAIL_TRIES + " tries")
-    }
 }
-const settle = (notices, fields) =>
-    ec.transaction.runRequireNew(null, "An account notice was not marked", () => {
-        for (const {accountNoticeId} of notices) {
-            const row = one(NOTICE, {accountNoticeId})
-            if (row) set(row, fields)
-        }
-    })
 // send#AccountNotices: what is due of one account, as the server and in the account's own language.
 function send(p) {
     const userId = text(p.userId)
     ec.artifactExecution.runAsSystem(() => {
-        const mails = ec.transaction.runRequireNew(null, "The notices of an account were not read", () => claim(userId))
-        for (const mail of mails) tell(userId, mail)
+        const told = ec.transaction.runRequireNew(null, "The notices of an account were not read", () => claim(userId))
+        for (const one of told)
+            try {
+                tell(userId, one)
+            } catch (error) {
+                failed(userId, "", error)
+            }
     })
     return {}
 }
@@ -525,11 +677,14 @@ function eachUser(userIds, what, body) {
 // run#AccountNotices, the job: what waited for its time, and the mails to try again.
 function run() {
     const now = nowMillis()
-    const due = [
-        find(NOTICE).condition("toldDate", "is-null", null).condition("dueDate", "<=", time(now)).orderBy("dueDate"),
-        find(NOTICE).condition("retryDate", "<=", time(now)).orderBy("retryDate")
-    ]
-    const userIds = unique(due.flatMap(found => Array.from(found.selectField("userId,dueDate,retryDate").limit(2000).list())).map(row => row.userId))
+    const {most, sent} = lockMails()
+    const usersOf = (found, limit) => (limit > 0 ? Array.from(found.selectField("userId").limit(limit).list()).map(row => row.userId) : [])
+    const userIds = unique([
+        ...usersOf(find(NOTICE).condition("toldDate", "is-null", null).condition("dueDate", "<=", time(now)).orderBy("dueDate"), 2000),
+        ...usersOf(find(MAIL).condition("retryDate", "<=", time(now)).orderBy("retryDate"), 2000),
+        // as many as the hour has room for, the longest waiting first
+        ...usersOf(lateLocks().orderBy("mailDueDate,accountNoticeId"), most - sent)
+    ])
     eachUser(userIds, "The notices", userId => {
         ec.service.sync().throwOnError(true).name(SERVICES + "send#AccountNotices").parameters({userId}).disableAuthz().call()
     })
@@ -550,11 +705,12 @@ const endings = {
             from: toMillis(row.fromDate),
             end: toMillis(row.thruDate)
         })),
+    // an access token, and the keys for one service, which nothing renews: the program that has one is connected again
     tokens: (now, until) =>
-        Array.from(between("moqui.security.UserLoginKey", now, until).condition("scope", "git").condition("deviceName", "is-null", null).list()).map(row => ({
+        Array.from(between("moqui.security.UserLoginKey", now, until).condition("scope", "in", ["git", "gateway", "tasks", "terminal"]).list()).map(row => ({
             userId: row.userId,
-            detail: "loginKey:git",
-            label: row.description,
+            detail: row.scope === "git" && !row.deviceName ? "loginKey:git" : "programKey:" + row.scope,
+            label: row.description || row.deviceName,
             subjectKey: "token:" + ec.user.singleUseCodeHash(row.loginKey),
             from: toMillis(row.fromDate),
             end: toMillis(row.thruDate)
@@ -587,6 +743,7 @@ const endings = {
 function remind() {
     const now = nowMillis()
     find(NOTICE).condition("toldDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()
+    find(MAIL).condition("mailDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()
     const times = enabled() ? reminderDays() : []
     if (!times.length) return {}
     const byUser = new Map()
@@ -616,22 +773,25 @@ function remind() {
     return {}
 }
 
-// A notice that cannot be written is logged, and the change it is about goes on.
+// What goes wrong in a rule is logged, and the change it is about goes on.
 const logged = noting => (...changed) => {
     try {
         noting(...changed)
     } catch (error) {
-        ec.logger.error("A changed sign-in detail was not noted: " + String(error?.message || error).split("\n")[0])
+        ec.logger.error("A changed sign-in detail was not noted: " + firstLine(error))
     }
 }
-const operations = {noteSignIn, send, run, remind}
+const operations = {noteSignIn, noteChange, writeChange, send, run, remind}
 ;({
     // for the rules of Security.eecas.xml, in the transaction of the change
     accountChanged: logged(accountChanged),
     factorChanged: logged(factorChanged),
     keyMade: logged(keyMade),
-    // enabled(): whether changes are told here (UserServices send#AuthcCodeEmail tells of an added address otherwise)
+    // tellsByMail(): whether changes are told here by mail (UserServices send#AuthcCodeEmail tells of an added address otherwise)
+    tellsByMail: () => enabled() && canMail([TEMPLATE]),
     enabled,
+    // isLoading(): whether a load, an import or another server's sync writes here (the rule UserAccountTimeZone)
+    isLoading,
     // siteOf(userId): the name and pages of the site the account's user is on (IdentityNewDevice.js)
     siteOf,
     execute: (operation, parameters) => {

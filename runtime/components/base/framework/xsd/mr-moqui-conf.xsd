@@ -1241,9 +1241,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="change-minutes" type="xs:positiveInteger" default="15">
                 <xs:annotation><xs:documentation>Minutes in which one mail of a kind of change goes to an account; those after it
                     are told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prior-address-days" type="xs:nonNegativeInteger" default="30">
+                <xs:annotation><xs:documentation>Days after a changed email address in which the one before it is told of other
+                    changes too, at most 179; 0 tells it of the change of the address alone</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lock-mails-per-hour" type="xs:nonNegativeInteger" default="500">
-                <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; past
-                    them the notice is in the application alone</xs:documentation></xs:annotation></xs:attribute>
+                <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; more
+                    wait for the next hour, told in the application meanwhile; 0 sends none</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="reminder-days" type="xs:string" default="30,7,1">
                 <xs:annotation><xs:documentation>How many days before a password, printed code, access token or SSH key ends its
                     owner is reminded, comma separated, 1 to 150; empty for never</xs:documentation></xs:annotation></xs:attribute>

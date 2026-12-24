@@ -173,6 +173,10 @@ along with this software (see the LICENSE.md file). If not, see
                 ipAllowed re-enables an account or lifts its address rule. -->
             <set field="accountFields" from="ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')"/>
             <set field="changedFields" from="accountFields.changed(userAccount, context)"/>
+            <!-- one address and no list of them: what is mailed to the account goes to its user alone -->
+            <if condition="emailAddress &amp;&amp; changedFields.includes('emailAddress') &amp;&amp;
+                    !ec.resource.script('component://framework/service/org/moqui/impl/AccountMail.js').isAddress(String(emailAddress).trim())">
+                <return error="true" message="Give one email address"/></if>
             <!-- The email address and the provider link (externalUserId and externalAuthFlowId: who signs in through SSO)
                 recover or take over the account: a session changes them, on its own account or as an administrator on
                 another's, only after signing in, or confirming who it is, in the last five minutes (check#AccountAction
@@ -1216,9 +1220,9 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
-                the first code to one just added needs none: that it was added is told already (AccountNotice.js) -->
+                the first code to one just added needs none where that it was added is told by mail (AccountNotice.js) -->
             <if condition="userAccount.get('emailAddress') &amp;&amp; userAccount.get('emailAddress') != emailAddress &amp;&amp;
-                    !(userAuthcFactor.get('needsValidation') == 'Y' &amp;&amp; ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').enabled())">
+                    !(userAuthcFactor.get('needsValidation') == 'Y' &amp;&amp; ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').tellsByMail())">
                 <service-call name="org.moqui.mail.EmailServices.send#EmailTemplate" async="true">
                     <field-map field-name="emailTemplateId" value="ADDED_EMAIL_AUTHC_FACTOR"/>
                     <field-map field-name="toAddresses" from="userAccount.get('emailAddress')"/>

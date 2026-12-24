@@ -1217,7 +1217,7 @@ accounts hold sealed permissions.
 The owner of an account is told of suspicious sign-in attempts, of changed sign-in details and of credentials that end soon, in
 the application and by mail ([Account-Notices](security/Account-Notices.md)). It is on. For the mails give the email template
 `ACCOUNT_NOTICE` a From address and a mail server that sends, and a `webHostName` where the server's own link base URL is not
-the address people use. The attributes of `user-facade/account-notices`:
+the address people use; Admin's Readiness says when they cannot be sent. The attributes of `user-facade/account-notices`:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -1225,8 +1225,9 @@ the address people use. The attributes of `user-facade/account-notices`:
 | `attempt-hours` | 24 | The hours in which one mail of a kind of attempt goes to an account; more are counted and told together after them |
 | `failures-before` | 3 | How many failed attempts before a sign-in are told of |
 | `change-minutes` | 15 | The minutes in which one mail of a kind of change goes to an account |
-| `lock-mails-per-hour` | 500 | The most mails of locked accounts the server sends in an hour; past them the notice is in the application alone |
-| `reminder-days` | `30,7,1` | How many days before a password, printed code, access token or SSH key ends its owner is reminded; empty for never |
+| `prior-address-days` | 30 | The days after a changed email address in which the one before it is told of other changes too, up to 179; `0` tells it of the change of the address alone |
+| `lock-mails-per-hour` | 500 | The most mails of locked accounts the server sends in an hour; more go out as the hour has room, and are told in the application at once. `0` sends none |
+| `reminder-days` | `30,7,1` | How many days before a password, printed code, access token, SSH key or program's key ends its owner is reminded; empty for never |
 | `site-service` | | A component's service that answers the site of a customer's account (Mantle's, for PASS) |
 
 Two jobs belong to it: `account_notices` (every 5 minutes: what waited, and failed mails again) and `account_expiry_reminders`

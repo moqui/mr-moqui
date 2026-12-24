@@ -846,6 +846,18 @@ fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
     if let Some(failed) = attempt.failed_before {
         fields.insert("failedBefore".to_string(), Value::I64(failed));
     }
+    if !attempt.successful {
+        // the visit that a refused request started goes with its transaction, so the row says itself from where it was,
+        // and whether by somebody signed in to the account (a wrong old password), which is no guess from outside
+        for (name, value) in session::request_client() {
+            if !value.is_empty() {
+                fields.insert(name.to_string(), Value::string(value));
+            }
+        }
+        if session::current_user_id().is_ok_and(|signed_in| signed_in.as_deref() == Some(user_id)) {
+            fields.insert("signedInSession".to_string(), Value::string("Y"));
+        }
+    }
     let Some(factory) = ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory())) else {
         tracing::warn!("UserLoginHistory create failed: no execution context");
         return;

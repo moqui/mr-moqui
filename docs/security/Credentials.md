@@ -43,8 +43,8 @@ where a credential is signed with one of them and stored nowhere.
 - **What remains.** Where a row says nothing else, the ended row stays with its dates as the record. It holds a digest
   or nothing, and opens nothing.
 - **Told.** The owner of an account is told, in the application and by mail, of a new password, address, factor, key or
-  app password, whoever made it, and reminded of a password, printed codes, an access token and an SSH key 30, 7 and 1
-  days before they end ([Account-Notices](Account-Notices.md)).
+  app password, whoever made it, and reminded of a password, printed codes, an access token, an SSH key and a program's key
+  for one service 30, 7 and 1 days before they end ([Account-Notices](Account-Notices.md)).
 - **Logged.** No value is written to a log, and a failed one is never repeated in a message. The one exception is the
   first administrator's setup secret, which is in the startup log by design.
 

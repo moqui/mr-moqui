@@ -1137,6 +1137,70 @@ fn an_attempt_the_owner_is_told_of_says_what_it_was() {
     session::reset_session();
 }
 
+/// An attempt that did not sign in says from where it came by its row, since a refused request takes its visit back, and
+/// whether a session of the account made it: its owner is told other things of a guess from outside than of a session
+/// that somebody else may be using (`AccountNotice.js`).
+#[test]
+fn a_failed_attempt_says_its_client_and_whether_the_account_was_signed_in() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let _request = session::VisitRequestGuard::set(session::VisitRequest {
+        user_agent: format!("Firefox/140.0 {}", "x".repeat(300)),
+        client_ip: "203.0.113.77".to_string(),
+        ..session::VisitRequest::default()
+    });
+    let history = |user: &str| {
+        let rows = facade
+            .find(USER_LOGIN_HISTORY)
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap();
+        let mut kept: Vec<[String; 4]> = rows
+            .iter()
+            .map(|row| {
+                let agent = text(row, "clientUserAgent");
+                assert!(agent.chars().count() <= 255, "{agent}");
+                [
+                    text(row, "successfulLogin") + &text(row, "resultEnumId"),
+                    text(row, "clientIpAddress"),
+                    agent.chars().take(13).collect(),
+                    text(row, "signedInSession"),
+                ]
+            })
+            .collect();
+        kept.sort();
+        kept
+    };
+    let row = |what: &str, client: [&str; 2], signed_in: &str| {
+        [what, client[0], client[1], signed_in].map(ToString::to_string)
+    };
+    let (known, none) = (["203.0.113.77", "Firefox/140.0"], ["", ""]);
+    let at_most = policy::max_failures();
+    let nearly = |value: &mut EntityValue| value.set("successiveFailedLogins", Value::I64(at_most));
+
+    // from outside
+    create_user(&facade, "hal", "Secret1!", nearly);
+    assert!(login_user("hal", "wrong").is_err());
+    assert_eq!(history("hal"), [row("NUlrLocked", known, "")]);
+
+    // by a session of the account, with a wrong old password; the sign-in itself needs neither, as its visit stays
+    create_user(&facade, "ida", "Secret1!", |_| {});
+    login_user("ida", "Secret1!").unwrap();
+    let mut account = load_user(&facade, "ida");
+    account.set("successiveFailedLogins", Value::I64(at_most));
+    account.update(&facade).unwrap();
+    assert!(!matches!(check_old_password("ida", "wrong", ""), Ok(Some(_))));
+    assert_eq!(history("ida"), [row("NUlrLocked", known, "Y"), row("Y", none, "")]);
+
+    // the control: a session of another account is outside
+    create_user(&facade, "jon", "Secret1!", nearly);
+    assert!(!matches!(check_old_password("jon", "wrong", ""), Ok(Some(_))));
+    assert_eq!(history("jon"), [row("NUlrLocked", known, "")]);
+    logout().unwrap();
+    session::reset_session();
+}
+
 /// SEC-WEB-85: a failure and a success of one user in the same millisecond are both kept (the success's starts the
 /// new-device notice): each row has an id of its own (plans/archive/Data-Model-Review.md, fault B10).
 #[test]
