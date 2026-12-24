@@ -840,9 +840,20 @@ fn single_form_extras(
     Ok(extras)
 }
 
-/// Resolve one widget's lookups into `out`. A failed lookup is logged and the widget keeps no options.
-fn plain_temporal(widget: &MNode) -> Result<Option<(String, Value)>, Error> {
-    if !matches!(widget.name().as_str(), "hidden" | "display" | "display-entity") {
+/// The text of a widget's value that the page cannot make of the package, which has a decimal as text, under the key
+/// `plainValue` of `ScreenQvtStatic.js` reads: what a hidden input or a display sends of a date or time, or of a number
+/// the user's locale would read as another ([`crate::l10n::sent_text`]), and a number as a text-line shows it. None where
+/// the package's own value is that text.
+fn widget_text(state: &RenderState, widget: &MNode) -> Result<Option<(String, Value)>, Error> {
+    let name = widget.name();
+    let sent = matches!(name.as_str(), "hidden" | "display" | "display-entity");
+    // a number input shows the plain number, which the package has, and one with ac-transition is a drop-down of it
+    let shown = matches!(name.as_str(), "text-line" | "lookup")
+        && widget.attribute("input-type").as_deref() != Some("number")
+        && widget
+            .attribute("ac-transition")
+            .is_none_or(|transition| transition.is_empty());
+    if !sent && !shown {
         return Ok(None);
     }
     let Some(field) = widget.parent().and_then(|sub| sub.parent()) else {
@@ -850,18 +861,27 @@ fn plain_temporal(widget: &MNode) -> Result<Option<(String, Value)>, Error> {
     };
     let field = lit_of(&field, false);
     let value = sri::get_field_value(&field, "")?;
-    if !matches!(value, Value::Date(_) | Value::Time(_) | Value::Timestamp(_)) {
+    let temporal = matches!(value, Value::Date(_) | Value::Time(_) | Value::Timestamp(_));
+    let number = matches!(value, Value::Decimal(_) | Value::F64(_) | Value::I32(_) | Value::I64(_));
+    if !number && !(temporal && sent) {
+        return Ok(None);
+    }
+    let lit = lit_of(widget, true);
+    let text = if sent {
+        sri::get_field_value_plain_string(&field, &widget.attribute("default-value").unwrap_or_default(), true)?
+    } else {
+        sri::get_field_value_string(state, &lit)?
+    };
+    if number && text == moqui_lib::object::to_plain_string(&value) {
         return Ok(None);
     }
     Ok(Some((
-        disable_key(&lit_of(widget, true)).replace("mqDisable_", "mqPlain_"),
-        Value::String(sri::get_field_value_plain_string(
-            &field,
-            &widget.attribute("default-value").unwrap_or_default(),
-        )?),
+        disable_key(&lit).replace("mqDisable_", "mqPlain_"),
+        Value::String(text),
     )))
 }
 
+/// Resolve one widget's lookups into `out`. A failed lookup is logged and the widget keeps no options.
 fn collect_widget(
     state: &RenderState,
     widget: &MNode,
@@ -871,12 +891,12 @@ fn collect_widget(
     widget_index: usize,
     out: &mut serde_json::Map<String, serde_json::Value>,
 ) {
-    match plain_temporal(widget) {
+    match widget_text(state, widget) {
         Ok(Some((key, value))) => {
             out.insert(key, script::template::unwrap_json(&value));
         }
         Ok(None) => {}
-        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "plain field value unavailable"),
+        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "field text unavailable"),
     }
     if widget.has_name("link") {
         out.insert(
@@ -1605,12 +1625,12 @@ fn row_widget_extras(
         }
         return Ok(());
     }
-    match plain_temporal(widget) {
+    match widget_text(state, widget) {
         Ok(Some((key, value))) => {
             extras.insert(key, value);
         }
         Ok(None) => {}
-        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "plain field value unavailable"),
+        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "field text unavailable"),
     }
     if widget.has_name("link") {
         extras.insert(disable_key(&lit_of(widget, true)), Value::Bool(disabled(state, widget)));

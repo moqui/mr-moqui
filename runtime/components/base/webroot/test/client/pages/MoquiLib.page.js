@@ -117,6 +117,22 @@ test("number text checks and parsing", () => {
     assert.equal(moqui.parseNumber("1,234.5"), 1234.5);
 });
 
+test("the separators are the server's where its table is loaded, and those of a grouped number where it is not", () => {
+    const l10n = moqui.l10n;
+    try {
+        delete moqui.l10n;
+        // Spanish does not group 1000.5, which gave no grouping separator
+        moqui.setNumberSeparators("es");
+        assert.deepEqual([moqui.thousandSeparator, moqui.decimalSeparator], [".", ","]);
+        moqui.l10n = { separators: (locale) => (locale === "de_AT" ? [".", ","] : [",", "."]) };
+        moqui.setNumberSeparators("de_AT");
+        assert.equal(moqui.parseNumber("65.000"), 65000);
+    } finally {
+        if (l10n) moqui.l10n = l10n; else delete moqui.l10n;
+        moqui.setNumberSeparators("en-US");
+    }
+});
+
 test("a number input's decimal of three places is sent with a zero after it where numbers have a decimal comma", () => {
     const form = document.createElement("form");
     form.innerHTML = '<input type="number" step="any" name="weight" value="1.234"><input type="number" step="any" name="amount" value="65000.5">' +

@@ -30,7 +30,7 @@ use super::sri::{self, active_screen_path, NodeLit};
 use super::url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 use super::RenderState;
 use crate::context::{Authz, Error, ErrorKind, Tarpit};
-use crate::{script, web};
+use crate::{l10n, script, web};
 
 /// A link path's permission held for the rest of a render ([`UrlInstance::disable_link`]). It holds the path, so its
 /// address is not reused while the render runs.
@@ -325,7 +325,7 @@ impl UrlInstance {
         if name.is_empty() || value.is_null() {
             return;
         }
-        self.parameters.insert(name.to_string(), to_plain_string(value));
+        self.parameters.insert(name.to_string(), l10n::sent_text(value));
     }
 
     pub fn remove_parameter(&mut self, name: &str) {
@@ -591,7 +591,7 @@ pub(super) fn resolve_names_at(
             };
             for item in info.parameter_items.values() {
                 if let Some(value) = parameter_value(item)? {
-                    let text = to_plain_string(&value);
+                    let text = l10n::sent_text(&value);
                     if !text.is_empty() {
                         url.parameters.insert(item.name.clone(), text);
                     }
@@ -603,7 +603,7 @@ pub(super) fn resolve_names_at(
                 url.read_only = transition.read_only;
                 for item in &transition.parameters {
                     if let Some(value) = parameter_value(item)? {
-                        let text = to_plain_string(&value);
+                        let text = l10n::sent_text(&value);
                         if !text.is_empty() {
                             url.parameters.insert(item.name.clone(), text);
                         }
@@ -625,7 +625,7 @@ pub(super) fn resolve_names_at(
                             })
                             .or_else(|| web::parameter(&name));
                         if let Some(value) = value {
-                            let text = to_plain_string(&value);
+                            let text = l10n::sent_text(&value);
                             if !text.is_empty() {
                                 url.parameters.insert(name, text);
                             }
@@ -1003,7 +1003,7 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
     let mut parameters: IndexMap<String, String> = IndexMap::new();
     for parameter in &response.parameters {
         if let Some(value) = parameter_value(parameter)? {
-            let text = to_plain_string(&value);
+            let text = l10n::sent_text(&value);
             if !text.is_empty() {
                 parameters.insert(parameter.name.clone(), text);
             }
@@ -1011,7 +1011,7 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
     }
     if let Some(expression) = &response.parameter_map {
         for (name, value) in script::eval_map(expression)? {
-            let text = to_plain_string(&value);
+            let text = l10n::sent_text(&value);
             if !text.is_empty() {
                 parameters.insert(name, text);
             }

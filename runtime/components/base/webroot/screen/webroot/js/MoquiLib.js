@@ -308,9 +308,15 @@
                 if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
             });
         },
+        // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
+        // it groups with a space in de_AT and pt_PT, and gives none for 1000.5 in Spanish. Without that file, the browser's.
         setNumberSeparators: (locale) => {
+            if (moqui.l10n && moqui.l10n.separators) {
+                [moqui.thousandSeparator, moqui.decimalSeparator] = moqui.l10n.separators(locale);
+                return;
+            }
             try {
-                const parts = new Intl.NumberFormat(locale).formatToParts(1000.5);
+                const parts = new Intl.NumberFormat(locale).formatToParts(1234567.5);
                 parts.forEach((part) => {
                     if (part.type === "group") moqui.thousandSeparator = part.value;
                     if (part.type === "decimal") moqui.decimalSeparator = part.value;

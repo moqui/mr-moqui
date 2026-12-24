@@ -2860,12 +2860,12 @@ fn respond(
     let mut parameters = carried;
     for parameter in &response.parameters {
         if let Some(value) = parameter_value(parameter)? {
-            parameters.insert(parameter.name.clone(), moqui_lib::object::to_plain_string(&value));
+            parameters.insert(parameter.name.clone(), crate::l10n::sent_text(&value));
         }
     }
     if let Some(expression) = &response.parameter_map {
         for (name, value) in script::eval_map(expression)? {
-            parameters.insert(name, moqui_lib::object::to_plain_string(&value));
+            parameters.insert(name, crate::l10n::sent_text(&value));
         }
     }
     let mut screen_path = None;

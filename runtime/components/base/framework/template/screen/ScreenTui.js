@@ -584,7 +584,11 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 attr(widget, "mask") ? `mask:${jsString(attr(widget, "mask"))}` : "",
                 /^\d+$/.test(attr(widget, "size")) ? `size:${attr(widget, "size")}` : ""
             ].filter(Boolean).map((part) => "," + part).join("");
-            const base = `{kind:"textLine",value:String(${valueCall(widget)} || "")${extra}}`;
+            // a number input has the plain number, as in ScreenQvt.js, and the client sends it as one
+            const value = attr(widget, "input-type") === "number"
+                ? `sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}).replace(/^(-?\\d+)(?:\\.0+|(\\.\\d*?[1-9])0+)$/, "$1$2")`
+                : `String(${valueCall(widget)} || "")`;
+            const base = `{kind:"textLine",value:${value}${extra}}`;
             const steps = [];
             if (attr(widget, "prefix")) steps.push(`$w.prefix = String(${S.expandExpr(attr(widget, "prefix"))} || "");`);
             // disabled is a condition, as qvt's cond(); written as a ${} text it is that text being "true"
@@ -656,14 +660,14 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const text = widget.name === "display" ? S.displayValueExpr(widget) : `sri.getFieldEntityValue(${S.nodeLit(widget, false)})`;
             // also-hidden (the default) posts the plain value with the form, as qvt's display does.
             const alsoHidden = !attr(widget, "also-hidden") || flag(widget, "also-hidden");
-            const base = `{kind:"display",text:String(${text} || "")${alsoHidden ? `,value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, "") || "")` : ""}}`;
+            const base = `{kind:"display",text:String(${text} || "")${alsoHidden ? `,value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, "", true) || "")` : ""}}`;
             // dynamic-transition: the text and value asked for again when a depends-on field changes, as qvt's m-display.
             if (!attr(widget, "dynamic-transition")) return base;
             return `$withRemote(${base}, ${remoteExpr(widget, attr(widget, "dynamic-transition"))}, "valueUrl", "valueParameters")`;
         }
         if (widget.name === "editable") return editableExpr(widget);
         // a hidden value is posted back whole, as html's: a Timestamp key keeps its seconds and milliseconds, which a formatted value loses
-        if (widget.name === "hidden") return `{kind:"hidden",value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")}`;
+        if (widget.name === "hidden") return `{kind:"hidden",value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}, true) || "")}`;
         if (widget.name === "submit" || widget.name === "reset") {
             // a submit's own text wins over the field's title, as html's
             // an icon button whose field says title="" has no text (not the field name), so it is labelled from its icon
@@ -1038,7 +1042,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             const kept = sub.children.filter(postsHidden);
             if (!kept.length) return "";
             return S.setCode(sub) + kept.map((widget) =>
-                `$rowHidden.push({name:${nameExpr},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(widget.name === "hidden" ? attr(widget, "default-value") : "")}) || "")});\n`).join("");
+                `$rowHidden.push({name:${nameExpr},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(widget.name === "hidden" ? attr(widget, "default-value") : "")}, true) || "")});\n`).join("");
         });
         return aiOff(field) && code ? `if (!$isAgent()) {\n${code}}\n` : code;
     }).join("");
@@ -1234,7 +1238,7 @@ try {
             sub.children.forEach((widget) => {
                 if (notWidget(widget)) return;
                 if (widget.name === "hidden") {
-                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")});\n`;
+                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}, true) || "")});\n`;
                     return;
                 }
                 const expr = fieldObject(field, sub, widget, { idExpr: `$uid(${jsString(fieldIdOf(field) + "." + kind)})` });

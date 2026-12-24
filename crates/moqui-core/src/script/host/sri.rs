@@ -223,7 +223,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValuePlainString",
-        [Node, OptText],
+        [Node, OptText, OptBool],
         Keep,
         get_field_value_plain_string
     ),
@@ -808,7 +808,8 @@ fn get_field_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_field_value_plain_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = node(call, 0)?;
-    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1))).map(Ret::from)
+    let sent = call.bool(2).unwrap_or(false);
+    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1), sent)).map(Ret::from)
 }
 
 /// `sri.getFieldValueTexts(widget, withString)`: `[value string, plain string, value class]` of a display widget's field,

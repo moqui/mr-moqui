@@ -466,6 +466,7 @@
             return "$mq.cur(" + baseValue(field, "") + ",true," + none + ").filter((value) => (" + optionsExpr(widget) + ").some((item) => item.value === value))";
         };
 
+        // The text the server makes of a value (statics.rs widget_text) where the page cannot: it gets a decimal as text, and a date.
         const plainValue = (widget, field, fallback) => {
             const key = sri.staticDisableKey(hostLit(widget)).replace("mqDisable_", "mqPlain_");
             return "$mq.dflt(" + scopeRef(key) + ",$mq.str(" + baseValue(field, fallback) + "))";
@@ -492,6 +493,8 @@
                 if (multiple) out.push([name + "_op", "'in'"]);
                 if (at(widget, "show-not") === "true") out.push([name + "_not", "(" + scopeRef(name + "_not") + "||'N')"]);
             } else if (kind === "hidden") {
+                out.push([name, plainValue(widget, field, at(widget, "default-value"))]);
+            } else if ((kind === "text-line" || kind === "lookup") && !at(widget, "ac-transition")) {
                 out.push([name, plainValue(widget, field, at(widget, "default-value"))]);
             } else if (kind === "text-line" || kind === "text-area" || kind === "lookup") {
                 out.push([name, "$mq.str(" + base + ")"]);
@@ -620,7 +623,7 @@
                     ":depends-on": info.dependsOn, ":default-parameters": info.params
                 });
             }
-            Object.assign(out, bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            Object.assign(out, bindAttrs(n, field, plainValue(n, field, at(n, "default-value"))));
             w("<m-text-line" + A(out) + "></m-text-line>");
         };
 
@@ -955,7 +958,7 @@
                 w("<m-display" + A(out) + '><span v-text="' + e(text) + '"></span></m-display>');
             }
             if ((!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !dyn && !st.inCard) {
-                w("<input" + A({ type: "hidden", name, ":value": "$mq.str(" + baseValue(field, "") + ")", form: owner() }) + ">");
+                w("<input" + A({ type: "hidden", name, ":value": plainValue(n, field, ""), form: owner() }) + ">");
             }
         };
 
@@ -985,7 +988,7 @@
                 w("<m-display" + A(out) + "></m-display>");
             } else w("<m-display" + A(out) + '><span v-text="' + e(text) + '"></span></m-display>');
             if ((!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !st.inCard) {
-                w("<input" + A({ type: "hidden", name, ":value": "$mq.str(" + baseValue(field, "") + ")", form: owner() }) + ">");
+                w("<input" + A({ type: "hidden", name, ":value": plainValue(n, field, ""), form: owner() }) + ">");
             }
         };
 

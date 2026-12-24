@@ -18,6 +18,8 @@
 
 use std::path::PathBuf;
 
+use moqui_lib::object::{to_plain_string, Value};
+
 use super::forms::{cookies, form_post, token_of, with_cookies};
 use super::{request, World};
 use crate::screen::serve_at;
@@ -95,16 +97,14 @@ fn in_locale(mut request: WebRequest, locale: &str) -> WebRequest {
 
 /// The value the page gives `name`: its input's in html, its entry of the form's `fields-initial` in qvt.
 fn value_of(page: &str, name: &str) -> String {
-    [
-        (format!("name=\"{name}\" value=\""), '"'),
-        (format!("'{name}':'"), '\''),
-    ]
-    .iter()
-    .find_map(|(marker, end)| {
-        let from = page.find(marker.as_str())? + marker.len();
-        Some(page[from..from + page[from..].find(*end)?].to_string())
-    })
-    .unwrap_or_else(|| panic!("no {name} in {page}"))
+    let after = |text: &str, marker: &str, end: char| {
+        let from = text.find(marker)? + marker.len();
+        Some(text[from..from + text[from..].find(end)?].to_string())
+    };
+    page.match_indices(&format!("name=\"{name}\""))
+        .find_map(|(at, _)| after(&page[at..at + page[at..].find('>')?], " value=\"", '"'))
+        .or_else(|| after(page, &format!("'{name}':'"), '\''))
+        .unwrap_or_else(|| panic!("no {name} in {page}"))
 }
 
 #[test]
@@ -167,6 +167,43 @@ fn a_number_input_is_written_and_read_back_as_the_same_number_in_every_locale() 
     }
 }
 
+/// The terminal client gets the plain number for a number input as the browser does, and what it sends back of a hidden
+/// value is what the browser sends.
+#[test]
+fn the_terminal_client_gets_the_same_numbers() {
+    fn value<'a>(node: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+        if node["name"] == name && node["w"].is_object() {
+            return node["w"]["value"].as_str();
+        }
+        match node {
+            serde_json::Value::Array(items) => items.iter().find_map(|item| value(item, name)),
+            serde_json::Value::Object(fields) => fields.values().find_map(|item| value(item, name)),
+            _ => None,
+        }
+    }
+    let form = Site::new("terminal");
+    let form_root = form.0.join("Form.xml").to_string_lossy().into_owned();
+    let (record, _) = record_site("terminal-record");
+    let record_root = record.0.join("Root/Record.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    for (locale, total, hidden) in [("en-US", "65,000.5", "1.234"), ("de-DE", "65.000,5", "1.2340")] {
+        let screen = |root: &str| -> serde_json::Value {
+            let mut get = in_locale(request("GET", "/"), locale);
+            get.query.push(("renderMode".into(), "tui".into()));
+            let body = serve_at(&world.factory, get, root).body_text();
+            serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"))
+        };
+        let page = screen(&form_root);
+        assert_eq!(
+            FIELDS.map(|name| value(&page, name).unwrap_or("none")),
+            ["65000", "65000.5", "1.234", "65000", "1234.567", total],
+            "{locale}: {page}"
+        );
+        let page = screen(&record_root);
+        assert_eq!(value(&page, "testCurrencyPrecise"), Some(hidden), "{locale}: {page}");
+    }
+}
+
 /// A form that comes back with an error shows what was sent, still a number the input takes.
 #[test]
 fn a_number_input_shows_the_number_sent_after_a_refused_save() {
@@ -194,4 +231,144 @@ fn a_number_input_shows_the_number_sent_after_a_refused_save() {
         ["72000.5", "2.345"],
         "{html}"
     );
+}
+
+const ROOT: &str = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
+
+/// A form of a record saved by an entity-auto service, which has no parameters of its own to say what is a number.
+const RECORD: &str = r##"<screen require-authentication="false"STATIC>
+    <transition name="save">
+        <service-call name="update#moqui.test.TestEntity"/>
+        <default-response type="none"/>
+    </transition>
+    <actions><script>fieldValues = {testId: 'N1', testNumberDecimal: toDecimal('65000'), testNumberInteger: 65000,
+        testCurrencyAmount: toDecimal('2.345'), testCurrencyPrecise: toDecimal('1.234'), testNumberFloat: 7.125}</script></actions>
+    <widgets>
+        <form-single name="Record" transition="save">
+            <field name="testId"><default-field><hidden/></default-field></field>
+            <field name="testNumberDecimal"><default-field><text-line/></default-field></field>
+            <field name="testNumberInteger"><default-field><text-line/></default-field></field>
+            <field name="testCurrencyAmount"><default-field><display/></default-field></field>
+            <field name="testCurrencyPrecise"><default-field><hidden/></default-field></field>
+            <field name="testNumberFloat"><default-field><hidden/></default-field></field>
+        </form-single>
+        <link url="save" text="Link" link-type="anchor"><parameter name="weight" from="toDecimal('1.234')"/></link>
+    </widgets>
+</screen>"##;
+
+const RECORD_FIELDS: [&str; 5] = [
+    "testNumberDecimal",
+    "testNumberInteger",
+    "testCurrencyAmount",
+    "testCurrencyPrecise",
+    "testNumberFloat",
+];
+
+fn record_site(name: &str) -> (Site, String) {
+    let site = Site::new(name);
+    std::fs::create_dir_all(site.0.join("Root")).unwrap();
+    std::fs::write(site.0.join("Root.xml"), ROOT).unwrap();
+    std::fs::write(site.0.join("Root/Record.xml"), RECORD.replace("STATIC", "")).unwrap();
+    let marked = RECORD.replace("STATIC", " server-static=\"qvt\"");
+    std::fs::write(site.0.join("Root/Static.xml"), marked).unwrap();
+    let root = site.0.join("Root.xml").to_string_lossy().into_owned();
+    (site, root)
+}
+
+/// What a page wrote, sent back untouched, is the same record: a text-line's `65.000` is 65000 to an entity-auto service
+/// too, and a hidden 1.234 is not 1,234.
+#[test]
+fn a_record_saved_untouched_by_an_entity_auto_service_keeps_its_numbers_in_every_locale() {
+    let (site, _) = record_site("record");
+    let root = site.0.join("Root/Record.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    let mut row = world.facade.make_value("moqui.test.TestEntity").unwrap();
+    row.set("testId", Value::string("N1"));
+    row.create(&world.facade).unwrap();
+    let stored = || {
+        let row = world
+            .facade
+            .find("moqui.test.TestEntity")
+            .unwrap()
+            .eq("testId", Value::string("N1"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap();
+        RECORD_FIELDS.map(|name| {
+            row.get(name)
+                .map(to_plain_string)
+                .unwrap_or_default()
+                .parse::<f64>()
+                .unwrap_or(-1.0)
+        })
+    };
+    let numbers = [65000.0, 65000.0, 2.345, 1.234, 7.125];
+    for (locale, written) in [
+        ("en-US", ["65,000", "65,000", "2.345", "1.234", "7.125"]),
+        ("de-DE", ["65.000", "65.000", "2.3450", "1.2340", "7.1250"]),
+        ("es-US", ["65,000", "65,000", "2.345", "1.234", "7.125"]),
+    ] {
+        for mode in ["qvt", "html"] {
+            let mut get = in_locale(request("GET", "/"), locale);
+            get.query.push(("renderMode".into(), mode.into()));
+            let page = serve_at(&world.factory, get, &root);
+            let shown = page.body_text();
+            let values = RECORD_FIELDS.map(|name| value_of(&shown, name));
+            assert_eq!(values, written, "{locale} {mode}: {shown}");
+            assert!(
+                shown.contains(&format!("weight={}", written[3])),
+                "{locale} {mode}: {shown}"
+            );
+            if mode == "qvt" {
+                continue;
+            }
+            let mut jar = Vec::new();
+            cookies(&page, &mut jar);
+            let mut body = format!("testId=N1&moquiSessionToken={}", token_of(&shown));
+            for (name, value) in RECORD_FIELDS.iter().zip(&values) {
+                body.push_str(&format!("&{name}={value}"));
+            }
+            let post = with_cookies(in_locale(form_post("/save", &body), locale), &jar);
+            let answer = serve_at(&world.factory, post, &root);
+            assert!(answer.status < 400, "{locale}: {}", answer.body_text());
+            assert_eq!(stored(), numbers, "{locale}: {body}");
+
+            // a program's JSON has a program's numbers, whoever's locale it is
+            let body = r#"{"testId":"N1","testNumberDecimal":"3.125","testNumberInteger":4}"#;
+            let mut post = with_cookies(in_locale(form_post("/save", body), locale), &jar);
+            post.set_header("content-type", "application/json");
+            post.set_header("x-csrf-token", token_of(&shown));
+            let answer = serve_at(&world.factory, post, &root);
+            assert!(answer.status < 400, "{locale}: {}", answer.body_text());
+            assert_eq!(stored()[..2], [3.125, 4.0], "{locale}");
+        }
+    }
+}
+
+/// The data of a server-static screen has the texts the template cannot make of a decimal it gets as plain text.
+#[test]
+fn a_server_static_form_shows_and_sends_its_numbers_as_the_other_modes_do() {
+    let (_site, root) = record_site("static");
+    let world = World::open("");
+    for (locale, expected) in [
+        ("en-US", vec!["65,000", "65,000"]),
+        ("de-DE", vec!["1.2340", "2.3450", "65.000", "65.000", "7.1250"]),
+    ] {
+        let answer = serve_at(
+            &world.factory,
+            in_locale(request("GET", "/Static/actions"), locale),
+            &root,
+        );
+        let package: serde_json::Value = serde_json::from_str(&answer.body_text()).unwrap();
+        let mut texts: Vec<&str> = package["mqExtra_Record"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{package}"))
+            .iter()
+            .filter(|(key, _)| key.starts_with("mqPlain_"))
+            .map(|(_, value)| value.as_str().unwrap())
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(texts, expected, "{locale}: {package}");
+    }
 }

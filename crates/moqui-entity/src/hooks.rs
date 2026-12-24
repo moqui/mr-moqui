@@ -369,6 +369,16 @@ fn locale_number(text: &str, java_type: &str) -> Option<Converted> {
     Some(Converted { value, changed: true })
 }
 
+/// Number text of a form as `java_type`, read as the user's locale writes it, as a service parameter of that type is:
+/// `65.000` is 65000 where `.` groups, which [`basic_convert`] takes for a program's 65. None for another type, and for
+/// text that is not a number.
+pub fn typed_number(text: &str, java_type: &str) -> Option<Value> {
+    if !is_number_type(java_type) {
+        return None;
+    }
+    locale_number(text, java_type).map(|converted| converted.value)
+}
+
 /// Whether `java_type` is one of the number types.
 pub fn is_number_type(java_type: &str) -> bool {
     matches!(

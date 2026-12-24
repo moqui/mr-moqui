@@ -2155,7 +2155,8 @@ interface MoquiScreenRenderer {
     getSingleFormMap(map: string | MoquiMap | null): MoquiMap;
     getFieldValue(field: MoquiElement, defaultValue?: string | null): unknown;
     getFieldValueString(widgetOrField: MoquiElement, defaultValue?: string | null, format?: string | null, type?: string | null): string;
-    getFieldValuePlainString(field: MoquiElement, defaultValue?: string | null): string;
+    /** The value as plain text; with `sent`, as a hidden input sends it: a number the user's locale reads as the same one. */
+    getFieldValuePlainString(field: MoquiElement, defaultValue?: string | null, sent?: boolean): string;
     getFieldValueClass(field: MoquiElement): string;
     getNamedValuePlain(name: string, form: MoquiElement): string;
     getFieldEntityValue(widget: MoquiElement): string;

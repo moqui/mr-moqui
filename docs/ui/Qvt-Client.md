@@ -1009,12 +1009,20 @@ locale: given `65,000` it shows an empty field. So for that:
 
 - `ScreenQvt.js` and `ScreenHtml.js` write the plain number (`inputText`), with no separators and no zeros after its fraction.
   Its `format` is not used: the browser shows the number its own way, and a rounded value would be saved. A server-static
-  template has the plain value from its data.
+  template has the plain value from its data. `ScreenTui.js` writes the plain number too.
 - Its browser checks read the plain number (`sri.getFieldValidationJsRules(sub, true)`).
 - The server reads `65000.5` as that number in every locale (`moqui_lib::format::parse_decimal`), for a service parameter
   and `ec.l10n.parseNumber`. Where a dot groups digits, `1.234` is as well 1,234, as a user writes it in another field. There
   the page sends a number input's `1.234` as `1.2340` (`moqui.sendNumbers` of `MoquiLib.js`, for `m-form` and `m-form-link`;
-  `sentNumber` of `moqui-html.js`).
+  `sentNumber` of `moqui-html.js`; the terminal client's `sent_number`).
+- A hidden value and a link parameter that is a decimal is written the same way on the server, `1.2340` where a dot groups
+  digits (`l10n::sent_text`; a macro passes `sent` to `sri.getFieldValuePlainString`). A decimal's text in a script, or in the
+  data of a server-static screen, is only text: a link the browser makes there sends it as it is.
+
+A form's number text is read by the user's locale wherever it goes: a service parameter, an entity-auto service with no
+parameters of its own (`form_number` in `service/call.rs`), and a find form. In a JSON body an entity-auto service reads a
+number written as text as a program writes it (`1.234` is 1.234 in every locale). The separators of a locale are one table in
+`format.rs` and `MoquiL10n.js` (`separators`), which `moqui.setNumberSeparators` takes them from.
 
 ## Record panels, rich text, avatars and record cards
 

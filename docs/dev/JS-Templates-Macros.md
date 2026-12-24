@@ -272,7 +272,7 @@ Fields:
 |---|---|
 | `getFieldValue(field, defaultValue)` | The field's value |
 | `getFieldValueString(widgetOrField, defaultValue, format, type)` | The value as text, formatted |
-| `getFieldValuePlainString(field, defaultValue)` | The value as plain text, not formatted for display |
+| `getFieldValuePlainString(field, defaultValue, sent)` | The value as plain text, not formatted for display. For a hidden input pass `sent` as true: a number is then text the request reads as the same number in the user's locale (`1.2340` for 1.234 in German, where `1.234` is 1,234) |
 | `getFieldValueClass(field)` | The Java class name of the field's value: `String`, `BigDecimal`, `Timestamp`, ... |
 | `getFieldValueTexts(widget, withString)` | `[value string, plain string, value class]` of a display widget's field in one call |
 | `getNamedValuePlain(fieldName, form)` | A value by name as plain text: from a form-single's map, else from the context |

@@ -490,7 +490,7 @@
             // sets nothing, the display's cell reads the same values in the same frame, so it takes them from rowTexts
             const shown = v.plainDisplay ? sri.getFieldValueTexts(widget, true) : null;
             if (shown && plainSub && st.rowTexts) st.rowTexts.set(widget, shown);
-            let plain = shown ? shown[1] : sri.getFieldValuePlainString(field, "");
+            let plain = shown ? shown[1] : sri.getFieldValuePlainString(field, "", true);
             if (blank(plain)) plain = xn(v.noCurrent);
             if (plain && plain.charAt(0) === "[") plain = plain.substring(1, plain.length - 1).replace(/ /g, "");
             const kind = v.kind;
@@ -552,7 +552,7 @@
                 if (!at(widget, "also-hidden") || at(widget, "also-hidden") === "true") out[name] = plain;
                 out[name + "_display"] = sri.getFieldEntityValue(widget) || "";
             } else if (kind === "hidden") {
-                out[name] = sri.getFieldValuePlainString(field, at(widget, "default-value"));
+                out[name] = sri.getFieldValuePlainString(field, at(widget, "default-value"), true);
             } else if (kind === "file" || kind === "ignored" || kind === "password") {
                 // nothing to seed
             } else if (kind === "radio") {
@@ -750,7 +750,7 @@
         const hidden = (n) => {
             if (st.inForm) return;
             w("<input" + A({
-                type: "hidden", name: fnm(n), id: fid(n), value: sri.getFieldValuePlainString(fieldOf(n), at(n, "default-value")), form: owner()
+                type: "hidden", name: fnm(n), id: fid(n), value: sri.getFieldValuePlainString(fieldOf(n), at(n, "default-value"), true), form: owner()
             }) + ">\n");
         };
 
@@ -1066,7 +1066,7 @@
             if (formKind === "form-single") attrs.display = value;
             const text = formKind !== "form-single" ? (value ? (rawText(n) ? value : t(value).replace(/\n/g, "<br>")) : "&nbsp;") : "";
             w("<m-display" + A(attrs) + ">" + (text ? "<template v-slot:default>" + text + "</template>" : "") + "</m-display>");
-            if (alsoHidden) w("<input" + A({ type: "hidden", id, name, value: sri.getFieldValuePlainString(field, ""), form: owner() }) + ">");
+            if (alsoHidden) w("<input" + A({ type: "hidden", id, name, value: sri.getFieldValuePlainString(field, "", true), form: owner() }) + ">");
         };
 
         // ---- links, images, labels ----

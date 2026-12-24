@@ -2385,6 +2385,21 @@ pub fn is_multipart(request: &WebRequest) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case("multipart/"))
 }
 
+/// Whether the current request's parameters are a form's or a link's, whose number text is the user's. A JSON body has
+/// what a program wrote. False with no request.
+pub(crate) fn sent_by_form() -> bool {
+    current_request().is_some_and(|request| {
+        let media = request
+            .header("content-type")
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        media.is_empty() || media.eq_ignore_ascii_case("application/x-www-form-urlencoded") || is_multipart(&request)
+    })
+}
+
 const DEFAULT_MAX_UPLOAD: usize = 2 * 1024 * 1024 * 1024;
 
 /// The `webroot` webapp's `web-protection` `requests` `max-upload`: bytes, or a number with a `k`, `m` or `g` suffix.

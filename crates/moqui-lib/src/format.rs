@@ -35,14 +35,23 @@ use crate::error::Error;
 const DEFAULT_MAX_FRACTION: usize = 12;
 const CURRENCY_SIGN: char = '\u{a4}';
 
+/// The Spanish of Latin America (`419`) and of the countries that write numbers as it does, `1,234.5`, in the JDK's CLDR
+/// data. Spain, and the countries not here (Argentina, Chile, Colombia), write `1.234,5`.
+fn spanish_with_point(region: &str) -> bool {
+    matches!(
+        region,
+        "419" | "BR" | "BZ" | "CU" | "DO" | "GT" | "HN" | "MX" | "NI" | "PA" | "PE" | "PR" | "SV" | "US"
+    )
+}
+
 /// Grouping and decimal separators for a locale such as `en_US`, `de` or `fr-CA`.
 fn separators(locale: &str) -> (&'static str, &'static str) {
     let language = locale.split(['_', '-']).next().unwrap_or("");
     let region = locale.split(['_', '-']).nth(1).unwrap_or("");
     match (language, region) {
-        ("de" | "it", "CH") => ("\u{2019}", "."),
+        ("de" | "it", "CH") | ("de", "LI") => ("\u{2019}", "."),
         ("fr", "CH") => ("\u{202f}", ","),
-        ("es", "MX") => (",", "."),
+        ("es", _) if spanish_with_point(region) => (",", "."),
         ("de" | "es" | "it" | "nl" | "pt" | "id" | "tr" | "da" | "el" | "ro" | "hr" | "sl", _) => (".", ","),
         ("fr", _) => ("\u{202f}", ","),
         ("ru" | "pl" | "cs" | "sk" | "sv" | "fi" | "nb" | "no" | "uk" | "bg" | "hu" | "lt" | "lv", _) => {
@@ -61,7 +70,8 @@ fn currency_pattern(locale: &str, number: &str) -> String {
         ("nl", "NL") => format!("{CURRENCY_SIGN}\u{a0}{number};{CURRENCY_SIGN}\u{a0}-{number}"),
         ("de" | "it", "CH") => format!("{CURRENCY_SIGN}\u{a0}{number};{CURRENCY_SIGN}-{number}"),
         ("pt", "BR") => format!("{CURRENCY_SIGN}\u{a0}{number}"),
-        ("es", "MX") => format!("{CURRENCY_SIGN}{number}"),
+        ("es", "PE") => format!("{CURRENCY_SIGN}\u{a0}{number}"),
+        ("es", _) if spanish_with_point(region) => format!("{CURRENCY_SIGN}{number}"),
         _ if currency_suffix(language) => format!("{number}\u{a0}{CURRENCY_SIGN}"),
         _ => format!("{CURRENCY_SIGN}{number}"),
     }
@@ -316,6 +326,17 @@ fn plain_decimal(text: &str, grouping: &str) -> Option<Decimal> {
         return None;
     }
     text.parse().ok()
+}
+
+/// The `plain` text of a number (`65000.5`) as a form or a link sends it for [`parse_decimal`] to read in `locale`: as it
+/// is, but for the one form that is another number there, `1.234` where `.` groups, which gets a zero (`1.2340`).
+pub fn sent_decimal(plain: String, locale: &str) -> String {
+    let (grouping, _) = separators(locale);
+    if plain_decimal(&plain, "").is_some() && plain_decimal(&plain, grouping).is_none() {
+        plain + "0"
+    } else {
+        plain
+    }
 }
 
 /// A number written for `locale`, as Java's `BigDecimalValidator` reads it: the locale's grouping separator (or a
@@ -722,6 +743,24 @@ mod tests {
         }
         for text in ["", ".", "12a.5"] {
             assert_eq!(read(text, "de_DE"), None, "{text}");
+        }
+        // Spanish by country, and what a page sends of a number for each to read
+        for (locale, grouped, sent) in [
+            ("es", "65.000,5", "1.2340"),
+            ("es_ES", "65.000,5", "1.2340"),
+            ("es_AR", "65.000,5", "1.2340"),
+            ("es_US", "65,000.5", "1.234"),
+            ("es_419", "65,000.5", "1.234"),
+            ("es_MX", "65,000.5", "1.234"),
+            ("de_LI", "65\u{2019}000.5", "1.234"),
+            ("fr_FR", "65\u{202f}000,5", "1.234"),
+        ] {
+            assert_eq!(read(grouped, locale).as_deref(), Some("65000.5"), "{locale}");
+            assert_eq!(sent_decimal("1.234".into(), locale), sent, "{locale}");
+            assert_eq!(read(sent, locale).as_deref(), Some("1.234"), "{locale}");
+            for same in ["65000", "0.125", "1234.567", "12.5", "text"] {
+                assert_eq!(sent_decimal(same.into(), locale), same, "{locale}");
+            }
         }
     }
 }
