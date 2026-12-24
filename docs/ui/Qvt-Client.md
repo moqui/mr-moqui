@@ -282,7 +282,8 @@ and gives the row forms it makes the same.
 (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened the
 form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
 id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
-A reload in place that no form asked for keeps the focus of the page's own control the same way. The page does not scroll to it.
+A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
+the page's own button or link the same way; a dialog that such a change opened again goes back to its own button. The page does not scroll to it.
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
 while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on its
 button again.

@@ -2447,6 +2447,12 @@
                 if (moqui.assist && moqui.assist.pageModal) moqui.assist.pageModal(open);
             },
             onOpen() { this.opener = root.document.activeElement; },
+            // what the keyboard goes back to: the opener, or the dialog's own button where the page was drawn again under the dialog
+            openerNow() {
+                if (this.opener && this.opener.isConnected && this.opener !== root.document.body) return this.opener;
+                const own = this.id ? root.document.querySelector('[data-dialog-id="' + CSS.escape(this.id) + '"]') : null;
+                return own && (own.matches("button") ? own : own.querySelector("button"));
+            },
             onShow() {
                 this.count(true);
                 const header = this.dragHeader();
@@ -3664,7 +3670,7 @@
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
                     if (!wizard && !keep && !moqui.responseHasErrors(resp) && (resp.screenAgain === true || this.submitReloadId))
-                        focusBack.keep(this.mDialog ? this.mDialog.opener : this.pressed);
+                        focusBack.keep(this.mDialog ? this.mDialog.openerNow() : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
