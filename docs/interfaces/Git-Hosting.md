@@ -1271,7 +1271,9 @@ In a repository linked to a project:
 
 Who merged is who called `merge#MergeRequest`, or who made the change (`GitUpdate`) that moved the target from a commit without
 the merge request's head to one with it (`mergeUpdateId`), whichever change's event finds it merged. When that is not known, or they
-may not sign in when the rules run, the merge changes no task. Only a change that names no user, as a mirror's fetch does, is
+may not sign in when the rules run, the merge changes no task. A change that merged it (a push, which shows nobody its page) completes
+a task that the merge request names only when those who named it there, its author and who last changed that text, may change the
+task too. Only a change that names no user, as a mirror's fetch does, is
 nobody's.
 
 Deleting a branch or tag ends its links (`thruDate`). The rules run on pushes, mirror fetches (so a repository hosted
