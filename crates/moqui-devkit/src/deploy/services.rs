@@ -55,6 +55,15 @@ pub(super) fn admin(what: &str) -> Option<Arc<ExecutionContextFactory>> {
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
 }
 
+/// A component's code runs on the server, so a person who loads, deploys, updates or removes one, or loads its data again,
+/// confirms who they are (`require#RecentAuth`, docs/security/Recent-Auth.md); a preview does not ask, so that the deploy
+/// after it is the one question. The command line, a start and an attested deploy have nobody to ask. Asked once the
+/// caller's right to it is known: one without `permission` is left to the refusal that says so.
+fn signed_in_recently(permission: Option<&str>) -> bool {
+    permission.is_some_and(|permission| !moqui_core::user::has_permission(permission).unwrap_or(false))
+        || moqui_core::service::require_recent_auth()
+}
+
 /// Whether the entered user may load data of `data_types` from a component's directory; the error is added when not.
 /// What a component installs with (seed, seed-initial and install) `ADMIN` may load again; any other type (demo, whose
 /// accounts and grants are examples) needs the permission a deploy needs, as a load writes any record. The command
@@ -274,7 +283,7 @@ fn load_component(
         return Ok(out);
     };
     let data_types = list_parameter(parameters, "dataTypes");
-    if !may_load_types(&data_types) {
+    if !may_load_types(&data_types) || !signed_in_recently(None) {
         return Ok(out);
     }
     let report = crate::deploy::load::load(&factory, &name, mode, &data_types);
@@ -301,7 +310,7 @@ fn load_component_data(
     };
     let name = parameter(parameters, "componentName");
     let data_types = list_parameter(parameters, "dataTypes");
-    if !may_load_types(&data_types) {
+    if !may_load_types(&data_types) || !signed_in_recently(None) {
         return Ok(out);
     }
     match crate::deploy::load::load_component_data(&factory, &name, &data_types) {
@@ -324,6 +333,9 @@ fn remove_component(
     let Some(factory) = admin("Removing a component") else {
         return Ok(out);
     };
+    if !signed_in_recently(None) {
+        return Ok(out);
+    }
     let confirm_dirty = matches!(parameter(parameters, "confirmDirty").as_str(), "true" | "Y" | "y");
     match crate::deploy::load::remove(&factory, &parameter(parameters, "componentName"), confirm_dirty) {
         Ok(crate::deploy::load::Removed::MovedTo(moved)) => {
@@ -392,6 +404,9 @@ fn deploy_component(
     let Some((mode, restart)) = mode_of(parameters, "Deploy") else {
         return Ok(out);
     };
+    if !signed_in_recently(Some("COMPONENT_DEPLOY")) {
+        return Ok(out);
+    }
     let report = crate::deploy::git::deploy(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
     if report.status == "failed" {
         add_failed(
@@ -499,6 +514,9 @@ fn update_component(
     let Some((_, restart)) = mode_of(parameters, "Update") else {
         return Ok(out);
     };
+    if !signed_in_recently(Some("COMPONENT_DEPLOY")) {
+        return Ok(out);
+    }
     let report = crate::deploy::git::update(&factory, &name, &list_parameter(parameters, "dataTypes"));
     if report.status == "failed" {
         add_failed(

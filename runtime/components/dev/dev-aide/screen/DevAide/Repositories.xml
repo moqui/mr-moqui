@@ -63,6 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
     <transition name="removeHostedRoot"><service-call name="org.moqui.devaide.HostedRootServices.delete#HostedRoot" in-map="{rootId: rootId}"/>
         <default-response url="."/></transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <parameter name="loadName"/>
     <!-- Add hosted root asks the hosting for the repositories only once it is opened: a call for each repository -->
@@ -178,7 +179,8 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="LoadSection" condition="full &amp;&amp; loadName"><widgets>
             <container-box id="DevLoadComponentBox"><box-header title="Load ${loadName} now"/><box-body>
                 <label type="p" text="It needs no restart: its entities, services, screens and conf load on this server, with its seed, seed-initial and install data."/>
-                <link url="loadComponent" text="Load" link-type="hidden-form" btn-type="primary" parameter-map="{loadName: loadName}"/>
+                <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+                <link url="loadComponent" text="Load" link-type="hidden-form" btn-type="primary" recent-auth="true" parameter-map="{loadName: loadName}"/>
             </box-body></container-box>
         </widgets></section>
         <section name="HostedSection" condition="extend"><widgets>

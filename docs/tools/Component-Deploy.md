@@ -187,8 +187,10 @@ and asks again with **Remove Anyway**, which moves the clone aside with its chan
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
 with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
-than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well;
-the command line (`moqui load`) and a start have no such check.
+than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well.
+A person is asked for a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)) to load, load data,
+deploy, update or remove, not to preview, so none of these is done with an API key: a pipeline uses
+[an attested deploy](#the-gate). The command line (`moqui load`) and a start have no such checks.
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,

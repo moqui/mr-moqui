@@ -163,3 +163,24 @@ feature("the SQL Runner asks as it is opened and not at each run, and a run that
         assert(other.asked, other.told)
     }
 })
+
+// ==== deploy
+feature("a component is loaded, given its data again and removed only after the question", {
+    when() {
+        const C = "org.moqui.dev.ComponentServices."
+        const componentName = "spec-none-such"
+        return both({
+            load: () => service(C + "load#Component", {componentName, mode: "now"}),
+            data: () => service(C + "load#ComponentData", {componentName, dataTypes: ["seed"]}),
+            remove: () => service(C + "remove#Component", {componentName}),
+            deploy: () => service(C + "deploy#Component", {componentName, mode: "now"}),
+            update: () => service(C + "update#Component", {componentName, mode: "now"})
+        })
+    },
+    then({stale, recent}) {
+        assert(named(stale, true) === "", named(stale, true))
+        // past the question, there is no such component
+        assert(named(recent, false) === "", named(recent, false))
+        assert(Object.values(recent).every(found => found.told !== ""), JSON.stringify(recent))
+    }
+})
