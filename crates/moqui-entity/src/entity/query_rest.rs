@@ -473,7 +473,8 @@ pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) 
 /// `value`'s fields as a script reads them, the localized ones in the user's locale, for an answer that leaves the
 /// server with no more than entity REST answers of a record ([`sensitive::GenericAccess::conceal`]): `access` is the
 /// [`sensitive::generic_access`] of its entity. Nothing is decrypted to build it. An encrypted field that the caller's
-/// code emptied in its copy, so as not to answer it, is left out: the copy does not say whether the record has one.
+/// code emptied in its copy, so as not to answer it, is left out, whether it had a value or not: the copy does not say
+/// whether the record has one.
 #[must_use]
 pub fn concealed_fields(
     facade: &EntityFacade,
@@ -483,7 +484,7 @@ pub fn concealed_fields(
     let mut fields = answer_fields(facade, value);
     fields.retain(|name, field| {
         let encrypted = || access.encrypted.iter().any(|encrypted| **encrypted == **name);
-        !(field.is_null() && encrypted() && value.is_field_modified(name))
+        !(moqui_lib::object::is_empty(field) && encrypted() && value.is_field_given(name))
     });
     for (name, key) in value.custom_field_keys() {
         fields.insert(std::sync::Arc::clone(name), key.clone());

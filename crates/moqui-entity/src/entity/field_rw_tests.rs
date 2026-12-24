@@ -907,12 +907,19 @@ fn an_answer_says_only_whether_an_encrypted_field_is_set_and_opens_none() {
         assert!(!fields.contains_key("secretText"), "{entity} {fields:?}");
     }
     assert_eq!(opened_count(), before, "nothing is decrypted for an answer");
-    // emptied in the copy that is answered: not said to be unset
-    let fields = answered("moqui.test.TestSecret", &|row| row.set("secretText", Value::Null));
-    assert!(
-        !fields.contains_key("secretText") && !fields.contains_key("secretTextIsSet"),
-        "{fields:?}"
-    );
+    // never set in the record
+    let fields = answered("moqui.test.TestSecret", &|_| ());
+    assert_eq!(fields.get("lookupTokenIsSet"), Some(&Value::Bool(false)), "{fields:?}");
+    // emptied in the copy that is answered: not said to be unset, nor told from one that had no value
+    for empty in [Value::Null, Value::string("")] {
+        for name in ["secretText", "lookupToken"] {
+            let fields = answered("moqui.test.TestSecret", &|row| row.set(name, empty.clone()));
+            assert!(
+                !fields.contains_key(name) && !fields.contains_key(&format!("{name}IsSet")),
+                "{name} {empty:?} {fields:?}"
+            );
+        }
+    }
     assert!(
         sensitive::hides_fields(&facade, "moqui.security.UserAccount"),
         "a password field"
