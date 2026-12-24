@@ -15,6 +15,10 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -96,41 +100,178 @@ object MediaPlayback {
         main.post { apply(app, action, given) }
     }
 
-    // ---- This app's calls pause the media, and their end plays it again. Calls of the phone or of other apps need
-    // nothing here: the WebView holds the audio focus of its media, and gives it up and takes it back by itself.
+    // ---- App calls pause background media and stay silent when the call ends until an explicit user Play action.
+    // Audio focus transient ducking and structured audio output routes coordinate with calls and MediaSession controls.
 
     private val calls = MediaCallPause()
+    internal val sessionGuard = MediaSessionGuard()
+    internal val focusRules = AudioFocusRules()
+    internal val routeTracker = AudioRouteTracker()
+    private var focusRequest: AudioFocusRequest? = null
+    private var focusGeneration = 0L
 
     /** This app's calls changed ([CallManager]): [busy] while one is joined. */
     fun callsChanged(busy: Boolean) {
-        main.post { calls.callsChanged(busy, active, state.playing)?.let { tellPage(it) } }
+        main.post {
+            focusRules.onCallChanged(busy)
+            calls.callsChanged(busy, active, state.playing)?.let { tellPage(it) }
+        }
+    }
+
+    /** Maps an Android output [AudioDeviceInfo] to a generic [AudioRoute], or null for input-only devices. */
+    internal fun routeFromDevice(device: AudioDeviceInfo): AudioRoute? {
+        if (!device.isSink) return null
+        val kind = when (device.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_BLE_BROADCAST -> AudioRoute.KIND_BLUETOOTH
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
+            AudioDeviceInfo.TYPE_AUX_LINE -> AudioRoute.KIND_WIRED
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            AudioDeviceInfo.TYPE_USB_HEADSET -> AudioRoute.KIND_USB
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> AudioRoute.KIND_SPEAKER
+            else -> AudioRoute.KIND_OTHER
+        }
+        return AudioRoute(device.id.toString(), kind)
+    }
+
+    /** Delivers a structured audio route event to the WebView bridge. On the main thread. */
+    internal fun deliverRouteEvent(event: AudioRouteEvent) {
+        val script = MediaRules.routeEventScript(event)
+        CallManager.appActivity()?.let { findWebView(it.window.decorView) }?.evaluateJavascript(script, null)
+    }
+
+    /** Newly attached external output routes reported by [AudioDeviceCallback]. On the main thread. */
+    internal fun onRoutesAdded(routes: List<AudioRoute>, monotonicMs: Long = SystemClock.elapsedRealtime()) {
+        val event = routeTracker.onDevicesAdded(routes, monotonicMs) ?: return
+        if (event.event == AudioRouteEvent.OUTPUT_READY) {
+            deliverRouteEvent(event)
+        }
+    }
+
+    /** Removed external output routes reported by [AudioDeviceCallback]. On the main thread. */
+    internal fun onRoutesRemoved(routes: List<AudioRoute>, monotonicMs: Long = SystemClock.elapsedRealtime()) {
+        val event = routeTracker.onDevicesRemoved(routes, monotonicMs) ?: return
+        if (event.event == AudioRouteEvent.OUTPUT_LOST) {
+            handleOutputLost(event)
+        }
     }
 
     /**
-     * The media's output went away: Android's ACTION_AUDIO_BECOMING_NOISY, when the headphones are unplugged or the
-     * Bluetooth headphones or car disconnect. The media pauses at once, so Android does not move it to the phone's
-     * speaker: the page hears "pause", and its media elements pause now too. It stays paused until the user plays it
-     * (no play at the end of a call). On the main thread.
+     * The media's output went away: Android's ACTION_AUDIO_BECOMING_NOISY, when wired headphones are unplugged or a
+     * Bluetooth headset or car disconnects. Deduplicated with [onRoutesRemoved]; pauses page media immediately before
+     * built-in speaker fallback and notifies the WebView with a structured route-lost payload. On the main thread.
      */
-    fun outputLost() {
-        calls.forget()
-        if (!active) return
-        Log.i(TAG, "The audio output went away: the media pauses")
+    fun outputLost(monotonicMs: Long = SystemClock.elapsedRealtime()) {
+        val event = routeTracker.onBecomingNoisy(monotonicMs) ?: return
+        handleOutputLost(event)
+    }
+
+    private fun handleOutputLost(event: AudioRouteEvent) {
+        calls.routeLost()
+        focusRules.onRouteLost()
+        if (active) {
+            Log.i(TAG, "The audio output went away: the media pauses")
+            CallManager.appActivity()?.let { findWebView(it.window.decorView) }
+                ?.evaluateJavascript(MediaRules.PAUSE_PAGE_MEDIA, null)
+            tellPage("pause")
+            val s = state
+            if (s.playing) {
+                s.position = positionNow()
+                s.at = SystemClock.elapsedRealtime()
+                s.playing = false
+                service?.refresh()
+                if (s.video) CallManager.appActivity()?.updatePip()
+            }
+        }
+        deliverRouteEvent(event)
+    }
+
+    /** Native MediaSession play callback: suppressed inside the post-connect window to block unsolicited AVRCP play. */
+    internal fun onNativePlay(monotonicMs: Long = SystemClock.elapsedRealtime()) {
+        if (!routeTracker.allowPlay(monotonicMs, explicitFromPage = false)) {
+            Log.i(TAG, "Suppressed unsolicited native play right after audio route connect")
+            return
+        }
+        tellPage("play")
+    }
+
+    /** Explicit pause from notification or MediaSession: cancels any pending call resume or ducking restore. */
+    internal fun onNativePause() {
+        calls.userPaused()
+        focusRules.onUserPause()
         tellPage("pause")
-        CallManager.appActivity()?.let { findWebView(it.window.decorView) }?.evaluateJavascript(MediaRules.PAUSE_PAGE_MEDIA, null)
-        val s = state
-        if (s.playing) {
-            s.position = positionNow()
-            s.at = SystemClock.elapsedRealtime()
-            s.playing = false
-            service?.refresh()
-            if (s.video) CallManager.appActivity()?.updatePip()
+    }
+
+    private fun requestAudioFocus(app: Context, generation: Long) {
+        val manager = app.getSystemService(AudioManager::class.java) ?: return
+        focusGeneration = generation
+        if (focusRequest == null) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener({ change ->
+                    handleAudioFocusChange(change, focusGeneration)
+                }, main)
+                .build()
+        }
+        focusRequest?.let { manager.requestAudioFocus(it) }
+    }
+
+    internal fun abandonAudioFocus(app: Context) {
+        val request = focusRequest ?: return
+        focusRequest = null
+        focusGeneration = 0L
+        app.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+    }
+
+    internal fun handleAudioFocusChange(focusChange: Int, generation: Long) {
+        if (!sessionGuard.isCurrent(generation)) return
+        when (val action = focusRules.onFocusChange(focusChange, active, state.playing)) {
+            is AudioFocusRules.Action.Duck -> {
+                CallManager.appActivity()?.let { findWebView(it.window.decorView) }
+                    ?.evaluateJavascript(MediaRules.duckPageMediaScript(action.targetVolume), null)
+            }
+            is AudioFocusRules.Action.RestoreVolume -> {
+                CallManager.appActivity()?.let { findWebView(it.window.decorView) }
+                    ?.evaluateJavascript(MediaRules.RESTORE_PAGE_MEDIA_VOLUME, null)
+            }
+            is AudioFocusRules.Action.Pause -> {
+                calls.focusLost()
+                CallManager.appActivity()?.let { findWebView(it.window.decorView) }
+                    ?.evaluateJavascript(MediaRules.PAUSE_PAGE_MEDIA, null)
+                tellPage("pause")
+                val s = state
+                if (s.playing) {
+                    s.position = positionNow()
+                    s.at = SystemClock.elapsedRealtime()
+                    s.playing = false
+                    service?.refresh()
+                    if (s.video) CallManager.appActivity()?.updatePip()
+                }
+            }
+            AudioFocusRules.Action.None -> {}
         }
     }
 
     private fun apply(app: Context, action: String, given: JSONObject) {
         if (action == "stop") {
+            sessionGuard.invalidate()
             calls.forget()
+            focusRules.onSessionStop()
+            abandonAudioFocus(app)
             if (state.video) { state.video = false; CallManager.appActivity()?.updatePip() }
             if (active) {
                 if (service?.foreground == true) app.stopService(Intent(app, MediaPlaybackService::class.java))
@@ -142,15 +283,27 @@ object MediaPlayback {
         if (action == "update" && !active) return
         val s = state
         if (action == "start") {
+            sessionGuard.next()
+            focusRules.onSessionStop()
             s.title = ""; s.artist = ""; s.artworkUrl = null; s.artwork = null; s.duration = -1L; s.rate = 1f
             s.position = 0L; s.at = SystemClock.elapsedRealtime(); s.playing = false
         }
+        val currentGeneration = sessionGuard.generation
         if (given.has("title")) s.title = given.optString("title")
         if (given.has("artist")) s.artist = given.optString("artist")
         val wasPlaying = s.playing
         if (given.has("playing")) s.playing = given.optBoolean("playing")
-        // played again by the user during the call: the call's end must not touch it
-        if (s.playing && !wasPlaying) calls.forget()
+        // Explicit in-page Play is always allowed and clears post-connect suppression and any prior ducking volume.
+        if (s.playing && !wasPlaying) {
+            calls.forget()
+            routeTracker.allowPlay(SystemClock.elapsedRealtime(), explicitFromPage = true)
+            CallManager.appActivity()?.let { findWebView(it.window.decorView) }
+                ?.evaluateJavascript(MediaRules.RESTORE_PAGE_MEDIA_VOLUME, null)
+            requestAudioFocus(app, currentGeneration)
+        } else if (!s.playing && wasPlaying) {
+            calls.userPaused()
+            focusRules.onUserPause()
+        }
         if (given.has("position")) { s.position = (given.optDouble("position") * 1000).toLong(); s.at = SystemClock.elapsedRealtime() }
         if (given.has("duration")) s.duration = (given.optDouble("duration") * 1000).toLong()
         if (given.has("rate")) s.rate = given.optDouble("rate", 1.0).toFloat()
@@ -164,13 +317,14 @@ object MediaPlayback {
         if (url != null && url != s.artworkUrl) {
             s.artworkUrl = url
             s.artwork = null
-            loadArtwork(url)
+            loadArtwork(url, currentGeneration)
         }
         if (action == "start" && !active) {
             stopWhenStarted = false
             try {
                 app.startForegroundService(Intent(app, MediaPlaybackService::class.java))
                 active = true
+                if (s.playing) requestAudioFocus(app, currentGeneration)
             } catch (err: Exception) {
                 // Android 12+ refuses a foreground service started from the background: the page started its media
                 // with the app in front, so this is rare; the media then plays only while the app shows
@@ -187,7 +341,7 @@ object MediaPlayback {
     fun pipWanted(): Boolean = active && state.playing && state.video
 
     /** The artwork from its https URL (Rust checked it), at most [ARTWORK_MAX] bytes, scaled to [ARTWORK_SIDE]. */
-    private fun loadArtwork(url: String) {
+    private fun loadArtwork(url: String, generation: Long) {
         loader.execute {
             val bitmap = try {
                 val connection = URL(url).openConnection() as HttpURLConnection
@@ -216,7 +370,7 @@ object MediaPlayback {
                 null
             }
             if (bitmap != null) main.post {
-                if (state.artworkUrl == url) {
+                if (sessionGuard.isCurrent(generation) && state.artworkUrl == url) {
                     state.artwork = bitmap
                     service?.refresh()
                 }
@@ -268,6 +422,18 @@ class MediaPlaybackService : Service() {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) MediaPlayback.outputLost()
         }
     }
+    /** Tracks external audio outputs so route transfers and disconnects reach the WebView cleanly. */
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            val routes = addedDevices.mapNotNull { MediaPlayback.routeFromDevice(it) }.filter { it.isExternal }
+            if (routes.isNotEmpty()) MediaPlayback.onRoutesAdded(routes)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            val routes = removedDevices.mapNotNull { MediaPlayback.routeFromDevice(it) }.filter { it.isExternal }
+            if (routes.isNotEmpty()) MediaPlayback.onRoutesRemoved(routes)
+        }
+    }
     /** Whether startForeground ran (a stop before it must wait for it: MediaPlayback.stopWhenStarted). */
     @Volatile internal var foreground = false
 
@@ -284,8 +450,8 @@ class MediaPlaybackService : Service() {
         }
         session = MediaSession(this, "moqui-media")
         session.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() = MediaPlayback.tellPage("play")
-            override fun onPause() = MediaPlayback.tellPage("pause")
+            override fun onPlay() = MediaPlayback.onNativePlay()
+            override fun onPause() = MediaPlayback.onNativePause()
             override fun onStop() = MediaPlayback.tellPage("stop")
             override fun onSeekTo(pos: Long) = MediaPlayback.tellPage("seekto", pos)
             override fun onFastForward() = MediaPlayback.tellPage("seekforward")
@@ -298,6 +464,15 @@ class MediaPlaybackService : Service() {
         launchIntent()?.let { session.setSessionActivity(it) }
         session.isActive = true
         MediaPlayback.service = this
+        // Seed already-connected external outputs before registering AudioDeviceCallback so existing routes do not
+        // emit a spurious connect event or suppress play.
+        val audioManager = getSystemService(AudioManager::class.java)
+        val initialExternal = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            ?.mapNotNull { MediaPlayback.routeFromDevice(it) }
+            ?.filter { it.isExternal }
+            ?: emptyList()
+        MediaPlayback.routeTracker.seedInitial(initialExternal)
+        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
         // Android sends it to receivers registered in code only; a system broadcast reaches a receiver not exported
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -307,7 +482,7 @@ class MediaPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY -> MediaPlayback.tellPage("play")
-            ACTION_PAUSE -> MediaPlayback.tellPage("pause")
+            ACTION_PAUSE -> MediaPlayback.onNativePause()
             ACTION_BACK -> MediaPlayback.tellPage("seekbackward")
             ACTION_FORWARD -> MediaPlayback.tellPage("seekforward")
             ACTION_STOP -> MediaPlayback.tellPage("stop")
@@ -347,6 +522,10 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         try { unregisterReceiver(noisy) } catch (err: IllegalArgumentException) { /* not registered */ }
+        try { getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (err: Exception) { /* ignore */ }
+        MediaPlayback.abandonAudioFocus(this)
+        MediaPlayback.routeTracker.reset()
+        MediaPlayback.focusRules.onSessionStop()
         foreground = false
         MediaPlayback.service = null
         MediaPlayback.active = false
