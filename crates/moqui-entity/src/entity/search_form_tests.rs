@@ -379,3 +379,50 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
         .unwrap();
     assert_eq!(conditions(&by_code).len(), 1);
 }
+
+/// A json field is searched by the keys the parameters name, each with the suffixes of any field. A whole json field, and
+/// a name whose key is not one, makes no condition.
+#[test]
+fn keys_of_a_json_field_are_searched_by_name() {
+    let search = |pairs: &[(&str, &str)], skip: &str| {
+        let facade = crate::testing::open();
+        let find = facade.find("moqui.test.TestCustom").unwrap();
+        find.search_form_map(&input(pairs), &BTreeMap::new(), skip, "", false)
+            .unwrap()
+    };
+    assert_eq!(
+        conditions(&search(
+            &[
+                ("customFields.severity", "high"),
+                ("customFields.weight:number-decimal_from", "2.5"),
+                ("customFields.a' OR '1'='1", "x"),
+                ("customFields", "x"),
+                ("testMedium.severity", "x"),
+            ],
+            ""
+        )),
+        [
+            Condition::equals("customFields.severity", Value::string("high")),
+            Condition::greater_equal(
+                "customFields.weight:number-decimal",
+                moqui_lib::object::basic_convert(&Value::string("2.5"), "BigDecimal").value
+            ),
+        ]
+    );
+    let many = [("customFields.tags", "a,b"), ("customFields.tags_op", "in")];
+    assert_eq!(
+        conditions(&search(&many, "")),
+        [Condition::is_in(
+            "customFields.tags",
+            vec![Value::string("a"), Value::string("b")]
+        )]
+    );
+    assert!(
+        conditions(&search(&many, "customFields.tags")).is_empty(),
+        "skipped by its name"
+    );
+    assert!(
+        conditions(&search(&many, "customFields")).is_empty(),
+        "skipped with its field"
+    );
+}

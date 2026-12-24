@@ -6,9 +6,11 @@ const SERVICES = "org.moqui.impl.EntityServices."
 const TYPE = "moqui.basic.StatusType", ITEM = "moqui.basic.StatusItem", GROUP = "moqui.security.ArtifactGroup"
 const KIND = "moqui.basic.EnumerationType", MEMBER = "moqui.security.ArtifactGroupMember", SEQUENCE = "moqui.entity.SequenceValueItem"
 const HISTORY = "moqui.security.AuthzHistory", ACCESS = "moqui.security.SecretAccessLog", SIGN_IN = "moqui.security.UserLoginHistory"
+const CUSTOM = "moqui.test.TestCustom"
 const NAME = "SpecSnapshotImport"
 const memberKey = { artifactGroupId: "SPEC_SNI", artifactName: "component://spec/SnapshotImport", artifactTypeEnumId: "AT_XML_SCREEN" }
 const historySequence = { seqName: HISTORY }
+const customIds = ["SPEC_SNI_C1", "SPEC_SNI_C2", "SPEC_SNI_C3"]
 const typeIds = ["SPEC_SNI_A", "SPEC_SNI_Z", "SPEC_SNI_GONE", "SPEC_SNI_1", "SPEC_SNI_2", "SPEC_SNI_3"]
 
 const sys = (work) => {
@@ -26,6 +28,7 @@ const removeRows = () => sys(() => {
     for (const authzHistoryId of ["SPEC_SNI_1", "SPEC_SNI_2", "SPEC_SNI_3"]) find(HISTORY, { authzHistoryId }).deleteAll()
     find(ACCESS, { secretAccessLogId: "SPEC_SNI" }).deleteAll()
     find(SIGN_IN, { userLoginHistoryId: "SPEC_SNI" }).deleteAll()
+    for (const testId of customIds) find(CUSTOM, { testId }).deleteAll()
     for (const seqName of ["spec.sni.High", "spec.sni.Low", "spec.sni.Nested"]) find(SEQUENCE, { seqName }).deleteAll()
 })
 const file = (suffix) => ec.resource.getLocationReference("runtime://db/snapshot/" + NAME + suffix)
@@ -42,7 +45,7 @@ const call = (name, parameters) => {
 
 spec({
     setupSpec() { login("john.doe"); removeRows() },
-    cleanup() { removeRows(); for (const suffix of [".zip", ".xml"]) if (file(suffix).getExists()) file(suffix).delete() },
+    cleanup() { removeRows(); for (const suffix of [".zip", ".xml", "XML.zip", "JSON.zip", "CSV.zip"]) if (file(suffix).getExists()) file(suffix).delete() },
 })
 
 feature("a snapshot loads past the record it cannot load, and names it", {
@@ -153,5 +156,63 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
         loaded.errors.includes("1 record of moqui.basic.EnumerationType, with the 4 nested in it, not loaded: [enumTypeId=SPEC_SNI]: Could not store moqui.basic.Enumeration [enumId=SPEC_SNI_2]")
         // three types, two sequences, two histories, a group and the sequence in it
         loaded.recordsLoaded == 9
+    },
+})
+
+// a json field (docs/data/Custom-Fields.md) is JSON in each kind of file
+const customValues = { severity: "high", note: 'a "quoted" <one> & more\nin two lines', count: 5, "weight:number-decimal": "2.50", "due:date": "2026-12-31",
+    "seen:date-time": "2026-12-31T14:30:00Z", done: true, tags: ["a", "b, c", 'd "e"'] }
+const customStored = { count: 5, done: "Y", due: "2026-12-31", note: 'a "quoted" <one> & more\nin two lines', seen: "2026-12-31T14:30:00.000Z", severity: "high",
+    tags: ["a", "b, c", 'd "e"'], weight: "2.5" }
+const inOrder = (map) => JSON.stringify(Object.keys(map || {}).sort().map((key) => [key, map[key]]))
+const custom = (testId) => one(CUSTOM, { testId })?.customFields
+
+feature("a record's custom fields come back as they were, in each kind of file, and one the entity layer refuses is named", {
+    when() {
+        const forms = ["XML", "JSON", "CSV"].map((fileType) => {
+            removeRows()
+            const fromDate = sys(() => {
+                const from = ec.user.nowTimestamp
+                make(CUSTOM, { testId: "SPEC_SNI_C1", testMedium: "With values", customFields: customValues, extraMap: { other: "kept" } })
+                make(CUSTOM, { testId: "SPEC_SNI_C2", testMedium: "With none" })
+                return from
+            })
+            const before = inOrder(custom("SPEC_SNI_C1"))
+            const exported = call("export#EntityDataSnapshot", { entitiesToInclude: [CUSTOM], fromDate, baseFilename: NAME + fileType, fileType, filePerEntity: true })
+            // one is gone, and the other has a key more and another value by now
+            sys(() => {
+                find(CUSTOM, { testId: "SPEC_SNI_C1" }).deleteAll()
+                make(CUSTOM, { testId: "SPEC_SNI_C2", customFields: { later: "here" } })
+            })
+            const loaded = call("import#EntityDataSnapshot", { zipFilename: NAME + fileType + ".zip" })
+            const row = one(CUSTOM, { testId: "SPEC_SNI_C1" })
+            const again = call("import#EntityDataSnapshot", { zipFilename: NAME + fileType + ".zip" })
+            return { fileType, before, written: exported.recordsWritten, told: exported.errors + loaded.errors + again.errors, loaded: loaded.recordsLoaded,
+                after: inOrder(row?.customFields), extra: inOrder(row?.extraMap), medium: row?.testMedium, same: inOrder(custom("SPEC_SNI_C1")), other: inOrder(custom("SPEC_SNI_C2")) }
+        })
+        removeRows()
+        sys(() => make(CUSTOM, { testId: "SPEC_SNI_C1", customFields: { kept: "here", severity: "low", gone: "x" } }))
+        const json = (map) => JSON.stringify(map).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+        file(".xml").putText(`<entity-facade-xml>
+            <${CUSTOM} testId="SPEC_SNI_C1" customFields="${json({ severity: "high", "weight:number-decimal": "7.10", gone: null })}"/>
+            <${CUSTOM} testId="SPEC_SNI_C2" customFields="${json({ "not a key": "high" })}"/>
+            <${CUSTOM} testId="SPEC_SNI_C3" customFields="${json({ "weight:number-decimal": "heavy" })}"/>
+        </entity-facade-xml>`)
+        const byHand = call("import#EntityDataSnapshot", { zipFilename: NAME + ".xml" })
+        return { forms, byHand, merged: inOrder(custom("SPEC_SNI_C1")), refused: [one(CUSTOM, { testId: "SPEC_SNI_C2" }), one(CUSTOM, { testId: "SPEC_SNI_C3" })].filter(Boolean).length }
+    },
+    then({ forms, byHand, merged, refused }) {
+        forms.map((form) => form.told).join("") == ""
+        forms.map((form) => form.written + ":" + form.loaded).join() == "2:2,2:2,2:2"
+        forms.filter((form) => form.before != inOrder(customStored)).length == 0
+        forms.filter((form) => form.after != inOrder(customStored) || form.same != form.after).map((form) => form.fileType + form.after).join() == ""
+        forms.filter((form) => form.medium != "With values" || form.extra != inOrder({ other: "kept" })).length == 0
+        forms.filter((form) => form.other != inOrder({ later: "here" })).length == 0
+        byHand.recordsLoaded == 1
+        merged == inOrder({ kept: "here", severity: "high", weight: "7.1" })
+        refused == 0
+        byHand.errors.includes("2 records of moqui.test.TestCustom not loaded: [testId=SPEC_SNI_C2]: ")
+        byHand.errors.includes("[testId=SPEC_SNI_C3]: ")
+        byHand.errors.includes("customFields.weight is not a number-decimal")
     },
 })

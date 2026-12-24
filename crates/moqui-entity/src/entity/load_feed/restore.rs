@@ -330,6 +330,15 @@ pub(super) fn not_a_record(err: &Error) {
     with_restore(|restore| restore.fail("the data", "", 0, &error_chain(err)));
 }
 
+/// A record a reader could not read whole: named and counted as one that cannot be stored, or skipped with its entity.
+pub(super) fn refuse_record(facade: &EntityFacade, mut record: Record, err: &Error) {
+    with_restore(|restore| {
+        if !restore.leaves_out(facade, &mut record) {
+            restore.fail_held(facade, &Held { record, csv: false }, &error_chain(err));
+        }
+    });
+}
+
 /// A service element is not run: it could write what the import leaves out or keeps, and an export writes none.
 pub(super) fn refuse_service(name: &str) {
     with_restore(|restore| {
@@ -514,9 +523,12 @@ impl Restore {
 
     fn fail_held(&mut self, facade: &EntityFacade, held: &Held, reason: &str) {
         let label = record_name(facade, &held.record);
-        // the label is said once, not in the store's own words too
-        let stored = format!("Could not store {} {label}: ", held.record.entity);
-        let reason = reason.strip_prefix(&stored).unwrap_or(reason);
+        // the label is said once, not in the store's own words too, nor in the reader's
+        let named = format!("{} {label}: ", held.record.entity);
+        let reason = ["Could not store ", "Could not read "]
+            .iter()
+            .find_map(|did| reason.strip_prefix(did)?.strip_prefix(&named))
+            .unwrap_or(reason);
         self.fail(&held.record.entity, &label, nested(&held.record), reason);
     }
 
@@ -918,15 +930,23 @@ fn megabytes(bytes: usize) -> String {
 
 /// About how many bytes a record and those nested in it take in memory.
 fn size_of_record(record: &Record) -> usize {
-    let values = record.fields.values().map(|value| {
-        64 + match value {
-            Value::String(text) => text.len(),
-            Value::Bytes(bytes) => bytes.len(),
-            _ => 0,
-        }
-    });
+    let values = record.fields.values().map(size_of_value);
     let nested = record.children.iter().map(size_of_record);
     values.chain(nested).fold(200_usize, usize::saturating_add)
+}
+
+/// About the bytes a value holds, each one in a json field's document with its key.
+fn size_of_value(value: &Value) -> usize {
+    let held = match value {
+        Value::String(text) => text.len(),
+        Value::Bytes(bytes) => bytes.len(),
+        Value::Map(entries) => entries.iter().fold(0_usize, |sum, (key, value)| {
+            sum.saturating_add(key.len() + size_of_value(value))
+        }),
+        Value::List(items) => items.iter().map(size_of_value).fold(0, usize::saturating_add),
+        _ => 0,
+    };
+    held.saturating_add(64)
 }
 
 #[cfg(test)]

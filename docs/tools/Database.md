@@ -542,7 +542,9 @@ characters, and the results of the run have the two lists, by entity, uncut.
   has loaded.
 - **Records already here.** The snapshot's record takes the place of one with the same id, but for its created date and
   creator, which are kept as at any update, and unless it would change a field that cannot be changed once it is stored:
-  that one fails. A history or evidence is not replaced: the audit log, sign-ins, refused uses,
+  that one fails. A field of type `json`, such as `customFields`, is put on the one here as in any load: the keys the
+  snapshot has change, and a key only the row here has stays ([Custom Fields](../data/Custom-Fields.md#writing)). A
+  history or evidence is not replaced: the audit log, sign-ins, refused uses,
   visits, secret accesses, the audit of SQL, model calls, job runs (`use="logging"`), changes of authorization, vault events
   and the others of `SNAPSHOT_KEPT_ENTITY_KEYS` (`crates/moqui-entity/src/entity/sensitive.rs`). The row here stays, and
   the snapshot's fails unless it is the same. Any instance's ids start at the same number, so the first rows of the

@@ -327,3 +327,237 @@ fn the_ids_reserved_before_a_sequence_of_a_snapshot_are_dropped() {
     assert_eq!(next("spec.Behind"), 250_001);
     assert_eq!(next("spec.New"), 300_001);
 }
+
+const CUSTOM: &str = "moqui.test.TestCustom";
+
+/// What a load of `text`, a data file of the kind `extension`, stores in the custom fields of each of `ids`, `-` for a row
+/// it does not make, and the reasons it gives. It only creates: this driver does not run the merge of a row that is
+/// there, which is `SnapshotImport.spec.js`.
+fn custom_fields_after(extension: &str, text: &str, ids: &[&str], restore: bool) -> (Vec<String>, String) {
+    let options = LoadOptions {
+        restore,
+        only_create: true,
+        ..LoadOptions::default()
+    };
+    let facade = crate::testing::open();
+    let (dir, _guard) = temp_dir();
+    let path = dir.join(format!("custom.{extension}"));
+    std::fs::write(&path, text).unwrap();
+    let reasons = match load_entity_data(&facade, path.to_str().unwrap(), &options) {
+        Ok(loaded) => loaded
+            .failures
+            .into_iter()
+            .map(|failure| failure.reason)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Err(err) => crate::entity::load_feed::error_chain(&err),
+    };
+    let stored = |id: &&str| {
+        let row = facade.find(CUSTOM).unwrap().eq("testId", Value::string(*id)).one();
+        row.unwrap().map_or_else(
+            || "-".to_string(),
+            |row| moqui_lib::json::to_json(row.get("customFields").unwrap_or(&Value::Null)).to_string(),
+        )
+    };
+    (ids.iter().map(stored).collect(), reasons)
+}
+
+/// A restore reads a json field's document from each kind of file as a load does (docs/data/Custom-Fields.md): each value
+/// in the form of the type its key names, a list as one, and a null key as none.
+#[test]
+fn a_restored_json_field_is_stored_as_a_load_stores_it() {
+    let document = r#"{"severity": "high", "count": 5, "weight:number-decimal": "2.50", "seen:date-time": "2026-12-31T14:30:00Z", "done": true, "tags": ["a", "b"], "gone": null}"#;
+    let in_xml = document.replace('"', "&quot;");
+    let in_csv = document.replace('"', "\"\"");
+    let files = [
+        (
+            "xml",
+            format!("<entity-facade-xml><{CUSTOM} testId=\"T1\" customFields=\"{in_xml}\"/></entity-facade-xml>"),
+        ),
+        (
+            "json",
+            format!(r#"[{{"_entity": "{CUSTOM}", "testId": "T1", "customFields": {document}}}]"#),
+        ),
+        ("csv", format!("{CUSTOM}\ntestId,customFields\nT1,\"{in_csv}\"\n")),
+    ];
+    let expected =
+        r#"{"count":5,"done":"Y","seen":"2026-12-31T14:30:00.000Z","severity":"high","tags":["a","b"],"weight":"2.5"}"#;
+    for (extension, text) in &files {
+        for restore in [false, true] {
+            let (stored, reasons) = custom_fields_after(extension, text, &["T1"], restore);
+            assert_eq!(stored, [expected], "{extension}, restore {restore}");
+            assert_eq!(reasons, "", "{extension}");
+        }
+    }
+}
+
+/// What a json field does not hold is refused in a restore too: the record is named with the reason, and the ones beside
+/// it are loaded.
+#[test]
+fn a_restored_json_field_refuses_what_a_load_refuses_and_names_the_record() {
+    let refused = [
+        ("K1", r#"{"Severity": "high"}"#, "Severity"),
+        ("K2", r#"{"size": {"width": 1}}"#, "customFields.size"),
+        ("K3", r#"{"size": 1e-40}"#, "1e-40"),
+        ("K4", r#"{"weight:number-decimal": "heavy"}"#, "number-decimal"),
+        ("K5", r#"{"weight": 1, "weight:number-decimal": 2}"#, "weight"),
+    ];
+    let record = |id: &str, document: &str| {
+        format!(r#"{{"_entity": "{CUSTOM}", "testId": "{id}", "customFields": {document}}}"#)
+    };
+    let mut records = vec![record("K0", r#"{"severity": "low"}"#)];
+    for (id, document, names) in refused {
+        let one = format!("[{}]", record(id, document));
+        let (stored, reasons) = custom_fields_after("json", &one, &[id], false);
+        assert_eq!(stored, ["-"], "an ordinary load of {document}");
+        assert!(reasons.contains(names), "an ordinary load of {document}: {reasons}");
+        records.push(record(id, document));
+    }
+    records.push(record("K9", r#"{"severity": "high"}"#));
+    let ids = ["K0", "K1", "K2", "K3", "K4", "K5", "K9"];
+    let (stored, reasons) = custom_fields_after("json", &format!("[{}]", records.join(",")), &ids, true);
+    assert_eq!(stored[0], r#"{"severity":"low"}"#);
+    assert_eq!(stored[6], r#"{"severity":"high"}"#);
+    for (at, (id, document, names)) in refused.iter().enumerate() {
+        assert_eq!(stored[at + 1], "-", "{document}");
+        assert!(reasons.contains(&format!("[testId={id}]: ")), "{document}: {reasons}");
+        assert!(reasons.contains(names), "{document}: {reasons}");
+    }
+    assert!(
+        reasons.starts_with("5 records of moqui.test.TestCustom not loaded: "),
+        "{reasons}"
+    );
+}
+
+/// So is a value the reader of a JSON file refuses before there is a record, in one nested in it too, and one of an entity
+/// a snapshot leaves out is skipped.
+#[test]
+fn a_record_a_json_file_does_not_hold_whole_is_named_too() {
+    let facade = crate::testing::open();
+    let (dir, _guard) = temp_dir();
+    let path = dir.join("snapshot.json");
+    let text = format!(
+        r#"[{{"_entity": "{CUSTOM}", "customFields": {{"size": 1e-40}}, "testId": "J1"}},
+        {{"_entity": "moqui.basic.EnumerationType", "enumTypeId": "T1",
+          "{CUSTOM}": [{{"testId": "J2"}}, {{"testId": "J3", "customFields": {{"size": 1e-40}}}}]}},
+        {{"_entity": "moqui.database.DatabaseConnection", "connectionId": "C1", "{CUSTOM}": {{"customFields": {{"size": 1e-40}}}}}},
+        {{"_entity": "moqui.basic.EnumerationType", "enumTypeId": "T2", "description": "next"}}]"#
+    );
+    std::fs::write(&path, &text).unwrap();
+    let loaded = load_entity_data(&facade, path.to_str().unwrap(), &restore()).unwrap();
+    assert_eq!((loaded.records, loaded.skipped.len()), (1, 2), "{loaded:?}");
+    let reasons: Vec<&str> = loaded.failures.iter().map(|failure| failure.reason.as_str()).collect();
+    assert_eq!(
+        reasons,
+        [
+            "1 record of moqui.basic.EnumerationType, with the 2 nested in it, not loaded: [enumTypeId=T1]: Could not read \
+             moqui.test.TestCustom [testId=J3]: customFields: the number 1e-40 in a json field has more digits than a \
+             decimal holds",
+            "1 record of moqui.test.TestCustom not loaded: [testId=J1]: customFields: the number 1e-40 in a json field has \
+             more digits than a decimal holds",
+        ]
+    );
+    // an ordinary load stops there, and says at which
+    let err = load_entity_data(&facade, path.to_str().unwrap(), &LoadOptions::default()).unwrap_err();
+    let reason = crate::entity::load_feed::error_chain(&err);
+    assert!(
+        reason.contains("Could not read moqui.test.TestCustom [testId=J1]: customFields: the number 1e-40"),
+        "{reason}"
+    );
+}
+
+/// A history's row that is here is the same as the snapshot's when each key of its json field is, however a number is
+/// spelled, and another one's is refused.
+#[test]
+fn a_historys_json_field_is_compared_key_by_key() {
+    const SEEN: &str = "spec.restore.Seen";
+    let (dir, _guard) = temp_dir();
+    let entities = dir.join("entity");
+    std::fs::create_dir_all(&entities).unwrap();
+    std::fs::write(
+        entities.join("SeenEntities.xml"),
+        r#"<entities><entity entity-name="Seen" package="spec.restore" use="logging" custom-fields="true">
+            <field name="seenId" type="id" is-pk="true"/></entity></entities>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_groups_with_components("logging", &[entities]);
+    // looked up before it is written, as after a first try that met one that is here: this driver's insert meets none
+    let import = |rows: &[(&str, &str)]| {
+        let mut restoring = Restore::default();
+        restoring.linked.insert(SEEN.to_string());
+        for (id, document) in rows {
+            let record = Record {
+                entity: SEEN.to_string(),
+                fields: BTreeMap::from([
+                    (Arc::from("seenId"), Value::string(*id)),
+                    (Arc::from("customFields"), Value::string(*document)),
+                ]),
+                children: Vec::new(),
+            };
+            restoring.add(&facade, &restore(), Held { record, csv: false });
+        }
+        restoring.finish(&facade, &restore());
+        restoring.result(Vec::new())
+    };
+    let first = import(&[
+        ("S1", r#"{"weight": "2.5", "tags": ["a", "b"]}"#),
+        ("S2", r#"{"weight": "2.5"}"#),
+    ]);
+    assert_eq!((first.records, first.failures.len()), (2, 0), "{first:?}");
+    let again = import(&[
+        (
+            "S1",
+            r#"{"tags": ["a", "b"], "weight:number-decimal": "2.50", "gone": null}"#,
+        ),
+        ("S2", r#"{"weight": "2.5", "forged": "Y"}"#),
+    ]);
+    assert_eq!((again.records, again.failures.len()), (1, 1), "{again:?}");
+    let reason = &again.failures[0].reason;
+    assert!(
+        reason.contains("[seenId=S2]: another record with this key is here"),
+        "{reason}"
+    );
+    assert!(reason.contains("(customFields differ)"), "{reason}");
+}
+
+/// An audit log row of the snapshot that names no transaction is of one its source did not know, not of the import's.
+#[test]
+fn a_restored_audit_row_is_of_no_transaction_of_the_import() {
+    const AUDIT: &str = "moqui.entity.EntityAuditLog";
+    let facade = crate::testing::open();
+    let loaded = import(
+        &facade,
+        &format!(
+            r#"<{AUDIT} auditHistorySeqId="A1" changedEntityName="E" changedFieldName="f"/>
+            <{AUDIT} auditHistorySeqId="A2" changedEntityName="E" changedFieldName="f" changedInTransactionId="there-1"/>"#
+        ),
+    );
+    let (dir, _guard) = temp_dir();
+    let path = dir.join("audit.csv");
+    std::fs::write(
+        &path,
+        format!("{AUDIT}\nauditHistorySeqId,changedEntityName,changedFieldName\nA3,E,f\n"),
+    )
+    .unwrap();
+    let from_csv = load_entity_data(&facade, path.to_str().unwrap(), &restore()).unwrap();
+    assert_eq!((loaded.records, from_csv.records), (2, 1), "{loaded:?} {from_csv:?}");
+    let of = |id: &str| field(&facade, AUDIT, ("auditHistorySeqId", id), "changedInTransactionId");
+    assert_eq!(of("A1").unwrap_or_default(), "");
+    assert_eq!(of("A2").as_deref(), Some("there-1"));
+    assert_eq!(of("A3").unwrap_or_default(), "");
+}
+
+/// What a json field holds counts toward the bytes of a transaction and of the records that wait.
+#[test]
+fn the_size_of_a_record_counts_what_its_json_field_holds() {
+    let record = |document: Value| Record {
+        entity: CUSTOM.to_string(),
+        fields: BTreeMap::from([(Arc::from("customFields"), document)]),
+        children: Vec::new(),
+    };
+    let text = Value::string("x".repeat(10_000));
+    let map = |value: Value| Value::Map([("note".to_string(), value)].into_iter().collect());
+    let empty = super::size_of_record(&record(map(Value::Null)));
+    assert!(super::size_of_record(&record(map(text.clone()))) >= empty + 10_000);
+    assert!(super::size_of_record(&record(map(Value::List(vec![text.clone(), text])))) >= empty + 20_000);
+}
