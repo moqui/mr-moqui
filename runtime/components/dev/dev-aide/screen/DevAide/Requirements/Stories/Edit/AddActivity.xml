@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="after"/>
     <parameter name="alternate"/>
 
-    <transition name="addActivity">
+    <transition name="addActivity" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const values = {component, rootId, story, hash, after: after || '', actors: lib.actorsText(actorIds),

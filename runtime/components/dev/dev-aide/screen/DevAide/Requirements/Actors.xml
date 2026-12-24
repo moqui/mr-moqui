@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="view"/>
 
-    <transition name="createActor">
+    <transition name="createActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempActor', {component, rootId, hash: hash || '', name: actorName || '', nature: nature || '', description: description || ''})
@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/Actors#e4pbi -->
-    <transition name="updateActor">
+    <transition name="updateActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempActor', {component, rootId, hash: hash || '', actorId, nature: nature || '', description: description || ''})
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="renameActor">
+    <transition name="renameActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('rename#HempActor', {component, rootId, hash: hash || '', actorId, name: newName || ''})
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteActor">
+    <transition name="deleteActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('delete#HempActor', {component, rootId, hash: hash || '', actorId})
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreActor">
+    <transition name="restoreActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('restore#HempItem', {component, rootId, hash: hash || '', reference})

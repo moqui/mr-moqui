@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-include="false" standalone="true">
     <parameter name="rootId" required="true"/>
 
-    <transition name="publish"><parameter name="summary"/><parameter name="activities"/>
+    <transition name="publish" method="post"><parameter name="summary"/><parameter name="activities"/>
         <service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId, summary: summary || '', activities: activities || ''}"/>
         <actions><message type="${published ? 'success' : 'warning'}">${(message || 'Published')}</message></actions>
         <default-response url=".."/>

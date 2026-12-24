@@ -21,21 +21,21 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Tasks" default-menu-index="12" menu-image="sym_o_checklist" menu-image-type="icon">
 
-    <transition name="setCurrent"><service-call name="org.moqui.devaide.VcsServices.set#CurrentTask"/>
+    <transition name="setCurrent" method="post"><service-call name="org.moqui.devaide.VcsServices.set#CurrentTask"/>
         <actions><message type="success">${task ? 'Current task of ' + rootId + ': ' + task : 'No current task for ' + rootId}</message></actions>
         <default-response url="."/></transition>
-    <transition name="branch"><service-call name="org.moqui.devaide.TaskServices.create#TaskBranch" out-map="made"/>
+    <transition name="branch" method="post"><service-call name="org.moqui.devaide.TaskServices.create#TaskBranch" out-map="made"/>
         <actions><message type="success">On ${made.branch} in ${rootId}</message></actions>
         <default-response url="."/></transition>
-    <transition name="createTask"><service-call name="org.moqui.devaide.TaskServices.create#Task" out-map="made"/>
+    <transition name="createTask" method="post"><service-call name="org.moqui.devaide.TaskServices.create#Task" out-map="made"/>
         <actions><message type="success">Made task ${made.taskId}</message></actions>
         <default-response url="."/></transition>
-    <transition name="setSource"><service-call name="org.moqui.devaide.TaskServices.set#TaskSource"/>
+    <transition name="setSource" method="post"><service-call name="org.moqui.devaide.TaskServices.set#TaskSource"/>
         <default-response url="."/></transition>
-    <transition name="storeSource"><service-call name="org.moqui.devaide.TaskServices.store#TaskSource"/>
+    <transition name="storeSource" method="post"><service-call name="org.moqui.devaide.TaskServices.store#TaskSource"/>
         <actions><message type="success">Task source saved</message></actions>
         <default-response url="."/></transition>
-    <transition name="deleteSource"><service-call name="org.moqui.devaide.TaskServices.delete#TaskSource"/>
+    <transition name="deleteSource" method="post"><service-call name="org.moqui.devaide.TaskServices.delete#TaskSource"/>
         <default-response url="."/></transition>
 
     <actions>

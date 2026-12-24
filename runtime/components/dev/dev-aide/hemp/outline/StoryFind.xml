@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a title, an optional file name, story or time flow, and a description recorded, and Create
                 clicked</interaction>
             <response>the new story opens in Edit</response>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#createStory:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#createStory:post"/>
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
             <link type="designs" ref="story/GatherRequirements#a5fnj"/>
             <link type="target" ref="outline/StoryEditor"/>

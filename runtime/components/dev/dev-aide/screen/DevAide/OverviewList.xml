@@ -26,11 +26,11 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Overview" default-menu-include="false">
     <parameter name="component"/>
 
-    <transition name="restart"><service-call name="org.moqui.dev.DevToolsServices.restart#Server"/>
+    <transition name="restart" method="post"><service-call name="org.moqui.dev.DevToolsServices.restart#Server"/>
         <actions><message type="warning">Restarting: the server comes back in a few seconds</message></actions>
         <default-response url="."/></transition>
     <!-- Rebuild (plans/archive/design-dev-aide.md 6.5): ./moq build in a host session of the Terminal; the banner follows it -->
-    <transition name="rebuild"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" out-map="built"/>
+    <transition name="rebuild" method="post"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" out-map="built"/>
         <actions><if condition="built.sessionId"><message type="info">Building in the Terminal: ${built.command}</message></if></actions>
         <default-response url="."/></transition>
 

@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
                 field added below</interaction>
             <response>the interface's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:post"/>
             <link type="designs" ref="story/TechnicalDesign#azxj7"/>
             <link type="designs" ref="story/Implement#anbte"/>
             <link type="designs" ref="story/Implement#ak9e9"/>
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an entity field picked from the artifact index and Map clicked, or Remove</interaction>
             <response>the maps link written in the interface file (usage: no tag), or taken out</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#AddMap"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#addMap:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#addMap:post"/>
             <link type="designs" ref="story/TechnicalDesign#aieqk"/>
             <link type="designs" ref="story/TechnicalDesign#agw6l"/>
         </element>

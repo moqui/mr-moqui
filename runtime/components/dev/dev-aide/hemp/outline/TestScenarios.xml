@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a story picked, a title given, Create clicked</interaction>
             <response>scenario/(Story).xml made with a step for each activity of the story, each testing it</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#NewScenario"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#createScenario:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#createScenario:post"/>
             <link type="designs" ref="story/ReviewImplementation#aunsc"/>
         </element>
     </section>
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
                 with the activity it tests or none</interaction>
             <response>the scenario saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#StepRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#updateStep:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#updateStep:post"/>
             <link type="designs" ref="story/ReviewImplementation#aunsc"/>
             <link type="designs" ref="story/ReviewImplementation#alc4u"/>
             <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                 written, each tagged with its step and the spec's top with the scenario; and the scenario's spec link; in
                 one change</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SaveSpec"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#saveSpec:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#saveSpec:post"/>
             <link type="designs" ref="story/ReviewImplementation#aunsc"/>
             <link type="designs" ref="story/ReviewImplementation#ase51"/>
         </element>

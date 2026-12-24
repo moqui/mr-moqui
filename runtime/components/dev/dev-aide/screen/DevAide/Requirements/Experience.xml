@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="actor"/>
     <parameter name="view"/>
 
-    <transition name="createStory">
+    <transition name="createStory" method="post">
         <actions><script><![CDATA[
             if (!actor) ec.message.addError('Pick the actor whose experience the story tells')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="actor" value=""/></error-response>
     </transition>
     <!-- hemp: dev-aide:outline/Experience#euves -->
-    <transition name="saveParagraph">
+    <transition name="saveParagraph" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             if (itemId) lib.write('update#HempParagraph', {component, rootId, hash: hash || '', actor, itemId, text: text || ''})
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateStory">
+    <transition name="updateStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempExperienceStory', {component, rootId, hash: hash || '', actor, title: title || ''})
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the whole story: refused while a link of another file names it or one of its paragraphs -->
-    <transition name="deleteStory">
+    <transition name="deleteStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('delete#HempExperienceStory', {component, rootId, hash: hash || '', actor})
@@ -66,14 +66,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
