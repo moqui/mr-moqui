@@ -27,6 +27,7 @@
 - P14 Developer on a dev instance (`DEV_AIDE_EXTENDERS` "runs code as the server"). Controls: files and scripts in components. Trusted for: everything on that instance, as someone with the equivalent of full system administrator access. [Dev:44, 73] A dev instance may hold real data (maintenance on real data, with tools that a locked down and trimmed production server leaves out); by guideline and default, not enforced, it is not exposed outside a local network and is used locally. [Owner]
 - P15 Host operator and host root: root and the group `moqui-operator`. Controls: the operator socket, the seal, the conf and environment. Trusted for: everything; nothing protects a secret from host root while the server runs. [Process:54; Data:112]
 - P16 Contributor, dependency author and release channel. Controls: merged source, crates and packages with their build scripts, the archives, images and update feeds a user downloads. Trusted for: merged source once a maintainer has reviewed it; a dependency author and a release channel only for what the build pins and checks. [Owner; Plan:273-274]
+- P17 Paired local node: a local node paired with an edge or all-in-one node, seen from that node; holds a link key and speaks for its own accounts, calls and hosts. Controls: its signaling, queued items, member list and the host names it asks for. Trusted for: its own traffic only, never for what this server runs or plays, or for whom it acts. It is not P9, which is the edge node seen from the local one, nor P10, whose members are trusted alike. [Cluster:75-83]
 
 ## Assets
 - A1 Code execution as the server or on its host: a server script has `ec` and reads and writes any file the process can, so whoever gains it holds every asset below. [Scripts:13, 41]
@@ -165,7 +166,7 @@
 
 ### S10 Calls, chat and messaging
 - paths: `crates/moqui-rtc/src/**`, `crates/moqui-host/src/rtc/**`, `crates/moqui-sip/src/**`, `crates/moqui-host/src/sip/**`, `crates/moqui-xmpp/src/**`, `crates/moqui-host/src/xmpp/**`, `crates/moqui-channels/src/**`, `crates/moqui-mesh/src/**`, `crates/moqui-core/src/service/chat*.rs`, `runtime/components/base/framework/service/org/moqui/chat/**`, `runtime/components/base/framework/service/org/moqui/call/**`, `runtime/components/base/basic-comms/**`, `crates/moqui-maps/src/**`
-- reached by: P1, P2, P3, P4, P6, P7, P10
+- reached by: P1, P2, P3, P4, P6, P7, P10, P17
 - input: call frames, STUN, DTLS and RTP, SIP messages, XMPP stanzas, webhook bodies and media URLs, chat bodies and files, links to preview, guest names, mesh radio lines
 - invariants:
   - I37 Chat, call and recording services check membership or ownership in the service; a call guest acts only on its own leg and starts no recording; TURN credentials go only to an admitted leg, and a relay reaches only the media nodes' media ports. Enforced: `runtime/components/base/framework/service/org/moqui/chat/ChatServices.xml` `get#RoomAccess`; `runtime/components/base/framework/service/org/moqui/call/CallServices.xml` `bind#GuestConnection`, `check#CallLinkToken`; `crates/moqui-rtc/src/turn/mod.rs` `peer_allowed`, `admit_message`. [Comms:44, 81, 96, 295-313; FS:262-263, 291]
@@ -175,7 +176,7 @@
 
 ### S11 Cluster, edge node and LAN
 - paths: `crates/moqui-host/src/cluster_edge/**`, `crates/moqui-host/src/cluster_notify.rs`, `crates/moqui-core/src/cluster/**`, `crates/moqui-host/src/edge_link/**`, `crates/moqui-core/src/edge/**`, `crates/moqui-lib/src/tls_pin.rs`, `crates/moqui-host/src/ssh/cluster.rs`, `crates/moqui-host/src/lan/**`, `crates/moqui-host/src/shed.rs`, `runtime/conf/edge/**`
-- reached by: P1, P2, P9, P10, P11
+- reached by: P1, P2, P9, P10, P11, P17
 - input: topic messages, `ClusterMember` rows, ClientHello and ALPN, pairing codes, replication batches, queued items, delegated call parameters, forwarded requests with the edge client header
 - invariants:
   - I40 The cluster port serves nothing before a client certificate whose SHA-256 is pinned. Enforced: `crates/moqui-host/src/cluster_edge/mod.rs` `fingerprint_verifier`; `crates/moqui-lib/src/tls_pin.rs` `verify_client_cert`. [Cluster:11-13; FS:282]
