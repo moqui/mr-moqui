@@ -304,8 +304,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
+                    <!-- a membership with no end can only be ended here, which does not ask -->
                     <!-- hemp: tools:outline/UserAccounts#epgls -->
-                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember">
+                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember" recent-auth="${thruDate ? 'true' : 'false'}">
                         <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="Group">
