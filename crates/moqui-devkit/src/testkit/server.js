@@ -126,6 +126,19 @@
         }
     });
 
+    // closedFilters(fn): the entity filters that failed closed while fn ran, each entity and reason once: [{entityName, message}].
+    // Such a find answers no records, and the server only logs why.
+    define("closedFilters", (fn) => {
+        __moquiTestHost.closedFilters(true);
+        let closed = null;
+        try {
+            fn();
+        } finally {
+            closed = __moquiTestHost.closedFilters(false);
+        }
+        return JSON.parse(closed);
+    });
+
     // A pause of the spec's thread for ms milliseconds (Atomics.wait on a buffer of its own, which nothing notifies), as
     // a client spec's sleep: a spec polling work on another thread, such as a ServiceJob's run, pauses between looks.
     // ec.factory.waitWorkerPoolEmpty is no pause there: it waits for the service worker pool only, and returns at once
