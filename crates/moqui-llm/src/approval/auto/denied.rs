@@ -209,6 +209,10 @@ pub fn allow_once(
                             .to_string(),
                     )));
                 }
+                // allowing it is approving it
+                if let Err(why) = decider.confirm(&view) {
+                    return Ok(Err(why));
+                }
                 let mut row = facade.make_value(APPROVAL)?;
                 for field in [
                     "agentRunId",

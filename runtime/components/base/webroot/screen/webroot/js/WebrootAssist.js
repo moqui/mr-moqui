@@ -1761,7 +1761,9 @@
         // a call of /assist (docs/ai/Assist.md): resolves to its JSON, rejects with {status, json, errors}
         call(name, params, method) {
             const verb = method || "GET";
-            return moqui.request(assist.base() + assist.paths().calls + "/" + name, { method: verb, params: assist.callParams(params) }).then((result) => result.json || {}, (err) => {
+            // approving some acts asks for a recent sign-in (docs/security/Recent-Auth.md): confirmed, the decision is sent again
+            const reauth = name === "decide" || name === "allowOnce";
+            return moqui.request(assist.base() + assist.paths().calls + "/" + name, { method: verb, params: assist.callParams(params), reauth }).then((result) => result.json || {}, (err) => {
                 const json = err && err.json ? err.json : null;
                 throw { status: err ? err.status : 0, json, errors: json && json.errors ? String(json.errors) : (err && err.status ? "HTTP " + err.status : "network") };
             });

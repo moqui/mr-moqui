@@ -239,6 +239,85 @@ fn an_approved_write_runs_once_and_only_for_its_user() {
     ));
 }
 
+/// Who approves an agent's doing what asks a person for a recent sign-in is asked for one, wherever they decide; what runs
+/// code on the server asks as it is opened. A rejection, an act that asks for none and one who confirmed in the terminal
+/// a moment ago are not asked, and a mesh's line never approves it.
+#[test]
+fn approving_what_asks_a_person_for_a_recent_sign_in_asks_for_one() {
+    let bed = bed("signin");
+    let _entered = bed.ctx.enter();
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    let signed_in = |minutes: i64| {
+        let at = moqui_core::user::now_millis() - minutes * 60_000;
+        moqui_core::user::set_session_attribute(moqui_core::user::LAST_AUTH, Some(&format!("{at} {USER}")));
+    };
+    let ask = |key: &str, sign_in: &str| paused_run(&bed, "test_approve", json!({"key": key, "signIn": sign_in}));
+    let decided = |id: &str, channel: Channel, decision: &Decision| {
+        decide(&bed.factory, id, &Decider::person(USER, channel), decision)
+    };
+    let done = |run_id: &str| assert_eq!(run::wait_for(&bed.factory, run_id, WAIT).unwrap(), RunState::Completed);
+
+    signed_in(6);
+    let (run_id, plain) = ask("signin-none", "");
+    decided(&plain, Channel::Drawer, &approve()).unwrap();
+    done(&run_id);
+
+    let (run_id, conf) = ask("signin-recent", "recent");
+    for channel in [Channel::Drawer, Channel::Chat, Channel::Tui, Channel::Link] {
+        let refused = decided(&conf, channel, &approve());
+        assert!(
+            matches!(refused, Err(DecideError::SignIn(_))),
+            "{channel:?}: {refused:?}"
+        );
+    }
+    assert!(matches!(
+        decided(&conf, Channel::Mesh, &approve()),
+        Err(DecideError::Refused(_))
+    ));
+    assert_eq!(view(&bed, &conf).status, ApprovalStatus::Pending);
+    assert!(calls("signin-recent").is_empty());
+    signed_in(1);
+    assert!(
+        decided(&conf, Channel::Mesh, &approve()).is_err(),
+        "never by a mesh's line"
+    );
+    decided(&conf, Channel::Drawer, &approve()).unwrap();
+    done(&run_id);
+    assert_eq!(calls("signin-recent").len(), 1);
+
+    signed_in(6);
+    let no = Decision::Reject {
+        feedback: String::new(),
+        pasted: Vec::new(),
+    };
+    let (run_id, rejected) = ask("signin-reject", "recent");
+    decided(&rejected, Channel::Drawer, &no).unwrap();
+    done(&run_id);
+    let (run_id, ticket) = ask("signin-ticket", "recent");
+    let confirmed = Decider {
+        confirmed: true,
+        ..Decider::person(USER, Channel::Tui)
+    };
+    decide(&bed.factory, &ticket, &confirmed, &approve()).unwrap();
+    done(&run_id);
+
+    let (run_id, shell) = ask("signin-shell", "shell");
+    assert!(matches!(
+        decided(&shell, Channel::Drawer, &approve()),
+        Err(DecideError::SignIn(_))
+    ));
+    signed_in(1);
+    decided(&shell, Channel::Drawer, &approve()).unwrap();
+    done(&run_id);
+    signed_in(6);
+    let (run_id, open) = ask("signin-open", "shell");
+    decided(&open, Channel::Drawer, &approve()).unwrap();
+    done(&run_id);
+}
+
 #[test]
 fn only_an_interactive_request_of_the_user_decides() {
     let bed = bed("origins");
