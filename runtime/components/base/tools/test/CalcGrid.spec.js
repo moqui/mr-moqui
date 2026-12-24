@@ -553,6 +553,7 @@ feature("a workbook over SQL goes out on its schedule with nobody to ask, and wh
             return there
         }
         // another session, whose sign-in is an hour old and which opened no SQL Runner
+        ec.user.logoutUser()
         login("john.doe")
         signedInAgo(60)
         const body = (text) => Object.assign({}, stored.body, {dataSheets: Array.from(stored.body.dataSheets).map(sheet => Object.assign({}, sheet, {source: sql(text)}))})
