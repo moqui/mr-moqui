@@ -103,6 +103,7 @@ pub const RESERVED: &[Reserved] = &[
     screen("fop"),
     screen("Login"),
     screen("SecondFactor"),
+    screen("FactorRecovery"),
     screen("PasswordReset"),
     screen("ChangePassword"),
     screen("ReAuth"),

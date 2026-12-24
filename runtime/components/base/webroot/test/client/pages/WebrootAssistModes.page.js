@@ -633,6 +633,23 @@ test("a screen's tool says in words what it would change; what the words say is 
     } finally { assist.pageNow = pageNow; }
 });
 
+test("a screen write's card says what the page's address gives beside what changes, and has the form's other values under Details", async () => {
+    const row = (field, proposed, origin, more) => ({ field, label: field, current: "", proposed, origin, folded: origin !== "address" && origin !== "password", more });
+    const asked = { approvalId: "P7", runId: "R1", toolCallId: "T1", targetKind: "screen", summary: "updateThing on Thing", status: "pending", canPreview: false, arguments: {},
+        changes: [{ field: "status", label: "Status", current: "Open", proposed: "Closed" }, row("newPassword", "set", "password"), row("kind", "K1", "hidden", true), row("thingId", "T-100", "address"), row("note", "As before", "asItWas")] };
+    await open(ASSIST);
+    read("assist", { mode: "manual", steps: [step("T1", "screen")], approvals: [asked] });
+    await settle();
+    const details = card("P7").querySelector("[data-assist-details]"), text = (name) => card("P7").querySelector(`[data-field="${name}"]`).textContent;
+    const folded = Array.from(details.querySelectorAll("[data-field]")).map((one) => one.dataset.field);
+    assert.deepEqual(folded, ["kind", "note"]);
+    assert.ok(!details.open);
+    assert.equal(details.querySelector("summary").textContent, "Details, more than is said above: kind");
+    assert.equal(text("status"), "StatusOpen → Closed");
+    assert.equal(text("thingId"), "thingId (from the page's address)T-100");
+    assert.equal(text("newPassword"), "newPassword (a password)set");
+});
+
 test("an approval's rows stay in the card, however long a name is: a file's path is above what it changes", async () => {
     const host = document.createElement("div");
     host.style.width = "376px";

@@ -817,20 +817,8 @@ fn has_scheme(location: &str) -> bool {
 pub fn save_screen_last_info(path: Option<&str>) {
     let current = with_current_render(|state| state.url_info.full_path_url());
     if let Some(path) = path.map(str::to_string).or(current) {
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
-}
-
-/// The request parameters as text, without passwords, the session token, or uploaded files.
-fn plain_request_parameters() -> BTreeMap<String, String> {
-    web::parameters()
-        .into_iter()
-        .filter(|(name, value)| {
-            let lower = name.to_ascii_lowercase();
-            !lower.contains("password") && lower != "moquisessiontoken" && !matches!(value, Value::Object(_))
-        })
-        .map(|(name, value)| (name, moqui_lib::object::to_plain_string(&value)))
-        .collect()
 }
 
 /// Appends the script samples of a render job when it ends ([`crate::script::oxide::sampler`]).
@@ -972,6 +960,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
     check_authentication(&info)?;
     drop(url_span);
+    let reads_only = script::preview::ScreensRead::held();
+    if reads_only && (info.file_resource.is_some() || info.target_transition_name.is_some()) {
+        return Err(super::statics::not_run(&info.target_screen.location));
+    }
     // Under a screen that says include-child-content a text file or template renders inside the screens, with the
     // request in the context; a binary file is still sent.
     let child_content = info.file_resource.as_ref().filter(|file| {
@@ -1070,6 +1062,9 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         }
         record_history(job, &state);
         return Ok(());
+    }
+    if reads_only {
+        return Err(super::statics::not_run(&state.url_info.target_screen.location));
     }
     // a qvue asked for as its bundle: the text the render writes is compiled in its place, so it is kept whole
     let bundle = state.render_mode == "qvue" && super::qvue_bundle::asked(job.request);
@@ -1269,7 +1264,18 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
     let mut path = state.url_info.full_path_url();
     // The sign-in pages are not places to return to.
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    if ["Login", "SecondFactor", "ChangePassword", "sso", "error", "rest", "rpc"].contains(&first) {
+    if [
+        "Login",
+        "SecondFactor",
+        "FactorRecovery",
+        "ChangePassword",
+        "sso",
+        "error",
+        "rest",
+        "rpc",
+    ]
+    .contains(&first)
+    {
         return;
     }
     let query: Vec<(String, String)> = job
@@ -1785,9 +1791,13 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     } else {
         format!("/{path}")
     };
-    // after the sign-in the browser comes back with a GET, which a form's action does not take
+    // after the sign-in the browser comes back with a GET, which a form's action does not take; a body sent to the page is not
+    // of the page
     if info.target_transition_name.is_none() || info.transition(Some("get")).is_some() {
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
+        let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
+        let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));
+        user::session::save_screen_last(&path, parameters);
     }
     save_messages();
     if info.last_standalone != 0
@@ -2719,7 +2729,7 @@ fn respond(
         // Java's `saveScreenLastInfo(full path, null)`: the target a later `screen-last` returns to,
         // with the request parameters. Screen history is a different list (`record_history`).
         let path = info.full_path_url();
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
     if response.kind == ResponseKind::None {
         if response.save_parameters {
@@ -2981,7 +2991,8 @@ fn send_json_redirect(
     let mut current = serde_json::Value::Object(
         web::parameters()
             .into_iter()
-            .filter(|(_, value)| !matches!(value, V::Object(_)))
+            // nor the body as it came, which has every field again
+            .filter(|(name, value)| !matches!(value, V::Object(_)) && !name.starts_with("_requestBody"))
             .map(|(name, value)| {
                 (
                     name,
@@ -3045,16 +3056,15 @@ fn save_messages() {
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
-    for (message, kind) in &messages {
-        user::session::add_flash_message_typed(message, kind);
-    }
     // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
-    for message in errors.iter().filter(|message| !as_text.contains(message)) {
-        user::session::add_flash_error(message);
-    }
-    for error in &validation {
-        user::session::add_flash_validation_error(&validation_map(error));
+    let errors: Vec<String> = errors
+        .into_iter()
+        .filter(|message| !as_text.contains(message))
+        .collect();
+    let validation: Vec<_> = validation.iter().map(validation_map).collect();
+    if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {
+        user::session::add_flash(&messages, &errors, &validation);
     }
 }
 
@@ -3072,16 +3082,9 @@ fn validation_map(error: &crate::context::ValidationError) -> BTreeMap<String, S
     ])
 }
 
-/// The request parameters of a failed submit ride the session so the form shows what was typed. A
-/// password or the token is not kept.
+/// The request parameters of a failed submit ride the session so the form shows what was typed, but for secrets.
 fn save_error_parameters() {
-    for (name, value) in web::parameters() {
-        let lower = name.to_ascii_lowercase();
-        if lower.contains("password") || lower == "moquisessiontoken" || matches!(value, Value::Object(_)) {
-            continue;
-        }
-        user::session::set_error_parameter(&name, &moqui_lib::object::to_plain_string(&value));
-    }
+    user::session::set_error_parameters(web::parameters());
 }
 
 /// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
@@ -3090,9 +3093,7 @@ fn save_parameters() {
     if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
         return;
     }
-    for (name, value) in web::parameters() {
-        user::session::save_parameter(&name, &moqui_lib::object::to_plain_string(&value));
-    }
+    user::session::save_parameters(web::parameters());
 }
 
 pub(super) fn with_query(mut location: String, parameters: &BTreeMap<String, String>) -> String {

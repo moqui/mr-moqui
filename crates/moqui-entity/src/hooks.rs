@@ -66,6 +66,48 @@ pub struct StatementArtifact {
     pub artifact: Option<String>,
 }
 
+/// The user's entity filters a write is held to ([`EntityHooks::write_filter`]).
+#[derive(Clone, Debug)]
+pub struct WriteFilters {
+    /// The condition of each filter that applies, as a find has it, with the filter's id. The row must meet them all.
+    pub conditions: Vec<(String, Condition)>,
+    /// A write outside them is refused; else it is logged and goes on.
+    pub refuse: bool,
+}
+
+/// Which row of a write is held to the user's entity filters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteCheck {
+    /// The stored row an update or a delete changes.
+    Before,
+    /// The stored row of an update whose own read, filtered as any find, did not find it.
+    Unread,
+    /// The row as a create or an update leaves it.
+    After,
+}
+
+impl WriteCheck {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::Unread => "unread",
+            Self::After => "after",
+        }
+    }
+}
+
+/// A write of a row outside the user's entity filters.
+#[derive(Clone, Copy, Debug)]
+pub struct OutsideWrite<'a> {
+    pub entity_name: &'a str,
+    pub operation: &'a str,
+    pub check: WriteCheck,
+    /// The filters the row does not meet, by id.
+    pub outside: &'a [&'a (String, Condition)],
+    /// The row's values, of every field at hand.
+    pub row: &'a FieldMap,
+}
+
 /// What the entity facade calls in the framework. Every entry answers for the context entered on this thread.
 // The entries spell out their signatures, which aliases would only hide.
 #[allow(clippy::type_complexity)]
@@ -108,8 +150,9 @@ pub struct EntityHooks {
     pub disable_authz: fn() -> Option<Guard>,
     /// Push an `AT_ENTITY` frame (name, action, whether it needs an allow, hit sub type); `None` with no context.
     pub push_entity: fn(&str, &str, bool, &str) -> Option<Result<(), Error>>,
-    /// Whether an `AT_ENTITY` frame (name, action, whether it needs an allow) would be allowed, without pushing it or
-    /// counting a hit; `None` with no context.
+    /// Whether an `AT_ENTITY` frame (name, action, whether it needs an allow) would be allowed, and by a record whose
+    /// filters hold no write of the entity, without pushing it or counting a hit: a write that needs no row read to
+    /// decide it. `None` with no context.
     pub entity_permitted: fn(&str, &str, bool) -> Option<Result<bool, Error>>,
     pub pop_artifact: fn(),
     /// Set the hit sub type of the frame on top.
@@ -120,6 +163,12 @@ pub struct EntityHooks {
     /// false when it returns the condition as given.
     pub entity_filters_apply: fn(&str) -> bool,
     pub view_filters: fn(&EntityDefinition, Option<Condition>) -> Option<Condition>,
+    /// The conditions of [`Self::entity_filters`] a write of the entity is held to, by the record that authorized the
+    /// frame on top of the stack; `None` when none of its filters names the entity, or writes are not held to them.
+    pub write_filter: fn(&str) -> Option<WriteFilters>,
+    /// A write outside [`Self::write_filter`]: admitted when the write maps of the filters it is outside of allow the
+    /// row as written, else logged, or logged and the error that refuses it, as the conf says.
+    pub outside_write: fn(&OutsideWrite<'_>) -> Result<(), Error>,
     /// An entity changed (its full name), for the authorization cache: written here, or invalidated by a cluster peer;
     /// `None` is every entity, a whole-cache clear. See `entity::cache::note_changed`.
     pub note_write: fn(Option<&str>),
@@ -211,6 +260,8 @@ impl EntityHooks {
         entity_filters: |_, condition| condition,
         entity_filters_apply: |_| false,
         view_filters: |_, condition| condition,
+        write_filter: |_| None,
+        outside_write: |_| Ok(()),
         note_write: |_| {},
         push_frame: || {},
         pop_frame: || {},

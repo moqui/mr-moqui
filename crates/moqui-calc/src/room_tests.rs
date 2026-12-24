@@ -206,6 +206,49 @@ fn a_saved_documents_room_is_shared_by_its_scope_and_dropped_when_its_last_membe
     assert!(lock(&rooms.get("alice", &id).unwrap()).shared);
 }
 
+/// A thread that panics while it has the room: what an edit or a calculation that fails leaves.
+fn fail_in(room: &SharedRoom) {
+    let room = Arc::clone(room);
+    let failed = std::thread::spawn(move || {
+        let _held = lock(&room);
+        // as a panic does, without its message in the output
+        std::panic::resume_unwind(Box::new(()));
+    })
+    .join();
+    assert!(failed.is_err());
+}
+
+#[test]
+fn a_room_goes_on_after_a_calculation_that_failed() {
+    let rooms = Rooms::default();
+    // a scratch room's edits are nowhere else: its workbook is loaded again, and calculates
+    let scratch = rooms.open(opening("alice", 5)).unwrap();
+    let scratch_id = lock(&scratch).id.clone();
+    let input = |cell: (i32, i32), value: &str| json!({"op": "input", "sheet": 1, "row": cell.0, "column": cell.1, "value": value});
+    let add = [json!({"op": "addSheet"}), input((1, 1), "4"), input((1, 2), "=A1*2")];
+    lock(&scratch).edit("alice", &add, true).unwrap();
+    fail_in(&scratch);
+    let scratch = rooms.get("alice", &scratch_id).unwrap();
+    mend(&scratch).unwrap();
+    assert!(!scratch.is_poisoned());
+    lock(&scratch).edit("alice", &[input((1, 1), "5")], true).unwrap();
+    assert_eq!(lock(&scratch).model.get_formatted_cell_value(1, 1, 2).unwrap(), "10");
+
+    // a saved document's is closed, and its people open the document anew
+    let id = document_room_id("doc-1", None, "scope-a");
+    let shared = || Opening {
+        shared: Some((id.clone(), 4)),
+        definition_id: Some("doc-1".to_string()),
+        ..opening("alice", 3)
+    };
+    let first = rooms.open(shared()).unwrap();
+    fail_in(&first);
+    assert!(rooms.get("alice", &id).is_none());
+    let again = rooms.open(shared()).unwrap();
+    assert!(!Arc::ptr_eq(&first, &again));
+    assert!(rooms.get("alice", &id).is_some());
+}
+
 #[test]
 fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_edited() {
     let rooms = Rooms::default();

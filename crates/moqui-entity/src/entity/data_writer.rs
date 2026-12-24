@@ -20,7 +20,7 @@
 //! nor the whole export is held in memory. Records written with their dependents are the exception: one entity's
 //! records are read first. Zip entries are deflated, with zip64 past 4 GiB.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -36,7 +36,9 @@ use super::facade::EntityFacade;
 use super::find::EntityFind;
 use super::query_rest::{counted_ciphertext_fields, csv_cell, data_body, LeftOut, RecordGuard};
 use super::sensitive;
+use super::sequence::SEQUENCE_ENTITY;
 use crate::transaction::TransactionAttribute;
+use moqui_db::model::{EntityDefinition, EntityModel};
 use moqui_db::sql::Condition;
 
 /// Records rendered and written at a time.
@@ -156,17 +158,12 @@ impl EntityDataWriter {
         self
     }
 
-    /// Every entity that is not a view, in model order, without the names added before (Java's `allEntities`).
+    /// Every entity that is not a view, without the names added before (Java's `allEntities`), each after the entities
+    /// its foreign keys name ([`related_first`]).
     pub fn all_entities(&mut self) -> &mut Self {
         let added = std::mem::take(&mut self.entity_names);
-        self.entity_names = self.facade.with_model(|model| {
-            model
-                .entities()
-                .iter()
-                .filter(|entity| !entity.is_view && !added.contains(&entity.full_name))
-                .map(|entity| entity.full_name.clone())
-                .collect()
-        });
+        self.entity_names = self.facade.with_model(related_first);
+        self.entity_names.retain(|name| !added.contains(name));
         self
     }
 
@@ -290,11 +287,14 @@ impl EntityDataWriter {
             ));
         }
         // a full backup carries the keyring's rows first, so a restore holds the keys before the values written under them
-        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
+        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first.
+        // Then the sequences, so the ids a restore takes (the authorization history's) are past those of the records after
         if self.full {
-            if let Some(at) = names.iter().position(|name| name == KEYRING_ENTITY) {
-                let keyring = names.remove(at);
-                names.insert(0, keyring);
+            for first in [SEQUENCE_ENTITY, KEYRING_ENTITY] {
+                if let Some(at) = names.iter().position(|name| name == first) {
+                    let name = names.remove(at);
+                    names.insert(0, name);
+                }
             }
         }
         names
@@ -670,6 +670,33 @@ impl EntityDataWriter {
     }
 }
 
+/// The entities of the model that are not views, each after the ones its foreign keys name, so a load of a file in this
+/// order finds the related record of nearly every one. Where the keys go in a circle one of them comes too early, and
+/// its records wait for the rest (`load_feed/restore.rs`). Otherwise in model order.
+fn related_first(model: &EntityModel) -> Vec<String> {
+    fn visit(model: &EntityModel, entity: &EntityDefinition, seen: &mut HashSet<String>, names: &mut Vec<String>) {
+        if entity.is_view || !seen.insert(entity.full_name.clone()) {
+            return;
+        }
+        let keys = entity
+            .relationships
+            .iter()
+            .filter(|relationship| !relationship.is_auto_reverse && relationship.relationship_type == "one");
+        for relationship in keys {
+            if let Ok(related) = model.entity(&relationship.related) {
+                visit(model, related, seen, names);
+            }
+        }
+        names.push(entity.full_name.clone());
+    }
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for entity in model.entities() {
+        visit(model, entity, &mut seen, &mut names);
+    }
+    names
+}
+
 fn start_file(kind: DataFileType) -> &'static str {
     match kind {
         DataFileType::Json => "[\n",
@@ -706,7 +733,7 @@ fn write_new<T>(
         moqui_lib::private_fs::create_dir_all(parent)
             .map_err(|err| Error::new(format!("could not create {}", parent.display())).with_source(err))?;
     }
-    // an export or snapshot holds decrypted fields: this user's alone, whatever the umask (SEC-DAT-06)
+    // an export or snapshot holds records and password hashes: this user's alone, whatever the umask (SEC-DAT-06)
     let file = moqui_lib::private_fs::file_options()
         .write(true)
         .create_new(true)

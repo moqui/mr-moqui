@@ -15,6 +15,10 @@
 //! HTML cleaned to the safe set: what an `allow-html="safe"` service parameter takes (`moqui_core::service`), and what
 //! the desktop and mobile client's offline Compose quotes (`moqui_client::offline`), so both clean alike. Markdown's raw
 //! HTML cleaned the same way ([`clean_markdown`]), for a wiki page of a space that does not allow any HTML.
+//!
+//! A text whose tree would take far more than its length is not parsed: it comes back as text ([`crate::html_bounds`]).
+
+use std::borrow::Cow;
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
@@ -22,7 +26,22 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 /// its element, and links without unsafe URLs. Images of any `http` or `https` address stay: public pages, a shop's
 /// descriptions, a theme and outgoing mail show them as written. App text read by signed-in users is [`clean_app`].
 pub fn clean(text: &str) -> String {
-    cleaner().clean(text).to_string()
+    clean_with(cleaner(), text)
+}
+
+/// `html` within the bounds of a parser: a tag of too many attributes written as text, and the whole of it when its tree
+/// would be too large.
+fn parsed_text(html: &str) -> Cow<'_, str> {
+    let html = crate::html_bounds::bounded(html);
+    if crate::html_bounds::builds(&html) {
+        html
+    } else {
+        Cow::Owned(html.replace('<', "&lt;"))
+    }
+}
+
+fn clean_with(cleaner: &ammonia::Builder<'_>, html: &str) -> String {
+    cleaner.clean(&parsed_text(html)).to_string()
 }
 
 /// `text` cleaned to the safe set for app text read by signed-in users (a note, a comment, a review, a chat-like
@@ -30,7 +49,7 @@ pub fn clean(text: &str) -> String {
 /// outside image would tell its host each reader's address and when they read (plans/archive/Security-Review-Medium.md
 /// SEC-CLI-82). What an `allow-html="app"` service parameter takes.
 pub fn clean_app(text: &str) -> String {
-    app_cleaner().clean(text).to_string()
+    clean_with(app_cleaner(), text)
 }
 
 /// How many times [`clean_markdown`] cleans before it writes the raw HTML left as text: removing a tag joins the text
@@ -63,7 +82,10 @@ pub fn clean_markdown(source: &str) -> String {
 /// Whether `html` holds something the safe set takes out: it cleans to other HTML than a cleaner that keeps every
 /// tag, attribute and URL scheme in it, which writes the same HTML ammonia's parser and serializer make.
 pub fn holds_unsafe(html: &str) -> bool {
-    clean(html) != keep_all(html)
+    match parsed_text(html) {
+        Cow::Owned(_) => true,
+        Cow::Borrowed(html) => cleaner().clean(html).to_string() != keep_all(html),
+    }
 }
 
 /// `html` through a cleaner that keeps every tag of it, every attribute and every URL scheme it names (also through
@@ -345,7 +367,7 @@ fn code_class(name: &str) -> bool {
 /// `src`, so a reader's browser fetches nothing from a host the sender names, which would tell the sender each reader's
 /// address and when they read.
 pub fn clean_chat(text: &str) -> String {
-    chat_cleaner().clean(text).to_string()
+    clean_with(chat_cleaner(), text)
 }
 
 /// Whether `src` is an image path of this server that a chat message may show: `/richTextImage/` and an id of letters,

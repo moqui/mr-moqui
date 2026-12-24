@@ -14,7 +14,7 @@
 
 use serde_json::json;
 
-use super::{answer_lines, listener_lines, listener_request, surface_lines};
+use super::{answer_lines, listener_lines, listener_request, recovery_lines, surface_lines};
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -135,6 +135,30 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
             "  webapp-list/webapp[webroot]@http-listen-enabled = false: kept in runtime/.env; it applies now",
             "  HTTP stopped",
             "  No way in over the network is left. The ways back: ...",
+        ]
+    );
+}
+
+/// `moqui operator factor-recovery` prints who may approve each recovery, and a note's control characters as no command to
+/// the terminal.
+#[test]
+fn the_recoveries_print_with_who_approves_them() {
+    assert_eq!(recovery_lines(&json!([])), ["No recovery waits for an approval"]);
+    let rows = json!([
+        {"factorRecoveryId": "100", "username": "kim", "requestedBy": "lee", "verified": "In person",
+            "note": "at the desk\u{1b}[2J", "approvers": []},
+        {"factorRecoveryId": "101", "username": "sam", "requestedBy": "lee", "verified": "In person", "note": "n",
+            "approvers": ["ana", "bo"]},
+    ]);
+    assert_eq!(
+        recovery_lines(&rows),
+        [
+            "100: kim, asked for by lee",
+            "    verified: In person: at the desk?[2J",
+            "    no second administrator can approve it: factor-recovery approve ID does",
+            "101: sam, asked for by lee",
+            "    verified: In person: n",
+            "    a second administrator approves it in Admin: ana, bo",
         ]
     );
 }

@@ -53,8 +53,8 @@ needs the project's fixture data skips and says what it needs. The parameters a 
 | `authorityUrl`, `clientId` | PASS | the PASS authority and a registered client (`MOQUI_TEST_CLIENT_SECRET` for its secret) |
 | `mfa` | PASS 6.3.3 | `required` when the deployment requires a second factor |
 
-The opt-in proofs change the client's standing: a burst or a run of failed sign-ins gets the client rate-limited for a
-minute, and twenty failed sign-ins in ten minutes ban it for fifteen. Run each alone, once, after the rest:
+The opt-in proofs change the client's standing: a burst or a run of failed sign-ins gets the client rate-limited,
+and many failed sign-ins ban it for a while. Run each alone, once, after the rest:
 `--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`. Proof 6.3.2 tries the demo data's well-known
 account once; a deployment without the demo data refuses it, which is the proof.
 

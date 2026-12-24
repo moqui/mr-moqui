@@ -3,7 +3,8 @@
 How the server makes, keeps, uses, replaces and ends each kind of key, and the inventory of its keys, algorithms and
 certificates with what each may and may not be used for. Where each secret is kept, by setting, is the
 [secret inventory](Attack-Surface-Data.md#secret-inventory); how the seal works is
-[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md).
+[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md). The
+credentials of people, links and machines are in [Credentials](Credentials.md).
 
 The phases are those of NIST SP 800-57 part 1: a key is made, is active, only opens or verifies what it made before,
 and is then useless or destroyed. What the server does in each phase is below, and what it leaves to the deployer is
@@ -74,7 +75,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 encryption key at a quarter of the nonce limit; nothing rotates a purpose by itself.
 
 **Emergency.** `moqui operator rotate PURPOSE --emergency`: the versions before stop verifying at once, on every member;
-one of `session` or `all` ends every session, one of `xmpp-upload` revokes its addresses, and the command lists the
+one of `session` or `all` ends every session and the SSH connections signed in by a password, one of `xmpp-upload` revokes its addresses, and the command lists the
 outside credentials to change. An encryption key is never dropped by it, since the data still needs it.
 
 ## The other keys
@@ -95,7 +96,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `mail-delivery/dkim@key`, `@key-next` | RSA-3072 for one made here, SHA-256; one set by hand as it is | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
 | `acme@account-key` | ECDSA P-256 from its SHA-256 | The ACME account | By hand | The next order opens a new account |
 | `cluster-member@tls-key`, `@tls-cert` | ECDSA P-256 | Mutual TLS between members, pinned | By hand, on every member | Members with another pair |
-| `edge@link-key`; `edge/node@key`, `edge/front-node@key`; `edge-member-key` | Ed25519; ECDSA P-256; Ed25519 | The two ends of an edge link and a member's proof on it, pinned | Pair again; `forget#EdgeMember` for a member's own | The link until it is paired |
+| `edge@link-key`; `edge/node@key`, `edge/front-node@key`; `edge-member-key` | Ed25519; ECDSA P-256; Ed25519 | The two ends of an edge link and a member's proof on it, pinned | Pair again; `forget#EdgeMember` for a member's own | The link until it is paired. An app reaches the server on the local network again once it has learned the new key over the public name |
 | `runtime/db/manage_link_key` (a file, mode 0600; a TPM credential with `manage@key-store="systemd-creds"`) | Ed25519, and X25519 with ML-KEM-768 | The link to a manager, which has to work while the server is sealed | Remove it and pair again | The link until it is paired |
 | `media-server/turn-server@auth-secret` | HMAC-SHA1, as TURN's REST credentials are defined | TURN credentials | By hand | Credentials handed out before |
 | `chat@store-key-secret` | HMAC-SHA256 | The key a browser's chat store is sealed under | By hand | Devices can no longer open their stores |
@@ -106,7 +107,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `vault@lease-key` | Ed25519 | Signing the leases of operational vaults | By hand | Approvers check its fingerprint again |
 | DTLS key of a call leg | ECDSA P-256, self-signed | One leg's DTLS handshake, whose fingerprint the signaling carries | Made for each leg, in memory; gone with it | - |
 | SRTP keys | AES-128 or AES-256-GCM, or AES-128-CM with HMAC-SHA1-80 | One leg's media: from its DTLS handshake; for a phone or trunk leg made for the call and sent in the SDP, which TLS carries unless the trunk's provider profile allows UDP or TCP signaling (`Voice.js` `profileAllowsInsecure`) | With each call | - |
-| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one | That person's app |
+| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one; a lost one is [recovered](Factor-Recovery.md) | That person's app |
 | Vault keys and chat device keys | [Vaults](Vaults.md), [Chat-Keys](../interfaces/Chat-Keys.md) | A person's own items and messages; the server holds no key that opens them | By the person's client | - |
 | `component-deploy@attestation-secret`, `@attestation-secret-previous` | HMAC-SHA256 | Signed deploys | Both ends by hand; the previous one is taken meanwhile | Nothing |
 | `pass-authority/client@secret` and `pass@client-secret` | A bearer secret; the authority may keep its SHA-256 | A PASS node's calls to the authority | Both ends by hand | That node until both match |

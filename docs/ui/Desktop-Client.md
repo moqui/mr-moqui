@@ -749,7 +749,8 @@ page cannot pin a key.
 - **On the server.** The same HTTPS listener presents the link key for `moqui-lan/1` and its own certificate to
   everyone else; the connection is a direct one, so its guard, sign-in throttle and rate limits are the server's own,
   with no edge node in front. `client-lan@enabled` turns the path off, and `client-lan@discovery` the DNS-SD
-  responder, which is off by default in production ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+  responder, which is off by default in production and on a dev instance kept on its own machine
+  ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 - **Shown.** An answer over the LAN carries `X-Moqui-Path: lan` from the host; `moqui.connection.lan` follows it, and
   the shell shows "On the local network" beside where it shows offline.
 - **Entered by the user.** The account menu's Local network addresses (`moquiDesktop.lan`, the command `client_lan`)
@@ -761,7 +762,8 @@ page cannot pin a key.
   when they change (`Here: <host:port>, ...`, [Chat-Mesh](../interfaces/Chat-Mesh.md#an-apps-radio)); the app keeps
   them as the announced addresses of the accounts of that server with a pin (`Routes::heard_by_mesh`), and the next
   request scans them at once, without the 15 seconds' wait. The pin is checked on use as always.
-- **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only.
+- **Not covered.** Sign-in, the key's renewal, the vault's server calls and the phone's contacts sync go over the
+  configured address only.
 
 ## The mesh radio
 

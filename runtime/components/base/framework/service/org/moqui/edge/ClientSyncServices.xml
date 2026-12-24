@@ -133,7 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Files sent in chunks ========== -->
 
     <!-- hemp: framework:process/OfflineRequest -->
-    <service verb="upload" noun="Chunk" allow-remote="false">
+    <service verb="upload" noun="Chunk" allow-remote="false" transaction="ignore">
         <description>One chunk of a file the current user sends in parts (ClientUpload): uploadId, the client's own name of
             the upload (^[A-Za-z0-9_.:-]{1,64}$); offset, where the chunk starts; total, the file's size (at most 25 MB);
             fileName and contentType of the file; chunk, the bytes (a file part). The chunk is taken only at the offset of the
@@ -141,7 +141,9 @@ along with this software (see the LICENSE.md file). If not, see
             accepted is false; received always says how many bytes are held, so the client goes on from there. The chunk
             that ends at total joins the file (complete true); the attachment services take it by uploadId. A chunk of a
             complete upload changes nothing (complete true). A total other than the upload's, or a chunk past it, is an
-            error.
+            error. With a malware scanner set (resource-facade/malware-scan) the joined file is scanned before the upload is
+            complete, outside any transaction: one that is refused is an error, and the upload is gone. While the scanner does
+            not answer the upload is kept, not complete, and unscanned says so: any chunk of it sent again has it scanned again.
 
             Limits: a chunk other than the last is at least client-sync@upload-min-chunk-bytes (256 KB by default); a user has at
             most client-sync@upload-max-count (20) uploads not complete, of client-sync@upload-max-mb (100) MB in all, so a new one past
@@ -162,12 +164,54 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="total" type="Long"/>
             <parameter name="accepted" type="Boolean"/>
             <parameter name="complete" type="Boolean"/>
+            <parameter name="unscanned"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const kept = ec.service.sync().name('org.moqui.edge.ClientSyncServices.keep#UploadChunk').parameters({uploadId: uploadId, offset: offset,
+                total: total, fileName: fileName, contentType: contentType, chunk: chunk, maxBytes: maxBytes}).call()
+            if (ec.message.hasError()) return
+            uploadId = kept.uploadId; received = kept.received; total = kept.total; accepted = kept.accepted === true; complete = kept.complete === true
+            if (!kept.toScan) return
+            const scanned = ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({location: `${kept.toScan.storeLocation}/file`,
+                fileName: kept.toScan.fileName, mimeType: kept.toScan.contentType, place: 'an upload in chunks'}).call()
+            if (ec.message.hasError()) return
+            const key = {userId: ec.user.userId, uploadId: uploadId}
+            if (scanned.message) {
+                if (scanned.tryAgain) { unscanned = scanned.message; return }
+                ec.service.sync().name('org.moqui.edge.ClientSyncServices.remove#ClientUpload').parameters(key).disableAuthz().call()
+                ec.message.addError(scanned.message)
+                return
+            }
+            ec.entity.makeValue('moqui.basic.client.ClientUpload').setAll(key).set('completedDate', ec.user.nowTimestamp).update()
+            complete = true
+        ]]></script></actions>
+    </service>
+    <service verb="keep" noun="UploadChunk" allow-remote="false">
+        <description>Internal, for upload#Chunk, which has the rules: keep the chunk, and join the file with the last one. toScan is
+            the upload whose joined file waits for the malware scan, while a scanner is set: it is not complete yet.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="offset" type="Long" required="true"/>
+            <parameter name="total" type="Long" required="true"/>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="chunk" type="Object"/>
+            <parameter name="maxBytes" type="Long" default="26214400"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="uploadId"/>
+            <parameter name="received" type="Long"/>
+            <parameter name="total" type="Long"/>
+            <parameter name="accepted" type="Boolean"/>
+            <parameter name="complete" type="Boolean"/>
+            <parameter name="toScan" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
             const UPLOAD = 'moqui.basic.client.ClientUpload'
             const L = (text) => ec.l10n.localize(text)
             accepted = false
             complete = false
+            toScan = null
             received = 0
             const userId = ec.user.userId
             if (!userId) { ec.message.addError('No user'); return }
@@ -183,6 +227,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (row && Number(row.totalSize) !== size) { ec.message.addError(ec.resource.expand('The upload ${uploadId} is of another file', '', {uploadId: uploadId})); return }
             if (row && row.completedDate != null) { received = Number(row.receivedSize); complete = true; return }
             received = row ? Number(row.receivedSize || 0) : 0
+            const scans = !!ec.factory.getConfValue('resource-facade/malware-scan@address')
+            const waiting = (upload) => ({storeLocation: String(upload.storeLocation), fileName: upload.fileName, contentType: upload.contentType})
+            // joined, and not scanned when it was
+            if (row && received === size) {
+                if (scans) toScan = waiting(row)
+                else { row.set('completedDate', ec.user.nowTimestamp); row.update(); complete = true }
+                return
+            }
             // only the next bytes: a chunk sent again, or one past a gap, is answered with what is held
             if (at !== received) return
             if (part == null || typeof part !== 'object') { ec.message.addError(L('No chunk uploaded')); return }
@@ -241,8 +293,8 @@ along with this software (see the LICENSE.md file). If not, see
                     try { ec.resource.getLocationReference(`${store}/${chunkName(start)}`).delete() }
                     catch (err) { ec.logger.warn(`Could not remove chunk ${start} of upload ${uploadId}: ${err && err.message ? err.message : err}`) }
                 }
-                row.set('completedDate', now)
-                complete = true
+                if (scans) toScan = waiting(row)
+                else { row.set('completedDate', now); complete = true }
             }
             row.update()
         ]]></script></actions>

@@ -41,6 +41,7 @@ pub mod fs_link;
 pub mod geo;
 pub mod git_read;
 pub mod histogram;
+pub mod html_bounds;
 pub mod html_md;
 #[cfg(feature = "http")]
 pub mod http;

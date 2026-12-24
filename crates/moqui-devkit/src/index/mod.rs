@@ -220,9 +220,7 @@ pub fn locate_in_crates(crates: &Path, path: &Path) -> Option<Located> {
 #[must_use]
 pub fn tagged_crate_files(crates: &Path) -> Vec<Located> {
     let crates = canonical(crates);
-    let mut paths = Vec::new();
-    walk(&crates, &mut paths);
-    paths
+    files_of(&crates)
         .iter()
         .filter_map(|path| locate_in_crates(&crates, path))
         .filter(|file| has_tag(&file.path))
@@ -313,30 +311,16 @@ pub fn component_files(factory: &ExecutionContextFactory) -> Vec<Located> {
 #[must_use]
 pub fn directory_files(name: &str, dir: &Path) -> Vec<Located> {
     let root = canonical(dir);
-    let mut paths = Vec::new();
-    walk(&root, &mut paths);
-    paths
+    files_of(&root)
         .iter()
         .filter_map(|path| locate_in_with(name, &root, path, true))
         .collect()
 }
 
-fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name) {
-                walk(&path, into);
-            }
-        } else {
-            into.push(path);
-        }
-    }
+/// The files under `root`, but in the directories the index does not walk.
+fn files_of(root: &Path) -> Vec<PathBuf> {
+    let enters = |name: &str| !name.starts_with('.') && !SKIPPED_DIRS.contains(&name);
+    crate::walk::files_under(root, &enters, &|_| true)
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -472,8 +456,12 @@ fn component_roots(files: &[Located]) -> Vec<PathBuf> {
     roots
 }
 
-/// Whether a resource location names something that exists.
-fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+/// Whether a resource location names something that exists. An address of another server is taken as it is written, as
+/// the check of a file takes it: reading files asks nothing of an address they name.
+pub(crate) fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+    if location.starts_with("http:") || location.starts_with("https:") {
+        return true;
+    }
     if location.starts_with(hemp::CRATE_SCHEME) {
         return query::location_file(factory, location).is_some();
     }

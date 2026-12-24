@@ -211,7 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="LoadForm" transition="loadComponent">
                         <field name="componentName"><default-field><hidden default-value="${preview.component}"/></default-field></field>
                         <field name="dataTypes"><default-field title="Data to load"
-                                tooltip="Data files that declare no type load with any choice">
+                                tooltip="Data files that declare no type load with any choice; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                             <drop-down allow-multiple="true"><list-options list="dataTypeOptions" key="${type}" text="${label}"/></drop-down>
                         </default-field></field>
                         <field name="mode"><default-field title="When"><radio no-current-selected-key="now">
@@ -281,7 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- hemp: tools:outline/Components#emlhu -->
                 <form-single name="LoadDataForm" transition="loadData">
                     <field name="componentName"><default-field><hidden default-value="${dataComponent}"/></default-field></field>
-                    <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any">
+                    <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                         <text-line size="40" default-value="seed"/></default-field></field>
                     <field name="submitButton"><default-field title="Load Data"><submit/></default-field></field>
                 </form-single>

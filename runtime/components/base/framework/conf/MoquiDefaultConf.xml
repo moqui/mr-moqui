@@ -107,7 +107,9 @@
         sim-send-wait-hours: a text sent from another device that the phone has not sent in this many hours fails
         (phoneUnreachable), and the user may send it again. jmp-self-service false keeps users from connecting their own JMP number's texts
         (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
-        (sms-jmp-client, J6) one node signs in to at once.
+        (sms-jmp-client, J6) one node signs in to at once. jmp-sip-hosts: the host names, comma separated, a SIP account
+        that comes over such a session may be at (one of them or a name under it) to become the number's trunk; a person's
+        account on another server says what JMP answered, so another host is an administrator's to add.
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
         again at once while more are due. contact-service: the contacts hook of chat's people (§11.1,
@@ -141,7 +143,7 @@
             agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
             held-overdue-days="7"
             schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
-            jmp-self-service="true" jmp-client-node-max="50" view-once-days="14"
+            jmp-self-service="true" jmp-client-node-max="50" jmp-sip-hosts="auth.bandwidth.com" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
@@ -417,11 +419,13 @@
         (a further one is refused busy: each holds its speech models' compute for the call; auto: two per 16 GB of the
         engine helper's GPU, within its memory at the speech families' GPU variants, 1 on a CPU);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
-        (empty: no agent is asked to join a call). -->
+        (empty: no agent is asked to join a call); calls/agent@event-services, a comma list of the services join#AgentLeg
+        may name for an agent's events, besides those (empty: only those). For a paired node's call, on the edge or
+        all-in-one node its media is on, an event service must be one of edge's delegate elements. -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5" prompt-voice="" prompt-speak-seconds="15"
             prompt-cache-mb="256">
-        <agent url="" token="" token-file="" services="" local-legs="1"/>
+        <agent url="" token="" token-file="" services="" event-services="" local-legs="1"/>
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
@@ -511,6 +515,9 @@
         <!-- The notification capture for specs: ec.factory.getTool('NotificationCapture').enable() listens on the
              notification topic as the host's socket does, so the shell counts are sent, and keeps the messages -->
         <tool-factory class="moqui_core::notify::capture::NotificationCaptureToolFactory" init-priority="5"/>
+        <!-- A malware scanner for specs: ec.factory.getTool('MalwareScanner').start() is the address of a stand-in for clamd
+             that finds the EICAR test string, for resource-facade/malware-scan@address (docs/dev/JS-Testkit.md) -->
+        <tool-factory class="moqui_core::resource::malware::stand_in::MalwareScannerToolFactory" init-priority="5"/>
     </tools>
 
     <cache-list warm-on-start="true" local-factory="MCache" distributed-factory="MCache">
@@ -729,7 +736,7 @@
                 grpc-listen-bind defaults to http-bind. A switch is true or false; a port is digits (0 is a port of the
                 kernel's choosing). "off" or an empty port is refused: write the switch.
             http-bind: the address the HTTP and HTTPS listeners bind, every address when empty; 127.0.0.1 keeps them
-                local (a dev instance with the dev-aide gives code execution to its users:
+                local, as the dev conf does (a dev instance with the dev-aide gives code execution to its users:
                 plans/archive/design-dev-aide.md 15).
             allowed-hosts: the Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a
                 listener must name, comma separated, or it is answered 421; empty takes any. The Desktop app's node sets
@@ -946,7 +953,7 @@
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
                     SEC-WEB-87); with PASS sign-in (public/Account.js startSession, completeSession) at
                     its servlet path -->
-                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code" methods="POST"
+                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/FactorRecovery/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code,/rest/s1/pass/v1/sites/*/account/factorrecovery" methods="POST"
                         requests="10" seconds="60" burst="10"/>
                 <!-- git with no credentials (a clone or fetch of a public repository, its LFS files; a clone is three or
                     more requests), under /git/ and at a page's URL on a public-site host. A signed-in client is not
@@ -974,7 +981,12 @@
         <artifact-execution type="AT_XML_SCREEN_TRANS" authz-enabled="true" tarpit-enabled="true"/>
         <artifact-execution type="AT_SERVICE" authz-enabled="true" tarpit-enabled="true"/>
         <!-- NOTE: entity tarpit disabled by default for performance and tracking overhead reasons -->
-        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false"/>
+        <!-- write-filters: how a write is held to the entity filters (EntityFilter) of the grant that authorizes it, which
+            every find is held to: refuse (an update or a delete of a row outside them fails as one of a row that is not there,
+            a create or a changed field as one the user is not authorized for), log (it goes on, with a warning in the log) or
+            off. An update or a delete is held to them by the row as it is stored, a create or a changed field by the row as
+            it is written. -->
+        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false" write-filters="refuse"/>
         <artifact-execution type="AT_LLM" authz-enabled="true" tarpit-enabled="true"/>
         <!-- Clone, fetch and push of git repositories (GitRepository.repositoryId), and the get#Git* services. The git
             server refuses to serve when this is not enabled. -->
@@ -1015,6 +1027,13 @@
         <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
                phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
+        <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
+            customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it
+            by; 24 at least. staff-code-minutes: how long the code an administrator hands over is good for, 5 to 1440.
+            customer-enabled: false leaves every account to an administrator, as a second factor required of ALL_USERS does.
+            approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
+            (userId), where it limits them to organizations. -->
+        <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call
@@ -1107,6 +1126,15 @@
             or some dozens of phone photos, the larger cost, so the bytes are the limit a heavy user meets first. -->
         <document-reader max-bytes="16777216" result-chars="12000" max-concurrent="4" max-per-user="2" timeout-seconds="30"/>
         <rich-text-images max-per-user="1000" max-bytes-per-user="209715200"/>
+        <!-- The scan for malware of files that people and other systems give the server, by a clamd the deployer runs
+            (docs/Run-Deploy.md, "Malware scan"). address: its host:port, or the path of its Unix socket; empty scans nothing.
+            While it is set, a file is refused when something is found in it, and when the scanner gives no answer within
+            timeout-seconds. max-bytes: the largest file sent to it, no more than its own StreamMaxLength (100 MB as clamd
+            ships). over-size: what becomes of a larger one, refuse or allow (let through, named in the log); refuse, as
+            a file made large would else pass the scan. max-scans: how many files are with the scanner at a time, over all
+            requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
+            them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
+        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
@@ -1535,6 +1563,9 @@
         helper-command: the helper's program, by default moqui-gpl-helper beside the server's own executable (where
         ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
         alone: no arguments are read from it).
+        require-sandbox: convert nothing unless the kernel holds the helper to its own directory (Landlock) and refuses it new
+        sockets (seccomp), which 64-bit Linux kernels from 5.13 on can. Off, what a system does not have is a warning in the
+        helper's log and the helper goes on; on, media processing is unavailable there, as it is on macOS and Windows.
         workers: the helpers, each a long-running process that runs one job at a time.
         threads: the threads a job may use (0: FFmpeg's own count).
         queue: the jobs that may wait for a helper; past it a job is refused busy.
@@ -1562,8 +1593,8 @@
         was built with. For example:
         <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
                 options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
-    <media enabled="true" helper-command="moqui-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
-            memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
+    <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
+            job-timeout-seconds="1800" memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
             stream-sessions="4"/>
 
@@ -1843,8 +1874,9 @@
         STARTTLS. chunking: BDAT (RFC 3030). dsn: the DSN parameters (RFC 3461) and "delivered" reports; a delivered
         report goes only when the sender is authenticated: authserv-id is set and its Authentication-Results show
         spf=pass, or dmarc=pass with header.from aligned with the envelope sender's domain.
-        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes stored in
-        an hour from one client address (IPv6 by its /64) and from one envelope sender, whichever is reached first; a
+        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes in an
+        hour from one client address (IPv6 by its /64), stored or refused once their data was read, and stored from one
+        envelope sender, whichever is reached first; a
         MAIL that would go past one (with its SIZE) is answered 451 4.7.1. A message counts once, whatever its
         recipients.
     -->
@@ -1986,11 +2018,12 @@
         <replicate set="xmppBlocks">
             <entity name="moqui.xmpp.XmppRemoteDomain" fields="blockedDate"/>
         </replicate>
-        <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
+        <!-- calls with the edge node as media node (E7): its media events, its agents' ends and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
             itself (Link.Signal), not one of these. -->
         <delegate service="org.moqui.call.CallServices.note#MediaEvent"/>
+        <delegate service="org.moqui.call.CallAgentServices.leave#AgentLeg"/>
         <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
@@ -2023,7 +2056,7 @@
         <!-- its engine's trunks and policy (get#EngineConfig on the edge node reads the copy, so the trunks register
             and take calls while the local node is away), and each number's fallback for that time -->
         <replicate set="voiceTrunks">
-            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
+            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,ownPhoneNumber,disabled"/>
             <entity name="moqui.call.VoicePolicy" fields="internationalEnabled,premiumEnabled,maxConcurrentCalls,authFailureLimit,authFailureWindowSeconds,authBlockSeconds,homeCountryCode,emergencyNumbers,premiumPrefixes"/>
             <!-- the numbers alone, by which an edge node with several pairings finds the owner of a call (E16) -->
             <entity name="moqui.call.PhoneNumber" fields="voiceTrunkId"/>
@@ -2273,6 +2306,7 @@
         <load-data location="component://framework/data/DevToolsSecurityData.xml"/>
         <load-data location="component://framework/data/UnitData.xml"/>
         <load-data location="component://framework/data/MoquiSetupData.xml"/>
+        <load-data location="component://framework/data/PublicAccountSetupData.xml"/>
         <load-data location="component://framework/data/TelemetryData.xml"/>
         <load-data location="component://framework/data/RecoverySetupData.xml"/>
         <load-data location="component://framework/data/ReportSetupData.xml"/>

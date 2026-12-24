@@ -201,7 +201,7 @@ impl Incoming<'_> {
     fn call_as_user(&self, service: &str, values: Json) -> Result<Json, String> {
         let user = word(&self.sender, "userId").unwrap_or_default().to_string();
         moqui_core::user::as_user(&user, || self.call(service, values))
-            .unwrap_or_else(|| Err(format!("user {user} not found")))
+            .unwrap_or_else(|| Err(format!("user {user} not found, or their account is closed")))
     }
 
     fn linked(&self) -> bool {

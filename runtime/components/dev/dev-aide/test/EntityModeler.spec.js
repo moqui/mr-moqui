@@ -117,20 +117,27 @@ feature("Export writes an entity's records as a data file's elements, and Check 
 
 // plans/archive/Security-Review-Medium.md SEC-DEV-01: export#Records refuses a restricted entity, a moqui.security entity, Dev
 // AIDE's credential entities and an entity with an encrypted field below the full tier with ADMIN, and its text never
-// holds a password or encrypted field.
+// holds a password or encrypted field; get#EntityView's rows go by the same rule.
 feature("Export refuses credential entities below ADMIN and never writes a password field", {
     when() {
         ec.user.internalLoginUser("dev.extender")
+        // the entity view shows the rows the export takes, and says why there are none of another
+        const accountView = svc("get#EntityView", { entityName: "moqui.security.UserAccount" }).view.data
+        const plainView = svc("get#EntityView", { entityName: "moqui.basic.EnumerationType" }).view.data
         const account = errorsOf("export#Records", { entityName: "moqui.security.UserAccount", filter: JSON.stringify({ userId: "devExtender" }) })
         const sync = errorsOf("export#Records", { entityName: "moqui.entity.sync.EntitySync" })
         const plain = errorsOf("export#Records", { entityName: "moqui.basic.EnumerationType", filter: JSON.stringify({ enumTypeId: "ComparisonOperator" }) })
         login("john.doe")
         const key = errorsOf("export#Records", { entityName: "moqui.security.UserLoginKey" })
         const admin = svc("export#Records", { entityName: "moqui.security.UserAccount", filter: JSON.stringify({ username: "john.doe" }) })
+        const adminView = svc("get#EntityView", { entityName: "moqui.security.UserAccount" }).view.data
         ec.message.clearErrors()
-        return { account, sync, plain, key, admin }
+        return { account, sync, plain, key, admin, accountView, plainView, adminView }
     },
-    then({ account, sync, plain, key, admin }) {
+    then({ account, sync, plain, key, admin, accountView, plainView, adminView }) {
+        accountView.count > 0 && !accountView.rows && accountView.withheld.includes("ADMIN only")
+        plainView.rows.length > 0 && plainView.rows[0].enumTypeId && !plainView.withheld
+        adminView.rows.length > 0 && adminView.rows.every((row) => row.userId && !("currentPassword" in row))
         account.includes("ADMIN only")
         sync.includes("ADMIN only")
         plain == ""

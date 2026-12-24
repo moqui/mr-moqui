@@ -291,6 +291,7 @@ pub static CATALOG: &[Unit] = &[
         single("password", Class::Live),
         single("login-key", Class::Live),
         single("login", Class::Live).secrets(&[("initial-admin-secret", Secret::Kept)]),
+        single("factor-recovery", Class::Live),
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
@@ -318,6 +319,8 @@ pub static CATALOG: &[Unit] = &[
             single("document-reader", Class::Live),
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
+            // the scan of files people give the server (resource::malware)
+            single("malware-scan", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)

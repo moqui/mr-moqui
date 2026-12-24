@@ -109,6 +109,8 @@ const GLOBALS_JS: &str = concat!(
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
         assertCanonicalForm: hidden.assertCanonicalForm,
+        assertJobChange: hidden.assertJobChange,
+        jobAsksRecentAuth: hidden.jobAsksRecentAuth,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -632,6 +634,20 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_canonical_form
         ),
+        method!(
+            "UserSecurityChecks",
+            "assertJobChange",
+            [OptValue, OptValue, OptValue, OptValue],
+            None,
+            assert_job_change
+        ),
+        method!(
+            "UserSecurityChecks",
+            "jobAsksRecentAuth",
+            [OptValue],
+            None,
+            job_asks_recent_auth
+        ),
     ]],
 };
 
@@ -718,6 +734,29 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
     Ok(Ret::Undefined)
 }
 
+/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `SnapshotImportJob*` rules'
+/// check (`Security.eecas.xml`) of a write of a service job, or with a parameter's name of that parameter: a person is asked
+/// for a recent sign-in when the job imports a data snapshot, before the write or with it.
+fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (name, value) = (id_text(call, 2), id_text(call, 3));
+    let parameter = (!name.is_empty()).then_some((name.as_str(), value.as_str()));
+    crate::service::assert_job_change(
+        &super::entity_facade()?,
+        &id_text(call, 0),
+        &id_text(call, 1),
+        parameter,
+    )
+    .map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.jobAsksRecentAuth(jobName)`: whether a person who starts or changes the job is asked for a recent
+/// sign-in, for a page that asks before it sends.
+fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asks = crate::service::job_asks(&super::entity_facade()?, &id_text(call, 0), "", None).map_err(lib)?;
+    Ok(Ret::from(asks))
+}
+
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.
 fn privileged_groups(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ids = crate::service::privileged_groups()
@@ -770,10 +809,11 @@ fn new_device_code(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `UserSecurityChecks.redeemDeviceCode(code)`: redeem a registration code for the browser of the request under way
 /// (`user::device::redeem`): `{redeemed, reasonCode, deviceId, routeGroupId}`. The device cookie goes on the response
-/// and is never given to the script. Outside a request nothing is redeemed.
+/// and is never given to the script. Outside a request nothing is redeemed, nor in a sim, whose response is its caller's.
 fn redeem_device_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mut out = moqui_lib::object::ValueMap::default();
-    let Some(request) = crate::web::current_request() else {
+    let request = crate::web::current_request().filter(|_| !crate::entity::cache::sim_entered());
+    let Some(request) = request else {
         out.insert("redeemed".to_string(), Value::Bool(false));
         out.insert("reasonCode".to_string(), Value::string("NO_REQUEST"));
         return Ok(Ret::from(Value::Map(out)));
@@ -831,13 +871,15 @@ fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
-/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
-/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access`,
+/// `privileged_member` and `factor_recovery`. Another kind is refused, so a script cannot make the alerts of the server's
+/// own events.
 fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let event = id_text(call, 0);
     if ![
         crate::security_events::REVOKE_ALL,
         crate::security_events::PRIVILEGED_MEMBER,
+        crate::security_events::FACTOR_RECOVERY,
     ]
     .contains(&event.as_str())
     {
@@ -845,7 +887,10 @@ fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "{event} is not a security event a script records"
         )));
     }
-    crate::security_events::note(&event, &id_text(call, 1));
+    // what a try or a preview did only in the sim's copy is no event
+    if !crate::entity::cache::sim_entered() {
+        crate::security_events::note(&event, &id_text(call, 1));
+    }
     Ok(Ret::Undefined)
 }
 

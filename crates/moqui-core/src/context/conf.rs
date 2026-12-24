@@ -709,6 +709,7 @@ fn merge_user_facade(base: &MNode, over: &MNode) {
     base_node.merge_single_child(&over_node, "password");
     base_node.merge_single_child(&over_node, "login-key");
     base_node.merge_single_child(&over_node, "login");
+    base_node.merge_single_child(&over_node, "factor-recovery");
     merge_authz(&base_node, &over_node);
 }
 
@@ -765,10 +766,11 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         keys(&[RESOURCE, "script-runner"]),
         None,
     );
-    // the share link limits (SEC-BOS-83) and the rich-text image limits (SEC-CLI-92), one element each
+    // the share link limits (SEC-BOS-83), the rich-text image limits (SEC-CLI-92) and the malware scan, one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {
         base_resource.merge_single_child(&over_resource, "drive-share");
         base_resource.merge_single_child(&over_resource, "rich-text-images");
+        base_resource.merge_single_child(&over_resource, "malware-scan");
     }
 }
 

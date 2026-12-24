@@ -146,6 +146,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="admissionStatusId" type="id"/>
         <field name="admittedDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
+        <field name="leftRoomDate" type="date-time"><description>When they were taken out of the call (CasRevoked) because they
+            are no longer a member of its room (leave#RoomCalls): a member of the room again, they may join again. Empty for one the
+            call's host removed.</description></field>
         <field name="assistDirector" type="text-indicator"><description>Y: a host switched this member on in the call's
             people list, so their spoken requests to their own assistant are heard (Assist in calls,
             plans/archive/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>

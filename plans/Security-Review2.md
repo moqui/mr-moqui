@@ -457,8 +457,8 @@ Open when round 1 closed, and carried into round 2's scope so that one document 
   (SEC-DAT-82, Medium), session attributes encrypted for every app (SEC-PSF-07), the dialog-aware SIP target
   (SEC-COM-84), the `mysql` fork's column count (SEC-DAT-94), `rustup-init.sh` pinned (SEC-OUT-91).
 - **The owner's decisions left** (Remaining-Work): the identity model for public accounts (SEC-PSA-11), the SMS
-  bridges' webhook secret (SEC-COM-89), verified sending domains (SEC-BAP-100), factor reset by an administrator
-  (SEC-BOS-145), credentials on the OpenSearch child.
+  bridges' webhook secret (SEC-COM-89), verified sending domains (SEC-BAP-100), credentials on the OpenSearch
+  child. (Factor reset by an administrator, SEC-BOS-145, was decided and built 2026-12-23.)
 - **Checks that need a device or a tool** (Testing-Needed): the desktop's lock (SEC-CLI-104), `cargo deny` over the
   whole graph (SEC-DAT-13, which unit E1 does), real phones against the SIP target.
 - **Proposed:** SEC-CLI-128 and SEC-CLI-129, with App-Startup's decisions.

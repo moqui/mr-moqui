@@ -178,7 +178,9 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   yet (a new one, a file) is a room of the one person who opened it; saved, it becomes the document's room for their
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
   twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
-  and the screen opens the document again, on whichever server it reached.
+  and the screen opens the document again, on whichever server it reached. A saved document's room in which an edit or
+  a calculation failed inside the engine is closed in the same way, with an error in the log, and opened anew from the
+  document and its edits; a workbook not saved yet is loaded again from the room as it is and goes on.
 - **Editing.** Sheets are added beside the data sheet and its first one (the + by the tabs; a right click renames or
   deletes one), and their cells are edited: typing on a cell or a double click opens it, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
@@ -273,8 +275,8 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
-  naming the document (or the room of one not saved) and the time. A calculation may take `calc@max-ms` (2 seconds):
-  past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
+  naming the document (or the room of one not saved) and the time. The formulas of a calculation may take `calc@max-ms`
+  (2 seconds; the conditional formats are drawn after them, and are bounded by number and cells instead): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
   formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
@@ -522,7 +524,55 @@ both whatever calls them.
   directory on the server. More than one entity as CSV to the browser is a zip with a file for each. Filter is a
   JavaScript object of field values the records must have, such as `{statusId: 'X'}`.
 - **Snapshots** (`Data/Snapshots.xml`) exports and imports whole snapshots as zips in `runtime/db/snapshot`. Upload
-  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one.
+  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one. A snapshot made without the
+  `ADMIN_BACKUP_DOWNLOAD` permission (a scheduled job with no user too) has no restricted entity, password or encrypted
+  field and is named `<name>-partial.zip`; any other file is a full one, which only a holder downloads or deletes.
+
+A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust.
+
+A snapshot loads into an instance that has its seed data and an account to sign in with. Upload, Import and Download
+need `ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. They also need a sign-in of the last
+five minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks for the password first, and keeps the chosen file.
+Every way to start an import by hand asks (the service, its job, Service Run), and so does a change of the import's job, its
+schedule and parameters; a scheduled run does not. The import (the service
+`import#EntityDataSnapshot`, which the page starts as a job) goes on past what it cannot load. The messages of its job run
+begin with the totals and the entities left out, and its errors count what failed by entity; both are cut at 4,000
+characters, and the results of the run have the two lists, by entity, uncut.
+
+- **Order.** An export of every entity writes each one after those its foreign keys name. A record whose related record
+  is not there yet waits for it and is written when that one is, so records that refer to one another load in any order.
+  The records that wait may hold 128 MiB; past that one fails, and says to import the snapshot again.
+- **Records that fail.** A record that is refused or cannot be stored is left out, with the records nested in it, and the
+  others are loaded. The failure of an entity counts its records, names the first five for a reason and tells the first
+  five reasons; the server log has the first 100 records of each entity. Records are written up to 500 at a time, each
+  group in a transaction of its own that **Transaction Timeout** bounds, so an import that is interrupted leaves what it
+  has loaded.
+- **Records already here.** The snapshot's record takes the place of one with the same id, but for its created date and
+  creator, which are kept as at any update, and unless it would change a field that cannot be changed once it is stored:
+  that one fails. A field of type `json`, such as `customFields`, is put on the one here as in any load: the keys the
+  snapshot has change, and a key only the row here has stays ([Custom Fields](../data/Custom-Fields.md#writing)). A
+  history or evidence is not replaced: the audit log, sign-ins, refused uses,
+  visits, secret accesses, the audit of SQL, model calls, job runs (`use="logging"`), changes of authorization, vault events
+  and the others of `SNAPSHOT_KEPT_ENTITY_KEYS` (`crates/moqui-entity/src/entity/sensitive.rs`). The row here stays, and
+  the snapshot's fails unless it is the same. Any instance's ids start at the same number, so the first rows of the
+  snapshot's audit log usually do.
+- **Left out by rule.** The records only their own services may write (external database connections, database jobs, the
+  kept uses of protected files, operation receipts, code agent runs, shared locations and their trails), and the running
+  state of the instance the snapshot was taken from (its sessions, locks and cluster members). Enter the connections
+  again; the rest belongs to the other instance (`snapshot_left_out`, in the same file).
+- **Service elements** of a data file are not run: an export writes none. Each service named fails, with how many elements
+  name it.
+- **Sequences** are raised to the snapshot's and never lowered.
+- **Dummy Fks** makes a dummy record for a related one that is in neither the snapshot nor the database. Without it the
+  record that names it is left out. No dummy is made of an account's permissions or another restricted entity.
+- **Entity rules** are off unless **Disable Entity Eca** is false. With them on, a group that fails is written again in
+  smaller ones, and the rules of its records run again each time, a dozen times or so for the record at fault. What a rule wrote in
+  the group's transaction is undone with it; a service it called in a transaction of its own, a mail it sent or a request
+  it made has then happened more than once.
+- **Encrypted values** open only under the seal they were written under. A snapshot of another instance says so: its
+  keyring is not loaded, nor is a record with an encrypted value, and this instance's own keys stay as they are. To move
+  the whole of an instance, move its `seal.json` too ([Run-Deploy](../Run-Deploy.md#where-secrets-live)), or restore a
+  backup.
 
 ## Schema
 
@@ -1077,8 +1127,9 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
-- **`calc@max-ms`** (default `2000`, `0` for no limit): how long a calculation of an open document, a save or a refresh
-  may take; a refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+- **`calc@max-ms`** (default `2000`, `0` for no limit): how long the formulas of an open document, a save or a refresh
+  may take. The conditional formats are drawn after them, in time of their own, and have the limits of their number and
+  cells instead. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
   work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
   (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
   who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and

@@ -71,17 +71,48 @@ const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
 /// error. The code then comes through `validate#ExternalUserAuthcCode` and [`internal_login_user`].
 ///
 /// A session that already holds this user moves to a new id too, and keeps its session token ([`session::renew_id`]).
+/// While it waits for the code of their second factor it goes on as they signed in to it before.
 pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
-    match password_login(username, password)? {
+    let renew = password_login(username, password)?;
+    let signed_in = leave_other_user(renew);
+    match renew {
         Renew::Whole => session::rotate_on_password_login()?,
         Renew::Id => session::renew_id()?,
     }
-    // a password login of its own (the login form) is a person's; a header login marks the session again after it
-    for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
-        session::set_session_attribute(mark, None);
+    if signed_in {
+        // a password login of its own (the login form) is a person's; a header login marks the session again after it
+        for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
+            session::set_session_attribute(mark, None);
+        }
+        session::note_person_signed_in();
     }
-    session::note_person_signed_in();
     Ok(())
+}
+
+/// After a right password: whether it signed its user in. While that waits for a second factor nobody is signed in by it,
+/// so another user the session held is signed out of it now, with how they had signed in, and the code finds nobody.
+fn leave_other_user(renew: Renew) -> bool {
+    if !session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) {
+        return true;
+    }
+    let held = session::current_user_id()
+        .ok()
+        .flatten()
+        .is_some_and(|id| !id.is_empty());
+    if renew == Renew::Whole && held {
+        for name in [
+            HEADER_LOGIN,
+            KEY_LOGIN,
+            session::BROWSER_OF,
+            LAST_AUTH,
+            LAST_STRONG_AUTH,
+            REAUTH_PASSWORD,
+        ] {
+            session::set_session_attribute(name, None);
+        }
+        session::clear_login();
+    }
+    false
 }
 
 /// [`login_user`] for a password the request itself carries (HTTP Basic, the `authUsername` parameters), as a program sends
@@ -91,11 +122,15 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
 ///
 /// Returns the [`login_user`] errors.
 pub fn login_request_user(username: &str, password: &str) -> Result<(), Error> {
-    if password_login(username, password)? == Renew::Whole {
+    let renew = password_login(username, password)?;
+    let signed_in = leave_other_user(renew);
+    if renew == Renew::Whole {
         session::rotate_on_password_login()?;
     }
-    session::set_session_attribute(HEADER_LOGIN, None);
-    session::set_session_attribute(KEY_LOGIN, None);
+    if signed_in {
+        session::set_session_attribute(HEADER_LOGIN, None);
+        session::set_session_attribute(KEY_LOGIN, None);
+    }
     Ok(())
 }
 
@@ -150,14 +185,18 @@ pub fn header_login_session() -> bool {
 
 /// Check the password and set the user for one piece of work, as Java's `loginUser` paired with `logoutLocal`. The
 /// bound session keeps its id, and dropping the returned guard puts back the user, locale and time zone the context
-/// had before. A failed login is undone the same way.
+/// had before. A failed login is undone the same way. A password that waits for a second factor is of nobody signed in:
+/// the work does not run as another user the context had.
 ///
 /// # Errors
 ///
 /// Returns the [`login_user`] errors.
 pub(crate) fn login_user_local(username: &str, password: &str) -> Result<LocalLogin, Error> {
     let restore = LocalLogin(session::identity());
-    password_login(username, password)?;
+    let renew = password_login(username, password)?;
+    if renew == Renew::Whole && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) {
+        session::clear_login();
+    }
     Ok(restore)
 }
 
@@ -403,6 +442,11 @@ pub fn count_failed_login(user_id: &str) -> Result<(), Error> {
 
 /// The service that compares a code with the user's factors, with no count (`UserServices.xml`).
 const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorCode";
+/// The service that compares a code with the account's recovery of a lost factor, with no count.
+const COMPARE_RECOVERY_CODE: &str = "org.moqui.impl.FactorRecoveryServices.compare#RecoveryCode";
+/// The service that cancels an account's open recovery when a factor of its own was used.
+const CANCEL_RECOVERY: &str = "org.moqui.impl.FactorRecoveryServices.cancel#OnFactorUse";
+const FACTOR_RECOVERY: &str = "moqui.security.FactorRecovery";
 
 /// A second factor's code that stands in for a login (`validate#UserAuthcFactorCode` with `countFailure`,
 /// `ec.user.checkCountedCode`), behind the gate of a password login ([`gate_once`]): an unknown or terminated account
@@ -418,15 +462,67 @@ const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorC
 /// Returns a storage error when the account cannot be read or the failure cannot be counted, and the compare
 /// service's errors.
 pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
-    let checked = counted_code(user_id, code);
+    let checked = counted_code(user_id, code, COMPARE_CODE, &[]);
     // a right one signs nobody in itself: the sign-in it finishes has its own line
     if !matches!(checked, Ok(Some(_))) {
         log_sign_in(SignInResult::Refused, Credential::FactorCode, "code", "", user_id);
+    } else {
+        cancel_recovery(user_id);
     }
     checked
 }
 
-fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
+/// The code of a recovery of a lost factor (`moqui.security.FactorRecovery`): behind the same gate as
+/// [`check_counted_code`], and counted as a failed login when wrong. `site_id` is the PASS site it is given at, empty for
+/// this server's own pages. The recovery's id, or `None`. It is no factor's code: it opens the setting up of a new factor
+/// and finishes no sign-in.
+///
+/// # Errors
+///
+/// As [`check_counted_code`].
+pub fn check_counted_recovery_code(user_id: &str, code: &str, site_id: &str) -> Result<Option<String>, Error> {
+    let checked = counted_code(user_id, code, COMPARE_RECOVERY_CODE, &[("siteId", site_id)]);
+    if !matches!(checked, Ok(Some(_))) {
+        log_sign_in(
+            SignInResult::Refused,
+            Credential::FactorCode,
+            "recovery code",
+            "",
+            user_id,
+        );
+    }
+    checked
+}
+
+/// A right code of the account's own factor shows that the factor is not lost: an open recovery ends with it, whoever
+/// asked for that. In the caller's transaction, as the taking of the code is. The sign-in goes on when the recovery cannot
+/// be ended: the error is logged, and the owner has the notice's Cancel link.
+fn cancel_recovery(user_id: &str) {
+    let _authz = without_authz();
+    if let Err(err) = cancel_open_recovery(user_id) {
+        tracing::error!("The open factor recovery of user {user_id}, whose factor was used, was not cancelled: {err}");
+    }
+}
+
+fn cancel_open_recovery(user_id: &str) -> Result<(), Error> {
+    let open = entity_facade()?
+        .find(FACTOR_RECOVERY)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_in(
+            "statusId",
+            ["FrecRequested", "FrecReady"].map(Value::string).to_vec(),
+        ))
+        .use_cache(false)
+        .count()?;
+    if open > 0 {
+        let parameters = BTreeMap::from([("userId".to_string(), Value::string(user_id))]);
+        crate::service::sync(CANCEL_RECOVERY, &parameters)?;
+    }
+    Ok(())
+}
+
+/// A code behind the login gate, compared by `compare` (its `verified` and `factorId`) with `extra` parameters.
+fn counted_code(user_id: &str, code: &str, compare: &str, extra: &[(&str, &str)]) -> Result<Option<String>, Error> {
     if user_id.is_empty() {
         crate::web::note_auth_failure();
         return Ok(None);
@@ -452,10 +548,11 @@ fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
         Err(err) => return Err(err),
     };
     let parameters = [("userId", user_id), ("code", code)]
-        .into_iter()
-        .map(|(name, value)| (name.to_string(), Value::string(value)))
+        .iter()
+        .chain(extra)
+        .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
         .collect();
-    let compared = crate::service::sync(COMPARE_CODE, &parameters)?;
+    let compared = crate::service::sync(compare, &parameters)?;
     let verified = compared.get("verified").is_some_and(super::factor::truthy);
     let factor_id = verified.then(|| {
         compared
@@ -545,6 +642,14 @@ fn update_factor(
     set: Value,
     condition: &Condition,
 ) -> Result<bool, Error> {
+    if facade.sim_active() {
+        // a try or a preview takes the code in the sim's copy of the factor
+        let found = facade
+            .find(USER_AUTHC_FACTOR)?
+            .condition(condition.clone())
+            .use_cache(false);
+        return Ok(found.update_all([(column.to_string(), set)])? > 0);
+    }
     let (statement, stamped) = facade.with_entity(USER_AUTHC_FACTOR, |entity, dialect, _| {
         let stamped = entity.has_field("lastUpdatedStamp");
         let columns: &[&str] = if stamped {
@@ -928,9 +1033,13 @@ pub fn internal_login_user(username: &str) -> Result<(), Error> {
 pub fn internal_login_user_verified(username: &str, second_factor_verified: bool) -> Result<(), Error> {
     // The login that finishes a second factor: the password of this user was checked in this session, and the caller
     // verified the code. It is a sign-in (note_recent_auth); other internal logins (jobs, a verified callback) are not.
+    // The first code of the factor that a recovery set up finishes one as well.
+    let waits = |step| -> Result<bool, Error> {
+        Ok(pre_authc::pre_authenticated(step)?.is_some_and(|waiting| waiting.username == username))
+    };
     let finishes_factor = !username.is_empty()
-        && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
-        && pre_authc::pre_authenticated(pre_authc::Step::SignIn)?.is_some_and(|waiting| waiting.username == username);
+        && ((session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) && waits(pre_authc::Step::SignIn)?)
+            || (second_factor_verified && waits(pre_authc::Step::Enrol)?));
     // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
     let credential = if finishes_factor {
         Credential::FactorFinish
@@ -1107,6 +1216,8 @@ fn internal_login(
             // nobody's session that is somebody's now is a sign-in too, as the end of a forced password change; one that
             // was another user's is Login as
             if proved || (before.is_none() && matches!(credential, Credential::Internal)) {
+                // a session a header's login began before is the person's now
+                session::set_session_attribute(HEADER_LOGIN, None);
                 session::note_person_signed_in();
             }
             if session::session_made_for_request() {
@@ -2050,6 +2161,8 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
+        // and the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
+        crate::service::mesh_admin::forget_device_key(&facade, &hashed);
         // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         revoke_key_app_passwords(&facade, &hashed);
     }
@@ -2142,6 +2255,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     old.update(&facade)?;
     // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
+    // and the command key it made for a mesh radio, which ends with it
+    crate::service::mesh_admin::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
     // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
@@ -2668,7 +2783,7 @@ pub(crate) fn note_recent_auth(user_id: &str) {
 }
 
 /// The session's user signed in at `at` (epoch millis; an identity provider's `auth_time`), never later than now.
-fn note_recent_auth_at(user_id: &str, at: i64) {
+pub(crate) fn note_recent_auth_at(user_id: &str, at: i64) {
     if user_id.is_empty() {
         return;
     }
@@ -2986,6 +3101,9 @@ pub fn now_millis() -> i64 {
 /// app password, an SSH key, an identity provider, a job's login and an open session's check are not stopped by a lock
 /// window and count nothing (Sealed-Secrets §3.6; SEC-WEB-03, SEC-COM-12).
 fn gate_account(facade: &EntityFacade, account: &EntityValue, now: i64, credential: Credential) -> Result<(), Error> {
+    if credential.guessable() {
+        not_in_sim(facade, &text_field(account, "userId"))?;
+    }
     match signin_core::admit(account, credential, now, policy::disable_minutes()) {
         Ok(()) => Ok(()),
         Err(refused) => {
@@ -3181,7 +3299,7 @@ pub(super) fn client_via_edge() -> bool {
 }
 
 /// The request's address, else the one [`with_client_ip`] gave, else empty.
-pub(super) fn client_ip() -> String {
+pub(crate) fn client_ip() -> String {
     let web = crate::web::current_client_ip();
     if !web.is_empty() {
         return web;
@@ -3425,11 +3543,25 @@ fn mark_logged_out(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     update_user(facade, user_id, &[("hasLoggedOut", Value::string("Y"))])
 }
 
+/// Refuse to check, or to count, a password or a code of the account `user_id` in a sim: a wrong one counts toward the
+/// account's lock, on the account itself, and a try or a preview changes nothing there. One that was checked and not
+/// counted could be tried again and again.
+fn not_in_sim(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+    if !facade.sim_active() {
+        return Ok(());
+    }
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Credential, &format!("user {user_id}"))?;
+    Err(Error::new(
+        "A password or a code is not checked in a sim, where a wrong one is not counted",
+    ))
+}
+
 /// Failed-login count commits on a reserve connection, so the caller's rollback does not drop it.
 ///
 /// The update only applies to the count that was read, and a lost race reads again, so parallel
 /// guesses cannot count as one.
 fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+    not_in_sim(facade, user_id)?;
     let statements = facade.with_entity(USER_ACCOUNT, |entity, dialect, _| {
         let by_user = Condition::equals("userId", Value::string(user_id));
         let fields = [

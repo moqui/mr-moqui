@@ -80,7 +80,7 @@ podman compose -f podman/moqui-compose.yml up -d
 podman exec moqui-moqui-1 curl -fsSk https://127.0.0.1:8443/health
 ```
 
-`/health` answers `{"ready":true}` only for loopback and for addresses in `webapp-list/webapp[webroot]@status-ips` (default `127.0.0.1`). The check above runs inside the container, so it is loopback. A curl from the host to the published port is seen as the Podman bridge address and gets 404 until that address is added to `webapp-list/webapp[webroot]@status-ips`.
+`/health` answers `{"ready":true}` only for loopback and for addresses in `webapp-list/webapp[webroot]@status-ips` (default `127.0.0.1`). The check above runs inside the container, so it is loopback. A curl from the host to the published port is seen as the Podman bridge address and gets 404. Do not add that address to `status-ips`: every client of the published port may have it. Ask inside the container, or list the monitor's own address where the server sees it.
 
 `podman/.env` supplies `MOQUI_DB_NAME`, `MOQUI_DB_USER`, `MOQUI_DB_PASSWORD`, and `MOQUI_DB_ROOT_PASSWORD`. The name and user default to `moqui`; the passwords have no default, and an external-database stack refuses to start until `MOQUI_DB_PASSWORD` and `MOQUI_DB_ROOT_PASSWORD` are set. The database ports are not published; each file has a commented `ports` line that publishes Postgres `5432` or MySQL `3306` on `127.0.0.1` when you need to reach it from the host. OpenSearch is not published.
 

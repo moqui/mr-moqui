@@ -629,6 +629,26 @@ fn disabled_without_a_timestamp_stays_disabled_and_terminate_does_not_increment(
     session::reset_session();
 }
 
+/// What is decided as another user ([`super::super::as_user`]) goes on for an open account, one locked for a while after
+/// failed sign-ins and one with an end date ahead.
+#[test]
+fn an_open_account_and_one_locked_for_a_while_decide_as_their_user() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "open", "Secret1!", |_| {});
+    create_user(&facade, "locked", "Secret1!", |value| {
+        value.set("disabled", Value::string("Y"));
+        value.set("disabledDateTime", stamp(now_millis()));
+    });
+    create_user(&facade, "leaving", "Secret1!", |value| {
+        value.set("terminateDate", stamp(now_millis() + 86_400_000));
+    });
+    for user in ["open", "locked", "leaving"] {
+        let decided = super::super::as_user(user, || session::current_user_id().unwrap()).flatten();
+        assert_eq!(decided.as_deref(), Some(user));
+    }
+}
+
 /// SEC-WEB-01: failed logins on an account disabled for good never give it a lock time, which would end by itself.
 #[test]
 fn failed_logins_do_not_turn_a_permanent_disable_into_a_timed_lock() {
@@ -1650,6 +1670,51 @@ fn a_user_with_a_factor_or_a_requiring_group_is_pre_authenticated_not_logged_in(
     login_user("bob", "Secret1!").unwrap();
     assert!(session::current_username().unwrap().is_none());
     assert_eq!(session::session_attribute(PRE_AUTHC_USERNAME).as_deref(), Some("bob"));
+    session::reset_session();
+}
+
+/// A password whose code is still to come signs nobody in: another user's session is left by them, the account's own goes
+/// on as it was. The code makes either a person's.
+#[test]
+fn a_password_that_waits_for_its_code_leaves_nobody_elses_session() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    create_user(&facade, "bob", "Secret1!", |_| {});
+    let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    factor.set("factorId", Value::string("ADA_TOTP"));
+    factor.set("userId", Value::string("ada"));
+    factor.set("factorTypeEnumId", Value::string("UafTotp"));
+    factor.set("factorOption", Value::string(super::super::factor::totp_secret()));
+    factor.set("fromDate", stamp(1));
+    factor.create(&facade).unwrap();
+    let user = || session::current_username().unwrap();
+    // bob, whose program signed in with a header
+    login_request_user("bob", "Secret1!").unwrap();
+    note_header_login();
+    assert!(header_login_session());
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user(), None);
+    assert_eq!(last_auth_millis(), None);
+    internal_login_user_verified("ada", true).unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(!header_login_session());
+
+    // ada again, in a session of a header's: it stays that until the code
+    note_header_login();
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(header_login_session());
+    internal_login_user_verified("ada", true).unwrap();
+    assert!(!header_login_session());
+
+    // work with the credentials of its own runs as nobody, and what was before comes back
+    internal_login_user("bob").unwrap();
+    {
+        let _local = login_user_local("ada", "Secret1!").unwrap();
+        assert_eq!(user(), None);
+    }
+    assert_eq!(user().as_deref(), Some("bob"));
     session::reset_session();
 }
 

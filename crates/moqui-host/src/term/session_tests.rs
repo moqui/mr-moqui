@@ -95,7 +95,7 @@ async fn read_until(attached: &mut Attached, marker: &str) -> (Vec<String>, Vec<
             Ok(Some(Out::Bytes(more))) => bytes.extend(more),
             Ok(Some(Out::Text(text))) => texts.push(text),
             Ok(Some(Out::Close(reason))) => panic!("closed: {reason}"),
-            Ok(Some(Out::Viewer(_))) => {}
+            Ok(Some(Out::Watch(_))) => {}
             Ok(None) | Err(_) => panic!("no {marker:?} in {:?}", String::from_utf8_lossy(&bytes)),
         }
     }
@@ -124,7 +124,7 @@ async fn a_client_that_comes_back_inside_the_ring_gets_nothing_twice() {
     );
     assert_eq!(bytes, b"while away\n");
     // the client's input reaches the program
-    assert!(session.write(b"ls\r".to_vec()).await);
+    assert!(session.write(&session.username, b"ls\r".to_vec()).await);
     let mut typed = [0u8; 3];
     fake.program.read_exact(&mut typed).await.unwrap();
     assert_eq!(&typed, b"ls\r");
@@ -269,6 +269,7 @@ async fn closed(attached: &mut Attached) -> String {
 async fn viewers_watch_beside_the_writer_and_a_second_writer_makes_the_first_a_viewer() {
     let (_registry, session, mut fake) = session(Kind::Command, 1 << 20, Duration::from_secs(60));
     let mut writer = session.attach(None, 100, 30).await.unwrap();
+    session.share("bob", false);
     let mut viewer = session.attach_as(None, 40, 10, joining("bob", true)).await.unwrap();
     assert!(viewer.viewer && !writer.viewer);
     fake.program.write_all(b"for both\n").await.unwrap();
@@ -289,7 +290,7 @@ async fn viewers_watch_beside_the_writer_and_a_second_writer_makes_the_first_a_v
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !told {
         match tokio::time::timeout_at(deadline, writer.out.recv()).await {
-            Ok(Some(Out::Viewer(true))) => told = true,
+            Ok(Some(Out::Watch(super::TAKEN))) => told = true,
             Ok(Some(Out::Close(reason))) => panic!("closed: {reason}"),
             Ok(Some(_)) => {}
             _ => panic!("not told"),
@@ -326,9 +327,54 @@ async fn a_viewer_far_behind_is_let_go_and_a_revoked_share_closes_its_windows() 
     assert_eq!(session.share_of("bob"), None);
 }
 
+/// Shared again to watch only, the user's window that types watches from then on and its owner's types; what it still
+/// sends is not the program's input. Shared to type again, the user types by joining again.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_share_made_one_to_watch_holds_for_the_open_window() {
+    let (_registry, session, mut fake) = session(Kind::Command, 1 << 20, Duration::from_secs(60));
+    session.share("bob", true);
+    let mut bobs = session.attach_as(None, 80, 24, joining("bob", false)).await.unwrap();
+    assert!(!bobs.viewer);
+    assert!(session.write("bob", b"one\r".to_vec()).await);
+    assert_eq!(typed_to(&mut fake).await, "one\r");
+    session.share("bob", false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match tokio::time::timeout_at(deadline, bobs.out.recv()).await {
+            Ok(Some(Out::Watch(why))) => break assert_eq!(why, super::LOWERED),
+            Ok(Some(_)) => {}
+            _ => panic!("not told"),
+        }
+    }
+    assert!(session.write("bob", b"two\r".to_vec()).await);
+    assert!(session.write(&session.username, b"three\r".to_vec()).await);
+    assert_eq!(typed_to(&mut fake).await, "three\r");
+    fake.program.write_all(b"still shown\n").await.unwrap();
+    read_until(&mut bobs, "still shown").await;
+    // a window that asks to type on a share to watch watches, and one with no share has no session
+    assert!(
+        session
+            .attach_as(None, 80, 24, joining("bob", false))
+            .await
+            .unwrap()
+            .viewer
+    );
+    assert!(session.attach_as(None, 80, 24, joining("carol", true)).await.is_none());
+    session.share("bob", true);
+    assert!(
+        !session
+            .attach_as(None, 80, 24, joining("bob", false))
+            .await
+            .unwrap()
+            .viewer
+    );
+}
+
 #[tokio::test]
 async fn another_users_viewer_keeps_no_session_alive() {
     let (registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_millis(150));
+    session.share("bob", false);
     let _viewer = session.attach_as(None, 80, 24, joining("bob", true)).await.unwrap();
     // the detach timeout closes the program's input, as with no window at all
     let mut rest = Vec::new();

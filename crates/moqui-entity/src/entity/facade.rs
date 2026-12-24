@@ -545,6 +545,9 @@ impl EntityFacade {
 
     /// Overlay pool for sim mode. `None` with no starter means sim cannot be entered.
     pub fn set_sim_transactions(&self, transactions: Option<TransactionManager>) {
+        if let Some(overlay) = &transactions {
+            overlay.set_overlay();
+        }
         let mut slot = write(&self.inner.sim_tx);
         *slot = transactions;
     }
@@ -644,6 +647,12 @@ impl EntityFacade {
             Some(store) => store.mark_v2_only(entity),
             None => Ok(()),
         }
+    }
+
+    /// Whether a data load may write the keyring row `row` ([`FieldKeySource::check_key_row`]); any, with no key source.
+    pub(crate) fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error> {
+        let source = read(&self.inner.field_key_source).clone();
+        source.map_or(Ok(()), |source| source.check_key_row(row))
     }
 
     /// Whether a key source is set ([`Self::set_field_key_source`]).
@@ -1295,6 +1304,13 @@ pub trait FieldKeySource: Send + Sync {
 
     /// Whether keys this source gave are still to be used: false once the server is sealed.
     fn still_held(&self) -> bool;
+
+    /// Whether `row`, a keyring row a data load gives, is of this server's keyring.
+    ///
+    /// # Errors
+    ///
+    /// It does not open here, and why: it is another instance's.
+    fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error>;
 }
 
 /// The crypt pass's keys as field keys, the first the one written under; none when there are none.

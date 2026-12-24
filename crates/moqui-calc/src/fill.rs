@@ -102,13 +102,13 @@ pub fn new_document(data: &str) -> Result<Model<'static>, Error> {
     Ok(model)
 }
 
-/// The model of a stored workbook ([`stored_form`]).
+/// The model of a stored workbook ([`stored_form`]), its conditional formats not drawn before it is calculated.
 ///
 /// # Errors
 ///
 /// Returns the engine's error for bytes that are not one.
 pub fn open_stored(bytes: &[u8]) -> Result<Model<'static>, Error> {
-    Model::from_bytes(bytes, "en").map_err(engine)
+    moqui_core::workbook::model_of_bytes(bytes)
 }
 
 fn sheet_index(model: &Model<'_>, name: &str) -> Option<u32> {
@@ -544,7 +544,7 @@ pub fn fill(mut model: Model<'static>, sheets: &[SheetRows]) -> Result<Model<'st
             .tables
             .insert(table_name.clone(), table(&table_name, &name, &sheet.columns, rows));
     }
-    Model::from_workbook(workbook, "en").map_err(engine)
+    moqui_core::workbook::model_of(workbook)
 }
 
 fn worksheet_name(workbook: &Workbook, index: u32) -> String {
@@ -573,7 +573,7 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
 ///
 /// Returns the engine's error.
 pub fn stored_form_within(bytes: &[u8], data: &[(String, usize)], limit: Option<Duration>) -> Result<Vec<u8>, Error> {
-    let mut model = Model::from_bytes(bytes, "en").map_err(engine)?;
+    let mut model = moqui_core::workbook::model_of_bytes(bytes)?;
     let mut emptied = Vec::new();
     let tables = table_names(&data.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
     for ((name, rows), table_name) in data.iter().zip(tables) {
@@ -632,7 +632,7 @@ pub fn stored_form_within(bytes: &[u8], data: &[(String, usize)], limit: Option<
         }
     }
     workbook.shared_strings = kept;
-    let mut model = Model::from_workbook(workbook, "en").map_err(engine)?;
+    let mut model = moqui_core::workbook::model_of(workbook)?;
     model.set_evaluation_time_limit(limit);
     model.evaluate();
     Ok(model.to_bytes())

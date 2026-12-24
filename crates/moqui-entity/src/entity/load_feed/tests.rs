@@ -348,7 +348,7 @@ fn framework_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework")
 }
 
-struct DirGuard(PathBuf);
+pub(super) struct DirGuard(PathBuf);
 
 impl Drop for DirGuard {
     fn drop(&mut self) {
@@ -356,7 +356,7 @@ impl Drop for DirGuard {
     }
 }
 
-fn temp_dir() -> (PathBuf, DirGuard) {
+pub(super) fn temp_dir() -> (PathBuf, DirGuard) {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -368,7 +368,7 @@ fn temp_dir() -> (PathBuf, DirGuard) {
 }
 
 /// A zip of `entries`, each written with `method`.
-fn zip_of(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
+pub(super) fn zip_of(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, data) in entries {
         writer
@@ -943,7 +943,7 @@ fn a_missing_table_probe_fails_when_the_savepoint_rollback_fails() {
 }
 
 fn enlist(tx: &TransactionManager) {
-    tx.with_connection(|conn| conn.execute("touch", &[])).unwrap();
+    tx.with_connection(|conn| conn.execute("SELECT 1", &[])).unwrap();
 }
 
 #[test]

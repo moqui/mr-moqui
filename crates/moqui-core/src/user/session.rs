@@ -40,6 +40,7 @@ use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use super::authz::AuthzCheck;
+use super::kept;
 use super::login::now_millis;
 use super::withhold::Withheld;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
@@ -244,6 +245,9 @@ const LAST_PARAMETERS: &str = "moqui.screen.last.parameters";
 const MAX_FLUSH_ATTEMPTS: usize = 5;
 /// Live sessions a factory keeps when `session-config` `max` is unset.
 pub(crate) const DEFAULT_MAX_LIVE: usize = 10_000;
+/// The bytes of attributes that each session of `session-config` `max` stands for: together the sessions in memory hold
+/// no more than `max` of these, 160 MiB at the default, whatever a few of them hold.
+const SESSION_BYTES: usize = 16 << 10;
 const VISITOR_MAX_AGE: u64 = 31_536_000;
 /// The attribute of a session with a new id ([`renew_id`]) until the first request with it: the id before, which that
 /// request ends.
@@ -320,6 +324,8 @@ pub struct SessionTable {
     last_purge: i64,
     /// Most live sessions kept, from `session-config` `max`. `None` keeps every session.
     max_live: Option<usize>,
+    /// The bytes added to sessions since [`evict_over_cap`] last counted what they hold.
+    grown: usize,
     /// Ids a flush or a row delete is working on. One at a time per id.
     flushing: BTreeSet<String>,
     /// Signalled when an id leaves `flushing`.
@@ -341,6 +347,7 @@ impl SessionTable {
             sessions: BTreeMap::new(),
             last_purge: 0,
             max_live,
+            grown: 0,
             flushing: BTreeSet::new(),
             flushed: Arc::new(Condvar::new()),
             expired: Vec::new(),
@@ -456,6 +463,32 @@ impl SessionTable {
     }
 }
 
+impl SessionTable {
+    fn put(&mut self, id: String, live: LiveSession) {
+        self.grown += held(&live);
+        self.sessions.insert(id, live);
+    }
+}
+
+/// The bytes a session's attributes take in memory, about: twice, as a session holds what its row has beside them.
+fn held(live: &LiveSession) -> usize {
+    2 * live
+        .attributes
+        .iter()
+        .map(|(name, value)| name.len() + json_bytes(value))
+        .sum::<usize>()
+}
+
+fn json_bytes(value: &Json) -> usize {
+    std::mem::size_of::<Json>()
+        + match value {
+            Json::String(text) => text.len(),
+            Json::Array(items) => items.iter().map(json_bytes).sum(),
+            Json::Object(map) => map.iter().map(|(name, value)| name.len() + json_bytes(value)).sum(),
+            Json::Null | Json::Bool(_) | Json::Number(_) => 0,
+        }
+}
+
 /// A session id as [`RENEWED`] and [`Renewed`] keep it: the id itself is what a cookie names.
 fn id_hash(id: &str) -> String {
     hex_encode(&Sha256::digest(id.as_bytes())[..16])
@@ -557,6 +590,9 @@ struct LiveSession {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    /// Its row was there when the request began that put this back in the table ([`store_view`]): without the row now, the
+    /// session has ended meanwhile.
+    had_row: bool,
     invalidated: bool,
     /// Previous id after password rotation. Not flushed and not adopted.
     retired: bool,
@@ -656,6 +692,7 @@ struct FlushPlan {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    had_row: bool,
     invalidated: bool,
 }
 
@@ -696,6 +733,8 @@ pub(crate) struct Memory {
     screen_history: Vec<String>,
     attributes: BTreeMap<String, Json>,
     bound_id: Option<String>,
+    /// The bound session had an `HttpSession` row when it was bound.
+    had_row: bool,
     factory: Option<Arc<ExecutionContextFactory>>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
@@ -788,6 +827,7 @@ struct ThreadView {
     attributes: BTreeMap<String, Json>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
+    had_row: bool,
 }
 
 /// Borrow of one web session on this thread. Drop copies dirty fields back to the factory.
@@ -1296,13 +1336,14 @@ pub(crate) fn renew_id() -> Result<(), Error> {
         born.dirty_columns = all_columns();
         born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
+        born.had_row = false;
         born.invalidated = false;
         born.revision = next_revision();
         if old.attributes.remove(super::login::REAUTH_PASSWORD).is_some() {
             old.dirty_json.insert(super::login::REAUTH_PASSWORD.to_string());
         }
         set_moving(old, &new_id, until);
-        table.sessions.insert(new_id.clone(), born);
+        table.put(new_id.clone(), born);
     }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
@@ -1550,12 +1591,13 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         born.dirty_columns = all_columns();
         born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
+        born.had_row = false;
         born.invalidated = false;
         born.retired = false;
         born.client_ip = None;
         born.revision = next_revision();
         let visitor_id = born.columns.visitor_id.clone();
-        table.sessions.insert(new_id.clone(), born);
+        table.put(new_id.clone(), born);
         visitor_id
     };
     {
@@ -1681,22 +1723,72 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
     let ended = end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)?;
+    // in a try or a preview this session goes on under its id, as the others do
+    if visit_ids.is_some() || facade.sim_active() {
+        return Ok(ended);
+    }
     // the user ends every session but this one (a new password, "sign out everywhere"): a copy of this one's cookie is
     // another session too, so this one goes on under a new id, and what had the old one does not
-    if visit_ids.is_none() && stored_user_id().as_deref() == Some(user_id) {
-        renew_id()?;
-        if let Some(id) = with_session(|session| session.bound_id.clone()) {
-            end_id_before(&factory, &id, false);
-            with_session(|session| session.attributes.remove(MOVED_FROM));
-        }
+    let renewed = if stored_user_id().as_deref() == Some(user_id) {
+        renew_id().map(|()| {
+            if let Some(id) = with_session(|session| session.bound_id.clone()) {
+                end_id_before(&factory, &id, false);
+                with_session(|session| session.attributes.remove(MOVED_FROM));
+            }
+        })
+    } else {
+        Ok(())
+    };
+    // once this session has the id it keeps, which the others leave alone
+    publish_sessions_of(&factory, &facade, Some(user_id));
+    renewed.map(|()| ended)
+}
+
+/// Tell every other server to end the sessions of `user_id` (of everybody for None) that it holds, but this one: a server
+/// writes a new session some time after its request, and until then only that server knows it.
+fn publish_sessions_of(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: Option<&str>) {
+    let bound = with_session(|session| session.bound_id.clone());
+    let kept: BTreeSet<String> = bound
+        .into_iter()
+        .flat_map(|id| [current_id(factory, &id), id])
+        .collect();
+    let body = match user_id {
+        Some(user_id) => serde_json::json!({ "ofUser": user_id, "except": kept }),
+        None => serde_json::json!({ "ofEverybody": true, "except": kept }),
+    };
+    publish_session(facade, body);
+}
+
+/// The live sessions here that a message of another server names by their user or visit ([`publish_sessions_of`]).
+fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<String> {
+    let texts = |name: &str| -> BTreeSet<&str> {
+        let list = body.get(name).and_then(Json::as_array);
+        list.into_iter().flatten().filter_map(Json::as_str).collect()
+    };
+    let user_id = body.get("ofUser").and_then(Json::as_str);
+    let everybody = body.get("ofEverybody").and_then(Json::as_bool).unwrap_or_default();
+    let (visits, except) = (texts("ofVisits"), texts("except"));
+    if user_id.is_none() && !everybody && visits.is_empty() {
+        return Vec::new();
     }
-    Ok(ended)
+    let named = |columns: &Columns| {
+        let user = columns.user_id.as_deref();
+        (user.is_some() && (everybody || user == user_id))
+            || columns.visit_id.as_deref().is_some_and(|visit| visits.contains(visit))
+    };
+    lock_sessions(factory)
+        .sessions
+        .iter()
+        .filter(|(id, live)| !live.retired && !except.contains(id.as_str()) && named(&live.columns))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
-/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
-/// the accounts and the sessions ended.
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
+/// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
+/// Returns the accounts and the sessions ended.
 ///
 /// # Errors
 ///
@@ -1746,7 +1838,36 @@ pub fn end_every_session(
             Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
         }
     }
+    publish_sessions_of(factory, facade, None);
+    end_every_password_standing(facade);
     Ok((accounts, ended))
+}
+
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and the rest go on.
+fn end_every_password_standing(facade: &EntityFacade) {
+    let accounts = match facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.select_field("userId").list())
+    {
+        Ok(accounts) => accounts,
+        Err(err) => {
+            tracing::error!(error = %err, "the accounts were not read, so the end of their access was not kept");
+            return;
+        }
+    };
+    let now = super::login::now_value();
+    for account in accounts.iter() {
+        let Some(user_id) = account.get("userId").cloned() else {
+            continue;
+        };
+        let ended = facade.find(USER_ACCOUNT).and_then(|find| {
+            find.eq("userId", user_id.clone())
+                .update_all([("accessEndedDate".to_string(), now.clone())])
+        });
+        if let Err(err) = ended {
+            tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+        }
+    }
 }
 
 fn end_sessions_using(
@@ -1796,6 +1917,13 @@ fn end_sessions_using(
         visit_set.insert(id);
     }
     let every = visit_ids.is_none();
+    // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
+    crate::service::web_push::forget_sessions(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // the sessions: those this node holds live (an eventual flush may not have written them yet) and the rows
     let mut ids: BTreeSet<String> = lock_sessions(factory)
         .sessions
@@ -1847,11 +1975,13 @@ fn end_sessions_using(
     // the current session, by the id it has and, when another request of its browser moved it meanwhile, by its new one
     let bound = with_session(|session| session.bound_id.clone());
     let now_has = bound.as_deref().map(|id| current_id(factory, id));
+    ids.retain(|id| Some(id) != bound.as_ref() && Some(id) != now_has.as_ref());
+    if facade.sim_active() {
+        // a try or a preview ends the visits in the sim's copy; the sessions, here and on the other servers, go on
+        return Ok(ids.len());
+    }
     let mut ended_ids = Vec::new();
-    for id in ids
-        .iter()
-        .filter(|id| Some(*id) != bound.as_ref() && Some(*id) != now_has.as_ref())
-    {
+    for id in &ids {
         // a flush of the session under way would write the row back after the delete
         let _claim = FlushClaim::wait(factory, id);
         if let Err(error) = delete(facade, id) {
@@ -1861,11 +1991,60 @@ fn end_sessions_using(
         retire_old(factory, id);
         ended_ids.push(id);
     }
-    if !ended_ids.is_empty() {
-        // another server may hold one of them live, and would go on serving it (and write its row back)
-        publish_session_end(facade, &ended_ids, None);
+    // another server may hold one of them live, and would go on serving it (and write its row back); or one of these visits
+    // whose row it has not written yet, which this one could not find
+    if every {
+        if !ended_ids.is_empty() {
+            publish_session_end(facade, &ended_ids, None);
+        }
+    } else if !visit_set.is_empty() {
+        let body = serde_json::json!({ "sessionIds": ended_ids, "ofVisits": visit_set });
+        publish_session(facade, body);
     }
     Ok(ended_ids.len())
+}
+
+/// The browsers whose sessions a limit ended (`absolute-hours`, `max-per-user`) get no more pushes, as when their user ends
+/// one ([`end_sessions_using`]); one that only sat idle does not come here. A visit that goes on in another session keeps
+/// them: the two ids a re-authentication gives are sessions of one visit ([`renew_id`]).
+fn end_pushes_of(factory: &ExecutionContextFactory, facade: &EntityFacade, ended: &[Columns]) {
+    for columns in ended {
+        let (Some(user_id), Some(visit_id)) = (&columns.user_id, &columns.visit_id) else {
+            continue;
+        };
+        match visit_goes_on(factory, facade, visit_id) {
+            Ok(true) => {}
+            Ok(false) => {
+                let visits = BTreeSet::from([visit_id.clone()]);
+                crate::service::web_push::forget_sessions(facade, user_id, Some(&visits), None);
+            }
+            Err(err) => tracing::error!("the sessions of an ended session's visit were not read: {err}"),
+        }
+    }
+}
+
+/// Whether a session of the visit is there, on this server or in its row, but for an old id about to end ([`MOVING`]).
+fn visit_goes_on(factory: &ExecutionContextFactory, facade: &EntityFacade, visit_id: &str) -> Result<bool, Error> {
+    if lock_sessions(factory).sessions.values().any(|live| {
+        !live.retired && live.columns.visit_id.as_deref() == Some(visit_id) && moving(&live.attributes).is_none()
+    }) {
+        return Ok(true);
+    }
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("visitId", Value::string(visit_id))
+        .list()
+        .map_err(Error::from)?;
+    let moves = |row: &EntityValue| {
+        row.get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .is_some_and(|attributes| moving(&attributes).is_some())
+    };
+    let goes_on = rows.iter().any(|row| !moves(row));
+    Ok(goes_on)
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again. With
@@ -1887,6 +2066,9 @@ fn publish_session_moving(facade: &EntityFacade, id: &str, to: &str) {
 }
 
 fn publish_session(facade: &EntityFacade, body: Json) {
+    if facade.sim_active() {
+        return;
+    }
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),
@@ -1943,6 +2125,17 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
                 lock_sessions(&factory).note_limited(id, limit);
             }
             drop_live(&factory, id);
+        }
+        // the server that sent it ended its own
+        if message.origin_id != crate::notify::origin_id() {
+            for id in live_sessions_of(&factory, &message.body) {
+                drop_live(&factory, &id);
+                // its row may have been written after the other server looked for it
+                let gone = factory.entity().map(|facade| delete_session_row(&facade, &id));
+                if let Some(Err(err)) = gone {
+                    tracing::error!(session_id = %id, error = %err, "the row of a session that ended was not deleted");
+                }
+            }
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
@@ -2463,40 +2656,61 @@ pub fn set_time_zone(time_zone: Option<&str>) {
 
 #[cfg(test)]
 pub fn add_flash_message(message: &str) {
-    add_flash_message_typed(message, "info");
+    add_flash(&[(message.to_string(), "info".to_string())], &[], &[]);
 }
 
-/// A message the next page shows, with its type as Java's `MessageInfo`.
-pub fn add_flash_message_typed(message: &str, kind: &str) {
+/// What the next page shows: `messages`, each with its type as Java's `MessageInfo`, `errors`, kept apart from them, and
+/// the validation errors, each beside its field. As many as the session has room for ([`kept::Messages`]).
+pub fn add_flash(messages: &[(String, String)], errors: &[String], validation: &[BTreeMap<String, String>]) {
     with_session(|session| {
-        session.flash.push(message.to_string());
-        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
-        types.resize(session.flash.len() - 1, "info".to_string());
-        types.push(if kind.is_empty() { "info" } else { kind }.to_string());
-        let encoded = json_string_list(&session.flash);
-        put_json(session, MESSAGE_PUBLIC, encoded);
-        put_json(session, MESSAGE_TYPES, json_string_list(&types));
-    });
-}
-
-/// A validation error the next page shows beside its field.
-pub fn add_flash_validation_error(error: &BTreeMap<String, String>) {
-    with_session(|session| {
-        let mut list = match session.attributes.get(MESSAGE_VALIDATION) {
+        let mut fields = match session.attributes.get(MESSAGE_VALIDATION) {
             Some(Json::Array(items)) => items.clone(),
             _ => Vec::new(),
         };
-        list.push(json_string_map(error));
-        put_json(session, MESSAGE_VALIDATION, Json::Array(list));
-    });
-}
-
-/// An error message the next page shows, kept apart from the messages.
-pub fn add_flash_error(message: &str) {
-    with_session(|session| {
-        session.flash_errors.push(message.to_string());
-        let encoded = json_string_list(&session.flash_errors);
-        put_json(session, MESSAGE_ERROR, encoded);
+        let of_fields = fields
+            .iter()
+            .filter_map(Json::as_object)
+            .flat_map(serde_json::Map::values);
+        let mut room = kept::Messages::beside(
+            session
+                .flash
+                .iter()
+                .chain(&session.flash_errors)
+                .map(String::as_str)
+                .chain(of_fields.filter_map(Json::as_str)),
+        );
+        // the errors first: they say why nothing was done
+        for error in errors {
+            session.flash_errors.extend(room.take(error));
+        }
+        for error in validation {
+            let kept: Option<BTreeMap<String, String>> = error
+                .iter()
+                .map(|(name, text)| Some((name.clone(), room.take(text)?)))
+                .collect();
+            fields.extend(kept.as_ref().map(json_string_map));
+        }
+        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
+        types.resize(session.flash.len(), "info".to_string());
+        for (message, kind) in messages {
+            if let Some(message) = room.take(message) {
+                session.flash.push(message);
+                types.push(if kind.is_empty() { "info" } else { kind }.to_string());
+            }
+        }
+        drop(room);
+        if !messages.is_empty() {
+            let encoded = json_string_list(&session.flash);
+            put_json(session, MESSAGE_PUBLIC, encoded);
+            put_json(session, MESSAGE_TYPES, json_string_list(&types));
+        }
+        if !errors.is_empty() {
+            let encoded = json_string_list(&session.flash_errors);
+            put_json(session, MESSAGE_ERROR, encoded);
+        }
+        if !validation.is_empty() {
+            put_json(session, MESSAGE_VALIDATION, Json::Array(fields));
+        }
     });
 }
 
@@ -2556,23 +2770,54 @@ pub fn take_saved_for_page() -> SavedForPage {
     })
 }
 
+#[cfg(test)]
 pub fn save_parameter(name: &str, value: &str) {
+    save_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// Parameters a response saves for the next request, those a session keeps ([`kept::parameters`]).
+pub fn save_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.saved.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.saved, parameters, room, "the parameters of a response");
+        if kept.is_empty() {
+            return;
+        }
+        session.saved.extend(kept);
         let encoded = json_string_map(&session.saved);
         put_json(session, SAVED, encoded);
     });
 }
 
+#[cfg(test)]
 pub fn set_error_parameter(name: &str, value: &str) {
+    set_error_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// The parameters of a failed submit, for the form to show again, those a session keeps ([`kept::parameters`]).
+pub fn set_error_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.errors.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.errors, parameters, room, "the inputs of a failed form");
+        if kept.is_empty() {
+            return;
+        }
+        session.errors.extend(kept);
         let encoded = json_string_map(&session.errors);
         put_json(session, ERROR_PARAMETERS, encoded);
     });
 }
 
 pub fn push_screen_history(screen: &str) {
+    // one too long for a URL to come back to is kept without its query, or not at all
+    let screen = if screen.len() > kept::PAGE {
+        screen.split('?').next().unwrap_or("")
+    } else {
+        screen
+    };
+    if screen.len() > kept::PAGE {
+        return;
+    }
     with_session(|session| {
         // Newest first, without repeats, and no more than 40.
         session.screen_history.retain(|existing| existing != screen);
@@ -2609,11 +2854,25 @@ pub fn take_error_parameters() -> BTreeMap<String, String> {
 }
 
 /// `WebFacade.saveScreenLastInfo`: the path and parameters a `screen-last` response goes back to, such as the page a user
-/// asked for before signing in.
-pub fn save_screen_last(path: &str, parameters: &BTreeMap<String, String>) {
+/// asked for before signing in. They go back in a URL, so parameters past the length of one are left out, and a path past
+/// it is not kept.
+pub fn save_screen_last(path: &str, parameters: impl IntoIterator<Item = (String, Value)>) {
+    if !kept::page_fits(path, &BTreeMap::new()) {
+        tracing::info!("Not kept as the page to come back to, too long: {}", cut(path, 200));
+        return;
+    }
+    let room = kept::Room::of(false);
+    let mut kept = kept::parameters(&BTreeMap::new(), parameters, room, "the page to come back to");
+    if !kept::page_fits(path, &kept) {
+        tracing::info!(
+            "The page to come back to is kept without its parameters, too long: {}",
+            cut(path, 200)
+        );
+        kept.clear();
+    }
     with_session(|session| {
         put_json(session, LAST_PATH, Json::String(path.to_string()));
-        put_json(session, LAST_PARAMETERS, json_string_map(parameters));
+        put_json(session, LAST_PARAMETERS, json_string_map(&kept));
     });
 }
 
@@ -3126,6 +3385,7 @@ fn resolve_id(
         dirty_json: attributes.keys().cloned().collect(),
         attributes,
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),
@@ -3134,7 +3394,7 @@ fn resolve_id(
         revision: next_revision(),
         client_ip: None,
     };
-    lock_sessions(factory).sessions.insert(id.clone(), live);
+    lock_sessions(factory).put(id.clone(), live);
     Ok(Resolved::Made { id, replaced })
 }
 
@@ -3145,6 +3405,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     let mut expired = false;
     let mut stale = false;
     let mut over = None;
+    let mut limited = None;
     let retired = {
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
@@ -3159,6 +3420,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
             {
                 expired = true;
                 let spent = is_spent(&live.columns, &live.attributes, now, absolute);
+                limited = spent.then(|| live.columns.clone());
                 table.sessions.remove(id);
                 if spent {
                     table.note_limited(id, BY_HOURS);
@@ -3197,6 +3459,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     if expired {
         let _claim = FlushClaim::wait(factory, id);
         delete_session_row(&facade, id)?;
+        end_pushes_of(factory, &facade, limited.as_slice());
         return Ok(false);
     }
     let Some(row) = read_row(&facade, id)? else {
@@ -3208,6 +3471,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         delete_session_row(&facade, id)?;
         if spent {
             lock_sessions(factory).note_limited(id, BY_HOURS);
+            end_pushes_of(factory, &facade, &[base_from_row(&row)?.columns]);
         }
         return Ok(false);
     }
@@ -3394,6 +3658,8 @@ fn end_oldest_over(
         same.extend(moved_from(&session.attributes));
     });
     let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    let mut visits: BTreeMap<String, String> = BTreeMap::new();
+    let current_visit = visit_id_now();
     for row in facade
         .find(HTTP_SESSION)
         .map_err(Error::from)?
@@ -3415,6 +3681,11 @@ fn end_oldest_over(
             before.extend(moved_from(&attributes).map(|old| (id.to_string(), old)));
             let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
             others.insert(id.to_string(), used.unwrap_or(0));
+            visits.extend(
+                row.get("visitId")
+                    .and_then(Value::as_str)
+                    .map(|visit| (id.to_string(), visit.to_string())),
+            );
         }
     }
     for (id, live) in &lock_sessions(factory).sessions {
@@ -3422,6 +3693,7 @@ fn end_oldest_over(
             others.remove(id);
         } else if live.columns.user_id.as_deref() == Some(user_id) {
             others.insert(id.clone(), live.last_access);
+            visits.extend(live.columns.visit_id.clone().map(|visit| (id.clone(), visit)));
             same.extend(moved_from(&live.attributes));
             before.extend(moved_from(&live.attributes).map(|old| (id.clone(), old)));
         }
@@ -3443,6 +3715,17 @@ fn end_oldest_over(
     }
     if !ended.is_empty() {
         tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
+        let columns: Vec<Columns> = ended
+            .iter()
+            .filter_map(|id| visits.remove(id))
+            .filter(|visit| current_visit.as_ref() != Some(visit))
+            .map(|visit| Columns {
+                user_id: Some(user_id.to_string()),
+                visit_id: Some(visit),
+                ..Columns::default()
+            })
+            .collect();
+        end_pushes_of(factory, facade, &columns);
         publish_session(facade, serde_json::json!({ "sessionIds": ended, "endedBy": BY_COUNT }));
     }
     Ok(())
@@ -3474,38 +3757,51 @@ pub fn note_use(factory: &ExecutionContextFactory, id: &str) {
     touch_session(factory, id);
 }
 
-/// Keep the table within `session-config` `max`: drop the sessions used longest ago, down to nine
+/// Keep the table within `session-config` `max`, in number and in the bytes that many stand for ([`SESSION_BYTES`],
+/// counted when a tenth of them was added since the last count): drop the sessions used longest ago, down to nine
 /// tenths of the cap. A dropped session reloads from its row, so a dirty one is written first and
 /// dropped on the next pass. A failed write leaves the table over the cap until a later request.
 fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
-    for _ in 0..2 {
+    for pass in 0..2 {
         let dirty = {
             let mut table = lock_sessions(factory);
             let Some(max) = table.max_live else {
                 return;
             };
-            if table.sessions.len() <= max {
+            let max_bytes = max.saturating_mul(SESSION_BYTES);
+            if pass == 0 && table.sessions.len() <= max && table.grown <= max_bytes / 10 {
                 return;
             }
-            let excess = table.sessions.len() - (max - max / 10);
-            let mut oldest: Vec<(i64, String)> = table
+            table.grown = 0;
+            let mut oldest: Vec<(i64, String, usize)> = table
                 .sessions
                 .iter()
-                .filter(|(id, _)| id.as_str() != keep)
-                .map(|(id, live)| (live.last_access, id.clone()))
+                .map(|(id, live)| (live.last_access, id.clone(), held(live)))
                 .collect();
+            let mut excess = match table.sessions.len() {
+                count if count > max || pass > 0 => count.saturating_sub(max - max / 10),
+                _ => 0,
+            };
+            let all: usize = oldest.iter().map(|(_, _, bytes)| bytes).sum();
+            let mut excess_bytes = all.saturating_sub(max_bytes - max_bytes / 10);
+            if excess_bytes > 0 {
+                tracing::info!("The sessions in memory hold {all} bytes, past what session-config max stands for");
+            }
             oldest.sort_unstable();
             let mut dirty = Vec::new();
-            let mut removed = 0;
-            for (_, id) in oldest {
-                if removed + dirty.len() >= excess {
+            for (_, id, bytes) in oldest {
+                if excess == 0 && excess_bytes == 0 {
                     break;
                 }
+                if id == keep {
+                    continue;
+                }
+                excess = excess.saturating_sub(1);
+                excess_bytes = excess_bytes.saturating_sub(bytes);
                 if table.sessions.get(&id).is_some_and(needs_flush) {
                     dirty.push(id);
                 } else {
                     table.sessions.remove(&id);
-                    removed += 1;
                 }
             }
             dirty
@@ -3535,15 +3831,17 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
     }
     let now = now_millis();
     let listening = factory.webapp_scripts().has_listeners();
-    let (purge, spent) = {
+    let (purge, spent, limited) = {
         let mut table = lock_sessions(factory);
         let mut expired = Vec::new();
         let mut spent = Vec::new();
+        let mut limited = Vec::new();
         table.sessions.retain(|id, live| {
             let past = !live.retired && is_spent(&live.columns, &live.attributes, now, absolute);
             let ends = past || is_idle(live.last_access, now, timeout);
             if past {
                 spent.push(id.clone());
+                limited.push(live.columns.clone());
             }
             if ends && listening {
                 expired.push(id.clone());
@@ -3559,7 +3857,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         if purge {
             table.last_purge = now;
         }
-        (purge, spent)
+        (purge, spent, limited)
     };
     let Some(facade) = factory.entity() else {
         return Ok(());
@@ -3571,6 +3869,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         }
     }
     if !spent.is_empty() {
+        end_pushes_of(factory, &facade, &limited);
         publish_session(&facade, serde_json::json!({ "sessionIds": spent, "endedBy": BY_HOURS }));
     }
     let Some(timeout) = timeout.filter(|_| purge) else {
@@ -3650,6 +3949,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         dirty_columns: BTreeSet::new(),
         dirty_json: BTreeSet::new(),
         snapshot: Some(snapshot_from_base(&base)),
+        had_row: false,
         invalidated: false,
         retired: false,
         // The request adopting it is an access, and eviction must not take it before the bind ends.
@@ -3663,7 +3963,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
     if table.sessions.get(id).is_some_and(|existing| !existing.retired) {
         return Ok(());
     }
-    table.sessions.insert(id.to_string(), live);
+    table.put(id.to_string(), live);
     table.note_renewed_before(id);
     Ok(())
 }
@@ -3693,6 +3993,7 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.narrow_scope = None;
         project_known(session);
         session.bound_id = Some(id.to_string());
+        session.had_row = live.snapshot.is_some();
         session.factory = Some(Arc::clone(factory));
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -4154,17 +4455,21 @@ fn unbind_current() {
 }
 
 /// Copy the thread's dirty fields to the live session. A session the table dropped meanwhile, by
-/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep.
+/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep; one whose row is gone by the
+/// time it is written had ended, and ends here too ([`flush_id`]).
 fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
     if let Some(live) = table.sessions.get_mut(id) {
         if !live.retired {
             apply_thread(live, view);
+            let written = view.dirty_json.iter().filter_map(|name| view.attributes.get(name));
+            table.grown += 2 * written.map(json_bytes).sum::<usize>();
         }
     } else if view_dirty(view) {
         let mut live = live_from_thread(view);
         live.dirty_columns = all_columns();
         live.dirty_json = live.attributes.keys().cloned().collect();
-        table.sessions.insert(id.to_string(), live);
+        live.had_row = view.had_row;
+        table.put(id.to_string(), live);
     }
 }
 
@@ -4252,7 +4557,7 @@ fn flush_id(factory: &ExecutionContextFactory, id: &str) -> Result<(), Error> {
         #[cfg(test)]
         tests::flush_hook(id)?;
         let base = load_base(&facade, id, &plan, force_sql)?;
-        if !base.exists && (row_seen || plan.snapshot.is_some()) {
+        if !base.exists && (row_seen || plan.snapshot.is_some() || plan.had_row) {
             // The row was written and is gone: the session was ended elsewhere (another server's end#UserVisit), and
             // inserting it again would bring it back. Only a session never written gets a new row.
             retire_old(factory, id);
@@ -4281,6 +4586,7 @@ fn flush_plan(table: &SessionTable, id: &str) -> Option<FlushPlan> {
         dirty_columns: live.dirty_columns.clone(),
         dirty_json: live.dirty_json.clone(),
         snapshot: live.snapshot.clone(),
+        had_row: live.had_row,
         invalidated: live.invalidated,
     })
 }
@@ -4600,10 +4906,11 @@ fn stage_rotated(
     born.dirty_columns = all_columns();
     born.dirty_json = born.attributes.keys().cloned().collect();
     born.snapshot = None;
+    born.had_row = false;
     born.invalidated = false;
     born.retired = false;
     born.revision = next_revision();
-    table.sessions.insert(new_id.to_string(), born);
+    table.put(new_id.to_string(), born);
     Ok(own)
 }
 
@@ -4672,6 +4979,7 @@ fn thread_view(session: &mut Memory) -> ThreadView {
         attributes,
         dirty_columns: session.dirty_columns.clone(),
         dirty_json,
+        had_row: session.had_row,
     }
 }
 
@@ -4737,6 +5045,7 @@ fn live_from_thread(view: &ThreadView) -> LiveSession {
         dirty_columns: view.dirty_columns.clone(),
         dirty_json: view.dirty_json.clone(),
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),

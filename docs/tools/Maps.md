@@ -377,8 +377,15 @@ dependencies for what a few hundred lines do. The rules every format shares:
 - At most `maps@overlay-max-bytes` (10 MiB, within `maps@import-max-bytes`), and at most a position for every four of its
   bytes in all its features, whatever the format (only a format whose features share parts could pass it), and at most 4 MiB of characters as the
   GeoJSON it is served as: an overlay is drawn whole in the browser. At most `maps@max-features` features (5000 when that
-  is 0, which turns only record layers off); a file with more is refused, not cut. A label or description is read from at
-  most eight times its kept length, so a large field costs no more than a short one.
+  is 0, which turns only record layers off); a file with more is refused, not cut, and so is one with more than 50,000
+  features left out (or `maps@max-features`, when that is more). A label or description is read from at
+  most eight times its kept length, so a large field costs no more than a short one, and a table's columns for them are
+  found once in its header.
+- Large files are read in turns, for reading one may take many times its size in memory: of the files of a MiB or more
+  (a zip of 64 KiB or more) two at once on a server, of different users. The others wait up to 20 seconds; past that, or
+  with six of one user's or ten in all already read or waiting, adding one is refused (`BUSY`, try again) and showing one
+  is a 503: the map says that the server is busy with other large files, asks again up to four times with a longer pause
+  each time (from 5 to 40 seconds, `map.busyPauses`), and leaves Retry.
 - Coordinates WGS84 (GPX and KML always are), Web Mercator or a [registered projection](#projections), converted: a GeoJSON or TopoJSON file's pre-2016 `crs`, an
   EsriJSON `spatialReference` (WKID 4326, or 3857, 102100 and Web Mercator's other codes; none is WGS84, noted), a GML
   geometry's `srsName` or the nearest one above it (EPSG:4326 as a URN or an `opengis.net/def/crs` URL is latitude first,
@@ -415,11 +422,13 @@ upload in `Maps/overlays`, a picked file where it is, which the user must be abl
 `MapOverlayTiles` ServiceJob starts as the user (`MapSourceServices.build#OverlayTiles`, `MapOverlays.js`). It cuts the
 file into vector tiles in Rust (`generalize#Overlay`, `moqui-tools` `maps_simplify.rs` over `moqui-lib` `geo/tiles.rs`,
 `geo/simplify.rs` and `geo/mvt.rs`): projected to Web Mercator, and for each zoom from 0 simplified by Douglas–Peucker to
-half a pixel of a 256-pixel tile, clipped to each tile it touches with a small buffer (Sutherland–Hodgman for rings,
+half a pixel of a 256-pixel tile (in time that goes by its positions: a line that would take far more than lines do is
+cut into pieces of 256 points, each simplified by itself, which keeps a few points more), clipped to each tile it touches
+with a small buffer (Sutherland–Hodgman for rings,
 Liang–Barsky for lines), points thinned to one a pixel, written as one MVT layer `overlay` with each feature's label and
 description. It stops at the first zoom from 12 that keeps every position and point (a map draws that zoom's tiles larger
-past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. Before a zoom is made
-its cost is counted without making it: the feature and tile pairs it would clip (two million at most; a feature's tiles
+past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. The shapes are
+simplified first; then, before a zoom's tiles are made, their cost is counted without making them: the feature and tile pairs it would clip (two million at most; a feature's tiles
 counted from its own points and segments, not only its box, so points far apart or a line across the antimeridian count
 the tiles they touch), the label and description text those pairs carry (256 MiB), and the positions clipped over the
 whole run (100 million); then the tiles allowed (50,000) and their compressed bytes (64 MiB). A zoom is made a tile at a
@@ -435,13 +444,16 @@ tile. A drive that keeps it in git outside Git LFS is refused (every tile would 
 overlay, or a failed run, leaves the archive in the user's files, as removing an overlay leaves its file. Browse then draws it from the tile transition above, as `overlay:ID` with the archive's
 revision, which checks the reader's access to the overlay's **file** in its drive on every request, as the overlay
 transition does: a share of the file reaches its tiles, and a revoked share is refused at the next request. Layers shows
-the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one;
-Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting twice as long each time up to a minute and not
+the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one,
+as its shapes are simplified and its tiles made; Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting
+twice as long each time up to a minute and not
 while the page is hidden) with **Stop simplifying** (`cancel#OverlayTiles`: the run reads it when it writes its progress
 and stops), and the user is notified when it ends (topic `MapOverlayTiles`). The row records its job run: a run that
 ended without saying so (its run gone or ended, or older than the job's hour-long transaction) is ended by Stop
 simplifying or by adding the file again, and the outcome is written in a transaction of its own. Adding the file again simplifies it again; until then a change of the file does not change its
-tiles. The MVT writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
+tiles. A user has two files being simplified or waiting at most (`TILES_RUNNING`), and the runs of one job take every
+job worker but one ([External systems](../security/External-Systems.md)), so other jobs go on beside them. The MVT
+writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
 Apache-2.0), which bring a protobuf runtime or a dozen geometry crates for these few functions.
 
 **Editing.** Edit, beside one of the user's own overlays under Layers (not one shared with them, not one simplified into
@@ -1314,7 +1326,7 @@ feed a share where there is no other network: a MeshCore advert carries its radi
 hears it. The owner turns it on for a share ("Also use my mesh radio's position (to everyone who sees this share)" in
 My location shares; `takeMeshLocation` on `create#Share` and `update#Share`, audited, off by default; the audience is
 the same, so the version stays). Over a trusted link to the radio only (a serial radio, a loopback TCP address, or one
-whose network an administrator trusts), since anyone who can take a radio over could send a position for any address.
+whose network an administrator trusts), since a radio on TCP is only as safe as its network.
 The adapter passes an advert from a registered address to `report#MeshPosition` as its
 user, and each such share takes it under its own rules (the rate, the values, staleness, an approximate share's cell)
 as it takes a position from the device: its latest position (`LocationLatest.positionSource` `mesh`), its trail, its

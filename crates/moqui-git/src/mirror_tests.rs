@@ -799,7 +799,10 @@ fn mirrors_and_fetches_are_the_administrators() {
         let entity = &fixture.entity;
         crate::server::tests::user(entity, UPDATER);
         crate::server::tests::user(entity, ADMIN);
-        crate::server::tests::create(entity, "moqui.security.UserGroup", &[("userGroupId", "GIT_UPDATERS")]);
+        crate::server::tests::user(entity, "mirror.owner");
+        for group in ["GIT_UPDATERS", "ADMIN"] {
+            crate::server::tests::create(entity, "moqui.security.UserGroup", &[("userGroupId", group)]);
+        }
         crate::server::tests::create(
             entity,
             "moqui.security.ArtifactAuthz",
@@ -815,6 +818,7 @@ fn mirrors_and_fetches_are_the_administrators() {
             (UPDATER, "GIT_UPDATERS"),
             (UPDATER, "GIT_READERS"),
             (ADMIN, "GIT_WRITERS"),
+            ("mirror.owner", "ADMIN"),
         ] {
             let mut row = moqui_core::entity::EntityValue::make(entity, "moqui.security.UserGroupMember").unwrap();
             row.set("userId", s(member));
@@ -883,6 +887,12 @@ fn mirrors_and_fetches_are_the_administrators() {
     );
     assert_eq!(field(&mirror(&fixture, &mirror_id), "createdByUserId"), WRITER);
     assert_eq!(field(&mirror(&fixture, &mirror_id), "credentialUserId"), ADMIN);
+    // it goes on while their account is locked for a while after failed sign-ins: the push is tried
+    crate::server::tests::lock_for_a_while(&fixture, ADMIN);
+    run(&fixture, &mirror_id);
+    let row = mirror(&fixture, &mirror_id);
+    assert_ne!(field(&row, "disabled"), "Y", "{}", field(&row, "lastError"));
+    assert_eq!(field(&row, "attemptCount"), "1");
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -905,6 +915,32 @@ fn mirrors_and_fetches_are_the_administrators() {
             field(&row, "lastResult"),
             field(&row, "attemptCount")
         ),
-        ("Y".to_string(), "paused".to_string(), "0".to_string())
+        ("Y".to_string(), "paused".to_string(), "1".to_string()),
+        "a pause is no further attempt"
     );
+    // who gave the credential is told, and who can give another: the administrators, of a repository of no drive
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let found = |name: &str, field: &str, value: Value| {
+        let rows = fixture.entity.find(name).unwrap().eq(field, value).use_cache(false);
+        rows.list().unwrap()
+    };
+    let paused = found(
+        "moqui.security.user.NotificationMessage",
+        "topic",
+        s(super::FAILURE_TOPIC),
+    );
+    let paused: Vec<_> = paused
+        .iter()
+        .filter(|row| field(row, "titleText").ends_with(" is paused"))
+        .collect();
+    assert_eq!(paused.len(), 1);
+    let told = found(
+        "moqui.security.user.NotificationMessageUser",
+        "notificationMessageId",
+        paused[0].get("notificationMessageId").cloned().unwrap(),
+    );
+    let mut told: Vec<String> = told.iter().map(|row| field(row, "userId")).collect();
+    told.sort();
+    assert_eq!(told, [ADMIN, "mirror.owner"]);
 }

@@ -221,7 +221,7 @@ pub(crate) type Resolve = Box<dyn FnOnce(&Options) -> Result<Arc<dyn Voices>, Sp
 pub(crate) struct Leg {
     /// The call's `callSessionId`: the `LlmCall` rows' client, `call-agent:<call>`.
     pub call: String,
-    /// Whom its model calls count against: the agent user, else the call's host.
+    /// Whom its model calls count against: the agent user, else the call's host; none for a paired node's call.
     pub user: Option<String>,
 }
 

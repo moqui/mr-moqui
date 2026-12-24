@@ -146,7 +146,7 @@ impl Reader {
     }
 
     fn esri_feature(&mut self, feature: &Value, set_crs: Option<Crs>) -> Result<(), OverlayError> {
-        self.number += 1;
+        self.next_feature()?;
         let Some(shape) = feature.get("geometry").and_then(Value::as_object) else {
             self.reject("it has no geometry");
             return Ok(());

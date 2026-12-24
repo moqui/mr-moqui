@@ -162,6 +162,20 @@
         const message = control.getAttribute("data-confirm");
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
+    // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
+    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    let linkAsking = false;
+    qvt.onRecentAuthClick = (event) => {
+        const link = event.target.closest && event.target.closest("a[data-recent-auth]");
+        if (!link || event.defaultPrevented || !moqui.reauth || link.getAttribute("aria-disabled") === "true" || !link.href) return;
+        event.preventDefault();
+        if (linkAsking) return;
+        linkAsking = true;
+        const href = link.href;
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+            if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+        });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -3222,7 +3236,7 @@
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
+            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3291,8 +3305,19 @@
                 this.fieldErrorValues = values;
             },
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
-            submitGo(reauthed) {
+            submitGo(reauthed, asked) {
                 if (this.disable) return;
+                // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
+                // sent; the server checks too, and its refusal asks as any form's does
+                if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
+                    if (this.asking) return;
+                    this.asking = true;
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+                    });
+                    return;
+                }
                 this.fieldErrors = {};
                 this.answerTold = false;
                 const formEl = this.$refs.qForm.$el;
@@ -4848,12 +4873,10 @@
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;
-                Promise.all([
-                    moqui.loadScript("/libs/marked/marked.umd.min.js", null, () => !!root.marked),
-                    moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
-                ]).then(() => {
-                    const html = root.marked.parse(this.local || "");
-                    this.previewHtml = root.DOMPurify.sanitize(html, { SANITIZE_NAMED_PROPS: true });
+                // as m-markdown shows the saved text
+                loadMarkdown().then(() => {
+                    const md = moqui.markdown;
+                    this.previewHtml = md.sanitize(root.DOMPurify, md.render(root.marked, this.local, { mermaid: false }).html);
                 }, (err) => console.error(err));
             }
         }
@@ -9345,13 +9368,15 @@
             out.external = out.kind === "external";
             return out;
         },
-        // {html, outline}: the markdown with heading ids and resolved links, tables in their containers; not cleaned yet (sanitize)
+        // {html, outline, linkClasses}: the markdown with heading ids and resolved links, tables in their containers; not cleaned
+        // yet (sanitize, which keeps linkClasses, what the resolver gave its links)
         render(marked, text, options) {
             const md = moqui.markdown;
             const opts = options || {};
             const prefix = opts.headingPrefix === undefined || opts.headingPrefix === null ? "md-" : String(opts.headingPrefix);
             const used = new Set();
             const outline = [];
+            const linkClasses = [];
             const instance = new marked.Marked({ gfm: true });
             instance.use({
                 renderer: {
@@ -9369,7 +9394,10 @@
                         const link = md.resolve(token.href, opts, { text: mdDecode(inner) });
                         let attrs = ' href="' + mdAttr(link.href) + '"';
                         if (token.title || link.title) attrs += ' title="' + mdAttr(link.title || token.title) + '"';
-                        if (link.className) attrs += ' class="' + mdAttr(link.className) + '"';
+                        if (link.className) {
+                            attrs += ' class="' + mdAttr(link.className) + '"';
+                            linkClasses.push(...String(link.className).split(/\s+/));
+                        }
                         if (link.kind === "external") attrs += ' target="_blank" rel="noopener noreferrer"';
                         else if (link.kind === "anchor") attrs += ' data-md-anchor="' + mdAttr(prefix + md.slug(decodeURIComponent(link.href.slice(1)))) + '"';
                         else if (link.kind === "path") attrs += " data-md-link";
@@ -9400,17 +9428,33 @@
                 html = instance.parser(tokens).replace(/<table>/g, '<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">')
                     .replace(/<\/table>/g, "</table></div>");
             } catch (err) { console.warn("m-markdown: the text did not render", err); html = "<pre>" + mdAttr(text) + "</pre>"; }
-            return { html, outline };
+            return { html, outline, linkClasses };
         },
-        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and the data attributes
-        // of the links stay. An id or a name of the text's own HTML, and so a heading's, is one the page does not use: with
-        // DOMPurify's prefix, so it names no element or variable of the application (OWASP ASVS 3.2.3)
-        sanitize(purify, html) {
-            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"],
-                SANITIZE_NAMED_PROPS: true });
-        },
-        // what DOMPurify puts before an id or a name with SANITIZE_NAMED_PROPS
-        ID_PREFIX: "user-content-"
+        // the classes the renderer writes; a code block's language and highlighting names stay too
+        ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
+        // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
+        // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
+        // a #part link finds it and it is never an id of the page. A name, as of <a name="part">, becomes such an id: a name too
+        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3).
+        sanitize(purify, html, options) {
+            const opts = options || {};
+            const prefix = opts.headingPrefix || "md-";
+            const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
+            const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            Array.from(fragment.querySelectorAll("[class], [id], [name]")).forEach((el) => {
+                const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
+                if (classes.length) el.setAttribute("class", classes.join(" "));
+                else el.removeAttribute("class");
+                const id = el.getAttribute("id") || el.getAttribute("name");
+                el.removeAttribute("name");
+                if (id && !id.startsWith(prefix)) el.setAttribute("id", prefix + moqui.markdown.slug(id));
+            });
+            const box = root.document.createElement("div");
+            box.appendChild(fragment);
+            return box.innerHTML;
+        }
     };
 
     let markdownLoad = null;
@@ -9460,7 +9504,7 @@
                     const md = moqui.markdown;
                     const out = md.render(root.marked, text, { basePath: this.basePath, resolveLink: this.resolveLink, headingPrefix: this.headingPrefix, stripTitle: this.stripTitle, wikiLinks: this.wikiLinks, mermaid: this.mermaid });
                     this.failed = false;
-                    this.html = md.sanitize(root.DOMPurify, out.html);
+                    this.html = md.sanitize(root.DOMPurify, out.html, { headingPrefix: this.headingPrefix, linkClasses: out.linkClasses });
                     this.$emit("outline", out.outline);
                     this.$nextTick(() => {
                         this.drawDiagrams(text);
@@ -9494,9 +9538,8 @@
                     if (this.$q && this.$q.notify) this.$q.notify({ message: moqui.l10n ? moqui.l10n.localize("Copied") : "Copied", type: "positive", timeout: 1200 });
                 }, (err) => console.warn("m-markdown: the markdown was not copied", err));
             },
-            // id: a heading's, as the outline has it
             scrollTo(id) {
-                const el = this.$el && this.$el.querySelector ? this.$el.querySelector('[id="' + moqui.markdown.ID_PREFIX + String(id).replace(/["\\]/g, "") + '"]') : null;
+                const el = this.$el && this.$el.querySelector ? this.$el.querySelector('[id="' + String(id).replace(/["\\]/g, "") + '"]') : null;
                 if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
                 return !!el;
             },
@@ -13624,6 +13667,7 @@
         }
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
+        doc.addEventListener("click", qvt.onRecentAuthClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

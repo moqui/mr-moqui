@@ -98,6 +98,7 @@
             toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
+            fromAddress: "from the page's address", fromPassword: "a password", fromHidden: "posted with it", fromAsItWas: "as the page had it",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
             takeBack: "Take back", takeBackNote: "Undoes what this step changed, but for what someone changed since", takenBack: "You took it back",
             toolGrants: "{name} may change without asking", toolGrantEnd: "End",
@@ -4548,16 +4549,16 @@
                 const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
                 return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
             },
-            // The values in two parts: those shown, and under Details, closed, those that the tool's words say, as the server
-            // folded them. A value of a page that is not the one shown now is shown all the same.
+            // The values in two parts: those shown, and under Details, closed, those that the tool's words say or that a screen's
+            // form had, as the server folded them. A value of a page that is not the one shown now is shown all the same.
             changeParts() {
                 const changes = this.card.changes || [], tool = this.card.screenTool, away = !!(tool && this.elsewhere());
-                const folded = changes.filter((change) => tool && change.folded && !(away && change.origin));
+                const folded = changes.filter((change) => change.folded && !(away && change.origin));
                 const open = changes.filter((change) => folded.indexOf(change) < 0);
                 const parts = open.length ? [{ key: "shown", rows: open }] : [];
                 // what the words do not say whole is named on the fold
                 const more = folded.filter((change) => change.more).map((change) => change.label || change.field).join(", ");
-                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !away && !!tool.page && this.pending }) : parts;
+                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !!tool && !away && !!tool.page && this.pending }) : parts;
             },
             // the page has a line of its own but where Details has it
             pageOpen() {
@@ -4662,7 +4663,7 @@
                                 '<div v-if="part.page" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}</div>' +
                                 '<table v-if="part.rows.length" class="m-assist-changes" :class="part.details ? null : \'q-mt-xs\'"><tbody>' +
                                     '<tr v-for="change in part.rows" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
-                                        '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
+                                        '<td v-if="card.screenTool || change.origin"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
                                         '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
                                 '</tbody></table></component></template>' +
                         '<div v-if="status === \'conflict\'" class="text-caption text-negative q-mt-xs">{{card.targetName}} {{labels.conflict}}</div>' +

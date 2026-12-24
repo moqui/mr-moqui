@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://webroot/screen/webroot/Login.xml"/>
     <link type="implements" artifact="screen:component://webroot/screen/webroot/ChangePassword.xml"/>
     <link type="implements" artifact="screen:component://webroot/screen/webroot/SecondFactor.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/FactorRecovery.xml"/>
     <link type="implements" artifact="screen:component://webroot/screen/webroot/sso.xml"/>
     <link type="implements" artifact="screen:component://webroot/screen/webroot/error/Unauthorized.xml"/>
     <section id="srit4" title="Login">
@@ -36,6 +37,12 @@ along with this software (see the LICENSE.md file). If not, see
             <field id="f6azi" label="Authentication Code">
                 <description>from an app, a mail, a text or the single use codes</description>
             </field>
+        </element>
+        <element id="e7lsf" kind="form" label="I lost my second factor">
+            <shows>whom to ask, and a field for the code an administrator gave; while the code is asked for</shows>
+            <interaction>the code entered</interaction>
+            <response>a page with the key of a new authenticator app, whose first code signs in</response>
+            <link type="designs" ref="framework:story/SignIn#ax6sv"/>
         </element>
         <element id="erg4b" kind="button" label="SSO">
             <shows>a button for each identity provider</shows>
@@ -60,8 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="framework:story/SignIn#atkjj"/>
         </element>
         <element id="ejz3d" kind="form" label="Change Password">
-            <shows>opened by itself when the password has expired or must be changed; the rule for a new one; a choice to end the
-                account's keys, app passwords and connected AI clients too</shows>
+            <shows>opened by itself when the password has expired or must be changed; the rule for a new one; a choice, ticked at
+                first, to end the account's login keys, app passwords, connected AI clients and mesh radios too; its SSH
+                keys and desk phones stay</shows>
             <response>the user is signed in</response>
             <link type="designs" ref="story/EnterApplications#a9fwd"/>
         </element>

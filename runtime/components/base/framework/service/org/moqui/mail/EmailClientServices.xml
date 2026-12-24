@@ -2044,26 +2044,7 @@ along with this software (see the LICENSE.md file). If not, see
                 cf.makeCondition('emailMessageId', 'equals', rootEmailMessageId), cf.makeCondition('rootEmailMessageId', 'equals', rootEmailMessageId)], 'or'))
             for (const field of FIELDS.concat(['headersString'])) find = find.selectField(field)
             // how a message's list says to unsubscribe (unsubscribe#Message does it): oneClick, mailto or url, else null
-            const headerValue = (headers, name) => {
-                let found = null
-                for (const line of String(headers || '').split(/\r?\n/)) {
-                    if (found != null) { if (/^[ \t]/.test(line)) { found += ' ' + line.trim(); continue } break }
-                    const colon = line.indexOf(':')
-                    if (colon > 0 && line.substring(0, colon).trim().toLowerCase() === String(name).toLowerCase()) found = line.substring(colon + 1).trim()
-                }
-                return found
-            }
-            const unsubscribeOf = (headers) => {
-                const value = headerValue(headers, 'List-Unsubscribe')
-                if (!value) return null
-                const addresses = (value.slice(0, 4000).match(/<[^>]+>/g) || []).map((entry) => entry.slice(1, -1).trim())
-                const https = addresses.find((address) => /^https:\/\//i.test(address))
-                const web = https || addresses.find((address) => /^http:\/\//i.test(address))
-                const mailto = addresses.find((address) => /^mailto:/i.test(address))
-                if (https && /List-Unsubscribe\s*=\s*One-Click/i.test(headerValue(headers, 'List-Unsubscribe-Post') || '')) return 'oneClick'
-                if (mailto) return 'mailto'
-                return web ? 'url' : null
-            }
+            const {waysOf} = ec.resource.script('component://framework/service/org/moqui/mail/Unsubscribe.js')
             // what the server's own verdict says of a received message's From (SEC-MAIL-10), so the reader loads remote
             // images for a forged own address or trusted sender no more than for a stranger: 'own' for a message of
             // the account (a draft, one sent), else ec.mail.authVerdict's: 'pass' from the topmost Authentication-Results
@@ -2133,7 +2114,7 @@ along with this software (see the LICENSE.md file). If not, see
                 for (const field of FIELDS.concat(includeHeaders ? ['headersString'] : [])) message[field] = row[field] ?? null
                 message.remoteUid = remoteUids[row.emailMessageId] ?? null
                 for (const field of DATE_FIELDS) message[field] = toMillis(row[field])
-                message.unsubscribeMethod = unsubscribeOf(row.headersString)
+                message.unsubscribeMethod = waysOf(row.headersString)?.method ?? null
                 message.fromVerdict = fromVerdictOf(row)
                 message.folderKindEnumId = row.emailFolderId ? (folderKind[row.emailFolderId] || null) : null
                 message.attachmentList = attachments[row.emailMessageId] || []
@@ -5352,8 +5333,10 @@ along with this software (see the LICENSE.md file). If not, see
             - oneClick: with List-Unsubscribe-Post: List-Unsubscribe=One-Click (RFC 8058) and an https address, a POST of
               List-Unsubscribe=One-Click to it from the server (no cookies, no referrer); a 2xx answer is done. A POST
               that fails (or an address on a private network, which is refused) is logged and the next way is tried.
-            - mailto: a message to the mailto address (its subject and body from the address, else "unsubscribe"),
-              sent from the message's account (send permission); it is in Sent after.
+            - mailto: a message to the mailto address (its subject and body from the address, else "unsubscribe"; each
+              one short line, Unsubscribe.js), sent from the message's account (send permission); it is in Sent after.
+              The sender of the mail wrote all of it, so a person is shown it first: without allowMailto it is
+              answered (mailtoAddress, mailtoSubject, mailtoBody) and not sent, and a second call with onlyMailto sends it.
             - url: the http or https address for the client to open (the list's own page), when neither of the others
               could be done.
             Read permission for the url, send permission for the others. A message without the header is an error. No
@@ -5362,13 +5345,20 @@ along with this software (see the LICENSE.md file). If not, see
         </description>
         <in-parameters>
             <parameter name="emailMessageId" required="true"/>
-            <parameter name="allowMailto" type="Boolean" default="true"/>
+            <parameter name="allowMailto" type="Boolean" default="false"/>
+            <parameter name="onlyMailto" type="Boolean" default="false"><description>Send the message, the user having seen it,
+                and try no other way</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="method"><description>oneClick, mailto or url</description></parameter>
-            <parameter name="unsubscribed" type="Boolean"><description>Done here (oneClick or mailto); false for url</description></parameter>
+            <parameter name="unsubscribed" type="Boolean"><description>Done here (oneClick or mailto); false for url, and for a
+                mailto message that is only answered</description></parameter>
             <parameter name="url"><description>For url: the address for the client to open</description></parameter>
             <parameter name="mailtoAddress"/>
+            <parameter name="mailtoSubject"/>
+            <parameter name="mailtoBody"/>
+            <parameter name="mailtoOwnDomain" type="Boolean"><description>The address is of a domain the account itself sends
+                from</description></parameter>
             <parameter name="sentEmailMessageId"/>
             <parameter name="postError"><description>Why the one-click POST did not do it, when it was tried</description></parameter>
         </out-parameters>
@@ -5377,6 +5367,9 @@ along with this software (see the LICENSE.md file). If not, see
             unsubscribed = false
             url = null
             mailtoAddress = null
+            mailtoSubject = null
+            mailtoBody = null
+            mailtoOwnDomain = null
             sentEmailMessageId = null
             postError = null
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
@@ -5384,26 +5377,9 @@ along with this software (see the LICENSE.md file). If not, see
             const message = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailMessageId', emailMessageId).one()
             if (message == null || !access.accessMap[message.emailAccountId]) { ec.message.addError(`Email message ${emailMessageId} not found`); return }
             const level = access.accessMap[message.emailAccountId]
-            const headerValue = (headers, name) => {
-                let found = null
-                for (const line of String(headers || '').split(/\r?\n/)) {
-                    if (found != null) { if (/^[ \t]/.test(line)) { found += ' ' + line.trim(); continue } break }
-                    const colon = line.indexOf(':')
-                    if (colon > 0 && line.substring(0, colon).trim().toLowerCase() === String(name).toLowerCase()) found = line.substring(colon + 1).trim()
-                }
-                return found
-            }
-            const listHeader = headerValue(message.headersString, 'List-Unsubscribe')
-            if (!listHeader) { ec.message.addError(ec.l10n.localize('This message has no List-Unsubscribe header')); return }
-            // the addresses in angle brackets, in the order given
-            const addresses = []
-            const pattern = /<([^>]+)>/g
-            let match
-            while ((match = pattern.exec(listHeader)) != null) addresses.push(match[1].replace(/\s+/g, ''))
-            const https = addresses.filter((address) => /^https:\/\//i.test(address))
-            const web = addresses.filter((address) => /^https?:\/\//i.test(address))
-            const mailto = addresses.find((address) => /^mailto:/i.test(address)) || null
-            const oneClick = /List-Unsubscribe\s*=\s*One-Click/i.test(headerValue(message.headersString, 'List-Unsubscribe-Post') || '')
+            const {waysOf} = ec.resource.script('component://framework/service/org/moqui/mail/Unsubscribe.js')
+            const ways = waysOf(message.headersString)
+            if (!ways) { ec.message.addError(ec.l10n.localize('This message has no List-Unsubscribe header')); return }
 
             // a public host only: not a name of this machine or an address on a private or local network; this checks the
             // text, and denyInternal() on the call checks what the name resolves to and any redirect
@@ -5422,8 +5398,8 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 return true
             }
-            if (oneClick && https.length && level >= 2) {
-                const target = https[0]
+            if (ways.oneClick && !onlyMailto && level >= 2) {
+                const target = ways.oneClick
                 if (!publicHost(target)) {
                     postError = ec.l10n.localize('The one-click address is not on a public host')
                 } else {
@@ -5444,48 +5420,43 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 ec.logger.warn(`${postError} (email message ${emailMessageId}); trying the other ways`)
             }
-            if (mailto && allowMailto && level >= 2) {
-                const [target, query] = mailto.substring(7).split('?')
-                const decode = (text) => { try { return decodeURIComponent(String(text).replace(/\+/g, ' ')) } catch (err) { return String(text) } }
-                const params = {}
-                for (const pair of String(query || '').split('&')) {
-                    const eq = pair.indexOf('=')
-                    if (eq > 0) params[decode(pair.substring(0, eq)).toLowerCase()] = decode(pair.substring(eq + 1))
-                }
-                const to = decode(target).trim()
-                if (to.includes('@') && !/[\s,;<>]/.test(to)) {
-                    const accountId = message.emailAccountId
-                    const account = access.accountList.find((candidate) => candidate.emailAccountId === accountId)
-                    const identities = Array.from(ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', accountId)
-                            .orderBy('emailIdentityId').list())
-                    // the identity the mail was sent to, else the default
-                    const recipients = String([message.toAddresses, message.ccAddresses].filter((list) => list).join(',')).toLowerCase()
-                    const identity = identities.find((candidate) => candidate.emailAddress && recipients.includes(String(candidate.emailAddress).toLowerCase()))
-                            || identities.find((candidate) => candidate.isDefault === 'Y') || identities[0] || null
-                    const body = params.body || 'unsubscribe'
-                    const draft = ec.entity.makeValue('moqui.basic.email.EmailMessage')
-                    draft.setSequencedIdPrimary()
-                    draft.setFields({statusId: 'ES_DRAFT', emailAccountId: accountId, emailServerId: account.emailServerId,
-                        emailIdentityId: identity ? identity.emailIdentityId : null,
-                        fromAddress: identity?.emailAddress || account.emailAddress, fromName: identity ? (identity.displayName ?? null) : (account.accountName ?? null),
-                        fromUserId: ec.user.userId, toAddresses: to, subject: params.subject || 'unsubscribe', contentType: 'text/plain',
-                        bodyText: body, snippet: body.substring(0, 137), isRead: 'Y', messageDate: ec.user.nowTimestamp, hasAttachment: 'N'}, true, null, null)
-                    ec.transaction.runRequireNew(null, 'The unsubscribe message could not be made', () => draft.create())
-                    const sent = ec.service.sync().name('org.moqui.mail.EmailClientServices.deliver#DraftMessage')
-                            .parameters({emailMessageId: draft.emailMessageId, fromStatusIdList: ['ES_DRAFT']})
-                            .ignoreTransaction(true).requireNewTransaction(true).disableAuthz().call()
-                    if (ec.message.hasError()) return
-                    method = 'mailto'
-                    mailtoAddress = to
-                    sentEmailMessageId = draft.emailMessageId
-                    unsubscribed = sent.sent === true
-                    if (!unsubscribed) ec.message.addMessage(`The unsubscribe message to ${to} waits in the Outbox: ${sent.sendError}`, 'warning')
-                    return
-                }
+            if (ways.mail && level >= 2) {
+                const {to, subject, body} = ways.mail
+                const accountId = message.emailAccountId
+                const account = access.accountList.find((candidate) => candidate.emailAccountId === accountId)
+                const identities = Array.from(ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', accountId)
+                        .orderBy('emailIdentityId').list())
+                const domainOf = (address) => String(address || '').split('@').pop().trim().toLowerCase()
+                method = 'mailto'
+                mailtoAddress = to
+                mailtoSubject = subject
+                mailtoBody = body
+                mailtoOwnDomain = [account.emailAddress].concat(identities.map((one) => one.emailAddress)).some((one) => one && domainOf(one) === domainOf(to))
+                if (!allowMailto && !onlyMailto) return
+                // the identity the mail was sent to, else the default
+                const recipients = String([message.toAddresses, message.ccAddresses].filter((list) => list).join(',')).toLowerCase()
+                const identity = identities.find((candidate) => candidate.emailAddress && recipients.includes(String(candidate.emailAddress).toLowerCase()))
+                        || identities.find((candidate) => candidate.isDefault === 'Y') || identities[0] || null
+                const draft = ec.entity.makeValue('moqui.basic.email.EmailMessage')
+                draft.setSequencedIdPrimary()
+                draft.setFields({statusId: 'ES_DRAFT', emailAccountId: accountId, emailServerId: account.emailServerId,
+                    emailIdentityId: identity ? identity.emailIdentityId : null,
+                    fromAddress: identity?.emailAddress || account.emailAddress, fromName: identity ? (identity.displayName ?? null) : (account.accountName ?? null),
+                    fromUserId: ec.user.userId, toAddresses: to, subject: subject, contentType: 'text/plain',
+                    bodyText: body, snippet: body.substring(0, 137), isRead: 'Y', messageDate: ec.user.nowTimestamp, hasAttachment: 'N'}, true, null, null)
+                ec.transaction.runRequireNew(null, 'The unsubscribe message could not be made', () => draft.create())
+                const sent = ec.service.sync().name('org.moqui.mail.EmailClientServices.deliver#DraftMessage')
+                        .parameters({emailMessageId: draft.emailMessageId, fromStatusIdList: ['ES_DRAFT']})
+                        .ignoreTransaction(true).requireNewTransaction(true).disableAuthz().call()
+                if (ec.message.hasError()) return
+                sentEmailMessageId = draft.emailMessageId
+                unsubscribed = sent.sent === true
+                if (!unsubscribed) ec.message.addMessage(`The unsubscribe message to ${to} waits in the Outbox: ${sent.sendError}`, 'warning')
+                return
             }
-            if (web.length) {
+            if (ways.url && !onlyMailto) {
                 method = 'url'
-                url = https[0] || web[0]
+                url = ways.url
                 return
             }
             ec.message.addError(level < 2 ? `You may not send from email account ${message.emailAccountId}`

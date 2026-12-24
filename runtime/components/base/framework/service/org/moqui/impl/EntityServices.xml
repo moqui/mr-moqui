@@ -302,6 +302,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ==================================================== -->
 
     <service verb="export" noun="EntityDataSnapshot" transaction-timeout="3600">
+        <description>Write a snapshot of entity data to runtime/db/snapshot: every entity when none is named, and every
+            field for a holder of the sealed ADMIN_BACKUP_DOWNLOAD. Without it (or with no user) no restricted entity,
+            password or encrypted field is written and the file's name ends in -partial (Snapshots.js).</description>
         <in-parameters>
             <parameter name="fromDate" type="Timestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
@@ -318,10 +321,8 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 // the zip is runtime/db/snapshot/<baseFilename>.zip: one path segment, as import, download and delete
                 // check, never a path out of that directory (plans/archive/Security-Review-Low.md SEC-TLS-07, SEC-DAT-05)
-                if (baseFilename && !WebUtilities.isSafeSinglePathSegment(String(baseFilename))) {
-                    ec.message.addError(ec.l10n.localize("The snapshot name must be one file name, with no path"))
-                    return
-                }
+                const baseName = ec.resource.script("component://framework/service/org/moqui/impl/Snapshots.js").exportName(baseFilename)
+                if (!baseName) return
                 const edw = ec.entity.makeDataWriter()
 
                 if (fromDate) edw.fromDate(fromDate)
@@ -336,9 +337,6 @@ along with this software (see the LICENSE.md file). If not, see
                 edw.fileType(String(fileType))
                 edw.isoDateTime(isoDateTime)
                 edw.tableColumnNames(tableColumnNames)
-
-                let baseName = baseFilename
-                if (!baseName) baseName = `MoquiSnapshot-${ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd-HHmm')}`
 
                 if ("CSV" === fileType) filePerEntity = true
 
@@ -365,28 +363,47 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="recordsLoaded" type="Long"/>
-            <!-- each file that failed while the others loaded, as {location, reason}; each is an error too -->
+            <!-- each file that failed while the others loaded, as {location, reason}, and the records of each entity that
+                did, as {location, reason, records} with the first of them named in the reason; each is an error too -->
             <parameter name="failures" type="List"/>
+            <!-- each entity a snapshot does not load, as {entityName, records, reason}; a warning message lists them -->
+            <parameter name="skipped" type="List"/>
         </out-parameters>
         <actions>
-            <!-- a snapshot restores every record of any entity (memberships, sealed grants) and runs its service elements
-                as the load does: only a holder of the sealed ADMIN_BACKUP_DOWNLOAD, whom a whole backup already needs, loads
-                one (SEC-DAT-89); a job with no user is the scheduler's -->
+            <!-- a snapshot restores every record of any entity (accounts, memberships, sealed grants, jobs): only a holder of
+                the sealed ADMIN_BACKUP_DOWNLOAD, whom a whole backup already needs, loads one (SEC-DAT-89); a job with no
+                user is the scheduler's -->
             <if condition="ec.user.userId &amp;&amp; !ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')">
                 <return error="true" message="Importing a snapshot needs ADMIN_BACKUP_DOWNLOAD"/></if>
             <if condition="!WebUtilities.isSafeSinglePathSegment(zipFilename)">
                 <return error="true" message="Snapshot file not found"/></if>
+            <!-- whoever calls it confirms who they are; a run of its job carries the answer of the person who started it, and
+                the schedule's has nobody to ask (service/recent_auth.rs check_job_start) -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 const edl = ec.entity.makeDataLoader().dummyFks(dummyFks).useTryInsert(useTryInsert)
                         .disableEntityEca(disableEntityEca).disableAuditLog(disableAuditLog)
                         .disableFkCreate(disableFkCreate).disableDataFeed(disableDataFeed)
-                        .transactionTimeout(transactionTimeout)
+                        .transactionTimeout(transactionTimeout).restoreSnapshot(true)
                 edl.location(ec.factory.getRuntimePath() + "/db/snapshot/" + String(zipFilename))
-                // a file of the snapshot that could not be read or loaded is an error naming it and the loader's
-                // reason, so the import, its job run and the wrapped import fail rather than end clean (TOOL-UI-008)
+                // the snapshot loads in batches, each its own transaction: a record that does not load is left out and
+                // the rest goes on. A file that could not be read and the records of an entity that could not be loaded are
+                // an error with the loader's reason, so the import, its job run and the wrapped import fail rather than end
+                // clean (TOOL-UI-008); what a snapshot never loads is in a warning. The totals and that list come first:
+                // the record of a job run cuts a long text
                 failures = []
-                recordsLoaded = edl.load([], failures)
-                for (const failure of failures) ec.message.addError(ec.resource.expand('Could not load [${location}]: ${reason}', '',
+                skipped = []
+                recordsLoaded = edl.load([], failures, skipped)
+                const total = (rows) => rows.reduce((sum, row) => sum + Number(row.records || 0), 0)
+                const failed = total(failures), left = total(skipped)
+                ec.message.addMessage(ec.resource.expand('Loaded ${loaded} records of the snapshot. Not loaded: ${failed}, in the errors by entity. Left out by rule: ${left}. The results of the import have both lists uncut', '',
+                    {loaded: ec.l10n.format(recordsLoaded), failed: ec.l10n.format(failed), left: ec.l10n.format(left)}), failed || left ? 'warning' : 'info')
+                const byReason = new Map()
+                for (const row of skipped) byReason.set(row.reason, [...(byReason.get(row.reason) || []), `${row.entityName} (${ec.l10n.format(row.records)})`])
+                for (const [reason, names] of byReason) ec.message.addMessage(ec.resource.expand('Left out, ${reason}: ${names}', '',
+                    {reason: ec.l10n.localize(String(reason)), names: names.join(', ')}), 'warning')
+                for (const failure of failures) ec.message.addError(failure.records ? String(failure.reason) : ec.resource.expand('Could not load [${location}]: ${reason}', '',
                     {location: String(failure.location), reason: String(failure.reason)}))
                 // the sequence bank cache of Java; the port's bank is not a cache
                 if (ec.cache.cacheExists("entity.sequence.bank")) ec.cache.getCache("entity.sequence.bank").clear()

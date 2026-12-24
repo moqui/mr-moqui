@@ -88,6 +88,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PoolKey {
     program: String,
+    require_sandbox: bool,
     workers: usize,
     threads: u32,
     queue: usize,
@@ -177,6 +178,7 @@ fn pool_config(settings: &MediaSettings, presets: Vec<AdminPreset>, root_base: s
         hello_wait: HELLO_WAIT,
         thread: "moqui-media-helper".to_string(),
         root_base: Some(root_base),
+        require_sandbox: settings.require_sandbox,
     }
 }
 
@@ -209,6 +211,7 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
     let presets = presets(factory);
     let key = PoolKey {
         program,
+        require_sandbox: settings.require_sandbox,
         workers: settings.workers,
         threads: settings.threads,
         queue: settings.queue,

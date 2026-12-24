@@ -210,6 +210,10 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="initialTab" value="#change"/></if>
         <if condition="initialTab &amp;&amp; !initialTab.startsWith('#')"><set field="initialTab" from="'#' + initialTab"/></if>
 
+        <!-- the change form's box to end the account's keys too: ticked at first; after a refused change, or for the code,
+            as it was sent -->
+        <set field="endCredentialsTicked" from="ec.web.errorParameters?.initialTab != 'change' || ec.web.errorParameters.endCredentials == 'true'"/>
+
         <set field="secondFactorRequired" from="false"/>
         <if condition="ec.web.sessionAttributes.moquiPreAuthcUsername"><then>
             <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
@@ -247,6 +251,10 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NeedsSetupSection" condition="hasUserAccounts"><widgets>
                 <!-- primary scenario, main login screen -->
                 <render-mode><text type="html" location="component://webroot/screen/webroot/Login.html.fancy"/></render-mode>
+                <!-- the code of a lost factor's recovery, while the sign-in form asks for the factor's -->
+                <section name="LostFactorSection" condition="secondFactorRequired &amp;&amp; signInCode"><widgets>
+                    <render-mode><text type="html" location="component://webroot/screen/webroot/SecondFactorLost.html.fancy"/></render-mode>
+                </widgets></section>
                 <section name="InitialAdminDisabledSection" condition="initialAdminDisabled"><widgets>
                     <render-mode><text type="html"><![CDATA[<p class="muted center" id="InitialAdminDisabled">${html(disabledNote)}</p>]]></text>
                         <text type="tui"><![CDATA[[{"t":"text","id":"InitialAdminDisabled","style":"quote","text":${JSON.stringify(disabledNote)}}]]]></text></render-mode>

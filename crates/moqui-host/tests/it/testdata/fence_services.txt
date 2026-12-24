@@ -23,6 +23,7 @@ org.moqui.report.ReportServices: audit#Export copy#Definition create#Annotation 
 org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard recheck#MeetingBoards save#CollabDocument save#MeetingBoard
 org.moqui.resource.DavServices: serve#DavRequest
 org.moqui.resource.ElFinderServices: run#Command
+org.moqui.resource.MalwareServices: scan#File
 org.moqui.sftp.SftpMessageServices: poll#SystemMessageSftp send#SystemMessageSftp
 org.moqui.terminal.TerminalServices: expire#TerminalOsAccount open#TerminalSession revoke#TerminalSessionShare share#TerminalSession store#TerminalOsAccount update#TerminalSession wait#TerminalSession
 org.moqui.ui.NotificationServices: ack#Push delete#WebPushSubscription forget#UserWebPush register#PushDevice send#TestPush send#WebPush store#WebPushSubscription unregister#PushDevice
@@ -52,7 +53,7 @@ org.moqui.chat.ChatCommandServices: handle#NodeLine queue#NodeLine run#Help run#
 org.moqui.chat.ChatExpiryServices: wake#ChatExpiry
 org.moqui.chat.ChatKeyServices: derive#ChatStoreKey
 org.moqui.chat.ChatScheduleServices: queue#ReminderPush run#AsSender
-org.moqui.chat.MeshAdminServices: accept#Line create#CommandKey disable#AddressAdmin enable#AddressAdmin end#AdminTrust grant#AdminTrust lock#AllAddresses lock#Session unlock#Session
+org.moqui.chat.MeshAdminServices: accept#Line create#CommandKey disable#AddressAdmin enable#AddressAdmin end#AdminTrust end#DeviceCommandKey grant#AdminTrust lock#AllAddresses lock#Session unlock#Session
 org.moqui.chat.MeshClockServices: store#RadioClock
 org.moqui.chat.XmppServices: receive#QueuedStanza
 org.moqui.code.CommandServices: dispatch#Command dispatch#InternalCommand

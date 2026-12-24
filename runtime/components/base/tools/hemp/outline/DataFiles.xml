@@ -53,15 +53,17 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sxmz9" title="Snapshots">
         <element id="efgqh" kind="form" label="Export Snapshot">
             <interaction>entities to include or leave out, and dates</interaction>
-            <response>a job writes the snapshot in the background</response>
+            <response>a job writes the snapshot in the background, every record and field for one who may take a whole
+                backup and for anyone else a partial one, named so</response>
             <link type="designs" ref="story/WorkWithRecords#adjg8"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ExportData"/>
         </element>
         <element id="eycwu" kind="table" label="Current Snapshot Files">
             <shows>the snapshots kept, and what runs</shows>
             <interaction>one uploaded, downloaded, deleted or imported, with whether rules, the audit log and feeds
-                take part</interaction>
-            <response>the import runs in the background</response>
+                take part; only a partial one downloaded or deleted by who may not take a whole backup</interaction>
+            <response>an upload, a download and an import ask who has not signed in a moment ago to confirm it is them; the
+                import runs in the background, goes on past a record it cannot load, and says what it left out</response>
             <link type="designs" ref="story/WorkWithRecords#adjg8"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ImportForm"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#UploadSnapshot"/>

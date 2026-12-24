@@ -155,12 +155,41 @@ recipients:
    Each of these logs its own failure, and the message stays stored.
 
 The listener answers `250` when every account has it. When a store fails (the database is down, the account has no Inbox
-folder) or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
+folder), a malware scanner is set and does not answer, or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
 message the first time sees the same Message-ID and does not store it again. A message with no header fields is refused
 with `554`. In LMTP each recipient gets its own answer ([LMTP](#lmtp)).
 
 The `Received` field names the protocol (RFC 3848, RFC 6531): `ESMTP`, `ESMTPS` after STARTTLS, `LMTP`, `LMTPS`, and
 `UTF8SMTP`, `UTF8LMTPS` and so on for `SMTPUTF8` mail.
+
+### The malware scan
+
+A gateway that filters viruses refuses such mail before the server sees it. Where there is none, or for external accounts,
+set the server's own scanner ([Run-Deploy](../Run-Deploy.md#malware-scan)); it is off as shipped. Each file of a message, from the
+listener, a sync or an import, is then scanned before the message is stored, a rule reads it or it is filed. The message
+is never lost for it: a file the scan refuses is taken out, and a short text under its name with `.txt` after it says so
+in its place. The files of a message attached to it are scanned too, up to five messages deep: with a bad file in it, or one
+nested deeper, the attached message is taken out whole. The sender is told nothing.
+
+While the scanner does not answer, no message is taken: the listener answers `451` and the gateway tries again, and a sync
+or a poll stops at the message, leaves it on its server and starts with it the next time.
+
+A file can also take the scanner longer than `timeout-seconds`, whoever sends it. When the scanner answers a ping just after,
+the sync or the poll leaves that message for the next time and goes on with the others. In the third session that ends so,
+the message is taken with the text in the file's place, as for a refused one; the file is never let in. An IMAP sync counts the
+sessions on the folder (`EmailFolder.storeFailCount`, where the lowest such message is counted); a POP3 sync and
+`poll#EmailServer` count in memory, so a restart, or another member of a cluster, begins again. The listener answers `451`
+for such a file each time, and the gateway gives up as for any mail it cannot deliver.
+
+The files of one message have a time limit together too: 3 minutes in a sync, at the listener and in an import, 2 in
+`poll#EmailServer` (a fifth of the sync's lock and of the poll's transaction). A message past it is treated as one with such a
+file, and in the third session the files not scanned by then have the text without a scan. Once half of the session (7.5
+minutes, 5 in the poll) went by in scans, the messages with a file still to scan wait for the next session, not counted, and
+the others are taken.
+
+A message taken with the text for a file that was not scanned stays on its POP3 server, though the server is set to delete
+what is read: only there is the file. The sync does not read it again. `poll#EmailServer`, which keeps no list of what it read,
+does delete it.
 
 ### Mailbox quota
 
@@ -231,8 +260,9 @@ cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1). So is a message wh
 with a line that is neither a field nor the continuation of one.
 
 - **Hourly limits.** `smtp-server` `internet-messages-per-hour` (1000) and `internet-bytes-per-hour` (1073741824, 1 GiB)
-  limit the messages stored in an hour from one client address (IPv6 by its /64), over all its connections, and from
-  one envelope sender (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
+  limit the messages of an hour from one client address (IPv6 by its /64), over all its connections, each message
+  whose data was read, whether it was stored or refused; and the messages stored in an hour from one envelope sender
+  (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
   its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. Mail counts as its
   sender's only when SPF passed for it; other mail that names the sender counts by the network it comes from, with the
   same limits, and past them is answered `451 4.7.1` after its data. A message counts once,

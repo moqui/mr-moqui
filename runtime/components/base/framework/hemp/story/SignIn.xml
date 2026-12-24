@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
     </activity>
     <break/>
     <activity id="ax6sv" actors="User">
-        <action>records and ends their second factors</action>
+        <action>records and ends their second factors, and replaces one they lost</action>
     </activity>
     <activity id="aph84" actors="User">
         <action>creates a key for a program, with the scope and end it needs, and ends it</action>

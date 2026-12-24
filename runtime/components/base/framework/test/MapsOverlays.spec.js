@@ -566,6 +566,18 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
             .setAll({overlayId: out.added.overlayId, statusId: "MotRunning", tilesJobRunId: FAKE_RUN})
             .update()
         out.running = withConf("maps@max-features", "2", () => as(OWNER, () => invoke(S + "store#Overlay", pick)))
+        // with a second file of theirs being simplified a third waits for one to end, and is not kept
+        ec.artifactExecution.disableAuthz()
+        const second = ec.entity.makeValue("moqui.maps.MapOverlay")
+        second.setAll({ownerUserId: OWNER, driveId: drive.driveId, path: "Maps/overlays/second.geojson", label: "Second"})
+        second.setSequencedIdPrimary()
+        second.create()
+        make("moqui.maps.MapOverlayTiles", {overlayId: second.overlayId, statusId: "MotPending", tilesJobRunId: FAKE_RUN})
+        out.third = withConf("maps@max-features", "2", () =>
+            as(OWNER, () => invoke(S + "store#Overlay", {file: uploadedFile("third.geojson", geojson(3)), generalize: true}))
+        )
+        ec.artifactExecution.disableAuthz()
+        out.thirdKept = fileText(drive, "Maps/overlays/third.geojson") !== null
         ec.artifactExecution.disableAuthz()
         ec.entity.find("moqui.service.job.ServiceJobRun").condition("jobRunId", FAKE_RUN).deleteAll()
         out.ended = as(OWNER, () => invoke("org.moqui.maps.MapSourceServices.cancel#OverlayTiles", {overlayId: out.added.overlayId}))
@@ -586,6 +598,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         out.notWritable.reasonCode == "TILES_NOT_WRITABLE"
         out.revoked.status == 404
         out.running.reasonCode == "TILES_RUNNING"
+        out.third.applied == false && out.third.reasonCode == "TILES_RUNNING" && out.thirdKept == false
         out.ended.applied == true && out.endedRow.tilesStatusId == "MotCancelled"
     }
 })

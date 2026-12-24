@@ -28,6 +28,8 @@ use moqui_lib::object::Value;
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::resource::blob::{BlobInfo, BlobStore, Expected};
+use moqui_core::resource::malware;
+use moqui_core::resource::source::SourceReader;
 
 use super::{field, int, is_yes, long, millis, opt, word_of, yes_no, JOB_RUN, LOG_CHUNK, RUN_ARTIFACT, TEST_FAILURE};
 
@@ -180,7 +182,7 @@ fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, i
 ///
 /// # Errors
 ///
-/// For a cache of an untrusted run, a job with too many uploads, a body over the limit.
+/// For a cache of an untrusted run, a job with too many uploads, a body over the limit, a file the malware scan refuses.
 pub fn store(
     entity: &EntityFacade,
     run: &EntityValue,
@@ -297,6 +299,17 @@ pub fn store(
             })
         }
     };
+    // people read an artifact and a report, so the malware scan, when one is on, has a say before the row that names the
+    // blob; a cache goes back only to jobs of its repository
+    if upload.kind != Kind::Cache && malware::is_on() {
+        let place = format!("CI job {job_run_id}");
+        let file = malware::Incoming {
+            name: upload.name,
+            place: &place,
+            giver: malware::Giver::Caller,
+        };
+        malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))?;
+    }
     let now = super::now_millis();
     let retention = match upload.kind {
         Kind::Artifact => upload

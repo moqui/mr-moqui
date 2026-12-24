@@ -1268,6 +1268,26 @@ async fn internet_mode_limits_the_mail_of_an_hour_by_address_and_by_sender() {
     );
 }
 
+/// In internet mode a message that could not be stored just now is answered 451, and the sender's next try on the same
+/// connection is taken.
+#[tokio::test]
+async fn internet_mode_takes_a_message_again_after_a_temporary_failure() {
+    let mut internet = config("10.9.9.9");
+    internet.allowed = Vec::new();
+    internet.authserv_id = "mx.test".to_string();
+    internet.internet = Some(hourly(1000, 1 << 30));
+    let (address, _fake, _stop) = start(internet).await;
+    let mut client = hello(address, "").await;
+    assert_eq!(client.command("MAIL FROM:<ann@example.org>").await, "250 2.1.0 Ok");
+    assert_eq!(client.command("RCPT TO:<fail@example.com>").await, "250 2.1.5 Ok");
+    assert_eq!(client.command("DATA").await, "354 End data with <CR><LF>.<CR><LF>");
+    client
+        .send("From: ann@example.org\r\nSubject: Hi\r\n\r\nHello\r\n.\r\n")
+        .await;
+    assert_eq!(client.reply().await, "451 4.3.0 Message not stored, try again later");
+    send_one(&mut client, "ann@example.org", &["sales@example.com"]).await;
+}
+
 /// SEC-MAIL-07: an account over its mailbox quota is answered 452 4.2.2 at RCPT, which is not an error even in internet
 /// mode (the sender keeps the mail and tries again), and the message goes to the other recipients. A recipient whose
 /// paired node's queue is past its share for mail is answered 452 4.3.1 the same way (SEC-MAIL-86).

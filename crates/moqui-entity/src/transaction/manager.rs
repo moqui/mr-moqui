@@ -156,6 +156,8 @@ struct Inner {
     /// The managers one transaction spans, this one among them, in commit order ([`TransactionManager::link`]);
     /// empty when it spans this one alone. Weak, so linked managers do not keep each other's pools alive.
     linked: RwLock<Vec<Weak<Inner>>>,
+    /// The sim overlay's manager ([`TransactionManager::set_overlay`]).
+    overlay: AtomicBool,
 }
 
 struct LockHit {
@@ -186,6 +188,7 @@ impl TransactionManager {
                 use_statement_timeout: AtomicBool::new(false),
                 use_lock_track: AtomicBool::new(false),
                 linked: RwLock::new(Vec::new()),
+                overlay: AtomicBool::new(false),
             }),
         })
     }
@@ -466,13 +469,47 @@ impl TransactionManager {
         self.store_rollback(message.into(), Some(error))
     }
 
+    /// Mark this manager the sim overlay's, whose connections write in a sim.
+    pub(crate) fn set_overlay(&self) {
+        self.inner.overlay.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the connections handed out on this thread now only read: a sim is open and this is a manager of the
+    /// database itself ([`crate::entity::direct`]).
+    pub(crate) fn reads_only(&self) -> bool {
+        crate::entity::direct::reads_only() && !self.inner.overlay.load(Ordering::Relaxed)
+    }
+
+    /// `body` on `conn`, wrapped when [`Self::reads_only`].
+    fn hand_out<T, F>(&self, conn: &mut dyn DbConnection, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        if self.reads_only() {
+            body(&mut crate::entity::direct::ReadsOnly(conn))
+        } else {
+            body(conn)
+        }
+    }
+
     /// Checks out once per frame and reuses that connection.
     ///
     /// With no active frame, checks a connection out and returns it before this function returns.
     /// An open stream is that enlisted connection: this reuses it and does not check out another.
     /// An error from the closure marks the frame rollback-only. Later calls fail until rollback.
+    /// While a sim is open on this thread the connection only reads ([`crate::entity::direct`]).
     #[track_caller]
     pub fn with_connection<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        self.with_own_connection(|conn| self.hand_out(conn, body))
+    }
+
+    /// [`Self::with_connection`] for the entity layer's own statements, which its write gate let through: they write
+    /// in a sim too.
+    #[track_caller]
+    pub(crate) fn with_own_connection<T, F>(&self, body: F) -> Result<T, Error>
     where
         F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
     {
@@ -555,7 +592,7 @@ impl TransactionManager {
         self.absorb_deadline();
         if !self.has_active() {
             let mut pooled = self.inner.pool.checkout_ordinary()?;
-            let result = body(pooled.conn());
+            let result = self.hand_out(pooled.conn(), body);
             pooled.discard();
             return result;
         }
@@ -566,8 +603,17 @@ impl TransactionManager {
     }
 
     /// Reserve checkout. The closure begins and commits its own transaction, or stays autocommit.
-    /// Does not use the caller's enlisted connection.
+    /// Does not use the caller's enlisted connection. While a sim is open on this thread the connection only reads
+    /// ([`crate::entity::direct`]).
     pub fn with_reserve<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        self.with_own_reserve(|conn| self.hand_out(conn, body))
+    }
+
+    /// [`Self::with_reserve`] for the entity layer's own statements, as [`Self::with_own_connection`].
+    pub(crate) fn with_own_reserve<T, F>(&self, body: F) -> Result<T, Error>
     where
         F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
     {
@@ -592,7 +638,7 @@ impl TransactionManager {
     {
         let mut pooled = self.inner.pool.checkout_reserve()?;
         pooled.discard_on_return();
-        body(pooled.conn())
+        self.hand_out(pooled.conn(), body)
     }
 
     /// Parks the enlisted client on the frame, off the free list. Returns `false` when nothing is active. The linked
@@ -1829,6 +1875,25 @@ fn deadlines() -> &'static Mutex<HashMap<u64, DeadlineSlot>> {
 /// True when any manager has a frame on this thread, active or suspended.
 pub fn thread_in_transaction() -> bool {
     STACKS.with(|stacks| stacks.borrow().values().any(|frames| !frames.is_empty()))
+}
+
+/// True when a frame of any manager on this thread, active or suspended, holds a connection: one takes it at its first
+/// statement, not when it begins.
+pub fn thread_holds_connection() -> bool {
+    STACKS.with(|stacks| {
+        stacks
+            .borrow()
+            .values()
+            .flatten()
+            // one in use now is held
+            .any(|frame| frame.conn.try_borrow().map_or(true, |conn| conn.is_some()))
+    })
+}
+
+/// The time left to the transaction of this thread that ends first, of any manager, active or suspended; `None` with none.
+pub fn thread_time_remaining() -> Option<Duration> {
+    let deadline = STACKS.with(|stacks| stacks.borrow().values().flatten().map(|frame| frame.deadline).min());
+    deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
 }
 
 /// True on a target without threads, or when the entered context's factory uses the inline

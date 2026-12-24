@@ -36,28 +36,61 @@ class AutofillRulesTest {
 
     @Test
     fun aSaveRequestsSignInIsItsLastUsernameAndItsNewPasswordOverTheCurrentOne() {
-        val signIn = AutofillRules.pick(listOf(
-            AutofillRules.USERNAME to "ann@example.com",
-            AutofillRules.PASSWORD to "old secret",
-        ))!!
+        val signIn = AutofillRules.pick(listOf(listOf(
+            field(AutofillRules.USERNAME, "ann@example.com"),
+            field(AutofillRules.PASSWORD, "old secret"),
+        )))!!
         assertEquals("ann@example.com", signIn.username)
         assertArrayEquals("old secret".toCharArray(), signIn.password)
 
         // a change of password: the new one is saved; a sign-in over two screens: the first screen's username
         val change = AutofillRules.pick(listOf(
-            AutofillRules.USERNAME to " ann ",
-            AutofillRules.PASSWORD to "old",
-            AutofillRules.NEW_PASSWORD to "new one",
-            AutofillRules.NEW_PASSWORD to "",
+            listOf(field(AutofillRules.USERNAME, " ann ")),
+            listOf(
+                field(AutofillRules.PASSWORD, "old"),
+                field(AutofillRules.NEW_PASSWORD, "new one"),
+                field(AutofillRules.NEW_PASSWORD, ""),
+            ),
         ))!!
         assertEquals("ann", change.username)
         assertArrayEquals("new one".toCharArray(), change.password)
 
-        val noUser = AutofillRules.pick(listOf(AutofillRules.PASSWORD to "x"))!!
+        val noUser = AutofillRules.pick(listOf(listOf(field(AutofillRules.PASSWORD, "x"))))!!
         assertEquals("", noUser.username)
-        assertNull("no password, nothing to save", AutofillRules.pick(listOf(AutofillRules.USERNAME to "ann", AutofillRules.PASSWORD to null)))
-        assertNull(AutofillRules.pick(listOf(AutofillRules.PASSWORD to "x".repeat(AutofillRules.PASSWORD_MAX + 1))))
+        assertNull("no password, nothing to save",
+            AutofillRules.pick(listOf(listOf(field(AutofillRules.USERNAME, "ann"), field(AutofillRules.PASSWORD, null)))))
+        assertNull(AutofillRules.pick(listOf(listOf(field(AutofillRules.PASSWORD, "x".repeat(AutofillRules.PASSWORD_MAX + 1))))))
     }
+
+    @Test
+    fun theFieldsFilledAreThoseOfThePageInFocus() {
+        val page = AutofillRules.site("Shop.Example", "https")
+        val frame = AutofillRules.site("ads.example.net", "https")
+        val fields = listOf(
+            field(AutofillRules.USERNAME, "shop user", page),
+            field(AutofillRules.USERNAME, "frame user", frame),
+            field(AutofillRules.PASSWORD, "shop password", page, focused = true),
+        )
+        assertEquals(listOf("shop user", "shop password"), AutofillRules.inFocus(fields).map { it.value })
+        assertEquals("shop.example", AutofillRules.inFocus(fields).first().site?.domain)
+        // an app's own screen names no site; with nothing in focus it is the first field's page
+        val own = listOf(field(AutofillRules.USERNAME, "a"), field(AutofillRules.PASSWORD, "b"))
+        assertEquals(listOf("a", "b"), AutofillRules.inFocus(own).map { it.value })
+        assertNull(AutofillRules.site(" ", null))
+    }
+
+    @Test
+    fun aSignInOverTwoScreensIsSavedForThePasswordsSite() {
+        val saved = AutofillRules.pick(listOf(
+            listOf(field(AutofillRules.USERNAME, "ann", AutofillRules.site("www.shop.example", "https"))),
+            listOf(field(AutofillRules.PASSWORD, "secret", AutofillRules.site("login.shop.example", "https"))),
+        ))!!
+        assertEquals("ann", saved.username)
+        assertEquals("login.shop.example", saved.site?.domain)
+    }
+
+    private fun field(kind: String, value: String?, site: AutofillRules.Site? = null, focused: Boolean = false) =
+        AutofillRules.Field<CharSequence?>(kind, site, focused, value)
 
     @Test
     fun aPasswordGoesToRustAsItsUtf8Bytes() {

@@ -178,13 +178,21 @@ pub(crate) fn review_call(
     number: &str,
     decision: &str,
     text: &str,
+    head: &str,
 ) -> Call {
     let base = merge_request_path(via, repositories, repository_id, number);
+    // the head the reviewer read: an approval of another one is refused by the server
+    let head = if head.is_empty() { Json::Null } else { json!(head) };
     let body = match via {
-        Via::Framework => body(&[("decision", json!(decision)), ("note", json!(text))]),
+        Via::Framework => body(&[
+            ("decision", json!(decision)),
+            ("note", json!(text)),
+            ("expectedHeadCommitId", head),
+        ]),
         Via::Application(_) => body(&[
             ("decision", json!(decision)),
             ("body", json!(text)),
+            ("expectedHeadCommitId", head),
             ("sourceFormat", json!("markdown")),
             ("operationId", json!(client::operation_id())),
         ]),
@@ -620,7 +628,8 @@ fn resolve_review_thread(
     Ok(out)
 }
 
-/// `submit#Review`: a review of a merge request on the server: `approve`, `comment` or `request_changes`, with text.
+/// `submit#Review`: a review of a merge request on the server: `approve`, `comment` or `request_changes`, with text, and
+/// `headCommitId`, the head the reviewer read.
 fn submit_review(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -643,6 +652,7 @@ fn submit_review(
         &number,
         &decision,
         &text(parameters, "body"),
+        &text(parameters, "headCommitId"),
     );
     send(&hosted, &call)?;
     audit_git(

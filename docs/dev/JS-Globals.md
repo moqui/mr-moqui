@@ -311,6 +311,7 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
 | `call(name, parameters)`, `checkedCall(name, parameters)` | Call with service authorization, throwing any errors recorded in the message facade |
 | `probe(name, parameters)`, `checkedProbe(name, parameters)` | The same call in its own transaction and error frame, restoring the caller's errors even on a refusal |
+| `uncheckedCall(name, parameters)`, `uncheckedProbe(name, parameters)` | The two calls with authorization off for that one call, the user kept: for a write the service has checked itself, which the entity filters of the user's grant need not admit |
 | `errorsError()` | The errors left on the message facade as an error to throw |
 
 Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` and `rowsIn` turn authorization off and
@@ -396,7 +397,7 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | Member | |
 |---|---|
 | `encodeHtml(text)` | HTML-escaped text: `& < > " '` and `{`, which is `&#123;` so that `{{ }}` in the text is not an expression of a qvt page (a Vue template); it reads as `{` in HTML text and attributes. Null is `""` |
-| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs |
+| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs: for text in the script of an attribute, such as `@click="$root.setUrl('...')"`, where the HTML escapes are read back before the script is |
 | `fieldValuesEncodeHtmlJsSafe(map)` | The map as a JavaScript object literal with its values escaped that way; `"null"` for what is not a map |
 | `ipMatches(patterns, address)` | The address matches one of the patterns. No patterns matches every address |
 | `isSafeSinglePathSegment(text)` | The text is one path segment of URL-safe characters |
@@ -426,13 +427,15 @@ throws, so the write fails.
 | `assertTranslation(original, localized)` | Throws for a translation that adds a `${}` expression to its original, or a message key's template that holds one, unless the user has `DATABASE_ADMIN` |
 | `assertStoredExpression(text, what)` | Throws for a stored expression that is not empty unless the user has `DATABASE_ADMIN`: a filter map, an apply or attachment condition, an identity mapping's expression, a database form's condition |
 | `assertFormAttribute(attributeName, value)` | Throws for a database form field's attribute that is not data (a text that is shown, a number, a flag, a date type or format) unless the user has `DATABASE_ADMIN` ([Db-Forms](../ui/Db-Forms.md#text-and-expressions)) |
+| `assertJobChange(jobName, serviceName, parameterName, parameterValue)` | Throws when the signed-in user has no recent sign-in and the job imports a data snapshot, as it is stored or with the service or the parameter given ([Recent-Auth](../security/Recent-Auth.md)) |
+| `jobAsksRecentAuth(jobName)` | Whether starting or changing the job asks a person for a recent sign-in: true for one that imports a data snapshot |
 | `privilegedGroups()` | The effective privileged group ids, sorted |
 | `sealedPermissions()` | The effective sealed permission ids, sorted |
 | `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. It checks no authority: the caller does |
 | `seedLoadRunning()` | Whether a seed or install load runs here (an entity data load of a location that does not restrict sensitive entities: the CLI's, a deploy's, a component's data files), not a Tools load, an entity sync or a load of a request's text. The endpoint-change rule (`admin/EndpointSecrets.js`) lets only such a load keep a stored secret beside a new address |
 | `assertUsernameFree(username, userId)` | The `UserAccountCanonicalUsername` rule's check of a write of a username: its canonical form (NFKC, trimmed, case folded; [Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)) to store, or null for a name that collides with another account's during a seed or install load (no account of that form then keeps one). Throws when another account has the form outside such a load |
 | `assertCanonicalForm(username, canonicalUsername)` | The same rule's check of a write that gives `canonicalUsername` without the username (the framework's fill or clear of it): it must be the username's canonical form, or null. Throws otherwise |
-| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access` and `privileged_member`; another kind throws |
+| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access`, `privileged_member` and `factor_recovery`; another kind throws |
 
 ## MNode
 

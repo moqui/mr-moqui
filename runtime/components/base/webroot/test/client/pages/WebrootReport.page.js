@@ -1232,7 +1232,7 @@ test("an id or a name in a printed report's text names nothing of its page", asy
         assert.equal(window.moquiReportError, undefined);
         const link = place.querySelector(".report-text a");
         assert.equal(place.querySelector(".report-text strong").textContent, "Sales");
-        assert.equal(link.id, "user-content-moquiPrintNamed");
+        assert.ok(!link.hasAttribute("id") && !link.hasAttribute("name"));
         assert.equal(window.moquiPrintNamed, undefined);
     } finally {
         place.remove();

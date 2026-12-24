@@ -20,6 +20,7 @@ pub mod canonical;
 pub mod device;
 mod factor;
 mod filter;
+mod kept;
 mod login;
 mod password;
 pub(crate) mod policy;
@@ -29,6 +30,7 @@ mod screen;
 pub mod session;
 mod setup;
 pub mod signin_core;
+mod standing;
 mod system;
 mod totp;
 mod visit;
@@ -41,8 +43,8 @@ pub(crate) use system::{in_own_scope, system_scope_allowed};
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};
 pub(crate) use authz::{
-    denied, denied_by_record, entity_permitted, grant_not_ended, grant_open, is_authz_entity, is_permitted,
-    note_entity_write, permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
+    denied, denied_by_record, grant_not_ended, grant_open, is_authz_entity, is_permitted, note_entity_write,
+    permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]
@@ -54,13 +56,18 @@ pub use factor::{
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
-pub(crate) use filter::{apply_view_filters, document_unheld_entity};
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub(crate) use filter::{
+    apply_view_filters, document_unheld_entity, outside_write, permitted_unfiltered, write_filter,
+};
+pub(crate) use login::client_ip;
 pub(crate) use login::end_replaced_keys;
 pub(crate) use login::login_user_local;
 pub(crate) use login::make_access_token;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth;
+#[cfg(test)]
+pub(crate) use login::note_recent_auth_at;
 pub use login::stamp_value;
 pub use login::RENEWED_MARK;
 pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
@@ -79,7 +86,7 @@ pub use login::{
     scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, ACCOUNT_KEY_SCOPE, KEY_SCOPES, MCP_GRANT_MARK,
     MCP_KEY_SCOPE,
 };
-pub use login::{check_counted_code, count_failed_login, take_factor_code};
+pub use login::{check_counted_code, check_counted_recovery_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
 pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub use login::{now_effective_millis, value_millis};
@@ -88,7 +95,7 @@ pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::{log_sign_in_settings, password_acceptable};
-pub(crate) use pre_authc::{keep_password_proof, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
+pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
@@ -107,6 +114,7 @@ pub use session::{
 };
 pub use session::{derived_cookie_key, purpose_keys};
 pub use session::{login_key_id, login_key_kind};
+pub use standing::PasswordStanding;
 pub use visit::record_visit;
 
 /// The minimums of the password policy.
@@ -161,9 +169,19 @@ pub(crate) fn stored_password_matches(
 
 /// Run `work` as the user `user_id`, with authorization on: in a context of its own, entered on this thread, so it
 /// shares the caller's transaction but not the caller's user, authorization or messages. None when there is no
-/// context or the user is not found. For deciding what another user may see or do (the chat record rule, the
-/// approvals a merge request counts).
+/// context, the user is not found, or their account is closed ([`user_account_closed`]: disabled for good or past its
+/// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
+/// another user may see or do (the chat record rule, the approvals a merge request counts).
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, false, work)
+}
+
+/// [`as_user`] for a closed account too: only for what its user held, asked to hand over what they left.
+pub fn as_user_even_closed<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, true, work)
+}
+
+fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> Option<T> {
     use crate::context::ExecutionContext;
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
@@ -174,6 +192,7 @@ pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
             .and_then(|find| find.eq("userId", moqui_lib::object::Value::string(user_id)).one())
     };
     let username = match account {
+        Ok(Some(account)) if !even_closed && login::account_closed(&account, login::now_millis()) => None,
         Ok(Some(account)) => account
             .get("username")
             .map(moqui_lib::object::to_plain_string)

@@ -62,6 +62,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "hasPermission", [Value], None, has_permission),
         method!("ec.user", "isInGroup", [Value], None, is_in_group),
         method!("ec.user", "heldBeyond", [Text], None, held_beyond),
+        method!("ec.user", "operatorUid", [], None, leaf, operator_uid),
         method!("ec.user", "isPermissionWithheld", [Text], None, is_permission_withheld),
         method!(
             "ec.user",
@@ -91,6 +92,14 @@ pub(super) static USER: HostClass = HostClass {
             None,
             check_counted_code
         ),
+        method!(
+            "ec.user",
+            "checkCountedRecoveryCode",
+            [OptNullableText, OptNullableText, OptNullableText],
+            None,
+            check_counted_recovery_code
+        ),
+        method!("ec.user", "openFactorEnrolment", [Text], None, open_factor_enrolment),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
         method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
         method!("ec.user", "accountOpen", [Text], None, account_open),
@@ -606,6 +615,13 @@ fn held_beyond(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
+/// `ec.user.operatorUid()`: the system user of the `moqui operator` command this service runs for, or null. Nothing but
+/// that command's own call sets it ([`crate::service::call_as_operator`]).
+fn operator_uid(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let uid = ExecutionContext::with_current(ExecutionContext::operator).flatten();
+    Ok(uid.map_or(Ret::Value(Value::Null), |uid| Ret::from(f64::from(uid))))
+}
+
 /// The group ids as a list, so the result works as the `from` of an `in` condition.
 fn group_id_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = if call.passed(0) {
@@ -714,12 +730,13 @@ fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.user.preAuthenticated(step)`: the user this session may take `step` for (`signIn`, the code that finishes a
-/// sign-in; `passwordChange`, the code that stands in for the old password), by what it proved before
+/// sign-in; `passwordChange`, the code that stands in for the old password; `enrol`, the first code of the factor a
+/// recovery sets up), by what it proved before
 /// ([`crate::user::pre_authenticated`]): `{userId, username, proof}`, or null.
 fn pre_authenticated(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text(0).unwrap_or_default();
     let step = crate::user::Step::of(name)
-        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn or passwordChange")))?;
+        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn, passwordChange or enrol")))?;
     let Some(waiting) = crate::user::pre_authenticated(step).map_err(|err| user_error(&err))? else {
         return Ok(None::<String>.into());
     };
@@ -752,8 +769,26 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     text_or_null(crate::user::check_counted_code(&user_id, &code))
 }
 
-/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
-/// ([`crate::user::count_failed_login`]).
+/// `ec.user.checkCountedRecoveryCode(userId, code, siteId)`: the code of a recovery of a lost factor, behind
+/// the same gate and counted when wrong ([`crate::user::check_counted_recovery_code`]): the recovery's id, else null.
+fn check_counted_recovery_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text takes no code (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    let user_id = call.text_or_empty(0);
+    let code = call.text_or_empty(1);
+    let site_id = call.text_or_empty(2);
+    text_or_null(crate::user::check_counted_recovery_code(&user_id, &code, &site_id))
+}
+
+/// `ec.user.openFactorEnrolment(userId)`: once a recovery's code was taken, the session's sign-in of that account, which
+/// waits for its second factor, becomes the setting up of a new one ([`crate::user::open_enrolment`]).
+fn open_factor_enrolment(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text does not change who it runs as (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    crate::user::open_enrolment(call.text(0).unwrap_or_default()).map_err(|err| user_error(&err))?;
+    Ok(Ret::Undefined)
+}
+
 /// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in core reads it for a
 /// credential that is not the password (not disabled for good, not past its end date, not a display account, no
 /// password change owed; a lock window of the password does not stop it), changing nothing
@@ -782,6 +817,8 @@ fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
     )))
 }
 
+/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
+/// ([`crate::user::count_failed_login`]). Refused in a sim.
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::count_failed_login(&call.text_or_empty(0))
         .map(|()| Ret::Undefined)

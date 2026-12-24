@@ -80,6 +80,9 @@ function requesterKey() {
    sign-ins and second-factor steps stay well inside both. A code asked for ('code') counts per requester here; what one
    account may have sent is send#ExternalAuthcCode's own limit. */
 const THROTTLE = {
+    // the recovery of a lost factor, apart from registration's checks, which would else hold up a Cancel
+    factorStep: { requester: 20 },
+    factorRequest: { requester: 5, message: 'Wait before asking for another link' },
     verification: { requester: 20 },
     code: { requester: 20, message: 'Wait before asking for another code' },
     session: {
@@ -632,6 +635,43 @@ function exchangeSso(p) {
     row.update()
     return { ...issueDelegation(p), authenticated: true, verified: verified() }
 }
+/* The recovery of a lost second factor on a PASS site (org.moqui.impl.FactorRecoveryServices, docs/security/Factor-Recovery.md),
+   by action. siteId and pageUrl (the site's own page, which the mails link to) come from the authority, never from the
+   visitor. Every answer but a right code's is the same whoever asks: whether an account may recover is not told. */
+function manageFactorRecovery(p) {
+    const recovery = (verbNoun, parameters) => {
+        const out = ec.service.sync().name('org.moqui.impl.FactorRecoveryServices.' + verbNoun).parameters(parameters).call()
+        if (ec.message.hasError()) {
+            ec.message.clearErrors()
+            fail('Unprocessable', ec.l10n.localize('The recovery did not go on: start again'))
+        }
+        return out || {}
+    }
+    if (p.action === 'request') {
+        throttle('factorRequest')
+        recovery('request#CustomerRecovery', { siteId: p.siteId, pageUrl: p.pageUrl })
+        return { requested: true }
+    }
+    if (p.action === 'start') {
+        throttle('factorStep')
+        return recovery('start#CustomerRecovery', { token: p.token, siteId: p.siteId })
+    }
+    if (p.action === 'cancel') {
+        throttle('factorStep')
+        return recovery('cancel#ByLink', { token: p.token })
+    }
+    if (p.action === 'use') {
+        throttle('session', ec.web?.sessionAttributes?.moquiPreAuthcUsername || null)
+        return recovery('use#RecoveryCode', { code: p.code, siteId: p.siteId })
+    }
+    if (p.action === 'enrolment') return recovery('get#Enrolment', { issuer: p.issuer, pageUrl: p.pageUrl })
+    if (p.action === 'confirm') {
+        throttle('factorStep')
+        const out = recovery('confirm#Enrolment', { code: p.code })
+        return out.signedIn ? { ...out, authenticated: true, verified: verified() } : out
+    }
+    fail('Unprocessable', ec.l10n.localize('Unsupported account security action'))
+}
 function execute(op, p) {
     const was = ec.artifactExecution.disableAuthz()
     try {
@@ -675,6 +715,7 @@ function execute(op, p) {
                 message: ec.l10n.localize('If eligible, recovery instructions will be sent.'),
             }
         }
+        if (op === 'manageFactorRecovery') return manageFactorRecovery(p)
         if (op === 'manageAccount') {
             const ua = ec.user.userAccount
             if (!ua) fail('AuthenticationRequired', ec.l10n.localize('Sign in to continue'))

@@ -141,6 +141,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 text="${review?.memberCount} current member(s). ${review?.summary}."/>
                         <label type="p" style="text-warning" condition="review?.allowed &amp;&amp; review.changed &amp;&amp; review.callerAdmitted === false"
                                 text="You would not be admitted from your own address as a member of this group."/>
+                        <label type="p" style="text-warning" condition="reviewGroupId === 'ALL_USERS' &amp;&amp; reviewFactor === 'Y'"
+                                text="Everyone owes a second factor then, a site's customers included, and none of them can replace a lost one themselves: an administrator has to verify each person."/>
                         <label type="p" style="text-caption m-muted" condition="review?.allowed &amp;&amp; review.changed"
                                 text="Administrators who can still sign in after the change: ${review?.pathsAfter} (now ${review?.pathsBefore})."/>
                         <section name="RuleConfirm" condition="canManage &amp;&amp; review?.allowed &amp;&amp; review.changed">

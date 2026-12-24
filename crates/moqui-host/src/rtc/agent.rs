@@ -26,8 +26,9 @@
 //!   and held here; at most [`LEAD`] frames wait in the source, so a `clear` drops at most that much that was already
 //!   on its way;
 //! - the worker's JSON messages go, in order, to the leg's event service (`eventService`, `events` filter) on the
-//!   service pool, and the ones named in `roomEvents` go to every leg of the call as `{rtc: 'agent', leg, event}`
-//!   (mouth shapes for a talking avatar, `clear`, `barge`), their times moved to the leg's played clock; a
+//!   service pool (one the conf lists: [`takes_event_service`]), and the ones named in `roomEvents` go to every leg of
+//!   the call as `{rtc: 'agent', leg, event}` (mouth shapes for a talking avatar, `clear`, `barge`), their times moved to
+//!   the leg's played clock; a
 //!   `{rtc: 'agent', leg, clock: {playedMs, queuedMs}}` frame goes out each [`CLOCK_EVERY`] while the agent speaks;
 //! - the worker's `clear` drops what is held here and queued in the source (barge-in);
 //! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
@@ -53,6 +54,7 @@ use moqui_lib::sync::lock;
 use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
 use moqui_rtc::audio::{FRAME, FRAME_MS};
+use moqui_rtc::LegKey;
 use serde_json::{json, Value as Json};
 
 use super::media::{Kinds, PcmSource};
@@ -98,7 +100,7 @@ pub(crate) struct StartOptions {
     pub call: String,
     /// The agent's `callLegId`, its id in the room.
     pub leg: String,
-    /// Called with `{callSessionId, callLegId, event}` for each event in `events`.
+    /// Called with `{callSessionId, callLegId, event}` for each event in `events`; one [`takes_event_service`] takes.
     pub event_service: Option<String>,
     /// More fields of the worker's `session.start` (its rates are this side's).
     pub session: serde_json::Map<String, Json>,
@@ -114,8 +116,11 @@ enum AgentCommand {
     Stop,
 }
 
-fn running() -> &'static Mutex<HashMap<String, Sender<AgentCommand>>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, Sender<AgentCommand>>>> = OnceLock::new();
+/// The agents that run here, by the room and the leg: a paired node's leg ids are another database's.
+type Running = HashMap<LegKey, Sender<AgentCommand>>;
+
+fn running() -> &'static Mutex<Running> {
+    static RUNNING: OnceLock<Mutex<Running>> = OnceLock::new();
     RUNNING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -165,18 +170,59 @@ pub(crate) fn endpoint(property: &dyn Fn(&str) -> String) -> Result<(String, Opt
     ))
 }
 
-/// Starts the agent of a leg on this node (one running for the leg already is left as it is).
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options: StartOptions) {
+/// Whether the agent of a call of `room` may have `service` for its events, as a message names it and it is called as
+/// internal work. For this server's own call: one of `calls/agent@event-services` or `calls/agent@services`. For a paired
+/// node's call (`startAgent` came over its link): only a service this node's conf delegates, which runs on that node.
+fn takes_event_service(factory: &ExecutionContextFactory, room: &str, service: &str) -> bool {
+    use moqui_core::edge::owner::Owner;
+    match moqui_core::edge::media::room_owner(room) {
+        Owner::Paired(_) => moqui_core::edge::delegate::delegates_name(factory, service),
+        Owner::Own => ["calls/agent@event-services", "calls/agent@services"]
+            .iter()
+            .any(|name| {
+                moqui_core::context::conf_env::setting_or_property(name)
+                    .split(',')
+                    .any(|listed| listed.trim() == service)
+            }),
+    }
+}
+
+/// Starts the agent of a leg on this node (one running for the leg already is left as it is). An event service that
+/// [`takes_event_service`] refuses: the agent does not start, and leaves the call.
+pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, mut options: StartOptions) {
+    if let Some(service) = options.event_service.as_deref() {
+        if !takes_event_service(factory, room, service) {
+            tracing::warn!(
+                "call agent of leg {} did not start: its event service {service} is not one this node's conf lists",
+                options.leg
+            );
+            super::note(
+                factory,
+                room,
+                LEAVE_SERVICE,
+                vec![
+                    ("callLegId", Value::string(&options.leg)),
+                    ("reason", Value::string("eventServiceRefused")),
+                ],
+            );
+            return;
+        }
+    }
+    // a paired node's user is no user here: the calls of its agent's models count against none
+    if moqui_core::edge::media::room_owner(room) != moqui_core::edge::owner::Owner::Own {
+        options.user = None;
+    }
+    let key = LegKey::new(room, &options.leg);
     let mut table = lock(running());
-    if table.contains_key(&options.leg) {
+    if table.contains_key(&key) {
         return;
     }
     let (commands, inbox) = mpsc::channel();
-    table.insert(options.leg.clone(), commands);
+    table.insert(key.clone(), commands);
     drop(table);
     let factory = Arc::clone(factory);
     let room = room.to_string();
-    let leg = options.leg.clone();
+    let started = key.clone();
     let spawned = std::thread::Builder::new()
         .name("moqui-rtc-agent".to_string())
         .spawn(move || {
@@ -188,7 +234,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                     code.to_string()
                 }
             };
-            lock(running()).remove(&options.leg);
+            lock(running()).remove(&started);
             events.send_last(json!({"type": "agent.ended", "reason": reason}));
             drop(events);
             if reason != "stopped" {
@@ -204,28 +250,29 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
             }
         });
     if let Err(err) = spawned {
-        tracing::error!("call agent of leg {leg} did not start, the thread did not: {err}");
-        lock(running()).remove(&leg);
+        tracing::error!("call agent of leg {} did not start, the thread did not: {err}", key.leg);
+        lock(running()).remove(&key);
     }
 }
 
-/// Whether an agent of `leg` runs on this node: a voice agent's leg, which the call's captions do not transcribe.
-pub(crate) fn is_running(leg: &str) -> bool {
-    lock(running()).contains_key(leg)
+/// Whether an agent of `room`'s leg `leg` runs on this node: a voice agent's leg, which the call's captions do not
+/// transcribe.
+pub(crate) fn is_running(room: &str, leg: &str) -> bool {
+    lock(running()).contains_key(&LegKey::new(room, leg))
 }
 
-/// Sends a JSON message to a leg's worker. Err `notRunning` when no agent of the leg runs here.
-pub(crate) fn send(leg: &str, message: &Json) -> Result<(), &'static str> {
+/// Sends a JSON message to the worker of `room`'s leg `leg`. Err `notRunning` when no agent of the leg runs here.
+pub(crate) fn send(room: &str, leg: &str, message: &Json) -> Result<(), &'static str> {
     let table = lock(running());
-    let commands = table.get(leg).ok_or("notRunning")?;
+    let commands = table.get(&LegKey::new(room, leg)).ok_or("notRunning")?;
     commands
         .send(AgentCommand::Send(message.to_string()))
         .map_err(|_| "notRunning")
 }
 
-/// Stops a leg's agent.
-pub(crate) fn stop(leg: &str) {
-    if let Some(commands) = lock(running()).remove(leg) {
+/// Stops the agent of `room`'s leg `leg`.
+pub(crate) fn stop(room: &str, leg: &str) {
+    if let Some(commands) = lock(running()).remove(&LegKey::new(room, leg)) {
         let _ = commands.send(AgentCommand::Stop);
     }
 }
@@ -259,7 +306,8 @@ impl EventSink {
                     let done = factory.service_pools().call(move || {
                         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
                         moqui_core::edge::owner::with(owner, || {
-                            moqui_core::service::sync(&service, &parameters).map(|_| ())
+                            // one that a paired node named runs there or not at all
+                            moqui_core::edge::delegate::sync_for_owner(&service, &parameters).map(|_| ())
                         })
                     });
                     if let Err(err) = done {
