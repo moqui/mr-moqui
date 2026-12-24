@@ -667,20 +667,21 @@ pub(crate) fn is_same_origin_redirect(url: &str, configured_host: Option<&str>) 
     if url.starts_with('/') {
         return true;
     }
-    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+    // read as a browser reads it, by the parser every outbound call uses (OWASP ASVS 1.5.3)
+    let Some(parts) = moqui_lib::net::url_parts(url) else {
         return false;
     };
+    if !matches!(parts.scheme.as_str(), "http" | "https") || parts.user_info.is_some() {
+        return false;
+    }
     let configured = configured_host.map_or_else(configured_webapp_host, str::to_string);
-    let configured = host_without_port(configured.trim()).to_string();
-    if configured.is_empty() {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return false;
-    }
-    let host = authority.split(':').next().unwrap_or("");
-    !host.is_empty() && host.eq_ignore_ascii_case(&configured)
+    let configured = host_without_port(configured.trim())
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    parts
+        .host
+        .is_some_and(|host| !configured.is_empty() && host.eq_ignore_ascii_case(&configured))
 }
 
 /// Keep the request and its raw body for a web script's `request`. The parsed parameters are already in the slot.
