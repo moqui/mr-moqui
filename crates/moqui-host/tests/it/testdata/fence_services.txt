@@ -76,6 +76,7 @@ org.moqui.maps.GeoDataServices: cancel#GeoDataImport normalize#PostalCode remove
 org.moqui.maps.MapSourceServices: convert#Overlay generalize#Overlay
 org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision cancel#RecoveryAction create#Incident create#IngestKey detect#Regressions receive#BrowserReplay receive#BrowserTelemetry refuse#RecoveryDecision revoke#IngestKey set#RecoveryStop store#RecoveryAdapter store#RecoveryPolicy update#Incident update#Regression
 org.moqui.monitor.TelemetryServices: clean#TelemetryData partition#TelemetryTables rollup#Metrics run#Checks
+org.moqui.resource.MalwareServices: hold#ArrivedFile
 org.moqui.resource.ResourceServices: gc#ContentBlobs migrate#DbResourceBlobs upload#RichTextImage
 org.moqui.resource.SpreadsheetServices: calculate#Spreadsheet load#SpreadsheetEntity
 org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit update#VaultHeader update#VaultItem update#VaultSecretWrap
