@@ -2137,7 +2137,8 @@ recovery bundle, so make the bundle again after each `rotate-root`. With no seal
 command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the
 seal from before opens. A secret that reads so is not used: the
 message, connection, mail server or payment file that needs it stops with an error naming the record, until the secret
-is set again.
+is set again. An identification, card or account number is shown as not readable, and a tax form, a wage statement or a
+person's pay calculation that needs one, or a tax profile, that does not open is refused until it is entered again.
 
 The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
 (`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file
