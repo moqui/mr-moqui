@@ -393,7 +393,8 @@ mail of its sync window, `EmailAccount.syncWindowDays` (empty or 0 for all mail;
   message with neither, or whose dates do not parse, is taken as inside the window. A message that arrived before the
   window is skipped, not an end: a message dated long ago does not hide the mail below it. Ten such messages in a row
   end the scan, as arrival times are in order but for a few out of place (a relay's clock, a message delivered again),
-  so a session reads at most ten headers past the window's mail. A skipped message stays new and is read again at the
+  so a session reads at most ten headers past the window's mail. One whose only date is its sender's is not one of the
+  ten: 200 in a row with those end the scan too, so a server that writes no `Received:` costs a session at most that. A skipped message stays new and is read again at the
   next sync. A server that answers `TOP` with `-ERR` (TOP is optional in RFC 1939) gets no window: its new mail is
   fetched whatever its age, with a warning. A connection that fails during the scan fails the sync, as any POP3 error
   does.

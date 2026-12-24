@@ -1419,7 +1419,7 @@ fn pop3_fetches_by_uidl_and_deletes_only_when_told() {
 /// POP3 within the account's sync window: each new message's arrival by `TOP n 0`, newest first, its topmost Received
 /// else its Date, one with neither taken as inside the window. A message that arrived before the window is skipped, not
 /// an end: one whose sender dated it long ago but that arrived now is fetched, and one dated old above the window's mail
-/// does not hide it; ten older in a row end the scan. A message over the largest size is skipped with no TOP. A message
+/// does not hide it; ten that arrived before it in a row end the scan, those only their sender dated old not counted. A message over the largest size is skipped with no TOP. A message
 /// already synced is not read again, and one before the window is never retrieved.
 #[test]
 fn pop3_fetches_only_the_mail_in_the_sync_window() {
@@ -1460,7 +1460,7 @@ fn pop3_fetches_only_the_mail_in_the_sync_window() {
     for index in 2..=11 {
         pop.add(
             &format!("before{index}"),
-            &dated(&format!("before{index}"), 40 + index, None, "o"),
+            &dated(&format!("before{index}"), 40 + index, Some(40 + index), "o"),
         );
     }
     pop.add("recent", &dated("recent", 5, None, "r"));
@@ -1516,7 +1516,8 @@ fn pop3_fetches_only_the_mail_in_the_sync_window() {
     assert_eq!(count("TOP 13 0"), 1, "{log:?}");
     assert_eq!(count("TOP 15 0"), 2, "{log:?}");
     assert_eq!(count("TOP 3 0"), 2, "{log:?}");
-    assert_eq!(count("TOP 2 0"), 1, "the second sync's run of ten ends at 3: {log:?}");
+    // the one above them only its sender dated old is not one of the ten
+    assert_eq!(count("TOP 2 0"), 2, "{log:?}");
     assert_eq!(count("TOP 1 0"), 0, "{log:?}");
     for number in [1, 2, 15] {
         assert_eq!(count(&format!("RETR {number}")), 0, "{log:?}");
