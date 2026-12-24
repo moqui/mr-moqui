@@ -117,6 +117,7 @@ pub(crate) fn rewrap(old: &SealFile, old_root: &RootKey, new: &mut SealFile, new
     };
     let rewrap_keyring = |sealed: &SealedValue| super::keyring::rewrap_key(sealed, old_root, new_root);
     let mut previous = vec![PreviousKeys {
+        root_id: old.root_id.clone(),
         keyring: old
             .keyring
             .as_ref()
@@ -128,6 +129,7 @@ pub(crate) fn rewrap(old: &SealFile, old_root: &RootKey, new: &mut SealFile, new
     // a root key replaced again before the rows were all moved
     for before in &old.previous {
         previous.push(PreviousKeys {
+            root_id: before.root_id.clone(),
             keyring: before.keyring.as_ref().map(rewrap_keyring).transpose()?,
             secret_value_key: before.secret_value_key.as_ref().map(rewrap_values).transpose()?,
             switched: before.switched,

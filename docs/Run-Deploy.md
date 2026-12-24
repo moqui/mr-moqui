@@ -1967,7 +1967,10 @@ its root alone), export its recovery bundle, and on each other member restore th
 (`init --from`), `unseal --recovery` and `rekey` to that member's own method. While a live member has not been restored,
 the keyring's rows and the stored secrets stay under the keys before, which every member opens, and the log names it
 every ten minutes; `rotate --emergency` is refused until then, as what it made would still open with the old root's
-keys, and with `--force` too it does not wait: the members not restored read no key until they are. A coordinated rotation across live
+keys, and with `--force` too it does not wait: the members not restored read no key until they are. A server that still has
+the seal from before, live or started later, does not take the rows it cannot open for lost ones: the database names the
+root key its rows are under, and that server refuses to use the keyring, to make a key and to write a stored secret,
+naming the recovery bundle. A coordinated rotation across live
 members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
 built (plans/archive/Sealed-Secrets.md §3.3).
 
@@ -2095,7 +2098,10 @@ to older ones is refused. A database that holds no key row and no encrypted valu
 which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
-the values under the lost key read as `_DECRYPT_FAILED_` and a random part. A secret that reads so is not used: the
+the values under the lost key read as `_DECRYPT_FAILED_` and a random part. That too is refused where the rows are
+under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
+recovery bundle. Only when no seal and no bundle of that root key is left anywhere, `--seal-lost` with `--accept` makes
+the database this seal's, and every value under the other root key's keys is lost. A secret that reads so is not used: the
 message, connection, mail server or payment file that needs it stops with an error naming the record, until the secret
 is set again.
 

@@ -91,6 +91,8 @@ pub struct SealFile {
 /// The keys a new root key replaced ([`SealFile::previous`]), each wrapped by the root key now.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PreviousKeys {
+    /// Names the root key they were made under, as [`SealFile::root_id`].
+    pub root_id: String,
     /// The keyring key before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyring: Option<SealedValue>,
@@ -163,6 +165,15 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The root keys whose keys this seal has, by their ids: its own, then the ones before while rows may be under
+    /// their keys ([`SealFile::previous`]).
+    pub(super) fn root_ids(&self) -> Vec<String> {
+        std::iter::once(&self.root_id)
+            .chain(self.previous.iter().map(|before| &before.root_id))
+            .cloned()
+            .collect()
+    }
+
     /// The MAC of this file as `root` writes it: HMAC-SHA256, under HKDF(root, "file-mac/1"), of the file's text with no
     /// MAC.
     ///

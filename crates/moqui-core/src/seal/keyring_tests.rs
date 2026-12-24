@@ -313,13 +313,13 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
 
     assert_eq!(rotate(&keeper, &facade, FIELD, false).unwrap().key_id, "field.2");
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
-    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.3");
+    assert_eq!(accept_reset(&keeper, &facade, FIELD, false).unwrap(), "field.3");
     assert_eq!(
         keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
         Some(&3)
     );
     let keyring = keeper.keyring().unwrap();
-    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, None, true).is_err());
+    assert!(create_version(&keyring, &facade, FIELD, u64::MAX, None, None, true).is_err());
 }
 
 /// A rotation says the rewrap started only when the registered starter started one: the vault's machine access has no
@@ -423,7 +423,7 @@ fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
         .message()
         .contains("holds encrypted values"));
 
-    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.2");
+    assert_eq!(accept_reset(&keeper, &facade, FIELD, false).unwrap(), "field.2");
     // the database under the seal changed: its marks go, so a rewrap may move old-format values again
     assert!(!keeper.is_v2_only("moqui.test.TestSecret"));
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
@@ -1040,17 +1040,7 @@ fn a_late_promotion_keeps_the_version_before_verifying_and_a_second_one_does_not
     // a rotation begun a day ago, its bound on version 1 long past, still pending
     let keyring = keeper.keyring().unwrap();
     let begun = now_millis() - 24 * 3_600_000;
-    assert!(create_version_in(
-        &keyring.key,
-        &facade,
-        PASS_HANDLE,
-        2,
-        Some(begun),
-        Some(1),
-        true,
-        PENDING
-    )
-    .unwrap());
+    assert!(create_version_in(&keyring, &facade, PASS_HANDLE, 2, Some(begun), Some(1), true, PENDING).unwrap());
     keeper.note_keyring_generation(PASS_HANDLE, 2).unwrap();
     let read = read_versions(&keyring.key, &facade, PASS_HANDLE).unwrap();
     let pending = read
@@ -1152,7 +1142,7 @@ fn an_emergency_notice_stops_the_refused_version_verifying_here_at_once() {
     let keyring = keeper.keyring().unwrap();
     let read = read_versions(&keyring.key, &facade, SESSION).unwrap();
     let now = now_millis();
-    assert!(create_version_in(&keyring.key, &facade, SESSION, 2, Some(now), Some(2), true, ACTIVE).unwrap());
+    assert!(create_version_in(&keyring, &facade, SESSION, 2, Some(now), Some(2), true, ACTIVE).unwrap());
     for version in &read.opened {
         demote_version(&keyring.key, &facade, SESSION, version, Some(now)).unwrap();
     }
@@ -1179,7 +1169,7 @@ fn a_member_behind_on_the_keyring_reads_it_again_at_its_heartbeat() {
 
     let keyring = keeper.keyring().unwrap();
     let read = read_versions(&keyring.key, &facade, FIELD).unwrap();
-    assert!(create_version_in(&keyring.key, &facade, FIELD, 2, None, None, true, ACTIVE).unwrap());
+    assert!(create_version_in(&keyring, &facade, FIELD, 2, None, None, true, ACTIVE).unwrap());
     for version in &read.opened {
         demote_version(&keyring.key, &facade, FIELD, version, None).unwrap();
     }

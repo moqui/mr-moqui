@@ -50,7 +50,7 @@ use moqui_vault::rng::OsRng;
 use zeroize::Zeroizing;
 
 use super::settle::RowKeys;
-use super::{decode, encode, Keeper};
+use super::{decode, encode, keyring, Keeper};
 use crate::context::conf_schema;
 use crate::context::{Error, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -342,6 +342,14 @@ pub(super) fn move_rows(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize,
     Ok((moved, left))
 }
 
+/// The key a row is written under now: refused where the rows are under a root key this seal does not have, as no other
+/// server would open the one written here ([`keyring::refuse_another_root`]).
+fn writing_key(keeper: &Keeper, facade: &EntityFacade) -> Result<Key32, Error> {
+    let seal = keeper.seal_file().ok_or_else(|| no_seal("no secret is kept"))?;
+    keyring::refuse_another_root(&seal.root_ids(), facade)?;
+    Ok(keeper.secret_value_key()?.write)
+}
+
 /// Write `value` as the row `name`, its generation one more than the row's, in a transaction of its own.
 fn write_row(key: &Key32, facade: &EntityFacade, name: &str, value: &str) -> Result<(), Error> {
     facade
@@ -481,11 +489,9 @@ pub fn row_or_create(
     if let Some(kept) = read_row(&key, facade, &name)? {
         return Ok(kept);
     }
+    let write = writing_key(keeper, facade)?;
     let value = make();
-    if matches!(
-        create_rows(&key.write, facade, &[(name.clone(), value.clone())]),
-        Ok(true)
-    ) {
+    if matches!(create_rows(&write, facade, &[(name.clone(), value.clone())]), Ok(true)) {
         return Ok(value);
     }
     // a row another member made at the same time: its value, which is the one kept
@@ -511,8 +517,7 @@ pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, valu
         return Ok(());
     }
     let facade = facade.ok_or_else(|| Error::new(format!("the secret {name} is kept once the database is open")))?;
-    let keys = keeper.secret_value_key()?;
-    write_row(&keys.write, facade, &name, value)?;
+    write_row(&writing_key(keeper, facade)?, facade, &name, value)?;
     let mut cache = lock(&keeper.secret_values);
     if cache.loaded_at.is_some() {
         cache.values.insert(name, Zeroizing::new(value.to_string()));
@@ -659,7 +664,7 @@ fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Re
         return Ok(Some(found));
     }
     let made = make(name, how)?;
-    let created = create_rows(&key.write, facade, &made);
+    let created = create_rows(&writing_key(keeper, facade)?, facade, &made);
     // what is there now: these, or another member's made first (its transaction won, and this one's left nothing)
     let mut kept = Vec::with_capacity(made.len());
     for (made_name, _) in &made {

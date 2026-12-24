@@ -22,7 +22,8 @@
 //!
 //! 1. every live member of the cluster holds the new keys (its heartbeat says so, [`acknowledge`]): until then the rows
 //!    are written under the ones before, which every member opens; a lone server goes on at once;
-//! 2. the rows are written under the new keys, and each one there is moved to them in a transaction of its own;
+//! 2. the database is marked as this root key's ([`keyring::mark_rows`]), so a server with an earlier seal makes no keys
+//!    in it, the rows are written under the new keys, and each one there is moved to them in a transaction of its own;
 //! 3. with no row left, every live member writing under the new ones and [`KEPT`] gone by, the ones before are dropped
 //!    from `seal.json`, so a row put into the database under them opens nowhere.
 
@@ -205,6 +206,8 @@ pub(super) fn settle_among(
             None => Settled::Waiting(waiting(&held_mark(&root_id))),
         });
     }
+    // rows under a newer root key's keys are not this seal's to move or to mark
+    keyring::refuse_another_root(&keeper.keyring()?.roots, facade)?;
     let since = match since {
         Some(since) => since,
         None => {
@@ -214,11 +217,12 @@ pub(super) fn settle_among(
                     return Ok(Settled::Waiting(without));
                 }
                 tracing::warn!(
-                    "Alert: the rows are written under the new root key's keys by force: {} read no key and no stored \
-                     secret until restored from this server's recovery bundle",
+                    "Alert: the rows are written under the new root key's keys by force: {} read and make no key and \
+                     no stored secret until restored from this server's recovery bundle",
                     without.join(", ")
                 );
             }
+            keyring::mark_rows(facade, &root_id)?;
             if !keeper.switch_rows(&root_id, now)? {
                 return Err(replaced_meanwhile());
             }

@@ -42,6 +42,8 @@ struct Request {
     take_shares: bool,
     /// `secret put --force`: replace the crypt pass; `keyring-reset --accept`.
     force: bool,
+    /// `keyring-reset --seal-lost`: no seal of the root key the rows are under is left.
+    seal_lost: bool,
     /// `rotate --emergency`: previous signing keys verify nothing from now on.
     emergency: bool,
     /// The recovery shares of `rekey` and `rotate-root`.
@@ -114,6 +116,7 @@ impl Request {
             recovery: value["recovery"] == Value::Bool(true),
             take_shares: value["take_shares"] == Value::Bool(true),
             force: value["force"] == Value::Bool(true),
+            seal_lost: value["seal_lost"] == Value::Bool(true),
             emergency: value["emergency"] == Value::Bool(true),
             shares,
             bundle,
@@ -392,7 +395,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 ));
             }
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
-            let key_id = moqui_core::seal::keyring::accept_reset(keeper, &facade, purpose.trim())?;
+            let key_id = moqui_core::seal::keyring::accept_reset(keeper, &facade, purpose.trim(), request.seal_lost)?;
             tracing::warn!("Operator: the keyring's {purpose} key was reset to {key_id}");
             Ok(json!({"ok": true, "keyId": key_id}))
         }

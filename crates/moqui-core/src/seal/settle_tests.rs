@@ -112,6 +112,17 @@ impl Server {
         keeper
     }
 
+    /// The seal as it is now, copied to a place of its own and opened there: a server not restored since.
+    fn copied(&self) -> (Scratch, Arc<Keeper>) {
+        let place = Scratch::new();
+        let path = file::path_in(&place.0);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::copy(self.keeper.path(), &path).unwrap();
+        let keeper = place.keeper();
+        unseal(&keeper, &self.shares);
+        (place, keeper)
+    }
+
     /// Everything written reads back, by `keeper`.
     fn reads_all(&self, keeper: &Arc<Keeper>, ids: &[&str]) {
         keyring::install(&self.facade, Arc::clone(keeper));
@@ -157,6 +168,19 @@ impl Server {
                 .unwrap();
             keyring::opened_with(&written, &self.facade, purpose) == rows.iter().count()
         })
+    }
+
+    /// The keyring's rows as they are, by their ids.
+    fn key_rows(&self) -> Vec<(String, String)> {
+        let rows = self.facade.find(ENTITY).unwrap().use_cache(false).list().unwrap();
+        let text =
+            |row: &crate::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+        let mut rows: Vec<_> = rows
+            .iter()
+            .map(|row| (text(row, "secretKeyringId"), text(row, "wrappedKey")))
+            .collect();
+        rows.sort();
+        rows
     }
 
     fn settle(&self, peers: &[String], now: i64) -> Settled {
@@ -316,6 +340,83 @@ fn a_rotation_after_a_new_root_key_is_made_under_its_keys() {
     keyring::rotate_among(&server.keeper, &server.facade, FIELD, true, true, &peers).unwrap();
     assert!(server.all_moved());
     server.reads_all(&server.restarted(), &["before", "rotated"]);
+}
+
+/// A server with the seal from before a new root key makes no key and writes no secret in the database whose rows are
+/// under the new one's, asked by an operator or not, and says to restore it from the recovery bundle; what the others
+/// read stays as it is, and restored it reads that too.
+#[test]
+fn a_server_with_the_seal_from_before_makes_no_key_of_its_own() {
+    let server = Server::new();
+    let (_place, earlier) = server.copied();
+    server.new_root();
+    server.settle(&[], 1_000);
+    keyring::rotate_among(&server.keeper, &server.facade, SESSION, true, false, &[]).unwrap();
+    let rows = server.key_rows();
+
+    let none = || Err(Error::new("no conf key"));
+    let label = "label";
+    let used = keyring::signing_keys_of(&earlier, &server.facade, SESSION, label, none).err();
+    let first = keyring::signing_keys_of(&earlier, &server.facade, keyring::PASS_HANDLE, label, none).err();
+    let rotated = keyring::rotate(&earlier, &server.facade, FIELD, true).err();
+    let reset = keyring::accept_reset(&earlier, &server.facade, FIELD, false).err();
+    let written = secrets::write_to(&earlier, Some(&server.facade), "spec-token", "other").err();
+    for refused in [used, first, rotated, reset, written] {
+        let refused = refused.expect("refused");
+        assert!(refused.message().contains("recovery bundle"), "{refused}");
+    }
+    assert_eq!(server.key_rows(), rows);
+    server.reads_all(&server.restarted(), &["before"]);
+
+    let restored = Scratch::new();
+    let member = restored.keeper();
+    member.restore(&server.keeper.export_bundle().unwrap()).unwrap();
+    unseal(&member, &server.shares);
+    server.reads_all(&member, &["before"]);
+}
+
+/// When no seal of the root key the rows are under is left, an operator makes the database this seal's: a new key above
+/// every one it knows, and every purpose works on.
+#[test]
+fn a_reset_with_the_newer_seal_lost_makes_the_database_this_seals() {
+    let server = Server::new();
+    let (_place, earlier) = server.copied();
+    server.new_root();
+    server.settle(&[], 1_000);
+
+    assert_eq!(
+        keyring::accept_reset(&earlier, &server.facade, FIELD, true).unwrap(),
+        "field.2"
+    );
+    keyring::install(&server.facade, Arc::clone(&earlier));
+    server.facade.clear_field_keys();
+    server.put("after");
+    session_key(&earlier, &server.facade);
+    secrets::write_to(&earlier, Some(&server.facade), "spec-token", "kept").unwrap();
+    server.facade.clear_field_keys();
+    let row = server
+        .facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("after"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get("secretText").map(to_plain_string).as_deref(), Some("after"));
+}
+
+/// After a new root key too, a cleaned database under the kept seal has its keys made again.
+#[test]
+fn a_cleaned_database_after_a_new_root_key_has_its_keys_made_again() {
+    let server = Server::new();
+    server.new_root();
+    server.settle(&[], 1_000);
+    assert_eq!(server.settle(&[], 1_000 + kept()), Settled::Done);
+    let clean = crate::testing::open();
+    keyring::install(&clean, Arc::clone(&server.keeper));
+    session_key(&server.keeper, &clean);
+    assert_eq!(clean.field_keys().unwrap().unwrap().active_id(), "field.2");
 }
 
 /// The marks of a root key replaced since are gone once the rows are settled.
