@@ -87,7 +87,7 @@ agent's tool and a script meet the same check:
 
 | Operation | Asked at | Not asked |
 | --- | --- | --- |
-| Data exports: Tools' Export and AutoEdit export, a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
+| Data exports: Tools' Export and AutoEdit export, Browse's list and a data view as a file or with no page limit (`ListExport.js`), a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
 | Backups: `run#Backup`, `backup#EmbeddedDatabase`, the start or a change of its job, and a change of where backups go (`BackupDestination.js`, besides `ADMIN_BACKUP_DOWNLOAD`). A backup is downloaded and restored on the server's host, by no page | each | the schedule |
 | The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL | when it is opened | each run after that |
 | The command line (`js` is code on the server, as Moqui Java's Groovy shell), its lines sent by chat, and an expression in an ETL mapping | when it is opened | each line after that; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
