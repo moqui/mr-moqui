@@ -375,8 +375,8 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
-| 9 | Tasks | each item's own flow holds, merged 2026-12-24; moves by role, a flow for each type and the settings built, in review; field rules last |
-| 10 | Tasks | |
+| 9 | Tasks | flows for each type, moves by role and their settings merged 2026-12-24; field rules built, to be reviewed |
+| 10 | Tasks | being designed |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |

@@ -205,7 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
             sequenceNum order (the type given, else the types of the status values) with its label (the description) and color
             (get#StatusColors), then each other value; for another field each value with the description of the status or
             enumeration it is, else the value as its label. flow is the StatusFlowTransition rows of the flow (Default when not
-            given) between the statuses, which tell the board where a card may go.</description>
+            given) between the statuses, which tell the board where a card may go; for _NA_, cards of several flows, from every
+            status to every other, since only the transition knows the card's.</description>
         <in-parameters>
             <parameter name="values" type="List"/>
             <parameter name="statusTypeId"/>
@@ -252,7 +253,9 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameter('statusIdList', statusIds).call()?.colors || {}) : {}
             columns = items.map((item) => ({value: item.value, label: item.label, color: item.isStatus ? (colors[item.value] || 'grey-7') : null}))
             flow = []
-            if (statusIds.length) {
+            if (text(statusFlowId) === '_NA_') {
+                for (const statusId of statusIds) for (const toStatusId of statusIds) if (statusId !== toStatusId) flow.push({statusId, toStatusId})
+            } else if (statusIds.length) {
                 const rows = Array.from(ec.entity.find('moqui.basic.StatusFlowTransition').condition('statusFlowId', text(statusFlowId) || 'Default')
                         .condition('statusId', 'in', statusIds).orderBy('statusId').orderBy('transitionSequence').orderBy('toStatusId').useCache(true).disableAuthz().list())
                 for (const row of rows) {
