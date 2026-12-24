@@ -523,7 +523,8 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 
   A page's own actions write nothing either, whatever its parameters: what a page shows once (a new link, a code) is made by
   the POST and kept in the session until the page reads it (mr-boss's `template/ShownOnce.js`). In a spec, `render(path, parameters, null)` is a GET: give
-  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be.
+  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

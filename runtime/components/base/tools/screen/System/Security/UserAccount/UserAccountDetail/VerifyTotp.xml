@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
 
-    <parameter name="factorId"/>
+    <!-- required: setup#UserAuthcFactorTotp makes a factor when there is none, and the page is opened by a GET -->
+    <parameter name="factorId" required="true"/>
     <parameter name="userId" required="true"/>
 
     <transition name="verifyUserAuthcFactor" method="post">
