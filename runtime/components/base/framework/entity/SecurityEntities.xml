@@ -1104,6 +1104,9 @@ along with this software (see the LICENSE.md file). If not, see
             decision: org.moqui.ui.NotificationServices.approve#NotificationMessage calls this service with recordEntityName,
             recordId, message (the messageJson as a Map) and notificationMessageId. An unviewed message of such a topic is an
             approval waiting.</description></field>
+        <field name="approveRecentAuth" type="text-indicator"><description>If Y approveServiceName asks who approves for a recent
+            sign-in (docs/security/Recent-Auth.md), so a page that approves asks before it sends, and a bulk approval asks once. It
+            tells the pages: the service asks by itself.</description></field>
         <field name="refuseServiceName" type="text-medium"><description>As approveServiceName, for refuse#NotificationMessage;
             it also receives reason.</description></field>
         <field name="refuseReasonRequired" type="text-indicator"><description>If Y a refuse must give a reason (the screens
