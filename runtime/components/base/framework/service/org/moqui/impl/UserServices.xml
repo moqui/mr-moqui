@@ -1323,7 +1323,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="qrIssuer"/>
             <parameter name="qrSecret"/>
             <parameter name="qrUri"/>
-            <parameter name="dataUri"/>
             <parameter name="needsValidation"/>
         </out-parameters>
         <actions>
@@ -1357,8 +1356,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="factorOption" from="null"/></if>
             <set field="qrLabel" from="userAccount.get('username')"/><set field="qrIssuer" from="ec.web.getHostName(false)"/>
             <set field="qrSecret" from="factorOption"/>
-            <!-- the otpauth URI of the QR code (SHA1, 6 digits, 30 seconds); the PNG data URI is not made, the QR encoder is
-                not linked (totp-rs qr off), so a client draws the QR from qrUri -->
+            <!-- the otpauth URI of the QR code (SHA1, 6 digits, 30 seconds), which the page draws (ec.resource.barcodeSvg) -->
             <set field="qrUri" from="qrSecret ? ec.user.totpUri(qrLabel, qrIssuer, qrSecret) : null"/>
         </actions>
     </service>
