@@ -655,15 +655,16 @@ fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, no
     }
     post_password(account, now, Credential::Password)?;
     let user_id = text_field(account, "userId");
-    let stored = rehash(facade, account, password);
+    rehash(facade, account, password);
     if !user_id.is_empty() && super::factor::second_factor_required(&user_id)? {
-        pre_authc::note(account, &stored, Proof::SignIn)?;
+        pre_authc::note(account, Proof::SignIn)?;
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
     }
     // The compare, and a hash made again, take a while. A password change, or an end of the account's access, that came
     // meanwhile ended the sessions there were, and this sign-in is not one yet: it does not stand. The password was
-    // right when it was sent, so this counts no failed login. Nothing slow comes after this look.
+    // right when it was sent, so this counts no failed login. Nothing slow comes after this look. (A second factor's
+    // code asks the same, `pre_authc::pre_authenticated`.)
     let stands = match PasswordStanding::of_account(account)? {
         Some(standing) => standing.holds_for(facade, &user_id)?,
         None => false,
@@ -971,17 +972,22 @@ pub fn internal_login_user(username: &str) -> Result<(), Error> {
 
 /// [`internal_login_user`], where the caller says whether it verified the second factor's code of this sign-in
 /// (`second_factor_verified`). Only such a login, finishing a sign-in whose password this session checked, is a strong
-/// sign-in ([`LAST_STRONG_AUTH`]); the flag alone, or the session's flags alone, never are.
+/// sign-in ([`LAST_STRONG_AUTH`]); the session's flags alone never are. With a verified code and no such sign-in waiting
+/// nobody is signed in: the password changed, the account's access was ended or the time passed while the code was checked.
 ///
 /// # Errors
 ///
-/// As [`internal_login_user`].
+/// As [`internal_login_user`], and the invalid login error when the sign-in the code finishes stands no more.
 pub fn internal_login_user_verified(username: &str, second_factor_verified: bool) -> Result<(), Error> {
     // The login that finishes a second factor: the password of this user was checked in this session, and the caller
     // verified the code. It is a sign-in (note_recent_auth); other internal logins (jobs, a verified callback) are not.
     let finishes_factor = !username.is_empty()
         && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
         && pre_authc::pre_authenticated(pre_authc::Step::SignIn)?.is_some_and(|waiting| waiting.username == username);
+    if second_factor_verified && !finishes_factor {
+        log_sign_in(SignInResult::Refused, Credential::FactorFinish, "code", username, "");
+        return Err(Error::new(INVALID_LOGIN));
+    }
     // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
     let credential = if finishes_factor {
         Credential::FactorFinish
@@ -3072,7 +3078,7 @@ fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Res
             Credential::Password | Credential::FactorFinish => Proof::Password,
             _ => Proof::Credential,
         };
-        pre_authc::note(account, &text_field(account, "currentPassword"), proof)?;
+        pre_authc::note(account, proof)?;
         session::set_session_attribute(flag, Some("true"));
         Ok::<(), Error>(())
     };
@@ -3093,30 +3099,22 @@ fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Res
 const REHASH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Once the password has been checked against it, a legacy stored hash becomes argon2, and an argon2 one under the
-/// conf's cost one at it. The hash of that password in the account now: the one that was checked when the account has
-/// another password meanwhile, or when the new one was not written, which is logged and tried at the next sign-in.
-fn rehash(facade: &EntityFacade, account: &EntityValue, plain: &str) -> String {
-    let checked = text_field(account, "currentPassword");
+/// conf's cost one at it. One that is not written is logged and tried at the next sign-in.
+fn rehash(facade: &EntityFacade, account: &EntityValue, plain: &str) {
     if !stale_hash(account) {
-        return checked;
+        return;
     }
+    let checked = text_field(account, "currentPassword");
     let user_id = text_field(account, "userId");
-    match hash_password(plain)
-        .and_then(|hashed| Ok(store_rehash(facade, &user_id, &checked, &hashed)?.then_some(hashed)))
-    {
-        Ok(hashed) => hashed.unwrap_or(checked),
-        Err(err) => {
-            tracing::warn!("The password of {user_id} was not hashed again at the conf's cost: {err}");
-            checked
-        }
+    if let Err(err) = hash_password(plain).and_then(|hashed| store_rehash(facade, &user_id, &checked, &hashed)) {
+        tracing::warn!("The password of {user_id} was not hashed again at the conf's cost: {err}");
     }
 }
 
 /// Store `hashed` for the password of `user_id` while its stored hash is still `checked`, so a password set meanwhile
-/// stays: true when it is stored. One conditional update in a transaction of its own, committed at once, so the
-/// caller's transaction holds no lock of the account's row, which a failed login counted beside it waits for
-/// ([`increment_failed`]).
-fn store_rehash(facade: &EntityFacade, user_id: &str, checked: &str, hashed: &str) -> Result<bool, Error> {
+/// stays. One conditional update in a transaction of its own, committed at once, so the caller's transaction holds no
+/// lock of the account's row, which a failed login counted beside it waits for ([`increment_failed`]).
+fn store_rehash(facade: &EntityFacade, user_id: &str, checked: &str, hashed: &str) -> Result<(), Error> {
     let fields = [
         ("currentPassword", Value::string(hashed)),
         ("passwordHashType", Value::string("argon2")),
@@ -3128,7 +3126,7 @@ fn store_rehash(facade: &EntityFacade, user_id: &str, checked: &str, hashed: &st
         Condition::equals("currentPassword", Value::string(checked)),
     ]);
     let tx = facade.transactions_for(USER_ACCOUNT)?;
-    let stored = tx.run(
+    tx.run(
         crate::transaction::TransactionAttribute::ForceNew,
         Some(REHASH_WAIT),
         || {
@@ -3138,12 +3136,12 @@ fn store_rehash(facade: &EntityFacade, user_id: &str, checked: &str, hashed: &st
                 let key = BTreeMap::from([("userId".into(), Value::string(user_id))]);
                 crate::entity::cache::on_write(facade, USER_ACCOUNT, "update", &key)?;
             }
-            Ok(stored)
+            Ok(())
         },
     )?;
     // what the caller's frame read of the account has the hash before
     crate::entity::cache::forget_frame_reads(facade, USER_ACCOUNT);
-    Ok(stored)
+    Ok(())
 }
 
 /// The login of `account`. `person`: a person signs in interactively (a password, the code of a second factor, an SSH

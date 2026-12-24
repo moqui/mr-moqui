@@ -335,6 +335,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                     </if>
                 </if>
+
+                <!-- The proof stands on the account as it was read above. Its row is held from here until the change is
+                    stored: a password set, or an end of the account's access, that came meanwhile ends this change too. -->
+                <entity-find-one entity-name="moqui.security.UserAccount" value-field="accountNow" for-no-key-update="true">
+                    <field-map field-name="userId"/></entity-find-one>
+                <if condition="['passwordSetDate', 'accessEndedDate'].some(name =&gt;
+                        ec.user.timestampMillis(accountNow?.get(name)) !== ec.user.timestampMillis(userAccount.get(name)))">
+                    <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             </if>
 
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="context"

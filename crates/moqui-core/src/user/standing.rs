@@ -16,9 +16,10 @@
 //! sign-in dialog over it) and asks again: a digest of the stored password and when the account's access was last ended
 //! (`UserAccount.accessEndedDate`, set by the revoke services that sign the account out everywhere, and by an emergency
 //! key rotation that ends every session). An ordinary sign-out changes neither. The sign-in itself asks it once, after the
-//! password compare.
+//! password compare, and what a session proved before its next step ([`super::pre_authc`]) stands on it too.
 
 use moqui_lib::object::Value;
+use serde_json::{json, Value as Json};
 
 use super::login::{self, text_field};
 use super::{canonical, password};
@@ -62,16 +63,43 @@ impl PasswordStanding {
     ///
     /// The stored password cannot be digested.
     pub(super) fn of_account(account: &EntityValue) -> Result<Option<Self>, Error> {
-        let stored = text_field(account, "currentPassword");
-        if stored.is_empty() {
+        if text_field(account, "currentPassword").is_empty() {
             return Ok(None);
         }
-        Ok(Some(Self {
+        Self::with_or_without_password(account).map(Some)
+    }
+
+    /// [`Self::of_account`] for an account that may have no password: one signed in by a key or an identity provider,
+    /// whose password must change first.
+    pub(super) fn with_or_without_password(account: &EntityValue) -> Result<Self, Error> {
+        let stored = text_field(account, "currentPassword");
+        Ok(Self {
             password: password::hash_login_key(&stored)?,
             hashed_by: hashed_by(&stored, &text_field(account, "passwordHashType")),
             set_at: millis(account, "passwordSetDate"),
             access_ended: millis(account, "accessEndedDate"),
-        }))
+        })
+    }
+
+    /// To keep in the session.
+    pub(super) fn to_json(&self) -> Json {
+        json!({
+            "password": self.password,
+            "hashedBy": self.hashed_by,
+            "setAt": self.set_at,
+            "accessEnded": self.access_ended,
+        })
+    }
+
+    /// The one [`Self::to_json`] wrote.
+    pub(super) fn from_json(kept: &Json) -> Option<Self> {
+        let text = |name: &str| kept.get(name).and_then(Json::as_str).map(str::to_string);
+        Some(Self {
+            password: text("password")?,
+            hashed_by: text("hashedBy")?,
+            set_at: kept.get("setAt").and_then(Json::as_i64),
+            access_ended: kept.get("accessEnded").and_then(Json::as_i64),
+        })
     }
 
     /// Whether a sign-in of `username` that stood on this one stands now: the account's access was not ended since, and
@@ -85,28 +113,32 @@ impl PasswordStanding {
     }
 
     /// [`Self::holds`] for the account of `user_id`, by its key: for a sign-in that has compared the password and is
-    /// about to be made. The row is read from the database, whatever this transaction has read of it.
+    /// about to be made.
     ///
     /// # Errors
     ///
     /// The account cannot be read.
     pub(super) fn holds_for(&self, facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
-        crate::entity::cache::forget_frame_reads(facade, login::USER_ACCOUNT);
-        let account = facade
-            .find(login::USER_ACCOUNT)?
-            .eq("userId", Value::string(user_id))
-            .use_cache(false)
-            .one()?;
-        let Some(account) = account else {
+        let Some(account) = account_now(facade, user_id)? else {
             return Ok(false);
         };
         Ok(Self::of_account(&account)?.is_some_and(|now| self.is_still(&now)))
     }
 
-    fn is_still(&self, now: &Self) -> bool {
+    pub(super) fn is_still(&self, now: &Self) -> bool {
         self.access_ended == now.access_ended
             && (self.password == now.password || (self.set_at == now.set_at && self.hashed_by != now.hashed_by))
     }
+}
+
+/// The account of `user_id` as the database has it now, whatever this transaction has read of it.
+pub(super) fn account_now(facade: &EntityFacade, user_id: &str) -> Result<Option<EntityValue>, Error> {
+    crate::entity::cache::forget_frame_reads(facade, login::USER_ACCOUNT);
+    Ok(facade
+        .find(login::USER_ACCOUNT)?
+        .eq("userId", Value::string(user_id))
+        .use_cache(false)
+        .one()?)
 }
 
 /// An argon2 string's variant, version and cost, else the hash type: a sign-in hashes a password again only where these
