@@ -123,6 +123,20 @@ pub(crate) fn audit_write(
     audit_log(facade, entity, operation, values, stored)
 }
 
+/// Take the encrypted fields whose stored value did not open out of `values`, a row to delete: a delete writes no field,
+/// and the placeholder is refused as a value ([`encrypt_fields`]), which would keep the row for good.
+pub(crate) fn drop_unopened(entity: &EntityDefinition, values: &mut FieldMap) {
+    for field in entity.fields.iter().filter(|field| field.encrypt) {
+        let unopened = values
+            .get(field.name.as_str())
+            .and_then(Value::as_str)
+            .is_some_and(is_decrypt_failed);
+        if unopened {
+            values.remove(field.name.as_str());
+        }
+    }
+}
+
 /// Encrypt a row read from the database for a copy of it, with no audit: nothing about it changed.
 pub(crate) fn seal_stored(
     facade: &EntityFacade,
