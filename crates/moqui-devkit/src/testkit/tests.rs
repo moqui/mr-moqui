@@ -1088,6 +1088,24 @@ feature("a secret attribute is null to a script, and a malformed selector throws
 }
 
 #[test]
+fn closed_filters_answers_after_its_function_also_when_it_throws() {
+    let result = run(r#"
+feature("no filter closed", {
+    when() {
+        let thrown = null
+        try { closedFilters(() => { throw new Error("out of it") }) } catch (e) { thrown = String(e) }
+        return {none: closedFilters(() => 1), thrown}
+    },
+    then({none, thrown}) {
+        none == []
+        thrown.includes("out of it")
+    },
+})
+"#);
+    assert_eq!(outcomes(&result)[0].1, "passed", "{:?}", result.cases[0].outcome);
+}
+
+#[test]
 fn sleep_pauses_the_spec_thread() {
     let result = run(r#"
 feature("sleep pauses for its milliseconds", {

@@ -22,6 +22,7 @@
 //!                                                                     a byte, 0 to 255)
 //! __moquiTestHost.setProperty(name, value | null) -> the property as it was, or null
 //! __moquiTestHost.setWithheld(json | null) -> what the session's user had turned off for agents, or null
+//! __moquiTestHost.closedFilters(begin) -> null; at the end '[{"entityName", "message"}, ...]'
 //! __moquiTestHost.agentTools(path) -> '{"location", "title", "skill", "tools": [...]}'
 //! __moquiTestHost.agentTool(path, name, argsJson, preview) -> the tool's answer as JSON
 //! __moquiTestHost.call(name, argsJson) -> the client host's answer (moqui test-client)
@@ -79,6 +80,7 @@ pub(super) static TEST_HOST: HostClass = HostClass {
             leaf,
             set_withheld
         ),
+        host_method!("__moquiTestHost", "closedFilters", [Bool], None, leaf, closed_filters),
         host_method!(
             "__moquiTestHost",
             "operatorCall",
@@ -227,6 +229,20 @@ fn set_withheld(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }
     withhold::set_withheld(withheld);
     Ok(before.into())
+}
+
+/// `closedFilters(begin)`: with `true` the entity filters that fail closed are kept from now on; with `false` the answer is
+/// those kept, as JSON. Under `closedFilters` (server.js).
+fn closed_filters(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if call.bool(0).unwrap_or(false) {
+        moqui_core::user::begin_closed_filters();
+        return Ok(None::<String>.into());
+    }
+    let closed: Vec<serde_json::Value> = moqui_core::user::end_closed_filters()
+        .into_iter()
+        .map(|closed| serde_json::json!({"entityName": closed.entity_name, "message": closed.message}))
+        .collect();
+    Ok(serde_json::Value::from(closed).to_string().into())
 }
 
 /// `setConf(selector, value)`: the running conf's attribute at the selector, over the conf files, as its environment
