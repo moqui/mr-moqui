@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Index" default-menu-index="2">
 
-    <transition name="indexFeedDocuments" authz-action="update">
+    <transition name="indexFeedDocuments" method="post" authz-action="update">
         <!-- <service-call name="org.moqui.search.SearchServices.index#DataFeedDocuments" in-map="context"/> -->
         <actions>
             <script>jobRunId = ec.service.job("IndexDataFeedDocuments").parameter("dataFeedId", dataFeedId).parameter("dataDocumentId", dataDocumentId)

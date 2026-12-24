@@ -1217,3 +1217,25 @@ test('a dashboard mounted under another app links its screens, offers no screen 
         assert.equal(denied.textContent.includes('No data'),false);}
     finally {view.unmount();denied.remove();}
 });
+// OWASP ASVS 3.2.3: the browser script of a scheduled report's print page (framework/template/report/PrintReport.js)
+test("an id or a name in a printed report's text names nothing of its page", async () => {
+    const script = await (await fetch("/files/component/framework/template/report/PrintReport.js")).text();
+    const place = document.createElement("div");
+    place.id = "report";
+    document.body.append(place);
+    window.moquiPrintData = {title: "R", dashboards: [{title: "R", range: {from: 0, thru: 1}, panels: {p: {title: "P", visualization: "text",
+        text: '**Sales** <a id="moquiPrintNamed" name="moquiPrintNamed" href="#x">here</a>'}}}]};
+    window.moquiReportError = window.moquiReportRendered = undefined;
+    try {
+        window.eval(script);
+        for (let turn = 0; turn < 100 && !window.moquiReportRendered && !window.moquiReportError; turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(window.moquiReportError, undefined);
+        const link = place.querySelector(".report-text a");
+        assert.equal(place.querySelector(".report-text strong").textContent, "Sales");
+        assert.ok(!link.hasAttribute("id") && !link.hasAttribute("name"));
+        assert.equal(window.moquiPrintNamed, undefined);
+    } finally {
+        place.remove();
+        delete window.moquiPrintData;
+    }
+});

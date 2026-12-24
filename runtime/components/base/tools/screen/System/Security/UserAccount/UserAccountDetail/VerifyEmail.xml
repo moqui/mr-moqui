@@ -19,13 +19,13 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="userId" required="true"/>
     <parameter name="factorId" required="true"/>
 
-    <transition name="verifyUserAuthcFactor">
+    <transition name="verifyUserAuthcFactor" method="post">
         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"/>
         <actions><if condition="!verified"><message type="danger">Authentication code is not valid</message></if></actions>
         <default-response url=".."/>
     </transition>
     <!-- NOTE: use send#AuthcCodeEmail directly to skip username validation for admin use -->
-    <transition name="sendAuthcCodeEmail"><service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId:factorId}"/>
+    <transition name="sendAuthcCodeEmail" method="post"><service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId:factorId}"/>
         <default-response url=".."/></transition>
 
     <actions>

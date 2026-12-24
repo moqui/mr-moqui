@@ -982,6 +982,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         } else {
             super::static_files::respond(factory, job.request, file, versioned)?;
         }
+        web::mark_static_file();
         if info.target_screen.track_artifact_hit && web::output_status() == 200 {
             record_content_telemetry(file, started);
         }
@@ -989,21 +990,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
 
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
-    let _frame = ContextFrame::push();
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
     // service call read
-    for (name, value) in job.parameters {
-        if name == "context" {
-            continue;
-        }
-        script::set_context_name(name, value.clone())?;
-    }
-    for (name, value) in &info.inline_parameters {
-        if name != "context" && !job.parameters.contains_key(name) {
-            script::set_context_name(name, Value::string(value))?;
-        }
-    }
+    let _frames = push_request_values(job, &info)?;
 
     if info.target_transition_name.is_some() {
         if job.screens_only {
@@ -1276,7 +1266,18 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
     let mut path = state.url_info.full_path_url();
     // The sign-in pages are not places to return to.
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    if ["Login", "SecondFactor", "ChangePassword", "sso", "error", "rest", "rpc"].contains(&first) {
+    if [
+        "Login",
+        "SecondFactor",
+        "FactorRecovery",
+        "ChangePassword",
+        "sso",
+        "error",
+        "rest",
+        "rpc",
+    ]
+    .contains(&first)
+    {
         return;
     }
     let query: Vec<(String, String)> = job
@@ -1793,11 +1794,14 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     } else {
         format!("/{path}")
     };
-    // the page is asked for again with a GET: a body sent to it is not of the page
-    let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
-    let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
-    let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));
-    user::session::save_screen_last(&path, parameters);
+    // after the sign-in the browser comes back with a GET, which a form's action does not take; a body sent to the page is not
+    // of the page
+    if info.target_transition_name.is_none() || info.transition(Some("get")).is_some() {
+        let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
+        let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
+        let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));
+        user::session::save_screen_last(&path, parameters);
+    }
     save_messages();
     if info.last_standalone != 0
         || info.target_transition_name.is_some()
@@ -2038,14 +2042,13 @@ fn reached_paths(facade: &ScreenFacade, info: &ScreenUrlInfo) -> Vec<String> {
 
 /// The methods a screen renders for.
 const SCREEN_METHODS: &[&str] = &["GET", "HEAD", "POST", "OPTIONS"];
-/// The methods a transition of method `any` runs for: a REST transition dispatches the others itself.
-const TRANSITION_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /// The `Allow` list of a request whose method the screen or transition it reached does not take, whatever web
-/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD, POST and OPTIONS, and a transition of
-/// method `any` runs for those and PUT, PATCH and DELETE, so TRACE or a made-up method neither renders a page nor runs
-/// a transition. A transition of the method itself takes it, and one with none for the method is answered by
-/// [`run_transition`]; a file is answered by its own rules.
+/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD and POST (a page asked for with its
+/// parameters in the body, as the browser client and an html form do to keep them out of the address), and a transition of
+/// method `any` runs for those and, when it says `any` itself, PUT, PATCH and DELETE ([`TransitionDef::any_methods`]), so
+/// TRACE or a made-up method neither renders a page nor runs a transition. A transition of the method itself takes it, and
+/// one with none for the method is answered by [`run_transition`]; a file is answered by its own rules.
 fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'static str]> {
     if info.file_resource.is_some() {
         return None;
@@ -2054,19 +2057,45 @@ fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'stat
     let Some(name) = info.target_transition_name.as_deref() else {
         return (!takes(SCREEN_METHODS)).then_some(SCREEN_METHODS);
     };
-    let any = info
-        .target_screen
-        .transitions
-        .iter()
-        .filter(|item| item.name == name)
-        .fold(None, |any, item| {
-            if item.method.eq_ignore_ascii_case(method) {
-                Some(false)
-            } else {
-                any.or((item.method == "any").then_some(true))
+    let named = || info.target_screen.transitions.iter().filter(|item| item.name == name);
+    if named().any(|item| item.method.eq_ignore_ascii_case(method)) {
+        return None;
+    }
+    let allowed = named().find(|item| item.method == "any")?.any_methods();
+    (!takes(allowed)).then_some(allowed)
+}
+
+/// What the screen, transition or file at `path` answers to, for the `Allow` of an OPTIONS; `None` for a path that a
+/// request is refused at, whatever its method.
+pub(super) fn allowed_methods(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<Vec<String>> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
+    check_web_settings(&info).ok()?;
+    if web::reached::refused(&reached_paths(&ScreenFacade::of(factory), &info)).is_some() {
+        return None;
+    }
+    let mut allowed: Vec<String> = Vec::new();
+    let mut add = |names: &[&str]| {
+        for name in names {
+            if !allowed.iter().any(|found| found.eq_ignore_ascii_case(name)) {
+                allowed.push(name.to_ascii_uppercase());
             }
-        });
-    (any == Some(true) && !takes(TRANSITION_METHODS)).then_some(TRANSITION_METHODS)
+        }
+    };
+    if info.file_resource.is_some() {
+        add(&["GET", "HEAD"]);
+    } else if let Some(name) = info.target_transition_name.as_deref() {
+        for item in info.target_screen.transitions.iter().filter(|item| item.name == name) {
+            match item.method.as_str() {
+                "any" => add(item.any_methods()),
+                "get" => add(&["GET", "HEAD"]),
+                method => add(&[method]),
+            }
+        }
+    } else {
+        add(SCREEN_METHODS);
+    }
+    add(&["OPTIONS"]);
+    Some(allowed)
 }
 
 fn run_transition(
@@ -2681,6 +2710,38 @@ fn set_all_parameters(info: &ScreenUrlInfo, transition: &TransitionDef) -> Resul
         }
     }
     Ok(())
+}
+
+/// The request's values in the context: those of a name that a screen on the path or the transition declares as a
+/// `parameter` are the screens', any other is the request's own until something sets it
+/// ([`script::RequestFrames`]).
+fn push_request_values(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<script::RequestFrames, Error> {
+    let mut sent = moqui_lib::object::ValueMap::default();
+    for (name, value) in job.parameters {
+        sent.insert(name.clone(), value.clone());
+    }
+    for (name, value) in &info.inline_parameters {
+        if !job.parameters.contains_key(name) {
+            sent.insert(name.clone(), Value::string(value));
+        }
+    }
+    let mut declared = moqui_lib::object::ValueMap::default();
+    if !sent.is_empty() {
+        let transition = info.transition(Some(job.method));
+        let parameters = info
+            .path_defs
+            .iter()
+            .flat_map(|def| def.parameters.iter())
+            .chain(info.target_screen.parameters.iter())
+            .chain(transition.iter().flat_map(|transition| transition.parameters.iter()));
+        // one with a from or a value is set when its screen runs
+        for parameter in parameters.filter(|parameter| parameter.from.is_none() && parameter.value.is_none()) {
+            if let Some(value) = sent.shift_remove(&parameter.name) {
+                declared.insert(parameter.name.clone(), value);
+            }
+        }
+    }
+    script::RequestFrames::push(sent, declared)
 }
 
 pub(super) fn parameter_value(parameter: &ParameterDef) -> Result<Option<Value>, Error> {

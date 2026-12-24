@@ -199,7 +199,7 @@ fn rest_get(row: &moqui_core::entity::EntityValue, path: &str) -> Result<Json, L
     }
     // a source stored before the rule above sends its token in the clear to no other machine (SEC-DEV-87)
     crate::hosting::client::normalize_base(&base)?;
-    let token = field(row, "token");
+    let token = row.secret_text("token")?.unwrap_or_default();
     let request = moqui_core::outbound::Request {
         method: moqui_core::outbound::Method::Get,
         url: format!("{base}{path}"),

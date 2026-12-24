@@ -80,7 +80,7 @@ fn json_fields_on_postgres() {
     let ready = "SELECT COUNT(*) AS indexes FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid \
                  WHERE i.indrelid = 'test_custom'::regclass AND i.indisvalid AND c.relname LIKE ?";
     check_all(&facade, &driver, ready);
-    an_invalid_index_is_made_again(&facade, &driver);
+    an_invalid_index_is_made_again(&facade, &cluster);
     plans_use_the_indexes(&facade, &driver);
     checks::check_index_wait(&facade, Duration::from_millis(700));
     scripts_services_and_data_files(&facade, &driver, &dir);
@@ -526,8 +526,13 @@ fn an_etl_lookup_answers_one_key(facade: &EntityFacade) {
 
 /// The index of a key that a failed build left invalid is made again by the next add.
 #[cfg(all(unix, feature = "embedded-postgres"))]
-fn an_invalid_index_is_made_again(facade: &EntityFacade, driver: &Arc<dyn DbDriver>) {
-    let mut conn = driver.connect().unwrap();
+fn an_invalid_index_is_made_again(facade: &EntityFacade, cluster: &moqui_host::db::embedded::EmbeddedCluster) {
+    // only the superuser writes the catalog by hand
+    let (user, password) = cluster.superuser();
+    let mut conn = moqui_host::db::postgres::PostgresDriver::unix_socket(user, "moqui", cluster.data_dir())
+        .password(password)
+        .connect()
+        .unwrap();
     let mut valid = |sql: &str| {
         let rows = conn.query(sql, &[]).unwrap();
         moqui_lib::object::to_plain_string(&rows[0].columns[0].1)

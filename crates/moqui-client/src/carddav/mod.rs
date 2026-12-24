@@ -259,6 +259,16 @@ impl Dav for Client {
         Ok(listing)
     }
 
+    fn has_book(&self, book: &str) -> Result<bool, DavError> {
+        let headers = [("Depth", "0"), ("Content-Type", "application/xml; charset=utf-8")];
+        let response = self.send("PROPFIND", book, &headers, Some(PROPFIND_BOOK.to_string()))?;
+        match response.status().as_u16() {
+            207 => Ok(true),
+            404 | 410 => Ok(false),
+            status => Err(DavError::Failed(format!("PROPFIND {book}: {status}"))),
+        }
+    }
+
     fn multiget(&self, book: &str, hrefs: &[String]) -> Result<Vec<Fetched>, DavError> {
         let named: String = hrefs
             .iter()

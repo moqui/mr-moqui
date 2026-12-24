@@ -789,8 +789,13 @@ stage_desktop_notices() {
     [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
     source=$(cef_distribution_dir)
     [ -f "$source/CREDITS.html" ] || [ -d "$source/$version" ] || fetch_cef_distribution "$source"
-    credits=$(find "$source" -maxdepth 3 -name CREDITS.html -path "*$version*" 2>/dev/null | head -n 1)
-    [ -n "$credits" ] || credits=$(find "$source" -maxdepth 1 -name CREDITS.html 2>/dev/null | head -n 1)
+    credits=$(find "$source" -maxdepth 3 -name CREDITS.html -path "*$version*" 2>/dev/null | sort | head -n 1)
+    if [ -z "$credits" ] && [ -f "$source/CREDITS.html" ]; then
+        # CEF_PATH is one distribution: the app's version, or its notices are another's
+        grep -qsF -- "$version" "$source/include/cef_version.h" "$source/archive.json" ||
+            die "the CEF in $source is not $version, the version of $(rel "$lock")"
+        credits=$source/CREDITS.html
+    fi
     [ -n "$credits" ] || die "no CREDITS.html of CEF $version under $source"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$credits" "$stage/chromium-credits.html" || die "could not stage $credits"
@@ -900,21 +905,22 @@ stage_client_shell() {
 # binary and the data, with the production conf as MoquiConf.xml. The app links these from its runtime in the app data
 # directory (crates/moqui-desktop/src/runtime_dir.rs), so only the read-only parts are staged.
 stage_desktop_runtime() {
-    local stage=$1 name
+    local stage=$1 name line
     need_tool rsync
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     # components/dev: the Dev AIDE and the example, which load only on a dev instance (the tray's Developer tools). No
     # tests or plans, as in ./moq archive: the test set and each component's test/, plan/, plans/ and
     # hemp/.
-    local -a no_tests
+    local -a excludes no_tests
+    # what no archive takes, the GPL helper (docs/Build-Test.md, The GPL helper) among it, nor an instance's secrets
+    excludes=(--exclude .env --exclude '.env.*')
+    while IFS= read -r line; do excludes+=(--exclude "$line"); done < <(archive_rsync_excludes)
     for name in components conf; do
         no_tests=()
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
             --exclude '/*/*/plan/' --exclude '/*/*/plans/' --exclude '/*/*/hemp/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
-            # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \
-                --exclude moqui-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
+            run_cmd rsync -a --delete --delete-excluded "${excludes[@]}" ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"

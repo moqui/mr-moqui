@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Mesh Admin" default-menu-index="24" menu-image="sym_o_admin_panel_settings" menu-image-type="icon">
 
-    <transition name="grantTrust">
+    <transition name="grantTrust" method="post">
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="account" disable-authz="true">
                 <field-map field-name="username"/></entity-find-one>
@@ -33,17 +33,17 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="endTrust">
+    <transition name="endTrust" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.end#AdminTrust" in-map="{userId:userId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disableAddress">
+    <transition name="disableAddress" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="lockAllOf">
+    <transition name="lockAllOf" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses" in-map="{userId:userId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all of that user's radios</message></if></actions>
         <default-response url="."/>
@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" text="Admin commands from a registered radio, for an emergency with no network but the mesh: each user turns them on for a radio of theirs, with a strong sign-in; here you mark who may unlock without a second factor, and stop anyone's."/>
             <container-box><box-header title="Trusted to unlock without a second factor"/><box-body>
                 <container-dialog id="GrantTrustDialog" button-text="Mark a user trusted" icon="sym_o_verified_user" width="560" title="Mark a user trusted">
-                    <label type="p" style="text-body2" text="Their radios will open an admin session with unlock alone. This trades away the defence of a stolen or copied radio: whoever holds one of their radios can then run admin commands as them, stopped only by lock all and seen only in the notices of each unlock. Mark only someone who must have access when they cannot reach a code, and give it an end date."/>
+                    <label type="p" style="text-body2" text="Their radios will open an admin session with unlock alone (one running Meshtastic still needs a code or a command key). This trades away the defence of a stolen or copied radio: whoever holds one of their radios can then run admin commands as them, stopped only by lock all and seen only in the notices of each unlock. Mark only someone who must have access when they cannot reach a code, and give it an end date."/>
                     <!-- hemp: basic-comms:outline/ChatNetworks#eqeip -->
                     <form-single name="GrantTrust" transition="grantTrust" map="grantForm">
                         <field name="username"><default-field title="Username"><text-line size="30"/></default-field></field>

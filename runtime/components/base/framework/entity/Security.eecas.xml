@@ -131,6 +131,12 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
     </eeca>
+    <!-- an account closed, or given another email address, takes no reset password, code or link made for it before, and one
+        enabled or disabled is no longer a registration waiting for its first verification (IssuedAccess.js) -->
+    <eeca id="UserAccountIssuedAccess" entity="moqui.security.UserAccount" on-update="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .accountChanged(entityValue, originalValue)</script></actions>
+    </eeca>
     <!-- a DataDocument field expression is script run as whoever reads the document: writing one needs DATABASE_ADMIN -->
     <eeca id="DataDocumentFieldExpression" entity="moqui.entity.document.DataDocumentField"
             on-create="true" on-update="true" run-before="true">
@@ -206,6 +212,17 @@ along with this software (see the LICENSE.md file). If not, see
                     &amp;&amp; !/^(component|classpath):\/\//.test(String(attachmentLocation)))
                 UserSecurityChecks.assertStoredExpression(attachmentLocation, "EmailTemplateAttachment.attachmentLocation")
         </script></actions>
+    </eeca>
+    <!-- a stored message's file is one the mail store or an app keeps: a row that named another place, such as a file of the
+        server's disk, would be sent, exported and downloaded with the message -->
+    <eeca id="EmailMessageAttachmentPlace" entity="moqui.basic.email.EmailMessageAttachment"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script><![CDATA[
+            const place = String(attachmentLocation ?? "")
+            if (place && (eecaOperation != "update" || place != originalValue?.attachmentLocation)
+                    && (!place.startsWith("dbresource://") || place.split("/").some((part) => part === "." || part === "..")))
+                throw new Error(`The file of a mail message is not at ${place}: it is stored at dbresource://`)
+        ]]></script></actions>
     </eeca>
     <eeca id="SystemMessageRemoteScript" entity="moqui.service.message.SystemMessageRemote"
             on-create="true" on-update="true" run-before="true" get-original-value="true">
@@ -360,6 +377,32 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredTemplate(menuTitle, "SubscreensItem.menuTitle")
         </script></actions>
     </eeca>
+    <!-- which subscreen opens by default is decided by script run for whoever opens the screen, before a sign-in too -->
+    <eeca id="SubscreensDefaultCondition" entity="moqui.screen.SubscreensDefault"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (eecaOperation != "update" || conditionExpression != originalValue?.conditionExpression)
+                UserSecurityChecks.assertStoredExpression(conditionExpression, "SubscreensDefault.conditionExpression")
+        </script></actions>
+    </eeca>
+    <!-- a topic's title and link are templates run where a message of it is sent, and its services run as whoever decides
+        on one -->
+    <eeca id="NotificationTopicScript" entity="moqui.security.user.NotificationTopic"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            const updating = eecaOperation == "update"
+            if (!updating || titleTemplate != originalValue?.titleTemplate)
+                UserSecurityChecks.assertStoredTemplate(titleTemplate, "NotificationTopic.titleTemplate")
+            if (!updating || errorTitleTemplate != originalValue?.errorTitleTemplate)
+                UserSecurityChecks.assertStoredTemplate(errorTitleTemplate, "NotificationTopic.errorTitleTemplate")
+            if (!updating || linkTemplate != originalValue?.linkTemplate)
+                UserSecurityChecks.assertStoredTemplate(linkTemplate, "NotificationTopic.linkTemplate")
+            if (!updating || approveServiceName != originalValue?.approveServiceName)
+                UserSecurityChecks.assertStoredExpression(approveServiceName, "NotificationTopic.approveServiceName")
+            if (!updating || refuseServiceName != originalValue?.refuseServiceName)
+                UserSecurityChecks.assertStoredExpression(refuseServiceName, "NotificationTopic.refuseServiceName")
+        </script></actions>
+    </eeca>
     <!-- a text block's ${name} placeholders are values put in as text where it is used (a queue's acknowledgement,
         mantle.request.RequestServices.send#IntakeConfirmation), never a template run; any other ${} in its body is held as
         one (plans/archive/Security-Review.md SEC-BAP-81). Removing the placeholders first holds a ${ that removing one makes. The
@@ -397,6 +440,18 @@ along with this software (see the LICENSE.md file). If not, see
             on-update="true" run-before="true" get-original-value="true" run-on-error="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/BackupDestination.js')
             .job(eecaOperation, jobName, serviceName, originalValue)</script></actions>
+    </eeca>
+    <!-- Who gives a job that imports a data snapshot its schedule, its service or a parameter decides what the schedule then
+        writes with nobody to ask, so they are asked for the recent sign-in the import itself asks for, whatever screen, tool or
+        service writes the rows (docs/security/Recent-Auth.md; service/recent_auth.rs assert_job_change, by the list a job's
+        start asks by). Nobody signed in, as a seed load or the server, is not asked, nor is a write of another job. -->
+    <eeca id="SnapshotImportJob" entity="moqui.service.job.ServiceJob"
+            on-create="true" on-update="true" on-delete="true" run-before="true">
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)</script></actions>
+    </eeca>
+    <eeca id="SnapshotImportJobParameter" entity="moqui.service.job.ServiceJobParameter"
+            on-create="true" on-update="true" on-delete="true" run-before="true">
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)</script></actions>
     </eeca>
     <eeca id="BackupDestinationRemote" entity="moqui.service.message.SystemMessageRemote"
             on-create="true" on-update="true" run-before="true" get-original-value="true" run-on-error="true">

@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveRule">
+    <transition name="saveRule" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.store#Rule').parameters({emailRuleId: emailRuleId || null, ruleName: ruleName || '',
                 emailAccountId: emailAccountId || null, matchAllEnumId: matchAllEnumId || 'ErmAll', conditionsJson: conditionsJson || '[]',
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the rule as it is in the editor, tried on the newest mail of a folder: what it matches, nothing done to it -->
-    <transition name="testRule">
+    <transition name="testRule" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.test#Rule').parameters({emailRuleId: emailRuleId || null,
                 emailAccountId: emailAccountId || null, emailFolderId: emailFolderId || null, conditionsJson: conditionsJson || '[]',
@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setEnabled">
+    <transition name="setEnabled" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.mail.EmailClientServices.update#EmailRule').parameters({emailRuleId: emailRuleId || '',
                 enabled: enabled === 'Y' ? 'Y' : 'N'}).call()
@@ -63,14 +63,14 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="deleteRule">
+    <transition name="deleteRule" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#EmailRule').parameter('emailRuleId', emailRuleId || '').call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="reorderRules">
+    <transition name="reorderRules" method="post">
         <actions><script><![CDATA[
             let ids = []
             try { ids = JSON.parse(emailRuleIdsJson || '[]') } catch (err) { ids = [] }
@@ -79,7 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="runRules">
+    <transition name="runRules" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.run#EmailRules').parameters({emailFolderId: emailFolderId || '',
                 emailRuleId: emailRuleId || null}).call()
@@ -88,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="blockAddress">
+    <transition name="blockAddress" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.block#Sender').parameters({emailAddress: emailAddress || '',
                 emailAccountId: emailAccountId || ''}).call()

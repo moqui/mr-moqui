@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Queues" default-menu-index="6" menu-image="sym_o_support_agent" menu-image-type="icon">
 
-    <transition name="setStatus">
+    <transition name="setStatus" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallQueueServices.set#QueueAgentStatus').parameters({callQueueId: ec.web.parameters.callQueueId || null,
                 status: ec.web.parameters.status || ''}).requireNewTransaction(true).disableAuthz().call()

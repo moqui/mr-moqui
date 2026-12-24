@@ -26,12 +26,14 @@ use super::policy::{self, password_acceptable};
 use super::pre_authc::{self, Proof, AUTHC_FACTOR_REQUIRED, EXPIRED_CREDENTIALS, PASSWORD_CHANGE_REQUIRED};
 use super::session;
 use super::signin_core::{self, Credential};
+use super::standing::PasswordStanding;
+use crate::cluster::conditional::{update_where, Commit};
 use crate::context::{Error, ExecutionContext};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::security_events::{self, SignIn, SignInResult};
 
-const USER_ACCOUNT: &str = "moqui.security.UserAccount";
+pub(super) const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 /// What each use of a device's key writes, kept off the key's row (D4).
@@ -442,6 +444,11 @@ pub fn count_failed_login(user_id: &str) -> Result<(), Error> {
 
 /// The service that compares a code with the user's factors, with no count (`UserServices.xml`).
 const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorCode";
+/// The service that compares a code with the account's recovery of a lost factor, with no count.
+const COMPARE_RECOVERY_CODE: &str = "org.moqui.impl.FactorRecoveryServices.compare#RecoveryCode";
+/// The service that cancels an account's open recovery when a factor of its own was used.
+const CANCEL_RECOVERY: &str = "org.moqui.impl.FactorRecoveryServices.cancel#OnFactorUse";
+const FACTOR_RECOVERY: &str = "moqui.security.FactorRecovery";
 
 /// A second factor's code that stands in for a login (`validate#UserAuthcFactorCode` with `countFailure`,
 /// `ec.user.checkCountedCode`), behind the gate of a password login ([`gate_once`]): an unknown or terminated account
@@ -457,15 +464,67 @@ const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorC
 /// Returns a storage error when the account cannot be read or the failure cannot be counted, and the compare
 /// service's errors.
 pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
-    let checked = counted_code(user_id, code);
+    let checked = counted_code(user_id, code, COMPARE_CODE, &[]);
     // a right one signs nobody in itself: the sign-in it finishes has its own line
     if !matches!(checked, Ok(Some(_))) {
         log_sign_in(SignInResult::Refused, Credential::FactorCode, "code", "", user_id);
+    } else {
+        cancel_recovery(user_id);
     }
     checked
 }
 
-fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
+/// The code of a recovery of a lost factor (`moqui.security.FactorRecovery`): behind the same gate as
+/// [`check_counted_code`], and counted as a failed login when wrong. `site_id` is the PASS site it is given at, empty for
+/// this server's own pages. The recovery's id, or `None`. It is no factor's code: it opens the setting up of a new factor
+/// and finishes no sign-in.
+///
+/// # Errors
+///
+/// As [`check_counted_code`].
+pub fn check_counted_recovery_code(user_id: &str, code: &str, site_id: &str) -> Result<Option<String>, Error> {
+    let checked = counted_code(user_id, code, COMPARE_RECOVERY_CODE, &[("siteId", site_id)]);
+    if !matches!(checked, Ok(Some(_))) {
+        log_sign_in(
+            SignInResult::Refused,
+            Credential::FactorCode,
+            "recovery code",
+            "",
+            user_id,
+        );
+    }
+    checked
+}
+
+/// A right code of the account's own factor shows that the factor is not lost: an open recovery ends with it, whoever
+/// asked for that. In the caller's transaction, as the taking of the code is. The sign-in goes on when the recovery cannot
+/// be ended: the error is logged, and the owner has the notice's Cancel link.
+fn cancel_recovery(user_id: &str) {
+    let _authz = without_authz();
+    if let Err(err) = cancel_open_recovery(user_id) {
+        tracing::error!("The open factor recovery of user {user_id}, whose factor was used, was not cancelled: {err}");
+    }
+}
+
+fn cancel_open_recovery(user_id: &str) -> Result<(), Error> {
+    let open = entity_facade()?
+        .find(FACTOR_RECOVERY)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_in(
+            "statusId",
+            ["FrecRequested", "FrecReady"].map(Value::string).to_vec(),
+        ))
+        .use_cache(false)
+        .count()?;
+    if open > 0 {
+        let parameters = BTreeMap::from([("userId".to_string(), Value::string(user_id))]);
+        crate::service::sync(CANCEL_RECOVERY, &parameters)?;
+    }
+    Ok(())
+}
+
+/// A code behind the login gate, compared by `compare` (its `verified` and `factorId`) with `extra` parameters.
+fn counted_code(user_id: &str, code: &str, compare: &str, extra: &[(&str, &str)]) -> Result<Option<String>, Error> {
     if user_id.is_empty() {
         crate::web::note_auth_failure();
         return Ok(None);
@@ -491,10 +550,11 @@ fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
         Err(err) => return Err(err),
     };
     let parameters = [("userId", user_id), ("code", code)]
-        .into_iter()
-        .map(|(name, value)| (name.to_string(), Value::string(value)))
+        .iter()
+        .chain(extra)
+        .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
         .collect();
-    let compared = crate::service::sync(COMPARE_CODE, &parameters)?;
+    let compared = crate::service::sync(compare, &parameters)?;
     let verified = compared.get("verified").is_some_and(super::factor::truthy);
     let factor_id = verified.then(|| {
         compared
@@ -653,21 +713,24 @@ fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, no
     }
     post_password(account, now, Credential::Password)?;
     let user_id = text_field(account, "userId");
+    rehash(facade, account, password);
     if !user_id.is_empty() && super::factor::second_factor_required(&user_id)? {
-        let stored = rehash_legacy(facade, account, password)?;
-        pre_authc::note(account, &stored, Proof::SignIn)?;
+        pre_authc::note(account, Proof::SignIn)?;
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
     }
-    finish_login(
-        facade,
-        account,
-        Some(password),
-        true,
-        true,
-        Address::Required,
-        Credential::Password,
-    )?;
+    // The compare, and a hash made again, take a while. A password change, or an end of the account's access, that came
+    // meanwhile ended the sessions there were, and this sign-in is not one yet: it does not stand. The password was
+    // right when it was sent, so this counts no failed login. Nothing slow comes after this look. (A second factor's
+    // code asks the same, `pre_authc::pre_authenticated`.)
+    let stands = match PasswordStanding::of_account(account)? {
+        Some(standing) => standing.holds_for(facade, &user_id)?,
+        None => false,
+    };
+    if !stands {
+        return Err(Error::new(INVALID_LOGIN));
+    }
+    finish_login(facade, account, true, Address::Required, Credential::Password)?;
     note_recent_auth(&user_id);
     Ok(Checked::LoggedIn)
 }
@@ -967,17 +1030,26 @@ pub fn internal_login_user(username: &str) -> Result<(), Error> {
 
 /// [`internal_login_user`], where the caller says whether it verified the second factor's code of this sign-in
 /// (`second_factor_verified`). Only such a login, finishing a sign-in whose password this session checked, is a strong
-/// sign-in ([`LAST_STRONG_AUTH`]); the flag alone, or the session's flags alone, never are.
+/// sign-in ([`LAST_STRONG_AUTH`]); the session's flags alone never are. With a verified code and no such sign-in waiting
+/// nobody is signed in: the password changed, the account's access was ended or the time passed while the code was checked.
 ///
 /// # Errors
 ///
-/// As [`internal_login_user`].
+/// As [`internal_login_user`], and the invalid login error when the sign-in the code finishes stands no more.
 pub fn internal_login_user_verified(username: &str, second_factor_verified: bool) -> Result<(), Error> {
     // The login that finishes a second factor: the password of this user was checked in this session, and the caller
     // verified the code. It is a sign-in (note_recent_auth); other internal logins (jobs, a verified callback) are not.
+    // The first code of the factor that a recovery set up finishes one as well.
+    let waits = |step| -> Result<bool, Error> {
+        Ok(pre_authc::pre_authenticated(step)?.is_some_and(|waiting| waiting.username == username))
+    };
     let finishes_factor = !username.is_empty()
-        && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
-        && pre_authc::pre_authenticated(pre_authc::Step::SignIn)?.is_some_and(|waiting| waiting.username == username);
+        && ((session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) && waits(pre_authc::Step::SignIn)?)
+            || (second_factor_verified && waits(pre_authc::Step::Enrol)?));
+    if second_factor_verified && !finishes_factor {
+        log_sign_in(SignInResult::Refused, Credential::FactorFinish, "code", username, "");
+        return Err(Error::new(INVALID_LOGIN));
+    }
     // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
     let credential = if finishes_factor {
         Credential::FactorFinish
@@ -1137,7 +1209,7 @@ fn internal_login(
     let user_id = Some(text_field(&account, "userId")).filter(|id| !id.is_empty());
     let before = session::current_user_id().ok().flatten();
     let result = post_password(&account, now, credential)
-        .and_then(|()| finish_login(&facade, &account, None, false, person, address, credential))
+        .and_then(|()| finish_login(&facade, &account, person, address, credential))
         .and_then(|()| {
             if person && !session::identity_held() {
                 session::set_session_attribute(KEY_LOGIN, None);
@@ -2721,7 +2793,7 @@ pub(crate) fn note_recent_auth(user_id: &str) {
 }
 
 /// The session's user signed in at `at` (epoch millis; an identity provider's `auth_time`), never later than now.
-fn note_recent_auth_at(user_id: &str, at: i64) {
+pub(crate) fn note_recent_auth_at(user_id: &str, at: i64) {
     if user_id.is_empty() {
         return;
     }
@@ -3068,7 +3140,7 @@ fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Res
             Credential::Password | Credential::FactorFinish => Proof::Password,
             _ => Proof::Credential,
         };
-        pre_authc::note(account, &text_field(account, "currentPassword"), proof)?;
+        pre_authc::note(account, proof)?;
         session::set_session_attribute(flag, Some("true"));
         Ok::<(), Error>(())
     };
@@ -3085,24 +3157,53 @@ fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Res
     Ok(())
 }
 
-/// A legacy stored hash becomes argon2, and an argon2 one under the conf's cost one at it, once the password has been
-/// checked against it. The hash stored now.
-fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<String, Error> {
+/// How long a hash made again waits for the account's row at most: the sign-in goes on without it.
+const REHASH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Once the password has been checked against it, a legacy stored hash becomes argon2, and an argon2 one under the
+/// conf's cost one at it. One that is not written is logged and tried at the next sign-in.
+fn rehash(facade: &EntityFacade, account: &EntityValue, plain: &str) {
     if !stale_hash(account) {
-        return Ok(text_field(account, "currentPassword"));
+        return;
     }
-    let hashed = hash_password(plain)?;
-    update_user(
-        facade,
-        &text_field(account, "userId"),
-        &[
-            ("currentPassword", Value::string(&hashed)),
-            ("passwordHashType", Value::string("argon2")),
-            ("passwordSalt", Value::string("")),
-            ("passwordBase64", Value::string("N")),
-        ],
+    let checked = text_field(account, "currentPassword");
+    let user_id = text_field(account, "userId");
+    if let Err(err) = hash_password(plain).and_then(|hashed| store_rehash(facade, &user_id, &checked, &hashed)) {
+        tracing::warn!("The password of {user_id} was not hashed again at the conf's cost: {err}");
+    }
+}
+
+/// Store `hashed` for the password of `user_id` while its stored hash is still `checked`, so a password set meanwhile
+/// stays. One conditional update in a transaction of its own, committed at once, so the caller's transaction holds no
+/// lock of the account's row, which a failed login counted beside it waits for ([`increment_failed`]).
+fn store_rehash(facade: &EntityFacade, user_id: &str, checked: &str, hashed: &str) -> Result<(), Error> {
+    let fields = [
+        ("currentPassword", Value::string(hashed)),
+        ("passwordHashType", Value::string("argon2")),
+        ("passwordSalt", Value::string("")),
+        ("passwordBase64", Value::string("N")),
+    ];
+    let same = Condition::and(vec![
+        Condition::equals("userId", Value::string(user_id)),
+        Condition::equals("currentPassword", Value::string(checked)),
+    ]);
+    let tx = facade.transactions_for(USER_ACCOUNT)?;
+    tx.run(
+        crate::transaction::TransactionAttribute::ForceNew,
+        Some(REHASH_WAIT),
+        || {
+            let stored = update_where(facade, USER_ACCOUNT, &fields, &same, Commit::Caller)? > 0;
+            // an update in a sim has told the caches itself
+            if stored && !facade.sim_active() {
+                let key = BTreeMap::from([("userId".into(), Value::string(user_id))]);
+                crate::entity::cache::on_write(facade, USER_ACCOUNT, "update", &key)?;
+            }
+            Ok(())
+        },
     )?;
-    Ok(hashed)
+    // what the caller's frame read of the account has the hash before
+    crate::entity::cache::forget_frame_reads(facade, USER_ACCOUNT);
+    Ok(())
 }
 
 /// The login of `account`. `person`: a person signs in interactively (a password, the code of a second factor, an SSH
@@ -3112,8 +3213,6 @@ fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> R
 fn finish_login(
     facade: &EntityFacade,
     account: &EntityValue,
-    plain: Option<&str>,
-    rehash: bool,
     person: bool,
     address: Address,
     credential: Credential,
@@ -3131,15 +3230,6 @@ fn finish_login(
     // `internal_login_user`, which checks the address too.
     check_ip_allowed(account, &client_ip(), address)?;
     let mut fields = Vec::new();
-    if rehash && stale_hash(account) {
-        if let Some(plain) = plain {
-            let hashed = hash_password(plain)?;
-            fields.push(("currentPassword", Value::string(hashed)));
-            fields.push(("passwordHashType", Value::string("argon2")));
-            fields.push(("passwordSalt", Value::string("")));
-            fields.push(("passwordBase64", Value::string("N")));
-        }
-    }
     let logged_out = text_field(account, "hasLoggedOut") == "Y";
     // only a sign-in that proved the password ends a lock window and the count; a key or an app password that works
     // during one leaves it (Sealed-Secrets §3.6)
@@ -3237,7 +3327,7 @@ pub(super) fn client_via_edge() -> bool {
 }
 
 /// The request's address, else the one [`with_client_ip`] gave, else empty.
-pub(super) fn client_ip() -> String {
+pub(crate) fn client_ip() -> String {
     let web = crate::web::current_client_ip();
     if !web.is_empty() {
         return web;
@@ -3363,6 +3453,40 @@ pub fn user_account_closed(user_id: &str) -> Result<bool, Error> {
     let _authz = without_authz();
     let facade = entity_facade()?;
     Ok(find_user_id(&facade, user_id)?.is_none_or(|account| account_closed(&account, now_millis())))
+}
+
+/// Those of `user_ids` whose account is closed ([`account_closed`]), read now in one query for up to 500 of them; an
+/// unknown account is closed.
+///
+/// # Errors
+///
+/// Returns a storage error when the accounts cannot be read.
+pub fn closed_accounts(
+    facade: &EntityFacade,
+    user_ids: std::collections::BTreeSet<String>,
+) -> Result<std::collections::HashSet<String>, moqui_lib::error::Error> {
+    let ids: Vec<String> = user_ids.into_iter().collect();
+    let mut closed: std::collections::HashSet<String> = ids.iter().cloned().collect();
+    let now = now_millis();
+    for part in ids.chunks(500) {
+        let accounts = facade
+            .find("moqui.security.UserAccount")?
+            .condition(crate::entity::Condition::is_in(
+                "userId",
+                part.iter().map(Value::string).collect(),
+            ))
+            .select_field("userId")
+            .select_field("disabled")
+            .select_field("disabledDateTime")
+            .select_field("terminateDate")
+            .use_cache(false)
+            .disable_authz()
+            .list()?;
+        for account in accounts.values().iter().filter(|account| !account_closed(account, now)) {
+            closed.remove(&text_field(account, "userId"));
+        }
+    }
+    Ok(closed)
 }
 
 /// [`account_closed`] for the account of `username` (a job's run-as user), read now; an unknown account is closed.

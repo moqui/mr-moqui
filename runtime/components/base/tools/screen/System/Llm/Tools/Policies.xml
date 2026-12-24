@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="agentId"/>
 
-    <transition name="storePolicy">
+    <transition name="storePolicy" method="post">
         <!-- a rule names the tool or the pattern it decides: the service refuses one with none (SEC-AI-87); a changed
             sequence another rule holds trades the two rules' places -->
         <service-call name="org.moqui.agent.AgentAdminServices.store#AgentToolPolicy"
@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
                 approvalModeEnumId: context.approvalModeEnumId || null, allowDestructive: context.allowDestructive || null,
                 callsPerRun: context.callsPerRun || null}"/>
         <default-response url="." parameter-map="{agentId:agentId}"/><error-response url="." parameter-map="{agentId:agentId}"/></transition>
-    <transition name="deletePolicy"><service-call name="delete#moqui.agent.AgentToolPolicy"/>
+    <transition name="deletePolicy" method="post"><service-call name="delete#moqui.agent.AgentToolPolicy"/>
         <default-response url="." parameter-map="{agentId:agentId}"/></transition>
 
     <actions>

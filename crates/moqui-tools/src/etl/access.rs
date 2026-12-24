@@ -189,7 +189,8 @@ pub fn refuse_restricted(entity_name: &str, what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// [`refuse_restricted`], and a view any of whose members is restricted (`UserGroupMemberUser`).
+/// [`refuse_restricted`] by the entity's definition: a view any of whose members is restricted (`UserGroupMemberUser`),
+/// an entity its definition closes to generic access, and as a target one it leaves to its own services.
 ///
 /// # Errors
 ///
@@ -199,7 +200,10 @@ pub fn refuse_restricted_view(
     entity_name: &str,
     what: &str,
 ) -> Result<(), Error> {
-    if moqui_core::entity::sensitive::is_restricted_entity_or_view(facade, entity_name) {
+    use moqui_core::entity::sensitive;
+    if sensitive::is_restricted_entity_or_view(facade, entity_name)
+        || (what == "target" && sensitive::is_write_refused(facade, entity_name))
+    {
         return Err(Error::new(format!("{entity_name} is not available as an ETL {what}")));
     }
     Ok(())

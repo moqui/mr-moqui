@@ -30,7 +30,7 @@ use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::driver::DbDriver;
 use moqui_core::transaction::PoolConfig;
-use moqui_host::db::embedded::{EmbeddedCluster, StartOptions, SuperuserPassword};
+use moqui_host::db::embedded::{EmbeddedCluster, StartOptions};
 use moqui_host::LoadFlags;
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -140,22 +140,17 @@ fn mantle_search_callers_on_the_search_facade() {
 
     let flags = LoadFlags {
         data_types: Some(vec!["all".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(&runtime, &framework, &cluster_dir, &flags);
 
-    // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/archive/Sealed-Secrets.md S4)
+    // the cluster's passwords are in the seal.json the load made, not in pgpass files (plans/archive/Sealed-Secrets.md S4)
     let mut options = StartOptions::new(30);
-    options.password = moqui_core::seal::keeper_of(&runtime)
-        .and_then(|keeper| {
-            keeper
-                .bootstrap_secret(moqui_core::seal::secrets::DATASOURCE_PASSWORD)
-                .unwrap()
-        })
-        .map(|value| SuperuserPassword(String::from_utf8(value.to_vec()).unwrap()));
+    options.passwords = crate::common::cluster_passwords(&runtime);
     assert!(
-        options.password.is_some(),
-        "the load kept the cluster's password in seal.json"
+        options.passwords.superuser.is_some() && options.passwords.app.is_some(),
+        "the load kept the cluster's passwords in seal.json"
     );
     let (cluster, driver) = EmbeddedCluster::start_with(&cluster_dir, &options).unwrap();
     let driver: Arc<dyn DbDriver> = Arc::new(driver);

@@ -32,8 +32,10 @@
 //! `PHOTO;VALUE=uri:<uri>` (3.0) or `PHOTO:<uri>` (4.0), from a contact map's `photo` (`{data, mediaType, id, uri}`,
 //! or the flat keys `parse` gives).
 
+use std::collections::{HashMap, HashSet, VecDeque};
+
 use crate::object::{to_plain_string, Value};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use super::line::{self, Property};
 
@@ -43,6 +45,13 @@ const MAX_CARD_PROPERTIES: usize = 10_000;
 /// The most text of one PHOTO value (1 MB); a larger one is left out (a card over 1 MB is refused by the DAV server
 /// anyway).
 pub const MAX_PHOTO_TEXT: usize = 1024 * 1024;
+
+/// The most characters of a label or of a group's name, which each property and contact it is for gets a copy of.
+const MAX_NAME_CHARS: usize = 255;
+
+/// The most text of group names given to the contacts of a file, over four times the file's own: many more groups than a
+/// phone's export gives each contact.
+const MIN_MEMBERSHIP_TEXT: usize = 1024 * 1024;
 
 /// The media types a photo is read and written as.
 const PHOTO_TYPES: [(&str, &str); 4] = [
@@ -56,7 +65,7 @@ struct Card {
     version: String,
     properties: Vec<Property>,
     /// The first X-ABLabel of each group (lower case), read once, not for each property that asks (SEC-FIL-95).
-    labels: std::collections::HashMap<String, String>,
+    labels: HashMap<String, String>,
 }
 
 fn cards(text: &str) -> Vec<Card> {
@@ -77,7 +86,7 @@ fn cards(text: &str) -> Vec<Card> {
                     current = Some(Card {
                         version: "3.0".to_string(),
                         properties: Vec::new(),
-                        labels: std::collections::HashMap::new(),
+                        labels: HashMap::new(),
                     });
                 }
             }
@@ -107,7 +116,7 @@ fn cards(text: &str) -> Vec<Card> {
                         if let Some(group) = property.group.as_deref() {
                             card.labels
                                 .entry(group.to_ascii_lowercase())
-                                .or_insert_with(|| property.value.clone());
+                                .or_insert_with(|| short_name(&property.value));
                         }
                     }
                     card.properties.push(property);
@@ -126,6 +135,11 @@ fn apple_label(text: &str) -> String {
         .and_then(|rest| rest.strip_suffix(">!$_"))
         .unwrap_or(text)
         .to_string()
+}
+
+/// At most [`MAX_NAME_CHARS`] of a name.
+fn short_name(text: &str) -> String {
+    text.chars().take(MAX_NAME_CHARS).collect()
 }
 
 fn capitalized(text: &str) -> String {
@@ -284,8 +298,9 @@ fn birthday(property: &Property, text: &str) -> String {
 /// The contacts of a vCard file, one map per card (group cards are not contacts), keyed as the module doc says.
 pub fn parse(text: &str) -> Vec<crate::object::ValueMap> {
     let cards = cards(text);
-    // the groups each member is in, by UID
-    let mut groups_of: IndexMap<String, Vec<String>> = IndexMap::default();
+    // each group's name once, and the groups each member is in, by UID
+    let mut names: IndexSet<String> = IndexSet::default();
+    let mut groups_of: HashMap<String, IndexSet<usize>> = HashMap::new();
     for card in cards.iter().filter(|card| card.kind() == "group") {
         let name = card
             .first("FN")
@@ -298,12 +313,15 @@ pub fn parse(text: &str) -> Vec<crate::object::ValueMap> {
         if name.is_empty() {
             continue;
         }
+        let (group, _) = names.insert_full(short_name(&name));
         for member in card.all("MEMBER").chain(card.all("X-ADDRESSBOOKSERVER-MEMBER")) {
             let uid = card.text(member);
             let uid = uid.strip_prefix("urn:uuid:").unwrap_or(&uid).to_string();
-            groups_of.entry(uid).or_default().push(name.clone());
+            groups_of.entry(uid).or_default().insert(group);
         }
     }
+    let mut membership_text = MIN_MEMBERSHIP_TEXT.saturating_add(text.len().saturating_mul(4));
+    let mut left_out = false;
     cards
         .iter()
         .filter(|card| card.kind() != "group")
@@ -311,11 +329,21 @@ pub fn parse(text: &str) -> Vec<crate::object::ValueMap> {
             let uid = card
                 .uid()
                 .map(|uid| uid.strip_prefix("urn:uuid:").unwrap_or(&uid).to_string());
-            let member_of = uid
-                .as_ref()
-                .and_then(|uid| groups_of.get(uid).cloned())
-                .unwrap_or_default();
-            let mut contact = contact(card, member_of);
+            let mut member_of: Vec<&str> = Vec::new();
+            for group in uid.as_ref().and_then(|uid| groups_of.get(uid)).into_iter().flatten() {
+                let Some(name) = names.get_index(*group) else {
+                    continue;
+                };
+                if name.len() > membership_text {
+                    if !std::mem::replace(&mut left_out, true) {
+                        tracing::warn!("a vCard file puts its contacts in too many groups; the rest are left out");
+                    }
+                    break;
+                }
+                membership_text -= name.len();
+                member_of.push(name);
+            }
+            let mut contact = contact(card, &member_of);
             // the card's own UID as written, which a CardDAV server keeps for the card
             if let Some(uid) = card
                 .uid()
@@ -329,7 +357,7 @@ pub fn parse(text: &str) -> Vec<crate::object::ValueMap> {
         .collect()
 }
 
-fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
+fn contact(card: &Card, member_of: &[&str]) -> crate::object::ValueMap {
     let mut out: crate::object::ValueMap = IndexMap::default();
     let put = |out: &mut crate::object::ValueMap, key: String, value: String| {
         let value = value.trim().to_string();
@@ -418,7 +446,12 @@ fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
     // addresses: PO box, extended, street, city, region, postal code, country; a street of several lines keeps the
     // first and moves the rest to street2
     let addresses: Vec<&Property> = card.all("ADR").collect();
-    let mut labels: Vec<&Property> = card.all("LABEL").collect();
+    let labels: Vec<&Property> = card.all("LABEL").collect();
+    let mut labels_of: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (index, label) in labels.iter().enumerate() {
+        labels_of.entry(place_label(label)).or_default().push_back(index);
+    }
+    let mut used: HashSet<usize> = HashSet::new();
     let mut slot = 0;
     for property in &addresses {
         let parts = card.parts(property);
@@ -437,9 +470,9 @@ fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
         street2.extend(part(1));
         let formatted = property.param("LABEL").map(str::to_string).or_else(|| {
             // a 3.0 or 2.1 LABEL of the same kind
-            let kind = place_label(property);
-            let found = labels.iter().position(|label| place_label(label) == kind)?;
-            Some(card.text(labels.remove(found)))
+            let found = labels_of.get_mut(&place_label(property))?.pop_front()?;
+            used.insert(found);
+            labels.get(found).map(|label| card.text(label))
         });
         let values = [
             ("street", street_lines.first().cloned().unwrap_or_default()),
@@ -462,7 +495,10 @@ fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
         put(&mut out, format!("address{slot}.label"), label);
     }
     // a LABEL without an ADR is an address of its own
-    for label in labels {
+    for (index, label) in labels.iter().enumerate() {
+        if used.contains(&index) {
+            continue;
+        }
         slot += 1;
         put(&mut out, format!("address{slot}.formatted"), card.text(label));
         put(&mut out, format!("address{slot}.label"), place_label(label));
@@ -482,6 +518,7 @@ fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
         .collect();
     put(&mut out, "notes".into(), notes.join("\n"));
     let mut groups: Vec<String> = Vec::new();
+    let mut have: HashSet<String> = HashSet::new();
     for property in card.all("CATEGORIES") {
         let items: Vec<String> = if card.modern() {
             card.parts(property).into_iter().flatten().collect()
@@ -499,14 +536,14 @@ fn contact(card: &Card, member_of: Vec<String>) -> crate::object::ValueMap {
                 "starred" => "* starred".to_string(),
                 _ => item,
             };
-            if !item.is_empty() && !groups.iter().any(|have| have.eq_ignore_ascii_case(&item)) {
+            if !item.is_empty() && have.insert(item.to_ascii_lowercase()) {
                 groups.push(item);
             }
         }
     }
     for group in member_of {
-        if !groups.iter().any(|have| have.eq_ignore_ascii_case(&group)) {
-            groups.push(group);
+        if have.insert(group.to_ascii_lowercase()) {
+            groups.push((*group).to_string());
         }
     }
     put(&mut out, "groups".into(), groups.join(", "));

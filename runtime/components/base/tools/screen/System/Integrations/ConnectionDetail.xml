@@ -44,13 +44,13 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="setEnabled" location="component://tools/template/ConnectionParts.xml"/>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="updateMessageRemote">
+    <transition name="updateMessageRemote" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.message.SystemMessageRemote"/>
         <default-response url="."/>
     </transition>
     <!-- The enumeration catalog spans every component. Search it only when the mapping dialog asks. -->
-    <transition name="enumOptions" read-only="true">
+    <transition name="enumOptions" method="get" read-only="true">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions>
             <entity-find entity-name="moqui.basic.EnumerationAndType" list="matches" limit="20">
@@ -75,17 +75,17 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="createMessageRemoteEnumMap">
+    <transition name="createMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateMessageRemoteEnumMap">
+    <transition name="updateMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteMessageRemoteEnumMap">
+    <transition name="deleteMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>

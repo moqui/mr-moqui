@@ -179,6 +179,15 @@ impl Session {
         if backend::flag(&found, "preconditionFailed") {
             return self.pubsub_error(iq, "cancel", "conflict", "precondition-not-met");
         }
+        // an avatar's image the malware scan refuses; while the scanner does not answer the client may try again
+        let refusal = backend::text(&found, "fileRefusal");
+        if !refusal.is_empty() {
+            return if backend::flag(&found, "tryAgain") {
+                self.refuse(iq, "wait", "resource-constraint", Some(&refusal))
+            } else {
+                self.refuse(iq, "modify", "not-acceptable", Some(&refusal))
+            };
+        }
         // the user's items are at their bytes in all (xmpp-server@pep-max-bytes, SEC-COM-20): the item was not kept
         if backend::flag(&found, "resourceConstraint") {
             return self.refuse(iq, "wait", "resource-constraint", None);

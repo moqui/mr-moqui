@@ -5,8 +5,8 @@
 <!-- hemp: tools:outline/SelfAudits -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Audit" default-menu-include="false">
     <parameter name="selfAuditId" required="true"/>
-    <transition name="audits"><default-response url="../Audits"/></transition>
-    <transition name="findingDetail"><default-response url="../FindingDetail"/></transition>
+    <transition name="audits" method="get"><default-response url="../Audits"/></transition>
+    <transition name="findingDetail" method="get"><default-response url="../FindingDetail"/></transition>
     <transition name="cancelAudit" method="post"><service-call name="org.moqui.agent.SelfAuditServices.cancel#SelfAudit" in-map="{selfAuditId}"/>
         <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
     <transition name="resumeAudit" method="post"><service-call name="org.moqui.agent.SelfAuditServices.resume#SelfAudit" in-map="{selfAuditId, maxCost}"/>
@@ -15,7 +15,7 @@
         <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
     <transition name="storeReport" method="post"><service-call name="org.moqui.agent.SelfAuditServices.store#Report" in-map="{selfAuditId, reportName, reportText}"/>
         <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
-    <transition name="reportFile" read-only="true">
+    <transition name="reportFile" method="get" read-only="true">
         <parameter name="reportName"/>
         <actions><script><![CDATA[
             const field = {internal: 'internalReport', upstream: 'upstreamReport', security: 'securityReport'}[reportName]

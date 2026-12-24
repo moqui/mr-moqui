@@ -24,56 +24,56 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="artifactGroupId" required="true"/>
 
-    <transition name="updateArtifactGroup">
+    <transition name="updateArtifactGroup" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactGroup"/>
         <default-response url="."/>
     </transition>
 
-    <transition name="createArtifactGroupMember">
+    <transition name="createArtifactGroupMember" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.ArtifactGroupMember"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateArtifactGroupMember">
+    <transition name="updateArtifactGroupMember" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactGroupMember"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteArtifactGroupMember">
+    <transition name="deleteArtifactGroupMember" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.ArtifactGroupMember"/>
         <default-response url="."/>
     </transition>
 
-    <transition name="userGroupDetail"><default-response url="../GroupDetail"/></transition>
-    <transition name="createArtifactAuthz">
+    <transition name="userGroupDetail" method="get"><default-response url="../GroupDetail"/></transition>
+    <transition name="createArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateArtifactAuthz">
+    <transition name="updateArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteArtifactAuthz">
+    <transition name="deleteArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
 
-    <transition name="createArtifactTarpit">
+    <transition name="createArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateArtifactTarpit">
+    <transition name="updateArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteArtifactTarpit">
+    <transition name="deleteArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>

@@ -88,7 +88,7 @@ listed under both.
 
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
-| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
+| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition of a component that names no method for it (3.5.3). |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
@@ -97,20 +97,20 @@ listed under both.
 |  | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend`; `TransitionMethods` |  |
 |  | [v5.0.0-3.7.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-4.4.2](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
 |  | [v5.0.0-5.3.2](V5-File-Handling.md) | Framework | `a_name_that_climbs_out_of_its_folder_is_refused` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Configuration | `a_request_under_the_guard_goes_only_to_a_listed_host` (`outbound.rs`) |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP allows inline script, which html pages and the client's templates need (3.4.3). The cookies have their prefix only over https (3.3.1, 3.3.3). The referrer policy needs a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
+| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP allows inline script, which html pages and the client's templates need (3.4.3). The cookies have their prefix only over https (3.3.1, 3.3.3). The referrer policy needs a setting. An external database's role is the deployer's (13.2.2). |
 |  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-13.4.3](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-15.2.3](V15-Secure-Coding-and-Architecture.md) | Configuration | `V15SecureCoding` |  |
-|  | [v5.0.0-13.2.2](V13-Configuration.md) | Gap | none |  |
+|  | [v5.0.0-13.2.2](V13-Configuration.md) | Framework | `a_pools_connection_reaches_no_file_program_role_or_untrusted_extension` (`moqui-drivers` `roles_tests.rs`) | An external database's role is the deployer's: [Run-Deploy](../../Run-Deploy.md#the-databases-role). |
 |  | [v5.0.0-13.2.3](V13-Configuration.md) | Framework | `generated_secrets_are_32_random_bytes_and_secret_names_are_known` (`context/tests.rs`) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-1.5.1](V1-Encoding-and-Sanitization.md) | Framework | `doctype_and_unknown_entity_report_line_and_column` (`moqui-lib` `node/tests.rs`) |  |
@@ -122,7 +122,7 @@ listed under both.
 |  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies); no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
+| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies); an inventory of the release's components (`./moq sbom`), and `cargo deny` every night ([ci.xml](../../../ci.xml)). Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
@@ -374,10 +374,10 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
 | [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
-|  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
+|  | [v5.0.0-6.4.4](V6-Authentication.md) | Framework | `FactorRecovery` (spec); `a_recovery_opens_the_setting_up_of_a_factor_alone` (`pre_authc_tests.rs`) | A recovery of a lost second factor; the password beside it is the other factor. |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
 | [4.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#recoverynotification) Account Recovery Notification; [4.6](https://pages.nist.gov/800-63-4/sp800-63b.html#notification) Account Notifications | none | - | - | No ASVS row at levels 1 and 2 (6.3.7 is level 3); not graded. |
-| [4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation) Invalidation | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none | A second-factor change offers no ending of other sessions (7.4.3); a deleted account row is not caught (7.4.2). |
+| [4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation) Invalidation | [v5.0.0-6.4.4](V6-Authentication.md) | Framework | `FactorRecovery` (spec) | The recovery of a lost factor ends the earlier ones and every session. Another second-factor change offers no ending of other sessions (7.4.3); a deleted account row is not caught (7.4.2). |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.3](V7-Session-Management.md) | Application | part: `PasswordChangeGate` (spec) |  |
 |  | [v5.0.0-7.4.5](V7-Session-Management.md) | Framework | `AdminSessions` (spec) |  |
@@ -416,9 +416,9 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
-| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
+| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition of a component that names no method for it (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend`; `TransitionMethods` |  |  |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-7.6.2](V7-Session-Management.md) | Framework | `moqui-host/tests/it/sso.rs` |  |  |
 | 4. [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | none | Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
@@ -434,10 +434,10 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.3.7](V1-Encoding-and-Sanitization.md) | Gap | part: `urls_forms_and_assembled_expressions` (`script/theme/tests.rs`) |  |  |
 |  | [v5.0.0-5.3.1](V5-File-Handling.md) | Framework | `WikiPageTypes` (spec); `a_write_at_a_location_with_a_hash_is_refused` (`resource/tests.rs`) |  |  |
 | 11. [CWE-120](https://cwe.mitre.org/data/definitions/120.html) Buffer Copy without Checking Size of Input ('Classic Buffer Overflow') | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | 1.4.1 |  |
-| 12. [CWE-434](https://cwe.mitre.org/data/definitions/434.html) Unrestricted Upload of File with Dangerous Type | [v5.0.0-5.2.2](V5-File-Handling.md) | Application | none | 5.2.2 | No extension-to-content check (5.2.2) and no malware scan hook (5.4.3); a stored file is served inert and never run (3.2.1, 5.3.1). |
+| 12. [CWE-434](https://cwe.mitre.org/data/definitions/434.html) Unrestricted Upload of File with Dangerous Type | [v5.0.0-5.2.2](V5-File-Handling.md) | Application | none | 5.2.2 | No extension-to-content check (5.2.2); files are scanned for malware when the deployer sets a scanner (5.4.3); a stored file is served inert and never run (3.2.1, 5.3.1). |
 |  | [v5.0.0-5.3.1](V5-File-Handling.md) | Framework | `WikiPageTypes` (spec); `a_write_at_a_location_with_a_hash_is_refused` (`resource/tests.rs`) |  |  |
 |  | [v5.0.0-3.2.1](V3-Web-Frontend-Security.md) | Framework | `a_users_download_has_an_inert_type_and_the_sandbox` (`web/tests.rs`) |  |  |
-|  | [v5.0.0-5.4.3](V5-File-Handling.md) | Gap | none |  |  |
+|  | [v5.0.0-5.4.3](V5-File-Handling.md) | Configuration | V5FileHandling "v5.0.0-5.4.3: an uploaded file that the malware scanner flags is refused, one it passes is taken" |  |  |
 | 13. [CWE-476](https://cwe.mitre.org/data/definitions/476.html) NULL Pointer Dereference | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none | No ASVS row names it; 1.4.1 is the nearest. Safe Rust cannot form a null reference, and the `unsafe` sites are pinned by the 1.4.1 proof. |
 | 14. [CWE-121](https://cwe.mitre.org/data/definitions/121.html) Stack-based Buffer Overflow | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none |  |
 | 15. [CWE-502](https://cwe.mitre.org/data/definitions/502.html) Deserialization of Untrusted Data | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | 1.5.2 |  |

@@ -24,6 +24,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::{add_caught, add_error, add_refusal, flag, out, provider_and_id, text};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
+use moqui_core::resource::malware;
 use moqui_core::rust_service;
 
 use crate::file_commit::{FileCommit, FileCommitOutcome};
@@ -41,6 +42,25 @@ fn segments(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Have the malware scanner look at the files of a commit, as at those of a push. One staged by the application was scanned
+/// as it arrived, and is not sent again.
+fn scan(repository_id: &str, puts: &[(Vec<String>, Vec<u8>)]) -> Result<(), moqui_core::context::Error> {
+    let Some(mut round) = malware::Round::of(malware::Giver::Caller) else {
+        return Ok(());
+    };
+    for (path, content) in puts {
+        if let Err(refusal) = round.scan_unless_known(&path.join("/"), content) {
+            let file = malware::Incoming {
+                name: &path.join("/"),
+                place: &format!("git commit to {repository_id}"),
+                giver: malware::Giver::Caller,
+            };
+            return Err(malware::refuse(&file, &refusal));
+        }
+    }
+    Ok(())
+}
+
 fn id_value(id: Option<ObjectId>) -> Value {
     id.map_or(Value::Null, |id| Value::string(id.to_string()))
 }
@@ -52,7 +72,7 @@ fn id_value(id: Option<ObjectId>) -> Value {
 /// began from (empty: no file there). Out: `commitId` (empty when nothing changed), `refName`; for a proposal
 /// `mergeRequestId`, `mergeRequestNum`, `mergeRequestCreated`; and when a path's blob is another than expected no
 /// error but `conflict` true, `errorCode` `GitFileChanged` and `conflictList` (each `path`, `expectedBlobId`,
-/// `currentBlobId`), so a page shows both texts.
+/// `currentBlobId`), so a page shows both texts. The files are scanned for malware as a push's are ([`scan`]).
 fn commit_files(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -197,6 +217,10 @@ fn commit_files(
             add_error(reason);
             return none();
         }
+    }
+    if let Err(err) = scan(&id, &puts) {
+        add_caught(err.message(), &err);
+        return none();
     }
     let branch = text(parameters, "branch");
     let request = FileCommit {

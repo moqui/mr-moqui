@@ -438,6 +438,56 @@ fn the_row_says_where_an_instance_last_linked() {
     assert!(last().move_allowed);
 }
 
+/// A pairing and a revoke tell every member which link key the instance has from their commit on, and the state of a
+/// link is written only while its key is the pinned one.
+#[test]
+fn a_changed_link_key_is_told_at_its_commit() {
+    use moqui_core::transaction::TransactionAttribute;
+    use std::sync::{Arc, Mutex};
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let (environment, _) = rows(&facade, "told");
+    instance(&facade, "told-a", &environment, "token-told", 60_000);
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&told);
+    let _listening = moqui_core::notify::subscribe(
+        moqui_core::notify::INSTANCE_LINK,
+        Arc::new(move |message: &moqui_core::notify::TopicMessage| {
+            if message.body["appInstanceId"] == "told-a" {
+                let key = message.body["linkKeyHash"].as_str().unwrap_or("none").to_string();
+                heard.lock().unwrap().push(key);
+            }
+        }),
+    )
+    .unwrap();
+    let heard = || told.lock().unwrap().clone();
+
+    sys(|| link::pair(&facade, "token-told", "fp-told", &[7; moqui_vault::hpke::PUBLIC_LEN])).unwrap();
+    assert_eq!(heard(), ["fp-told"]);
+    assert!(link::is_pinned(&facade, "told-a", "fp-told").unwrap());
+    assert!(link::note_linked(&facade, "told-a", "fp-told", "sealed", "10.0.0.7"));
+    let state = || field_of(&facade, INSTANCE, "appInstanceId", "told-a", "linkState");
+    assert_eq!(state(), "linked");
+
+    let tx = facade
+        .transactions_for("moqui.server.instance.AppInstancePairing")
+        .unwrap();
+    tx.run(
+        TransactionAttribute::ForceNew,
+        None,
+        || -> Result<(), moqui_lib::error::Error> {
+            sys(|| link::revoke(&facade, "told-a"))?;
+            assert_eq!(heard(), ["fp-told"], "told at the commit, not before");
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(heard(), ["fp-told", ""]);
+    assert!(!link::is_pinned(&facade, "told-a", "fp-told").unwrap());
+    assert!(!link::note_linked(&facade, "told-a", "fp-told", "sealed", "10.0.0.7"));
+    assert_eq!(state(), "revoked");
+}
+
 /// A confirmation of a move that no link used holds for the hours of `manage@address-confirm-hours`, or without an end
 /// at 0.
 #[test]

@@ -213,8 +213,7 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
         user::login_user_with_code_to_come(&username, &password)
     };
     if let Err(err) = checked {
-        web::record_login_error(err.message());
-        web::send_json_error(401, err.message());
+        refuse_sign_in(&err);
         return Ok(true);
     }
     let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
@@ -236,8 +235,10 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
         };
         if truthy(validated.get("verified")) {
             let verified_user = text_param(&validated, "username");
-            user::internal_login_user_verified(&verified_user, true)?;
-            send_logged_in(true, key.as_deref());
+            match user::internal_login_user_verified(&verified_user, true) {
+                Ok(()) => send_logged_in(true, key.as_deref()),
+                Err(err) => refuse_sign_in(&err),
+            }
             return Ok(true);
         }
         add_message(CODE_NOT_VALID);
@@ -280,15 +281,17 @@ fn verify_otp(call: &Call<'_>) -> Result<bool, Error> {
         return Ok(true);
     }
     let verified_user = text_param(&validated, "username");
-    let logged_in = match user::internal_login_user_verified(&verified_user, true) {
-        Ok(()) => true,
-        Err(err) => {
-            web::record_login_error(err.message());
-            false
-        }
-    };
-    send_logged_in(logged_in, None);
+    match user::internal_login_user_verified(&verified_user, true) {
+        Ok(()) => send_logged_in(true, None),
+        Err(err) => refuse_sign_in(&err),
+    }
     Ok(true)
+}
+
+/// The answer to a sign-in that is refused, at its password or once its code was right: a 401 with the reason.
+fn refuse_sign_in(err: &Error) {
+    web::record_login_error(err.message());
+    web::send_json_error(401, err.message());
 }
 
 /// Call a user service. Errors it leaves stop the transition with a 401 carrying them, the

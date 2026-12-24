@@ -10,7 +10,7 @@
         <default-response url="../DatasetDetail"><parameter name="datasetId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="datasetDetail"><default-response url="../DatasetDetail"/></transition>
+    <transition name="datasetDetail" method="get"><default-response url="../DatasetDetail"/></transition>
     <actions>
         <entity-find entity-name="moqui.agent.AgentDataset" list="datasetList"><order-by field-name="datasetName"/></entity-find>
         <script><![CDATA[

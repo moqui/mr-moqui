@@ -26,7 +26,7 @@
         ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="runs"><default-response url="../Runs"/></transition>
+    <transition name="runs" method="get"><default-response url="../Runs"/></transition>
     <actions>
         <entity-find entity-name="moqui.agent.AgentScorer" list="scorerList"><order-by field-name="scorerName"/></entity-find>
         <entity-find entity-name="moqui.basic.Enumeration" list="typeList"><econdition field-name="enumTypeId" value="AgentScorerType"/><order-by field-name="sequenceNum"/></entity-find>

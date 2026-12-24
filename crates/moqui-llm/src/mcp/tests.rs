@@ -969,6 +969,12 @@ fn the_documents_name_the_endpoint() {
     let card = server::server_card("https://erp.example.com", &["2026-07-28".to_string()]);
     assert_eq!(card["name"], "org.moqui/moqui");
     assert!(card["description"].as_str().unwrap().len() <= 100);
+    // v5.0.0-13.4.6: the card is public, so it gives the major version alone; the schema requires one
+    let version = card["version"].as_str().unwrap();
+    assert!(
+        !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()),
+        "{version}"
+    );
     assert_eq!(card["remotes"][0]["url"], "https://erp.example.com/mcp");
     assert_eq!(card["remotes"][0]["type"], "streamable-http");
     let catalog = server::ai_catalog("https://erp.example.com:8443");

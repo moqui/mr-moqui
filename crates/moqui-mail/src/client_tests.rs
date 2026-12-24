@@ -1137,12 +1137,12 @@ fn drafts_send_now_scheduled_held_and_failed() {
             ("subject", text("Order 7")),
         ],
     );
-    let dir = std::env::temp_dir().join(format!("moqui-email-client-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("note.txt"), b"attached text").unwrap();
-    std::fs::write(dir.join("logo.png"), b"\x89PNG not really").unwrap();
-    let note = format!("file:{}", dir.join("note.txt").display());
-    let logo = format!("file:{}", dir.join("logo.png").display());
+    facade.assume_db_tables();
+    let resource = ctx.factory().resource();
+    let note = "dbresource://test/client/note.txt".to_string();
+    let logo = "dbresource://test/client/logo.png".to_string();
+    resource.write_bytes(&note, b"attached text").unwrap();
+    resource.write_bytes(&logo, b"\x89PNG not really").unwrap();
     let sink = crate::SinkGuard::install();
 
     // the Internal account takes no email draft
@@ -1534,7 +1534,6 @@ fn drafts_send_now_scheduled_held_and_failed() {
     assert_eq!(out_number(&due, "sentCount"), 0, "{due:?}");
     assert_eq!(message_field(&facade, &orphan, "statusId"), "ES_SCHEDULED");
     assert_eq!(sink.sent().len(), 6);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A due send commits its claim before the SMTP session and records its result after it, each in its own transaction

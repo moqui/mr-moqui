@@ -123,7 +123,13 @@ along with this software (see the LICENSE.md file). If not, see
                 const password = ec.entity.find('moqui.security.UserAppPassword').condition('appPasswordId', id).disableAuthz().one()
                 return !!password && password.userId === account.userId && !password.revokedDate
             }
-            tokenList = Array.from(rows).filter((row) => live(row.appPasswordId))
+            // a token that did not decrypt is none: the client signs in with its password again
+            const readable = (row) => {
+                if (!row.isUnreadable('token')) return true
+                ec.logger.error('FAST token ' + row.fastTokenId + ' could not be decrypted, so it is not used')
+                return false
+            }
+            tokenList = Array.from(rows).filter((row) => live(row.appPasswordId) && readable(row))
                     .map((row) => ({fastTokenId: row.fastTokenId, token: row.token, appPasswordId: row.appPasswordId,
                         mechanism: row.mechanism ?? null}))
         ]]></script></actions>
@@ -338,6 +344,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="userId"/><parameter name="chatRoomId"/>
             <parameter name="reply"/><parameter name="show"/>
             <parameter name="occupantList" type="List"/><parameter name="subject"/><parameter name="nick"/>
+            <parameter name="body" allow-html="any"><description>With outcome reflect: the text and file links the room passes on</description></parameter>
+            <parameter name="oobList" type="List"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
     </service>
@@ -729,7 +737,8 @@ along with this software (see the LICENSE.md file). If not, see
             200 nodes, each with at most 256 items (the oldest go), and items of at most xmpp-server@pep-max-bytes (20 MiB) in
             all: past it the item is not kept (resourceConstraint true). Out the users to notify (notifyUserIdList, who
             may read it). A refused node (get#PepNodeRefused) is not kept (refused true, which the session answers
-            forbidden).</description>
+            forbidden). An avatar's image (XEP-0084) is a file, so the malware scan has its say: one it refuses is not kept
+            (fileRefusal, and tryAgain while the scanner does not answer).</description>
         <in-parameters>
             <parameter name="node" required="true"/><parameter name="itemId" required="true"/>
             <parameter name="payloadXml" required="true" allow-html="any"/><parameter name="options" type="Map"/>
@@ -737,15 +746,26 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="preconditionFailed" type="Boolean"/><parameter name="resourceConstraint" type="Boolean"/>
             <parameter name="refused" type="Boolean"/><parameter name="notifyUserIdList" type="List"/>
+            <parameter name="fileRefusal"/><parameter name="tryAgain" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
             preconditionFailed = false; resourceConstraint = false; refused = false; notifyUserIdList = []
+            fileRefusal = null; tryAgain = false
             if (ec.service.sync().name('org.moqui.chat.XmppServices.get#PepNodeRefused').parameter('node', node).call().refused) {
                 refused = true; return
             }
             const me = ec.user.userId
             if (String(node).length > 250 || String(itemId).length > 250) { ec.message.addError('The node or item id is too long'); return }
             if (String(payloadXml).length > 262144) { ec.message.addError('The item is too large'); return }
+            // an avatar's image, whatever node it is given under; one that is no base64 no client can show
+            if (String(node).includes('urn:xmpp:avatar:data') || String(payloadXml).includes('urn:xmpp:avatar:data')) {
+                let content
+                try { content = StringUtilities.base64Decode(String(payloadXml).replace(/<[^>]*>|\s+/g, '')) }
+                catch (e) { ec.message.addError('The avatar is not base64'); return }
+                const answer = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
+                        .refused([{content: content, fileName: `avatar ${itemId}`}], 'XMPP avatar')
+                if (answer) { fileRefusal = answer.message; tryAgain = answer.tryAgain === true; return }
+            }
             // a user's PEP items are bounded in bytes too, the item it replaces not counted (SEC-COM-20)
             const utf8Bytes = (text) => {
                 let bytes = 0

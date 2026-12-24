@@ -24,6 +24,7 @@
 //! `request` is refused through the edge node.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock, Weak};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -45,6 +46,10 @@ use super::s2s::HostRouter;
 pub(crate) const KIND_IN: &str = "xmppIn";
 /// The kind of a stanza for another server, the local node to the edge node.
 pub(crate) const KIND_OUT: &str = "xmppOut";
+
+/// The share of the edge queue's size cap (`edge@queue-max-megabytes`) stanzas may fill it to, in percent, in each
+/// direction: mail and the other kinds keep the rest.
+pub(crate) const QUEUE_PERCENT: u64 = 50;
 
 /// Where a node's stanzas for other servers go.
 #[derive(Clone)]
@@ -89,12 +94,28 @@ impl moqui_xmpp::Outbound for Wire {
     fn send(&self, stanza: Element) -> Result<(), String> {
         Wire::send(self, stanza)
     }
+
+    fn reaches(&self, domain: &str) -> bool {
+        match self {
+            Wire::Streams(s2s) => s2s.upgrade().is_none_or(|s2s| s2s.reaches(domain)),
+            // the edge node opens the streams, and holds each pairing's own
+            Wire::Edge(_) => true,
+        }
+    }
 }
+
+/// The most stanzas for the edge node may hold while they wait to be queued, in bytes of their text; past it one is
+/// refused, as by a stream whose remote takes nothing.
+const EDGE_OUT_BYTES: usize = 32 * 1024 * 1024;
+/// What a stanza that waits holds besides its text.
+const EDGE_OUT_EACH: usize = 128;
 
 /// The local node's stanzas for the edge node: queued as `xmppOut` items, in the order sent, by a thread of its own
 /// (the senders run on async tasks, and a queue item is a database row).
 pub(crate) struct EdgeOut {
     sender: Mutex<mpsc::Sender<String>>,
+    /// The bytes of the stanzas that wait for the thread ([`EDGE_OUT_BYTES`]).
+    waiting: Arc<AtomicUsize>,
     /// The domains this node's administrator blocked. The edge node has them too, for this node's domains alone (the
     /// replicated set `xmppBlocks`), so what is checked here is what was on its way.
     pub(super) blocks: Arc<Blocks>,
@@ -104,6 +125,8 @@ impl EdgeOut {
     /// Start queueing for `factory`'s edge node; the thread ends with the last holder.
     pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Arc<EdgeOut> {
         let (sender, stanzas) = mpsc::channel::<String>();
+        let waiting: Arc<AtomicUsize> = Arc::default();
+        let taken = Arc::clone(&waiting);
         let factory = Arc::downgrade(factory);
         let spawned = std::thread::Builder::new()
             .name("moqui-xmpp-edge-out".to_string())
@@ -117,6 +140,7 @@ impl EdgeOut {
                         // uncertain, and a chat message is tried again by its delivery
                         tracing::error!("XMPP s2s: a stanza for the edge node was not queued: {err}");
                     }
+                    taken.fetch_sub(stanza.len() + EDGE_OUT_EACH, Ordering::Relaxed);
                 }
             });
         if let Err(err) = spawned {
@@ -124,6 +148,7 @@ impl EdgeOut {
         }
         Arc::new(EdgeOut {
             sender: Mutex::new(sender),
+            waiting,
             blocks: Arc::default(),
         })
     }
@@ -135,8 +160,14 @@ impl EdgeOut {
         if self.blocks.is_blocked(&to.domain) {
             return Err(format!("{} is blocked", to.domain));
         }
+        let stanza = String::from(stanza);
+        let bytes = stanza.len() + EDGE_OUT_EACH;
+        if self.waiting.fetch_add(bytes, Ordering::Relaxed) + bytes > EDGE_OUT_BYTES {
+            self.waiting.fetch_sub(bytes, Ordering::Relaxed);
+            return Err("too much waits for the edge node's queue".to_string());
+        }
         lock(&self.sender)
-            .send(String::from(stanza))
+            .send(stanza)
             .map_err(|_| "the edge queue's thread stopped".to_string())
     }
 }
@@ -153,16 +184,25 @@ fn enqueue_out(factory: &Arc<ExecutionContextFactory>, stanza_xml: &str) -> Resu
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
+    let payload = serde_json::json!({ "stanza": stanza_xml }).to_string();
+    // while the edge node is away the stanzas keep to their share of the queue, as those that come in do
+    let bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+    let (settings, node) = (moqui_core::edge::settings(factory), queue::local_node_id(factory));
+    match queue::has_room_within(&facade, &settings, &node, bytes, QUEUE_PERCENT) {
+        Ok(true) => {}
+        Ok(false) => return Err("the queue is past its share for stanzas".to_string()),
+        Err(err) => return Err(err.to_string()),
+    }
     let item = NewItem {
         kind: KIND_OUT.to_string(),
         conversation_key: format!("{KIND_OUT}:{}", bare_to(&stanza)),
         idempotency_key: String::new(),
-        payload: Some(serde_json::json!({ "stanza": stanza_xml }).to_string()),
+        payload: Some(payload),
         content: None,
         content_location: None,
     };
     queue::enqueue(factory, &facade, None, &item)
-        .map(|_| ())
+        .map(|_| queue::note_queued(&node, bytes))
         .map_err(|err| err.to_string())
 }
 

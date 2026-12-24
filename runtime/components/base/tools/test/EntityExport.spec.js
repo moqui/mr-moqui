@@ -106,7 +106,7 @@ feature("a snapshot is named by what it holds, and a full one is its holders'", 
     },
 })
 
-// SEC-DAT-89: a snapshot import restores any record and runs its service elements, so it needs the sealed
+// SEC-DAT-89: a snapshot import restores any record, so it needs the sealed
 // ADMIN_BACKUP_DOWNLOAD (an ADMIN without it is refused before anything is read); john.doe holds it
 feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
     when() {

@@ -18,21 +18,21 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="dataDocumentId" required="true" from="dataDocumentId || dataDocumentId_0"/>
 
-    <transition name="createDataDocumentCondition"><service-call name="create#moqui.entity.document.DataDocumentCondition"/>
+    <transition name="createDataDocumentCondition" method="post"><service-call name="create#moqui.entity.document.DataDocumentCondition"/>
         <default-response url=".."/></transition>
-    <transition name="updateDataDocumentCondition"><service-call name="update#moqui.entity.document.DataDocumentCondition"/>
+    <transition name="updateDataDocumentCondition" method="post"><service-call name="update#moqui.entity.document.DataDocumentCondition"/>
         <default-response url=".."/></transition>
-    <transition name="deleteDataDocumentCondition"><service-call name="delete#moqui.entity.document.DataDocumentCondition"/>
+    <transition name="deleteDataDocumentCondition" method="post"><service-call name="delete#moqui.entity.document.DataDocumentCondition"/>
         <default-response url=".."/></transition>
 
     <!-- not read-only (SEC-RTE-08): the field tree sends it as a POST with the session token (screen/tree.rs loadMethod) -->
-    <transition name="createFieldDynamic"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
+    <transition name="createFieldDynamic" method="post"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
         <default-response url="."/></transition>
-    <transition name="createDataDocumentField"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
+    <transition name="createDataDocumentField" method="post"><service-call name="org.moqui.impl.EntityServices.create#DataDocumentField"/>
         <default-response url=".."/></transition>
-    <transition name="updateDataDocumentField"><service-call name="org.moqui.impl.EntityServices.update#DataDocumentField"/>
+    <transition name="updateDataDocumentField" method="post"><service-call name="org.moqui.impl.EntityServices.update#DataDocumentField"/>
         <default-response url=".."/></transition>
-    <transition name="deleteDataDocumentField"><service-call name="delete#moqui.entity.document.DataDocumentField"/>
+    <transition name="deleteDataDocumentField" method="post"><service-call name="delete#moqui.entity.document.DataDocumentField"/>
         <default-response url=".."/></transition>
 
     <actions>

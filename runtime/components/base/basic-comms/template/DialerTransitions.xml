@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="dialNumber">
+    <transition name="dialNumber" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.place#PhoneCall').parameters({phoneNumber: phoneNumber || '',
                 fromNumber: fromNumber || null, hideCallerId: hideCallerId == null || hideCallerId === '' ? null : String(hideCallerId) === 'true',

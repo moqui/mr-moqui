@@ -461,19 +461,16 @@ fn drive_tools(link: &HostLink) {
     assert!(lone_error(view.session().model()).is_none());
     // A link to a transition that leaves a message: the message comes with the screen the transition goes back to.
     let mut view = AppView::with_session(
-        classic_session("/apps/system/Cache/CacheList/clearCache?cacheName=l10n.message"),
+        classic_session("/apps/tools/Database/Tables/countRows?tableName=enumeration"),
         link.clone(),
     );
     view.run_requests();
+    assert!(view.session().path().ends_with("Tables"), "{}", view.session().path());
+    // "enumeration: 3,807 rows"; a count that failed says "Could not count the rows of enumeration: ..."
+    let message = view.session().message().trim();
     assert!(
-        view.session().path().ends_with("CacheList"),
-        "{}",
-        view.session().path()
-    );
-    assert!(
-        view.session().message().contains("Cleared cache l10n.message"),
-        "{}",
-        view.session().message()
+        message.starts_with("enumeration: ") && message.ends_with(" rows"),
+        "{message}"
     );
 }
 

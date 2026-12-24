@@ -47,6 +47,7 @@ use reqwest::header::{HeaderName, HeaderValue};
 use serde::Serialize;
 
 use crate::error::Error;
+use crate::outbound_limits::{self, HeldBody, Limits, Slot, Slots};
 use crate::sync::{lock, Abort};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -235,6 +236,10 @@ pub struct RestClient {
     /// The root certificates are the only ones trusted, not added to the system's.
     only_root_certificates: bool,
     client_identity: Option<ClientIdentity>,
+    /// The process's limits on what is sent, read at each request ([`crate::outbound_limits`]).
+    limits: fn() -> Limits,
+    /// The requests open now, which `limits` bounds.
+    slots: &'static Slots,
     transport: OnceLock<reqwest::blocking::Client>,
     /// The async client of [`open_abortable`](Self::open_abortable), with the same settings.
     abortable_transport: OnceLock<reqwest::Client>,
@@ -275,7 +280,9 @@ macro_rules! configured {
             AddressGuard::LinkLocal | AddressGuard::Private => {
                 builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal));
             }
-            AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
+            AddressGuard::Internal | AddressGuard::Public => {
+                builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly))
+            }
         }
         if settings.no_proxy {
             builder = builder.no_proxy();
@@ -329,6 +336,8 @@ impl RestClient {
             root_certificates: None,
             only_root_certificates: false,
             client_identity: None,
+            limits: outbound_limits::installed,
+            slots: &outbound_limits::OPEN,
             transport: OnceLock::new(),
             abortable_transport: OnceLock::new(),
         }
@@ -397,6 +406,15 @@ impl RestClient {
         self.transport = OnceLock::new();
         self.abortable_transport = OnceLock::new();
         self
+    }
+
+    /// [`deny_internal_addresses`](Self::deny_internal_addresses) with no regard to the deployer's list of hosts: for a
+    /// request that goes where a mail does (a domain's MTA-STS policy), which the list does not hold either.
+    #[must_use]
+    pub fn public_addresses(self) -> Self {
+        let mut client = self.deny_internal_addresses(true);
+        client.guard = AddressGuard::Public;
+        client
     }
 
     /// The guard of an address that a user or a stored row gives: [`deny_internal_addresses`](Self::deny_internal_addresses),
@@ -521,8 +539,9 @@ impl RestClient {
         let shown = redacted(&url);
         // An address in the URL is not resolved, so the resolver does not see it.
         deny_literal(self.guard, &url)?;
+        let _slot = self.admit(&url, &request.headers, || false)?;
         let mut builder = client.request(method.as_reqwest(), &url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -587,10 +606,11 @@ impl RestClient {
         }
         deny_literal(self.guard, &request.url)?;
         let client = self.transport()?;
+        let slot = self.admit(&request.url, &request.headers, || false)?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -610,7 +630,7 @@ impl RestClient {
             status,
             headers,
             length: response.content_length(),
-            reader: Box::new(response),
+            reader: held(response, slot),
         })
     }
 
@@ -637,10 +657,11 @@ impl RestClient {
         deny_literal(self.guard, &request.url)?;
         let runtime = abortable_runtime()?;
         let client = self.abortable_transport(runtime)?;
+        let slot = self.admit(&request.url, &request.headers, || abort.is_aborted())?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if let Some(body) = request.body {
@@ -671,12 +692,15 @@ impl RestClient {
             status,
             headers,
             length,
-            reader: Box::new(AbortableBody {
-                response: Some(response),
-                chunk: bytes::Bytes::new(),
-                abort: abort.clone(),
-                runtime: runtime.clone(),
-            }),
+            reader: held(
+                AbortableBody {
+                    response: Some(response),
+                    chunk: bytes::Bytes::new(),
+                    abort: abort.clone(),
+                    runtime: runtime.clone(),
+                },
+                slot,
+            ),
         })
     }
 
@@ -708,10 +732,11 @@ impl RestClient {
         }
         deny_literal(self.guard, &request.url)?;
         let client = self.transport()?;
+        let slot = self.admit(&request.url, &request.headers, || false)?;
         let method = request.method;
         let shown = redacted(&request.url);
         let mut builder = client.request(method.as_reqwest(), &request.url);
-        for (name, value) in &request.headers {
+        for (name, value) in sent_headers(&request.headers) {
             builder = builder.header(name.as_str(), value.as_str());
         }
         let body = match length {
@@ -733,8 +758,20 @@ impl RestClient {
             status,
             headers,
             length: response.content_length(),
-            reader: Box::new(response),
+            reader: held(response, slot),
         })
+    }
+
+    /// What a request passes before anything is connected for it: the limits on its size, then a place among the requests
+    /// open at once, waited for as long as a connection would be, unless `stopped`.
+    fn admit(&self, url: &str, headers: &[(String, String)], stopped: impl Fn() -> bool) -> Result<Slot, Error> {
+        let limits = (self.limits)();
+        let shown = redacted(url);
+        let bytes = headers.iter().map(|(name, value)| name.len() + value.len()).sum();
+        limits.check_size(url, bytes, &shown)?;
+        self.slots
+            .take(limits.max_connections, self.connect_timeout, stopped)
+            .map_err(|err| Error::new(format!("HTTP request to {shown} not sent")).with_source(err))
     }
 
     fn call(&self, method: Method, url: impl Into<String>) -> Call<'_> {
@@ -896,6 +933,101 @@ impl Call<'_> {
     }
 }
 
+/// The response to [`send_limited`], with its request's place among those open at once, given back when this is dropped:
+/// read the body before.
+#[derive(Debug)]
+pub struct LimitedResponse {
+    pub response: reqwest::Response,
+    _slot: Slot,
+}
+
+/// Why [`send_limited`] sent nothing or got no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendFailure {
+    /// A limit of this server's own ([`crate::outbound_limits`]), before anything was sent: not the other side's doing.
+    Limit(String),
+    /// Anything else.
+    Failed(String),
+}
+
+impl fmt::Display for SendFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Limit(why) | Self::Failed(why)) = self;
+        f.write_str(why)
+    }
+}
+
+impl From<String> for SendFailure {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<SendFailure> for String {
+    fn from(failure: SendFailure) -> Self {
+        failure.to_string()
+    }
+}
+
+/// Send `request` of an async client that is not a [`RestClient`] (a single sign-on provider's library, a printer, the spam
+/// filter) under what holds for every request of a `RestClient`: the limits on its size, its place among the requests open
+/// at once, waited for as long as a connection may take, and no framing header of the caller's. A server's own code sends
+/// no request of a `reqwest` client in another way (`every_http_client_is_the_rest_client_or_one_named_here`).
+///
+/// # Errors
+///
+/// Why it was not sent, a limit of ours apart; the resolver's refusal of an address ([`guard_refusal`]) before reqwest's
+/// own text.
+pub async fn send_limited(request: reqwest::RequestBuilder) -> Result<LimitedResponse, SendFailure> {
+    send_under(
+        request,
+        outbound_limits::installed(),
+        &outbound_limits::OPEN,
+        CONNECT_TIMEOUT,
+    )
+    .await
+}
+
+async fn send_under(
+    request: reqwest::RequestBuilder,
+    limits: Limits,
+    slots: &'static Slots,
+    wait: Duration,
+) -> Result<LimitedResponse, SendFailure> {
+    let (client, request) = request.build_split();
+    let mut request = request.map_err(|err| err.to_string())?;
+    request.headers_mut().remove(reqwest::header::CONTENT_LENGTH);
+    request.headers_mut().remove(reqwest::header::TRANSFER_ENCODING);
+    let headers = request.headers().iter();
+    let bytes = headers.map(|(name, value)| name.as_str().len() + value.len()).sum();
+    let url = request.url().as_str();
+    limits
+        .check_size(url, bytes, &redacted(url))
+        .map_err(|err| SendFailure::Limit(err.message().to_string()))?;
+    let until = std::time::Instant::now() + wait;
+    let slot = loop {
+        if let Some(slot) = slots.try_take(limits.max_connections) {
+            break slot;
+        }
+        if std::time::Instant::now() >= until {
+            let full = Slots::full(limits.max_connections);
+            return Err(SendFailure::Limit(full.message().to_string()));
+        }
+        tokio::time::sleep(ABORT_CHECK).await;
+    };
+    let sent = client.execute(request).await;
+    let response = sent.map_err(|err| guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
+    Ok(LimitedResponse { response, _slot: slot })
+}
+
+/// `body` with its request's place among those open, given back when the caller is done with it.
+fn held(body: impl std::io::Read + Send + 'static, slot: Slot) -> Box<dyn std::io::Read + Send> {
+    Box::new(HeldBody {
+        body: Box::new(body),
+        _slot: slot,
+    })
+}
+
 /// Follow up to `max` redirects over the same or a safer scheme, and only to the same host unless `any_host`. A
 /// redirect anywhere else comes back as the 3xx response, so a header meant for one server never goes to another.
 /// With a guard a hop to an address it refuses, written out, is an error; the resolver checks a name.
@@ -951,26 +1083,28 @@ pub fn redacted(url: &str) -> String {
 }
 
 /// Which addresses a client refuses: none, link-local and metadata only (also with the hosts off the deployer's list,
-/// for an address a row that allows the private network gives), or every internal one and those hosts.
+/// for an address a row that allows the private network gives), or every internal one, with those hosts or without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AddressGuard {
     Off,
     LinkLocal,
     Private,
     Internal,
+    Public,
 }
 
 impl AddressGuard {
     /// Refuse a URL whose host is an address this guard refuses, written out, and, but for the conf's own addresses
-    /// (`LinkLocal`), one that is not on the deployer's list ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
+    /// (`LinkLocal`) and a mail's (`Public`), one that is not on the deployer's list
+    /// ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
     fn check_literal(self, url: &reqwest::Url) -> Result<(), Error> {
         let refused = match self {
             Self::Off => return Ok(()),
             Self::LinkLocal | Self::Private => link_local_literal(url),
-            Self::Internal => internal_literal(url),
+            Self::Internal | Self::Public => internal_literal(url),
         };
         if refused {
-            let what = if self == Self::Internal {
+            let what = if matches!(self, Self::Internal | Self::Public) {
                 "an internal"
             } else {
                 "a link-local"
@@ -1307,6 +1441,15 @@ impl std::future::Future for Lookup {
 }
 
 pub use crate::net::internal_address;
+
+/// The headers of a request as they are sent: without those that frame its body, which the client writes from the body it
+/// has. One a caller gave would be sent as it is, and a length that is not the body's lets the rest of the connection be
+/// read as another request (OWASP ASVS 4.2.2).
+fn sent_headers(headers: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
+    headers.iter().filter(|(name, _)| {
+        !name.eq_ignore_ascii_case("content-length") && !name.eq_ignore_ascii_case("transfer-encoding")
+    })
+}
 
 fn has_content_type(headers: &[(String, String)]) -> bool {
     headers

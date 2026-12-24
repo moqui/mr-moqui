@@ -26,7 +26,8 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::transaction::{PoolConfig, TransactionAttribute};
 use moqui_lib::object::Value;
 
-use super::super::embedded::EmbeddedCluster;
+use super::super::embedded::{EmbeddedCluster, APP_ROLE};
+use super::super::postgres::PostgresDriver;
 use super::open_entity_facade;
 use super::tests::{temp_cluster_dir, DirGuard};
 
@@ -379,20 +380,21 @@ fn pooled_sessions_are_renamed_kept_from_late_cancels_and_read_only_ones_closed(
     assert_ne!(after, pid, "the read-only session was closed");
 }
 
-/// A read-only run of written SQL on the embedded cluster is the reader role's, not the bootstrap superuser's, and
-/// refuses `COPY … TO PROGRAM` and the server's file functions; it still reads the tables and the activity view, and
-/// the next ordinary run is the superuser's again (SEC-TLS-86).
+/// A read-only run of written SQL on the embedded cluster is the reader role's, not that of the pool, and refuses
+/// `COPY … TO PROGRAM` and the server's file functions; it still reads the tables and the activity view, and the next
+/// ordinary run is the pool's own role again, which is no superuser (SEC-TLS-86, ASVS 13.2.2). A connection of a
+/// superuser, as an external server's conf may give, runs as the reader too, and not at all where there is none.
 #[test]
 fn a_read_only_run_on_the_embedded_cluster_is_the_reader_roles() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
-    let (_cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     let facade = facade_on(Arc::new(driver));
     facade.check_tables(&["moqui.test.TestEntity"]).unwrap();
     run(&facade, "insert into test_entity (test_id) values ('R1')");
-    let read_only = |sql: &str| {
+    let read_only_on = |facade: &EntityFacade, sql: &str| {
         info::run_sql_with(
-            &facade,
+            facade,
             "transactional",
             sql,
             SqlRunOptions {
@@ -401,14 +403,12 @@ fn a_read_only_run_on_the_embedded_cluster_is_the_reader_roles() {
             },
         )
     };
-    let who = read_only("select current_user, session_user, current_setting('is_superuser')").unwrap();
+    let read_only = |sql: &str| read_only_on(&facade, sql);
+    let who = "select current_user, session_user, current_setting('is_superuser')";
+    let reader = moqui_core::entity::sql_read_only::READER_ROLE;
     assert_eq!(
-        who.records[0],
-        vec![
-            Value::string(moqui_core::entity::sql_read_only::READER_ROLE),
-            Value::string(moqui_core::entity::sql_read_only::READER_ROLE),
-            Value::string("off")
-        ]
+        read_only(who).unwrap().records[0],
+        vec![Value::string(reader), Value::string(APP_ROLE), Value::string("off")]
     );
     assert_eq!(read_only("select test_id from test_entity").unwrap().records.len(), 1);
     assert!(!read_only("select pid, query from pg_stat_activity")
@@ -419,18 +419,41 @@ fn a_read_only_run_on_the_embedded_cluster_is_the_reader_roles() {
         "copy (select 1) to program 'true'",
         "select pg_read_file('PG_VERSION')",
         "select set_config('session_authorization', 'postgres', true)",
+        "select set_config('role', 'none', true)",
     ] {
         assert!(read_only(sql).is_err(), "{sql}");
     }
-    // The privilege is the database's too: a superuser-only view the list does not name is refused for the role.
-    let err = read_only("select * from pg_hba_file_rules").unwrap_err();
-    assert!(err.to_string().contains("permission denied"), "{err}");
-    let back = run(&facade, "select current_setting('is_superuser')");
-    assert_eq!(back.records[0][0], Value::string("on"));
-    // without the role a superuser's read-only run is refused, never run as the superuser
-    run(&facade, "drop role moqui_sql_reader");
-    let err = read_only("select 1").unwrap_err();
+    // The privilege is the database's too: what only a superuser reads, and the list does not name, is refused for the
+    // role, the password verifiers among them.
+    for sql in ["select * from pg_hba_file_rules", "select rolpassword from pg_authid"] {
+        let err = read_only(sql).unwrap_err();
+        assert!(err.to_string().contains("permission denied"), "{sql}: {err}");
+    }
+    let back = run(&facade, who);
+    assert_eq!(
+        back.records[0],
+        vec![Value::string(APP_ROLE), Value::string(APP_ROLE), Value::string("off")]
+    );
+
+    let (user, password) = cluster.superuser();
+    let superuser = PostgresDriver::unix_socket(user, "moqui", socket_of(&cluster)).password(password);
+    let superusers = facade_on(Arc::new(superuser));
+    assert_eq!(
+        read_only_on(&superusers, who).unwrap().records[0],
+        vec![Value::string(reader), Value::string(reader), Value::string("off")]
+    );
+    // without the role a superuser's read-only run is refused, never run as the superuser; one of the application's
+    // role goes on as that role
+    run(&superusers, "drop owned by moqui_sql_reader");
+    run(&superusers, "drop role moqui_sql_reader");
+    let err = read_only_on(&superusers, "select 1").unwrap_err();
     assert!(err.to_string().contains("needs the role moqui_sql_reader"), "{err}");
+    assert_eq!(read_only(who).unwrap().records[0][0], Value::string(APP_ROLE));
+    assert!(read_only("delete from test_entity").is_err());
+}
+
+fn socket_of(cluster: &EmbeddedCluster) -> PathBuf {
+    PathBuf::from(cluster.tool_connect("moqui").host)
 }
 
 fn pid_of(value: &Value) -> i64 {

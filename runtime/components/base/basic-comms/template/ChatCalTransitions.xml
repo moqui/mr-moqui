@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="createCalEvent">
+    <transition name="createCalEvent" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatCalServices.create#CalEvent').parameters({chatRoomId: chatRoomId || '', title: title || '',
                 startDate: startDate ? Number(startDate) : null, endDate: endDate ? Number(endDate) : null, timeZone: timeZone || null,
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="answerCalEvent">
+    <transition name="answerCalEvent" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatCalServices.answer#CalEvent').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0), answer: answer || null,
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="updateCalEvent">
+    <transition name="updateCalEvent" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatCalServices.update#CalEvent').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0), title: title ?? null, startDate: startDate ? Number(startDate) : null,
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelCalEvent">
+    <transition name="cancelCalEvent" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatCalServices.cancel#CalEvent').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0)}).call() || {}

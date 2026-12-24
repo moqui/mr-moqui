@@ -311,7 +311,10 @@ function deviceAuth(p) {
   const verifierList = []
   for (const v of rows(VERIFIER, { sipDeviceId: device.sipDeviceId, realm: String(p.realm || device.realm || '') })) {
     try {
-      if (Number(v.credentialRevision) === Number(device.credentialRevision)) verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
+      if (Number(v.credentialRevision) !== Number(device.credentialRevision)) continue
+      // a verifier that did not decrypt is none: the phone is asked for a digest nothing answers
+      if (v.isUnreadable('ha1')) ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier could not be decrypted, so it is not used`)
+      else verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
     } catch (err) {
       ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier does not read: ${err && err.message ? err.message : err}`)
     }

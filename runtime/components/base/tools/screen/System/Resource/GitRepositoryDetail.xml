@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="repositoryId" required="true"/>
 
     <!-- an empty access token leaves the stored one; clearAccessToken removes it -->
-    <transition name="updateGitRepository">
+    <transition name="updateGitRepository" method="post">
         <actions>
             <set field="updateMap" from="Object.assign({}, ec.web.parameters)"/>
             <!-- the path is set#GitRepositoryPath's alone: it keeps the key, the checks and the redirect -->
@@ -34,22 +34,22 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="fetchGitRepository"><service-call name="org.moqui.git.GitServices.fetch#GitRepository"/>
+    <transition name="fetchGitRepository" method="post" begin-transaction="false"><service-call name="org.moqui.git.GitServices.fetch#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="initGitRepository"><service-call name="org.moqui.git.GitServices.init#GitRepository"/>
+    <transition name="initGitRepository" method="post"><service-call name="org.moqui.git.GitServices.init#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="exportGitRepository"><service-call name="org.moqui.git.GitServices.export#GitRepository"/>
+    <transition name="exportGitRepository" method="post"><service-call name="org.moqui.git.GitServices.export#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="importGitRepository"><service-call name="org.moqui.git.GitServices.import#GitRepository"/>
+    <transition name="importGitRepository" method="post"><service-call name="org.moqui.git.GitServices.import#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="gcGitRepository"><service-call name="org.moqui.git.GitServices.gc#GitRepositories"/>
+    <transition name="gcGitRepository" method="post"><service-call name="org.moqui.git.GitServices.gc#GitRepositories"/>
         <default-response url="."/></transition>
-    <transition name="fsckGitRepository"><service-call name="org.moqui.git.GitServices.fsck#GitRepository"/>
+    <transition name="fsckGitRepository" method="post"><service-call name="org.moqui.git.GitServices.fsck#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="setupGitLfs"><service-call name="org.moqui.git.GitServices.setup#GitLfs"/>
+    <transition name="setupGitLfs" method="post"><service-call name="org.moqui.git.GitServices.setup#GitLfs"/>
         <default-response url="."/></transition>
     <!-- run the gitECA post events of an update again -->
-    <transition name="rerunGitUpdate">
+    <transition name="rerunGitUpdate" method="post">
         <service-call name="update#moqui.resource.GitUpdate" in-map="{updateId:updateId, ecaStatus:'pending', lastError:null}"/>
         <actions><service-call name="org.moqui.git.GitServices.process#GitUpdate" in-map="{updateId:updateId}"/></actions>
         <default-response url="."/></transition>
@@ -104,6 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="fetchIntervalMinutes"><default-field title="Fetch Every (minutes)"
                             tooltip="For a remote repository: fetch#AllGitRepositories fetches it when this long has passed; never when empty">
                         <text-line size="6"/></default-field></field>
+                    <field name="pipelinesEnabled"><default-field title="Pipelines"
+                            tooltip="Whether pushes run the pipelines of ci.xml; when empty they do, but not for a drive's or wiki space's repository">
+                        <drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                     <field name="headCommitId" from="repositoryState?.headCommitId"><default-field title="Head"><display/></default-field></field>
                     <field name="lastFetchDate" from="repositoryState?.lastFetchDate"><default-field title="Last Fetch"><display/></default-field></field>
                     <field name="lastFetchError" from="repositoryState?.lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>

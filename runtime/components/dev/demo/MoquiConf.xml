@@ -10,8 +10,8 @@
         UserServices.get#TestLoginOffered): a visitor signs in as the shared login with one click. -->
     <demo shared-user-ids="EX_JOHN_DOE" test-login="true"/>
 
-    <!-- The sharp tools, replaced and left out of the menus. VIEW-only authorization does not stop SpeedTest or the
-        Data Load check, which run as the screen renders; the others are stubbed as well so no one tries them.
+    <!-- The sharp tools, replaced and left out of the menus. VIEW-only authorization stops what
+        they run and write; they are stubbed as well so no one tries them.
         Connections (external databases) is stubbed before it is built, as the other sharp tools are; Activity and Queries show
         the statements of every session and client of the database. The other database writes (plans, jobs, maintenance, resets) are
         transitions that VIEW-only authorization and the missing DATABASE_ADMIN refuse. -->

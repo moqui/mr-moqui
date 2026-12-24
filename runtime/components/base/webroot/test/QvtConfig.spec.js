@@ -16,7 +16,7 @@
 // No screen render or database is needed for the policy/choice precedence rule.
 spec({database: false})
 
-function configFor(policy, savedMode) {
+function configFor(policy, savedMode, getConfValue = () => null) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
@@ -31,7 +31,7 @@ function configFor(policy, savedMode) {
         artifactExecution: {authzLocked: () => false},
         web: {getHostName: () => 'localhost'}, l10n: {localize: text => text},
         resource: {expand: text => text},
-        factory: {moquiVersion: 'test', getConfValue: () => null},
+        factory: {moquiVersion: 'test', getConfValue},
         logger: {error: message => { throw new Error(message) }}
     }
     const sri = {getThemeValues: () => [], getCurrentThemeId: () => 'DEFAULT_QUASAR', buildUrl: path => ({url: path})}
@@ -61,6 +61,16 @@ feature('a forced or locked mode takes precedence over the saved choice', {
             assert.equal(configFor({mode, lockedKeys: ['QUASAR_DARK']}, 'true').darkMode, expected)
         }
         assert.equal(configFor({mode: false, lockedKeys: ['QUASAR_DARK']}, 'true').darkMode, false)
+    }
+})
+
+// v5.0.0-13.4.6: a deployment may keep the version out of what its users see
+feature('the shell gives the version of MR Moqui unless webapp@show-version is false', {
+    expect() {
+        const shown = configFor({}, 'true')
+        assert.deepEqual([shown.moquiVersion, shown.shell.builtOn], ['test', 'Built on MR Moqui test'])
+        const hidden = configFor({}, 'true', name => name.endsWith('@show-version') ? 'false' : null)
+        assert.deepEqual([hidden.moquiVersion, hidden.shell.builtOn], ['', 'Built on MR Moqui'])
     }
 })
 

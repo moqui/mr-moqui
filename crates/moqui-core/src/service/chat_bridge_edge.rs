@@ -998,7 +998,7 @@ fn apply_edge_webhook(
             )))
         }
     };
-    if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+    if super::is_stopped(&factory, facade, &row) {
         return Ok(retry_later(format!(
             "chat webhook item {item}: bridge {bridge_id} is disabled"
         )));

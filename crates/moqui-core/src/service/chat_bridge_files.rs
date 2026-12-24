@@ -181,16 +181,8 @@ fn claim(factory: &ExecutionContextFactory) -> Result<Option<Batch>, LibError> {
     if lock(&files.running).len() >= WORKERS {
         return Ok(None);
     }
-    // a disabled bridge's wait until it is enabled again
-    let disabled: HashSet<String> = facade
-        .find(super::BRIDGE)?
-        .eq("statusId", Value::string("CbsDisabled"))
-        .disable_authz()
-        .list()?
-        .values()
-        .iter()
-        .filter_map(|row| text_of(row, "chatBridgeId"))
-        .collect();
+    // a disabled or held bridge's wait until it goes on; each bridge is asked about once
+    let mut stopped: BTreeMap<String, bool> = BTreeMap::new();
     let due = facade
         .find(INBOUND)?
         .condition(Condition::less_equal("filesDate", super::stamp(now)))
@@ -207,7 +199,16 @@ fn claim(factory: &ExecutionContextFactory) -> Result<Option<Batch>, LibError> {
             transaction_id: text_of(row, "transactionId").unwrap_or_default(),
             source: text_of(row, "filesSource").unwrap_or_default(),
         };
-        if disabled.contains(&batch.bridge_id) {
+        if !stopped.contains_key(&batch.bridge_id) {
+            let bridge = facade
+                .find(super::BRIDGE)?
+                .eq("chatBridgeId", Value::string(&batch.bridge_id))
+                .disable_authz()
+                .one()?;
+            let is_stopped = bridge.is_some_and(|row| super::is_stopped(factory, &facade, &row));
+            stopped.insert(batch.bridge_id.clone(), is_stopped);
+        }
+        if stopped[&batch.bridge_id] {
             continue;
         }
         {

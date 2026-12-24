@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Web protection" default-menu-index="5" menu-image="sym_o_shield" menu-image-type="icon">
 
-    <transition name="liftBan">
+    <transition name="liftBan" method="post">
         <service-call name="org.moqui.admin.OperationServices.lift#WebBan" in-map="{address:address}" out-map="liftOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="liftOut?.lifted"><then><message type="success">The ban of ${address} is lifted</message></then>

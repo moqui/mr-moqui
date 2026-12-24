@@ -17,8 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP Servers" default-menu-index="3">
 
-    <transition name="serverDetail"><default-response url="../McpServerDetail"/></transition>
-    <transition name="createServer"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
+    <transition name="serverDetail" method="get"><default-response url="../McpServerDetail"/></transition>
+    <transition name="createServer" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
         <default-response url="../McpServerDetail" parameter-map="{mcpServerId:mcpServerId}"/>
         <error-response url="."/></transition>
 

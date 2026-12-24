@@ -111,11 +111,15 @@ task_source_archive() (
     (cd "$temp/gpl-helper" && cargo "${gpl_patches[@]}" vendor --versioned-dirs --no-delete "$tree/vendor/cargo" >/dev/null)
     sed 's|^directory = .*|directory = "../vendor/cargo"|' "$temp/cargo-config" >"$tree/vendor/cargo-config.toml"
     mkdir -p "$tree/vendor/gpl-helper/ffmpeg-downloads"
-    if [ -d "$ROOT/target/gpl-helper/ffmpeg-downloads" ]; then
-        find "$ROOT/target/gpl-helper/ffmpeg-downloads" -maxdepth 1 -type f ! -name '.*' \
-            -exec cp -p {} "$tree/vendor/gpl-helper/ffmpeg-downloads/" \;
-    fi
-    bash "$(gpl_helper_ffmpeg_script "$tree/helpers/mr-gpl-helper")" --fetch --cache "$tree/vendor/gpl-helper/ffmpeg-downloads"
+    # of the tarballs a build left here, those whose sums this revision's script pins; it downloads the others
+    local ffmpeg file sum
+    ffmpeg=$(gpl_helper_ffmpeg_script "$tree/helpers/mr-gpl-helper")
+    for file in "$ROOT"/target/gpl-helper/ffmpeg-downloads/*; do
+        [ -f "$file" ] || continue
+        sum=$(sha256_line "$file")
+        ! grep -qF -- "${sum%% *}" "$ffmpeg" || cp -p "$file" "$tree/vendor/gpl-helper/ffmpeg-downloads/"
+    done
+    bash "$ffmpeg" --fetch --cache "$tree/vendor/gpl-helper/ffmpeg-downloads"
     chmod 644 "$tree/vendor/gpl-helper/ffmpeg-downloads"/*
     # every component's npm projects (build/js-build.json), from the clean checkouts the tree was exported from; an
     # invalid js-build.json would leave its locks out of the archive, so it stops the archive

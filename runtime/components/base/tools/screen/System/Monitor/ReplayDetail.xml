@@ -5,7 +5,7 @@
 <!-- hemp: tools:outline/Replays -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Replay" default-menu-include="false">
     <parameter name="replayId" required="true"/>
-    <transition name="events" read-only="true" begin-transaction="false">
+    <transition name="events" method="get" read-only="true" begin-transaction="false">
         <parameter name="replayId" required="true"/>
         <actions><script><![CDATA[
             if (!ec.user.hasPermission('MONITOR_REPLAY')) { ec.web.sendJsonError(403, ec.l10n.localize('MONITOR_REPLAY permission is required')) } else {
@@ -16,7 +16,7 @@
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="trace"><default-response url="../TraceDetail"/></transition>
+    <transition name="trace" method="get"><default-response url="../TraceDetail"/></transition>
     <actions><script><![CDATA[
         replayAllowed = ec.user.hasPermission('MONITOR_REPLAY')
         replayItems = []

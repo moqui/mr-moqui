@@ -21,7 +21,7 @@ use moqui_lib::object::Value;
 
 use super::{DecryptLog, DecryptRead};
 use crate::entity::crypto::CryptConfig;
-use crate::entity::field_rw::DECRYPT_FAILED;
+use crate::entity::field_rw::decrypt_failed;
 use crate::entity::EntityFacade;
 
 /// One read as the log was told it: the entity, field, record, key version, mode and HMAC.
@@ -147,7 +147,7 @@ fn a_required_field_is_not_read_without_its_line() {
     assert_eq!(read(&facade, "countedText"), "counted");
     assert_eq!(kept.reads.lock().unwrap()[0].4, FieldAudit::Count);
     kept.down.store(true, Ordering::SeqCst);
-    assert_eq!(read(&facade, "requiredText"), DECRYPT_FAILED);
+    assert_eq!(read(&facade, "requiredText"), decrypt_failed());
     assert_eq!(read(&facade, "loggedText"), "logged");
     kept.down.store(false, Ordering::SeqCst);
     assert_eq!(read(&facade, "requiredText"), "required");

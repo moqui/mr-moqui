@@ -1,0 +1,50 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The malware scan of a file as it has arrived (`moqui_core::resource::malware`), before a request's worker takes it.
+
+use moqui_core::resource::malware::Round;
+
+/// `what` once `scan` has had the scanner look at its files, or as it is with no scanner set. The wait for a place among
+/// the scans holds no thread, and the scan one of tokio's blocking threads: as many at a time as `max-scans` says, so they
+/// leave the others to the files being read and written. It ends with the future: when the client is gone, nobody waits.
+/// `owner` is whom the places are shared out by.
+///
+/// # Errors
+///
+/// The scan panicked, or the server is stopping.
+pub(crate) async fn scanned<T: Send + 'static>(
+    owner: &str,
+    mut what: T,
+    scan: impl FnOnce(&mut T, &mut Round) + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let Some(mut round) = Round::begin(owner) else {
+        return Ok(what);
+    };
+    let _gone = round.while_here();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let ticket = round.ask(move |place| {
+        let _ = tx.send(place);
+    });
+    // with no place when its time is over, the scan refuses each file at once
+    if let Ok(Ok(place)) = tokio::time::timeout(round.left(), rx).await {
+        round.placed(place);
+    }
+    drop(ticket);
+    tokio::task::spawn_blocking(move || {
+        scan(&mut what, &mut round);
+        what
+    })
+    .await
+}

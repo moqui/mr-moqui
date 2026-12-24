@@ -44,6 +44,7 @@ fn a_password_sign_in_stands_until_the_password_changes_or_the_access_is_ended()
     let standing = PasswordStanding::of("ada").unwrap().expect("ada has a password");
     login_user("ada", "Secret1!").unwrap();
     assert!(standing.holds("ada").unwrap(), "the same password, hashed again");
+    assert!(standing.holds_for(&facade, "ada").unwrap());
     let standing = PasswordStanding::of("ada").unwrap().unwrap();
     logout().unwrap();
     assert!(standing.holds("ada").unwrap(), "a sign-out elsewhere");

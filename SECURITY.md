@@ -47,16 +47,21 @@ at each release ([Before a release](docs/Build-Test.md#before-a-release)).
 
 **How it is watched.** `cargo deny check advisories` compares `Cargo.lock` with the RustSec database: a vulnerability or
 a yanked version fails it, and [deny.toml](deny.toml) ignores none. `./moq deny-apps` does the same for the desktop and
-mobile apps' own targets. `./moq audit-js` checks the npm lock files and the libraries that are copied into the
+mobile apps' own targets and for the crates of the GPL helper, the separate program that converts media and talks to mesh
+radios. `./moq audit-js` checks the npm lock files and the libraries that are copied into the
 repository. `./moq release-audit` runs all three before a release. `./moq advisories` lists what the first two find with
-the day that is each one's goal, and what is past it; nightly jobs ([ci.xml](ci.xml)) run it and `cargo deny`. `./moq outdated-js` lists newer
+the day that is each one's goal, and what is past it; nightly jobs ([ci.xml](ci.xml)) run it, `cargo deny` and
+`./moq audit-js`, which fails on any advisory from the night the registry has it, since the registry gives no day of
+publication to count from. `./moq outdated-js` lists newer
 versions of the JavaScript libraries; `./moq update-js` takes one that is at least 14 days old, and with `--security` a
 newer one that fixes a vulnerability.
 
 **What they do not see.** A dependency taken from a git fork ([Forks](docs/Build-Test.md#forks)), and the programs that
-the packages carry or run (Postgres and its extensions, OpenSearch, the browser engine), are in no advisory check. The
-project may not hear of a vulnerability in one, or may hear late, so for these the goal is counted from when a contributor
-learns of it. A report of one is welcome.
+the packages carry or run (Postgres and its extensions, OpenSearch, the browser engine, and FFmpeg with the codec
+libraries that the GPL helper links: libvpx, SVT-AV1, dav1d, Opus, LAME), are in no advisory check; looking for newer
+versions of them is a step [before a release](docs/Build-Test.md#before-a-release). The project may not hear of a
+vulnerability in one, or may hear late, so for these the goal is counted from when a contributor learns of it. A report
+of one is welcome.
 
 **When no version has the fix.** The ways there are: patch it in a fork, replace the dependency, or leave the feature
 that uses it out of the build. An advisory that is let through instead is named under `ignore` in `deny.toml` with its

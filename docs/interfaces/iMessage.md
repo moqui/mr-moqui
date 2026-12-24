@@ -22,8 +22,8 @@ The design is [plans/archive/Comms-Messaging2.md](../../plans/archive/Comms-Mess
 
 - **Rust:** `crates/moqui-channels/src/bluebubbles/` (adapter `bluebubbles`, the `imessage` build feature, in Maximal
   only): `mod.rs` (the settings, sends, file fetches, the webhook, `check#Server`), `api.rs` (BlueBubbles' REST API),
-  `events.rs` (what comes in), `sync.rs` (the node's coordinator, the leases, the health, the webhook's registration,
-  the catch-up and the recheck).
+  `events.rs` (what comes in), `named.rs` (the messages the webhooks name), `sync.rs` (the node's coordinator, the
+  leases, the health, the webhook's registration, the catch-up and the recheck).
 - **Entities** (`ChatEntities.xml`):
   - the bridge type `CbtIMessage` (iMessage);
   - `ChatBridge.healthJson` (what the adapter last read of the Mac) and `ChatBridge.syncCursor` (the catch-up's mark);
@@ -61,7 +61,7 @@ its password; Connect.
   it was given for.
 - Connect needs a sign-in in the last five minutes; the page asks you to confirm who you are (`reauthRequired`).
 - The section shows the bridge's status, the Mac's health line, and its last error as a code and its words
-  (`passwordRefused`, `connectFailed`, `oldServer`, `noPassword`, `notHttps`, `disconnected`).
+  (`passwordRefused`, `connectFailed`, `oldServer`, `noPassword`, `notHttps`, `disconnected`, `disabled`).
 - **Disconnect** disables the bridge and forgets its password. Its rooms keep their history and no longer sync.
 - A bridge in a build without the adapter shows "This server's build has no iMessage adapter: the bridge is kept and
   does not sync", with Disconnect only.
@@ -97,7 +97,7 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
 | `syncMinutes` | 5 | How often the catch-up and the Mac's health check run |
 | `backfillDays` | 30 | How far back a new bridge's first catch-ups go |
 | `maxRooms` | 200 | The most rooms the bridge makes |
-| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins) |
+| `sendsPerMinute` | 20 | The sends a node makes a minute (the bridge's own `sendsPerMinute` wins). Bridges on one account share the provider's limit |
 | `maxInboundMediaBytes` | 50 MiB | The largest file fetched from the Mac (100 MB at most) |
 | `readReceipts` | `false` | Mark a chat read on the Mac when the owner reads it here (Apple then sends their read receipt where their Apple ID does) |
 | `lanHttp` | `false` | An administrator's: the Mac is on this server's network, over http to its private address |
@@ -113,15 +113,17 @@ person whose service is SMS) are left: they stay on the user's SMS bridge.
   contact names. A person's rooms come together with their other networks' by the number ([Comms](../tools/Comms.md#people-across-networks)).
 - **New messages: the webhook.** The node that holds the bridge registers its own webhook on the Mac (new-message,
   updated-message, message-send-error, group-name-change) at `<address>?secret=<webhookSecret>`, and deletes the Mac's
-  older webhooks of this bridge's path. A webhook only names a message: the adapter fetches it by its guid on its own
-  connection, signed in with the password, and ingests what the Mac answers, never the webhook's body. So a forged
-  webhook can at most make the adapter look, and the secret keeps strangers from that too. Behind an edge node the edge
+  older webhooks of this bridge's path. A webhook only names a message and is answered at once: the bridge's own thread
+  fetches the message by its guid on the adapter's connection, signed in with the password, and ingests what the Mac
+  answers, never the webhook's body. So a forged webhook can at most make the adapter look, and the secret keeps
+  strangers from that too. One event is fetched once, one message at a time for a bridge, so a slow Mac holds up only its
+  owner; up to 500 of a bridge wait, and what comes past them the catch-up takes. Behind an edge node the edge
   checks only that the secret is there (`WebhookVerification::CoreQuery`) and queues the request without it (only its
   SHA-256, which the local node compares; the queue and the refused webhooks never hold the secret)
   ([Chat-Bridges](Chat-Bridges.md#the-adapter-contract)).
 - **The catch-up.** BlueBubbles retries no webhook, so every `syncMinutes` the holder reads the Mac's messages from the
   bridge's mark (`syncCursor`, the Mac's message time up to which every message was taken), oldest first, in pages of
-  1,000, at most 10 pages a round. The mark moves past a message only once it and every one before it was taken or left
+  1,000 (of 50 when a page would be over 8 MiB), at most 10 pages a round. The mark moves past a message only once it and every one before it was taken or left
   on purpose; a repeat is dropped by its ids. A message that fails in three rounds is logged as an error naming it and
   left, so the catch-up goes on past it. A new bridge's mark starts `backfillDays` ago, so its first rounds are the
   backfill. An hourly **recheck** reads the last day's messages again for the edits, unsends and receipts a lost

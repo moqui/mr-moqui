@@ -257,6 +257,19 @@ fn mr_moquis_own_pipelines_are_valid() {
     }
     assert_eq!(file.pipelines[3].events, [Event::Tag]);
     assert!(!file.pipelines[3].jobs[0].artifacts.is_empty());
+    // ASVS 15.2.4: a job that builds first checks that Cargo.lock names every dependency; the advisory jobs build no
+    // crate (the JavaScript one builds from npm's locks), and the offline one builds from the vendored crates of the archive
+    let builds =
+        |step: &str| step.starts_with("cargo lint") || (step.contains("./moq ") && !step.contains("component-get"));
+    for job in file.pipelines.iter().flat_map(|pipeline| &pipeline.jobs) {
+        let steps: Vec<&str> = job.steps.iter().map(|step| step.run.as_str()).collect();
+        if job.name.contains("advisor") || job.name == "offline-source" {
+            continue;
+        }
+        let locked = steps.iter().position(|step| *step == "cargo fetch --locked");
+        let first = steps.iter().position(|step| builds(step)).expect("a job that builds");
+        assert!(locked.is_some_and(|locked| locked < first), "{}: {steps:?}", job.name);
+    }
     // every job names the build image and a pool, so the pool's allowed images and limits decide what runs
     for job in file.pipelines.iter().flat_map(|pipeline| &pipeline.jobs) {
         let pool = if job.name == "offline-source" {

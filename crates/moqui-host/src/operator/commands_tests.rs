@@ -109,6 +109,10 @@ fn the_listener_commands_are_the_operators_and_need_a_serving_server() {
         for line in [
             r#"{"command":"listeners"}"#,
             r#"{"command":"surface"}"#,
+            r#"{"command":"end-links","kinds":["sessions"],"dry_run":true,"reason":"a restore"}"#,
+            r#"{"command":"factor-recovery"}"#,
+            r#"{"command":"factor-recovery","name":"100"}"#,
+            r#"{"command":"factor-recovery-start","name":"ada","method":"in-person","reason":"At the desk"}"#,
             r#"{"command":"listener","name":"HTTP","enabled":true,"reason":"setup"}"#,
         ] {
             let own_user = run(&keeper, Access::Status, 1000, line);
@@ -203,6 +207,20 @@ fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
         0,
         r#"{"command":"keyring-reset","name":"field","force":true}"#,
     );
+    assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `retire` destroys a key, so it is the operator's alone and names the version.
+#[test]
+fn a_key_is_retired_by_the_operator_and_by_its_id() {
+    let (keeper, dir) = keeper("retire");
+    let named = r#"{"command":"retire","name":"field.1"}"#;
+    let own_user = run(&keeper, Access::Status, 1000, named);
+    assert!(own_user["error"].as_str().unwrap().contains("only status"));
+    let unnamed = run(&keeper, Access::All, 0, r#"{"command":"retire"}"#);
+    assert!(unnamed["error"].as_str().unwrap().contains("name the replaced key"));
+    let not_serving = run(&keeper, Access::All, 0, named);
     assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
     let _ = std::fs::remove_dir_all(dir);
 }

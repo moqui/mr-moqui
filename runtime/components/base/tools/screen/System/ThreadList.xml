@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="show"/>
 
-    <transition name="trace"><default-response url="../Monitor/TraceDetail"/></transition>
+    <transition name="trace" method="get"><default-response url="../Monitor/TraceDetail"/></transition>
 
     <actions>
         <set field="workerPool" from="ec.factory.workerPool"/>

@@ -144,6 +144,55 @@ fn a_room_tells_a_remote_member_of_their_removal_its_closing_and_an_invitation()
     assert_eq!(from, Some("ann@a.example"));
 }
 
+/// A room passes an occupant's message to each of the others with the text and links it took, the marks that go with
+/// them (a reply, a correction, a retraction) and nothing else; one who joins gets the occupants, their own presence and the subject.
+#[test]
+fn a_room_passes_on_a_message_and_answers_a_join() {
+    let room = "family@rooms.a.example";
+    let answer = |stanza: &str, answer: serde_json::Value| {
+        let stanza: moqui_xmpp::minidom::Element = stanza.parse().unwrap();
+        let mut sent = Vec::new();
+        super::room_answer(&stanza, room, &answer, &mut |out| sent.push(out));
+        sent
+    };
+    let occupants = serde_json::json!([{"jid": "bob@b.example/phone", "nick": "Bob"}, {"jid": "cat@c.example/desk", "nick": "Cat"}]);
+    let sent = answer(
+        "<message xmlns='jabber:client' type='groupchat' id='m1' from='bob@b.example/phone' to='family@rooms.a.example'>\
+            <body>as I wrote</body><subject>no</subject><reply xmlns='urn:xmpp:reply:0' id='r1' to='family@rooms.a.example/Cat'/>\
+            <replace xmlns='urn:xmpp:message-correct:0' id='m0'/><retract xmlns='urn:xmpp:message-retract:1' id='m0'/><other xmlns='urn:example:other'/></message>",
+        serde_json::json!({"outcome": "reflect", "nick": "Bob", "occupantList": occupants, "body": "as I wrote",
+            "oobList": ["https://b.example/f.png"]}),
+    );
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].attr("to"), Some("cat@c.example/desk"));
+    for copy in &sent {
+        assert_eq!(
+            (copy.attr("from"), copy.attr("id")),
+            (Some("family@rooms.a.example/Bob"), Some("m1"))
+        );
+        assert_eq!(
+            copy.get_child("body", moqui_xmpp::ns::CLIENT).unwrap().text(),
+            "as I wrote"
+        );
+        assert!(copy.has_child("reply", moqui_xmpp::ns::REPLY) && copy.has_child("replace", moqui_xmpp::ns::CORRECT));
+        assert!(copy.has_child("retract", moqui_xmpp::ns::RETRACT) && copy.has_child("x", moqui_xmpp::ns::OOB));
+        assert_eq!(copy.children().count(), 5);
+    }
+    let joined = answer(
+        "<presence xmlns='jabber:client' from='cat@c.example/desk' to='family@rooms.a.example/Cat'/>",
+        serde_json::json!({"outcome": "joined", "occupantList": occupants, "subject": "Us"}),
+    );
+    let from: Vec<Option<&str>> = joined.iter().map(|stanza| stanza.attr("from")).collect();
+    assert_eq!(
+        from,
+        [
+            Some("family@rooms.a.example/Bob"),
+            Some("family@rooms.a.example/Cat"),
+            Some(room)
+        ]
+    );
+}
+
 /// Behind an edge node a stanza is taken from the domain its stream was for, unless an administrator blocked it, and
 /// nothing goes to a blocked domain.
 #[test]

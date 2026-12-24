@@ -6,6 +6,8 @@
 // Run: ./moq test tools --spec LoadWrap
 const adminId = "SPEC_LW_ADMIN"
 const dbaId = "SPEC_LW_DBA"
+// an import of a snapshot asks for a recent sign-in: its features sign in by the password
+const PASSWORD = "Lagoon-quartz-7!"
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
@@ -25,7 +27,9 @@ spec({
             make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
             // an ADMIN with DATABASE_ADMIN through a group of its own, not ADMIN_ADV (set up with authorization off, which is
             // how only a seed load could grant it)
-            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.lw.dba", userFullName: "Spec Load Wrap DBA" })
+            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.lw.dba", userFullName: "Spec Load Wrap DBA",
+                currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N", disabled: "N",
+                requirePasswordChange: "N" })
             make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
             make("moqui.security.UserGroup", { userGroupId: "SPEC_LW_DBA_GROUP", description: "Spec load wrap DBA" })
             make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_LW_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
@@ -205,7 +209,7 @@ feature("a DATABASE_ADMIN user's wrapped snapshot import restores a privileged-g
             ec.entity.find("moqui.security.UserGroupMember").condition("userId", snapUser).deleteAll()
             ec.artifactExecution.enableAuthz()
             const removed = memberOf(snapUser, "ADMIN_ADV")
-            ec.user.internalLoginUser("spec.lw.dba")
+            login("spec.lw.dba", PASSWORD)
             const wrap = ec.service.sync().name("org.moqui.dev.DatabaseServices.plan#LoadWrap").parameters({ db: "group:transactional",
                 entityNames: ["moqui.security.UserGroupMember"], description: "Spec snapshot load wrap" }).disableAuthz().call() || {}
             ec.message.clearErrors()
@@ -233,7 +237,7 @@ feature("a DATABASE_ADMIN user's wrapped snapshot import restores a privileged-g
 
 // The import between the foreign key jobs of Data › Snapshots' load wrap, as the DATABASE_ADMIN user: its out-parameters
 const wrapSnapshot = (zipFilename) => {
-    ec.user.internalLoginUser("spec.lw.dba")
+    login("spec.lw.dba", PASSWORD)
     const wrap = ec.service.sync().name("org.moqui.dev.DatabaseServices.plan#LoadWrap").parameters({ db: "group:transactional",
         entityNames: ["moqui.security.UserGroupMember"], description: "Spec snapshot load wrap" }).call() || {}
     ec.message.clearErrors()
@@ -256,7 +260,7 @@ feature("a corrupt snapshot fails the import, its job run and the wrapped import
             ec.artifactExecution.disableAuthz()
             try {
                 file.putText("not a zip archive")
-                ec.user.internalLoginUser("john.doe")
+                login("john.doe")
                 const direct = ec.service.sync().name("org.moqui.impl.EntityServices.import#EntityDataSnapshot")
                     .parameters({ zipFilename }).call() || {}
                 const directError = ec.message.errorsString

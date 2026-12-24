@@ -20,7 +20,8 @@ a screen can hide the action. There is no in-memory substitute.
 
 **Embedded Postgres.** `./moq build` builds `pgvector` (the version `PGVECTOR_VERSION` in `.cargo/config.toml` pins,
 at the commit `scripts/pg-payload.sh` pins) against the embedded Postgres archive and embeds it in the binary; the
-embedded install unpacks it over the Postgres install. It needs a C compiler and `make` on the build machine, and `git`
+embedded install unpacks it over the Postgres install, marked as a trusted extension, so the server's role, which is no
+superuser, can create it. It needs a C compiler and `make` on the build machine, and `git`
 to fetch the source once.
 
 | Setting | Effect |

@@ -25,24 +25,24 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="reportedContextKind"/>
     <parameter name="reportedContextSource"/>
 
-    <transition name="modelList"><default-response url="../ModelList"/></transition>
-    <transition name="endpointDetail"><default-response url="../EndpointDetail"/></transition>
-    <transition name="storeModel"><service-call name="store#moqui.llm.LlmModel"/>
+    <transition name="modelList" method="get"><default-response url="../ModelList"/></transition>
+    <transition name="endpointDetail" method="get"><default-response url="../EndpointDetail"/></transition>
+    <transition name="storeModel" method="post"><service-call name="store#moqui.llm.LlmModel"/>
         <default-response url="."/></transition>
-    <transition name="deleteModelRow"><service-call name="delete#moqui.llm.LlmModel"/>
+    <transition name="deleteModelRow" method="post"><service-call name="delete#moqui.llm.LlmModel"/>
         <default-response url="../ModelList"/></transition>
-    <transition name="testModel" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{modelId:modelId}"/>
+    <transition name="testModel" method="post" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{modelId:modelId}"/>
         <default-response url="."/></transition>
-    <transition name="probeModel" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.probe#Model"
+    <transition name="probeModel" method="post" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.probe#Model"
             in-map="{modelId:modelId}" out-map="probed"/>
         <default-response url="." parameter-map="{reportedContext: probed?.reportedContext, reportedContextKind: probed?.reportedContextKind,
             reportedContextSource: probed?.reportedContextSource}"/></transition>
     <!-- the reported context as the model row's context: a row over the conf's model, only that field set -->
-    <transition name="useReportedContext"><service-call name="store#moqui.llm.LlmModel" in-map="{modelId: modelId, contextWindow: reportedContext}"/>
+    <transition name="useReportedContext" method="post"><service-call name="store#moqui.llm.LlmModel" in-map="{modelId: modelId, contextWindow: reportedContext}"/>
         <default-response url="."/></transition>
-    <transition name="setCapability"><service-call name="org.moqui.agent.AgentAdminServices.set#ModelCapability"/>
+    <transition name="setCapability" method="post"><service-call name="org.moqui.agent.AgentAdminServices.set#ModelCapability"/>
         <default-response url="."/></transition>
-    <transition name="callList"><default-response url="../../Calls/CallList"/></transition>
+    <transition name="callList" method="get"><default-response url="../../Calls/CallList"/></transition>
 
     <actions>
         <service-call name="org.moqui.agent.AgentAdminServices.get#EffectiveConfig" out-map="effectiveConfig"/>

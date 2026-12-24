@@ -35,6 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
                     allowed = authzActionEnumId === 'AUTHZA_VIEW' && may('ADMIN_AUDIT_VIEW')
                     break
                 case 'org.moqui.admin.AuditServices.find#SecretAccess':
+                case 'org.moqui.admin.AuditServices.find#MalwareFindings':
                     allowed = authzActionEnumId === 'AUTHZA_VIEW' && may('ADMIN_ACCESS_VIEW')
                     break
                 case 'org.moqui.admin.BackupServices.get#Coverage':

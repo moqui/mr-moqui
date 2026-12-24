@@ -312,7 +312,7 @@ pub struct Gate {
     pub server: moqui_host::Server,
     /// The runtime directory the server reads, removed when the gate drops.
     pub runtime: PathBuf,
-    /// The embedded cluster directory: `data` is the socket directory, `pgpass` the password.
+    /// The embedded cluster directory: `data` is the socket directory, `pgpass-app` the password of the server's role.
     pub cluster_dir: PathBuf,
     _properties: PropertyReset,
     /// `None` for a second gate, which runs under the first one's lock ([`start_second`]).
@@ -647,7 +647,7 @@ struct Template {
     companion: PathBuf,
     widgets: PathBuf,
     static_list: PathBuf,
-    /// The stopped cluster directory after the loads: `data`, `pgpass` and the libxml2 shim.
+    /// The stopped cluster directory after the loads: `data`, the `pgpass` files and the libxml2 shim.
     cluster: PathBuf,
 }
 
@@ -788,7 +788,7 @@ fn build_template() -> Template {
         std::fs::create_dir_all(&runtime).unwrap();
         // the template is the gates' production runtime whichever test builds it: a test that set another purpose (a
         // dev instance's) would make a seal whose cluster password goes away with this runtime (plans/archive/Sealed-Secrets.md
-        // S4), where a production boot with no seal leaves the cluster its own pgpass, which every gate's copy reads
+        // S4), where a production boot with no seal leaves the cluster its own pgpass files, which each gate's copy reads
         const PURPOSE: &str = "moqui_conf__instance__purpose";
         let purpose = moqui_lib::env::get_property(PURPOSE);
         moqui_lib::env::clear_property(PURPOSE);
@@ -865,6 +865,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(runtime, &framework, cluster_dir, &demo_flags);
@@ -951,27 +952,39 @@ fn drop_telemetry(cluster_dir: &Path) {
 #[cfg(not(feature = "embedded-postgres"))]
 fn drop_telemetry(_cluster_dir: &Path) {}
 
-/// The superuser password of the embedded cluster that [`load_data`] or a server of `runtime` made, for a test that
-/// opens the cluster again. A fresh runtime boots as a dev instance (the built-in `conf/MoquiDevConf.xml`), which keeps
-/// the password in the runtime's dev seal, not a `pgpass` beside the data (plans/archive/Sealed-Secrets.md S4). `None` for a
-/// runtime with no seal (a production one, as the template's): the start then reads the cluster's `pgpass`.
+/// The passwords of the embedded cluster that [`load_data`] or a server of `runtime` made, for a test that opens the
+/// cluster again. A fresh runtime boots as a dev instance (the built-in `conf/MoquiDevConf.xml`), which keeps them in
+/// the runtime's dev seal, not in files beside the data (plans/archive/Sealed-Secrets.md S4). None for a runtime with no
+/// seal (a production one, as the template's): the start then reads the cluster's `pgpass` files.
 #[cfg(feature = "embedded-postgres")]
 #[allow(dead_code)]
-pub fn cluster_password(runtime: &Path) -> Option<moqui_host::db::embedded::SuperuserPassword> {
-    if !moqui_core::seal::file::path_in(runtime).exists() {
-        return None;
+pub fn cluster_passwords(runtime: &Path) -> moqui_host::db::embedded::ClusterPasswords {
+    use moqui_core::seal::secrets;
+    let keeper = moqui_core::seal::file::path_in(runtime)
+        .exists()
+        .then(|| moqui_core::seal::keeper_of(runtime))
+        .flatten();
+    let kept = |name: &str| {
+        let value = keeper.as_ref()?.bootstrap_secret(name).unwrap()?;
+        Some(String::from_utf8(value.to_vec()).unwrap())
+    };
+    moqui_host::db::embedded::ClusterPasswords {
+        superuser: kept(secrets::DATASOURCE_PASSWORD),
+        app: kept(secrets::EMBEDDED_APP_PASSWORD),
+        replication: kept(secrets::EMBEDDED_REPLICATION_PASSWORD),
     }
-    moqui_core::seal::keeper_of(runtime)
-        .and_then(|keeper| {
-            keeper
-                .bootstrap_secret(moqui_core::seal::secrets::DATASOURCE_PASSWORD)
-                .unwrap()
-        })
-        .map(|value| moqui_host::db::embedded::SuperuserPassword(String::from_utf8(value.to_vec()).unwrap()))
 }
 
-/// Start the embedded cluster at `cluster_dir` that [`load_data`] made for `runtime`, with its password
-/// ([`cluster_password`]).
+/// The role a gate's server signs in to its embedded cluster as, and its password, for a connection of the test's own.
+#[cfg(feature = "embedded-postgres")]
+#[allow(dead_code)]
+pub fn app_login(gate: &Gate) -> (&'static str, String) {
+    let password = std::fs::read_to_string(gate.cluster_dir.join("pgpass-app")).unwrap();
+    (moqui_host::db::embedded::APP_ROLE, password.trim().to_string())
+}
+
+/// Start the embedded cluster at `cluster_dir` that [`load_data`] made for `runtime`, with its passwords
+/// ([`cluster_passwords`]).
 #[cfg(feature = "embedded-postgres")]
 #[allow(dead_code)]
 pub fn start_loaded(
@@ -983,7 +996,7 @@ pub fn start_loaded(
     moqui_host::db::postgres::PostgresDriver,
 ) {
     let mut options = moqui_host::db::embedded::StartOptions::new(max_connections);
-    options.password = cluster_password(runtime);
+    options.passwords = cluster_passwords(runtime);
     moqui_host::db::embedded::EmbeddedCluster::start_with(cluster_dir, &options).unwrap()
 }
 
@@ -1204,6 +1217,7 @@ fn start_seeded_under(
         let extra_flags = LoadFlags {
             location: Some(extra.display().to_string()),
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
+            confirm_demo_data: true,
             ..LoadFlags::default()
         };
         load_data(&runtime, &framework, &cluster_dir, &extra_flags);

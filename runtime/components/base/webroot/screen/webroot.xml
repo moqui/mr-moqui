@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- for whoever /health and /metrics answer (ec.web.mayReadStatus): this machine and status-ips; others 404 -->
-    <transition name="status">
+    <transition name="status" method="get" read-only="true">
         <actions>
             <if condition="ec.web.mayReadStatus"><then>
                 <script>ec.web.sendJsonResponse(ec.factory.getStatusMap())</script>
@@ -62,12 +62,15 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- 401 without a user, before the path is read -->
-    <transition name="menuData" read-only="true" begin-transaction="false">
+    <transition name="menuData" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const urlInfo = ec.user.userId ? sri.getScreenUrlInfo() : null
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             } else if (!urlInfo) {
+                ec.web.sendJsonError(404, ec.l10n.localize('Not found'))
+            } else if (urlInfo.extraPathNameList[0] === 'qapps' && ec.resource.script('component://webroot/screen/includes/ShellPath.js')
+                    .isMissingFile(sri, Array.from(urlInfo.extraPathNameList).slice(1))) {
                 ec.web.sendJsonError(404, ec.l10n.localize('Not found'))
             } else {
                 const menuDataList = sri.getMenuData(urlInfo.extraPathNameList)
@@ -80,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The declared actions and panels (ext-action, ext-panel) of the screen at the path after /extItems, for the user:
         {actions, panels}, the targets they may not view left out (crates/moqui-core/src/screen/ext.rs). A .qvue screen's
         m-ext-actions and m-ext-panel ask for their own screen's, which menuData also carries for the page's screen. -->
-    <transition name="extItems" read-only="true" begin-transaction="false">
+    <transition name="extItems" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const urlInfo = ec.user.userId ? sri.getScreenUrlInfo() : null
             if (!ec.user.userId) {
@@ -97,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The suite shell of /qapps, fetched once per page load: the apps the user may open with their menus to depth two and
         their shell-providers, the shell's theme values and the first counts. menuData stays per path. The JSON is described in
         docs/ui/Qvt-Client.md, "Shell data and providers" (crates/moqui-core/src/screen/shell.rs). 401 without a user. -->
-    <transition name="shellData" read-only="true" begin-transaction="false">
+    <transition name="shellData" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const shellData = sri.getShellData()
             if (shellData != null) ec.web.sendJsonResponse(shellData)
@@ -106,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- The palette's provider groups: the palette-source services of the apps the user may open, never a service the request
         names. text, groups (a comma list of group names), limit (rows per group, 5 by default). -->
-    <transition name="shellSearch" read-only="true" begin-transaction="false">
+    <transition name="shellSearch" method="get" read-only="true" begin-transaction="false">
         <parameter name="text"/><parameter name="groups"/><parameter name="limit"/>
         <actions><script><![CDATA[
             const params = ec.web.parameters
@@ -121,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         ({statusId: [toStatusId]}), colors the color by value. Status items, enumerations and flows are configuration, read
         without authorization, for a signed-in user only: 401 without a user (SEC-RTE-12); a public page that needs a board
         names its values server-side. -->
-    <transition name="listViewColumns" read-only="true" begin-transaction="false">
+    <transition name="listViewColumns" method="get" read-only="true" begin-transaction="false">
         <parameter name="values"/><parameter name="statusTypeId"/><parameter name="statusFlowId"/><parameter name="status"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -147,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
         statusFlowId, stages and allowedStatusIds (comma lists, 500 ids at most) and readOnly (no transitions). Status items and
         flows are configuration, read without authorization, for a signed-in user only: 401 without a user (SEC-RTE-12); a
         transition with a userPermissionId is offered only with that permission. -->
-    <transition name="statusBar" read-only="true" begin-transaction="false">
+    <transition name="statusBar" method="get" read-only="true" begin-transaction="false">
         <parameter name="statusId"/><parameter name="statusTypeId"/><parameter name="statusFlowId"/><parameter name="stages"/>
         <parameter name="allowedStatusIds"/><parameter name="readOnly"/>
         <actions><script><![CDATA[
@@ -170,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
         org.moqui.ui.ShellServices.get#ShellIndicators answers for the current user, the shell-indicator providers of the apps
         they may open, each as its app: {indicators: [{key, label, icon, tone, title, url, refreshInSeconds, sourceId}], refreshOn:
         [{topicPrefix, events}]}; none when it fails. 401 without a user. -->
-    <transition name="shellIndicators" read-only="true" begin-transaction="false">
+    <transition name="shellIndicators" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
@@ -192,7 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The badge counts alone, for the shell's poll while the notification socket is down: {counts}, what
         org.moqui.ui.ShellServices.get#ShellCounts answers for the current user (null without a counts service). 401
         without a user. -->
-    <transition name="shellCounts" read-only="true" begin-transaction="false">
+    <transition name="shellCounts" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
@@ -209,7 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
         heartbeat, the presence of other users, typing, and the chat counts by room. Each acts as the current user only: no
         app's authorization covers these, so they run without it, as shellCounts does, and pass no userId, so a service
         that serves another user for internal work never does here. 401 without a user. -->
-    <transition name="userStatus" read-only="true" begin-transaction="false">
+    <transition name="userStatus" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
                 const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses').parameter('userIdList', [ec.user.userId])
@@ -249,7 +252,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="userStatuses" read-only="true" begin-transaction="false">
+    <transition name="userStatuses" method="get" read-only="true" begin-transaction="false">
         <parameter name="userIds"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
@@ -289,7 +292,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="chatUnread" read-only="true" begin-transaction="false">
+    <transition name="chatUnread" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
                 const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#UnreadCounts').disableAuthz().call() || {}
@@ -325,10 +328,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- An interface to the ResourceFacade over one root (resourceRoot: dbresource://, content://, git://, component://,
         file:...), in the elFinder client-server protocol (org.moqui.resource.ElFinderServices.run#Command; no elFinder client
         is shipped). A command answers JSON; cmd=file sends the file (ranges, ETag; streamed); cmd=upload takes multipart
-        files, spooled as they arrive. Some clients send commands as GET, so it is read-only and takes either method.
+        files, spooled as they arrive. Some clients send commands as GET, so it is read-only and takes any method.
         Refused without a user (401) and without the ResourceCommandServices authorization (ADMIN, SecurityTypeData.xml);
         in production only roots that hold data take writes. -->
-    <transition name="resources" read-only="true">
+    <transition name="resources" method="any" read-only="true">
         <parameter name="resourceRoot"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
@@ -348,10 +351,10 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="email"><path-parameter name="emailMessageId"/><actions><script>ec.web.viewEmailMessage()</script></actions>
+    <transition name="email" method="get" read-only="true"><path-parameter name="emailMessageId"/><actions><script>ec.web.viewEmailMessage()</script></actions>
         <default-response type="none"/></transition>
 
-    <transition name="robots.txt" read-only="true">
+    <transition name="robots.txt" method="get" read-only="true">
         <!-- TODO: get fancier with this, crawl screen tree looking for screens that don't require authc, maybe some sort of setting to allow robots or not -->
         <!-- TODO: also generate sitemap XML with paths we want crawled, based on ? -->
         <actions><script><![CDATA[

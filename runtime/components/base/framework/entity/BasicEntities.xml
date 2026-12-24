@@ -916,7 +916,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/EmailAccountRecord#dwi9l -->
-    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never">
+    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never"
+            generic-access="read">
         <description>The current OAuth access token of an EatOAuth2 EmailServer, shared by the servers of a cluster so one
             refreshes it at a time (EmailServer locked for update) and a refresh token the provider rotates is not lost.
             Not on EmailServer, which is cached and exported. Written and deleted by the framework only.</description>
@@ -1223,7 +1224,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="storeFailUid" type="number-integer"><description>The lowest new UID whose message could not be
             stored here, which the next sync starts from; empty when none failed</description></field>
         <field name="storeFailCount" type="number-integer"><description>In how many syncs the store of storeFailUid
-            failed: at five it is skipped (logged and in the account's lastSyncError) and the sync moves past it; reset
+            failed: at five it is skipped (logged and in the account's lastSyncError) and the sync moves past it. Also in how
+            many a file of it outlasted the malware scanner: at three it is stored with a note in the file's place. Reset
             when the folder's UIDVALIDITY changes</description></field>
         <field name="storeFailError" type="text-long"><description>Why the store of storeFailUid failed last</description></field>
         <field name="sequenceNum" type="number-integer"/>
@@ -1568,7 +1570,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailTemplateId" type="id" is-pk="true"/>
         <field name="fileName" type="text-medium" is-pk="true"/>
         <field name="attachmentLocation" type="text-medium">
-            <description>ResourceFacade location for attachment content or screen (if screenRenderMode specified)</description></field>
+            <description>The component location of the attachment's screen (if screenRenderMode is specified), or of a
+            file in a component's template or screen folder (component://name/template/terms.pdf); no other place is attached.</description></field>
         <field name="screenPath" type="text-medium"><description>
             Alternative to attachmentLocation as a location for the screen rendered on its own. If specified is used to
             determine the screen by path from the root screen looked up using the webappName and webHostName values from EmailTemplate.

@@ -205,14 +205,14 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
             let refused = one.contains(": refused: ") && rules.iter().any(|rule| one.contains(rule));
             let empty = [
                 "confSecret: null",
-                "encrypted: key _DECRYPT_FAILED_",
                 "preference: preference null null",
                 "expand: null null",
                 "async: async null",
                 "expandProperty: ",
             ];
+            let unread = one.starts_with("encrypted: key _DECRYPT_FAILED_");
             let skipped = one.starts_with("future: ") && one.contains("simSkipped");
-            !refused && !empty.contains(&one.as_str()) && !skipped
+            !refused && !empty.contains(&one.as_str()) && !unread && !skipped
         })
         .collect();
     assert!(open.is_empty(), "{open:#?}");

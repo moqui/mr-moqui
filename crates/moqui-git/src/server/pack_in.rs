@@ -452,6 +452,25 @@ impl Quarantine<'_> {
         Ok(())
     }
 
+    /// Have the malware scanner look at each file the pack brings, when one is set ([`super::scan`]); `place` says where
+    /// they were to go.
+    ///
+    /// # Errors
+    ///
+    /// What the sender is told of the first file refused; none of the pack is to be accepted then.
+    pub(crate) fn scan(&self, place: &str) -> Result<(), Error> {
+        if !moqui_core::resource::malware::is_on() {
+            return Ok(());
+        }
+        let brought: Vec<ObjectId> = self
+            .kinds
+            .keys()
+            .filter(|id| !self.bases.contains(*id))
+            .copied()
+            .collect();
+        super::scan::scan_files(&brought, &|id| self.find_in_pack(id), place)
+    }
+
     /// The objects outside the pack that a pushed commit names as a parent or a pushed tag as its target, as
     /// [`Quarantine::check_closure`] found them.
     pub(crate) fn linked(&self) -> Vec<ObjectId> {

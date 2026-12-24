@@ -31,9 +31,9 @@
 //!      the deletes, and the catch-up alone brings messages;
 //!   3. the catch-up: `message/query` from the bridge's mark (`ChatBridge.syncCursor`, the Mac's message time up to which
 //!      every message was taken; a new bridge's starts `backfillDays` ago, so its first rounds are the backfill), oldest
-//!      first, pages of [`PAGE`], at most [`PAGES`] a round. The mark moves past a message only when it and every one
-//!      before it was taken or left on purpose, so a held message of ours or a failure stops it; a repeat is dropped by
-//!      its ids;
+//!      first, pages of [`PAGE`] (of [`SMALL_PAGE`] once one is too long), at most [`PAGES`] a round. The mark moves
+//!      past a message only when it and every one before it was taken or left on purpose, so a held message of ours or a
+//!      failure stops it; a repeat is dropped by its ids;
 //!   4. hourly, the recheck ([`Session::recheck`]): the last day's messages again, one query of at most 1,000, for the
 //!      edits, unsends and receipts a lost webhook carried (`message/query` filters by creation time, so the catch-up does
 //!      not see them).
@@ -49,13 +49,13 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::{framework_thread, ExecutionContextFactory};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
-use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
+use moqui_core::service::chat_bridge::{note_status, of_open_accounts, BridgeInfo};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
-use super::api::{encode, ServerInfo};
+use super::api::{encode, ApiError, ServerInfo};
 use super::events::{Inbound, Taken};
 use super::{Config, Inner, BRIDGE_TYPE, OLD_SERVER, REFUSED};
 
@@ -71,6 +71,8 @@ pub const WEBHOOK_EVENTS: [&str; 4] = [
 ];
 /// A catch-up page: BlueBubbles' most.
 pub const PAGE: usize = 1000;
+/// A page once the Mac's answer was too long.
+const SMALL_PAGE: usize = 50;
 /// The most pages a round.
 pub const PAGES: usize = 10;
 /// How often the last day's messages are read again.
@@ -442,10 +444,22 @@ impl Session {
         let mut stopped = false;
         let mut reached = false;
         let mut taken = 0;
-        let size = self.page();
-        for page in 0..PAGES {
-            let list = match api.query(start, page * size, size) {
+        let mut size = self.page();
+        let mut offset = 0;
+        for _ in 0..PAGES {
+            let list = match api.query(start, offset, size) {
                 Ok(list) => list,
+                // long messages, or many people in their chats: fewer a page, and one too long alone is left
+                Err(ApiError::TooLong) if size > 1 => {
+                    size = if size > SMALL_PAGE { SMALL_PAGE } else { 1 };
+                    continue;
+                }
+                Err(ApiError::TooLong) => {
+                    tracing::error!("iMessage bridge {id}: a message is too long to read and is left");
+                    offset += 1;
+                    size = self.page();
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!(
                         "iMessage bridge {id}: the catch-up stopped: {}",
@@ -494,6 +508,7 @@ impl Session {
                 reached = true;
                 break;
             }
+            offset += list.len();
         }
         if cursor != start {
             set_fields(
@@ -508,31 +523,52 @@ impl Session {
         }
     }
 
-    /// The last day's messages again (see the module notes): the count stored.
+    /// The last day's messages again (see the module notes), as many as one full page holds, in smaller pages when the
+    /// Mac's answer is too long: the count stored.
     pub fn recheck(&mut self, inner: &Inner, facade: &EntityFacade, slot: &Slot, now: i64) -> usize {
         self.rechecked = Some(now);
         let config = Config::of(&slot.info.config);
         let inbound = Inbound::new(inner, facade, &slot.info, &config, now);
-        match inner
-            .api(&config)
-            .query(now.saturating_sub(RECHECK_MILLIS), 0, self.page())
-        {
-            Ok(list) => list
+        let id = &slot.info.chat_bridge_id;
+        let api = inner.api(&config);
+        let start = now.saturating_sub(RECHECK_MILLIS);
+        let (mut offset, mut size, mut stored) = (0, self.page(), 0);
+        while offset < self.page() {
+            let list = match api.query(start, offset, size) {
+                Ok(list) => list,
+                Err(ApiError::TooLong) if size > 1 => {
+                    size = if size > SMALL_PAGE { SMALL_PAGE } else { 1 };
+                    continue;
+                }
+                Err(ApiError::TooLong) => {
+                    tracing::error!("iMessage bridge {id}: a message is too long to read again and is left");
+                    offset += 1;
+                    size = SMALL_PAGE;
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        "iMessage bridge {id}: the last day was not read again: {}",
+                        config.scrub(&error.text())
+                    );
+                    break;
+                }
+            };
+            stored += list
                 .iter()
                 .filter(|message| {
                     std::panic::catch_unwind(AssertUnwindSafe(|| inbound.apply(message, false)))
                         .is_ok_and(|taken| taken == Taken::Stored)
                 })
-                .count(),
-            Err(error) => {
-                tracing::warn!(
-                    "iMessage bridge {}: the last day was not read again: {}",
-                    slot.info.chat_bridge_id,
-                    config.scrub(&error.text())
-                );
-                0
+                .count();
+            offset += list.len();
+            if list.len() < size {
+                break;
             }
+            // past the one that was long
+            size = size.max(SMALL_PAGE.min(self.page()));
         }
+        stored
     }
 }
 
@@ -697,11 +733,13 @@ impl Coordinator {
                     Condition::not_equals("statusId", Value::string("CbsDisabled")),
                 ]))
                 .select_field("chatBridgeId")
+                .select_field("ownerUserId")
                 .select_field("statusId")
                 .select_field("lastError")
                 .select_field("lastUpdatedStamp")
                 .disable_authz()
                 .list()
+                .and_then(|rows| of_open_accounts(facade, rows.into_values()))
         }) {
             Ok(rows) => rows,
             Err(error) => {
@@ -710,14 +748,10 @@ impl Coordinator {
             }
         };
         let mut state = lock(&self.state);
-        let listed: HashSet<String> = rows
-            .values()
-            .iter()
-            .filter_map(|row| text(row, "chatBridgeId"))
-            .collect();
+        let listed: HashSet<String> = rows.iter().filter_map(|row| text(row, "chatBridgeId")).collect();
         state.known.retain(|id, _| listed.contains(id));
         let mut candidates: Vec<String> = Vec::new();
-        for row in rows.values() {
+        for row in &rows {
             let Some(id) = text(row, "chatBridgeId") else { continue };
             let stamp = text(row, "lastUpdatedStamp");
             let fresh = state
