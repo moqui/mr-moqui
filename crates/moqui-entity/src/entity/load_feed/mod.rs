@@ -59,7 +59,7 @@ pub use feed::register_feed_insert;
 pub(crate) use feed::{feed_reads_rows, feed_wants_old, note_creates, note_touch};
 pub use loader::{
     convert_entity_fields, is_restricted_entity, load_entity_data, load_entity_text, load_entity_xml_text,
-    location_in_components, seed_load_running, OF_AN_EXISTING,
+    location_in_components, seed_load_running, take_kept_accounts,
 };
 pub use locations::{component_data_locations, data_directory_locations, data_types_of};
 pub use rows::{data_rows, DataRow};
@@ -100,6 +100,10 @@ pub struct LoadOptions {
     /// With `restrict_sensitive_entities`, take a changed identity field of an account that is there after all: a
     /// replica that follows the accounts of its source.
     pub take_account_identity: bool,
+    /// With `restrict_sensitive_entities`, an account that is there keeps its identity fields and the record's other
+    /// fields are written, rather than the load refused: a sync whose source signs accounts out and counts their failed
+    /// logins goes on. [`take_kept_accounts`] answers which accounts did.
+    pub keep_account_identity: bool,
     /// With `restrict_sensitive_entities`, also refuse every entity of these packages: a sync partner's load refuses
     /// `moqui.service.job`, whose jobs run with authorization off (SEC-DAT-08).
     pub refused_packages: Vec<String>,

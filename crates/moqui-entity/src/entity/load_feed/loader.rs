@@ -534,17 +534,26 @@ fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptio
     Ok(())
 }
 
-/// What the refusal of a changed identity field says between the field and the entity, for a caller that adds to it.
-pub const OF_AN_EXISTING: &str = "of an existing";
+thread_local! {
+    static KEPT_ACCOUNTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The accounts that kept identity fields of their own in this thread's loads since the last call
+/// ([`LoadOptions::keep_account_identity`]).
+#[must_use]
+pub fn take_kept_accounts() -> Vec<String> {
+    KEPT_ACCOUNTS.with(std::cell::RefCell::take)
+}
 
 /// Refuses a `UserAccount` record that sets an identity field to a value other than the stored one, when the account it
 /// names is there. `fields` are the record's as it is written, its key filled from the records it is in and from the
-/// load's defaults: one that still names no account is a new one.
+/// load's defaults: one that still names no account is a new one. With [`LoadOptions::keep_account_identity`] the record
+/// gets the stored values instead.
 pub(super) fn refuse_account_identity(
     facade: &EntityFacade,
     options: &LoadOptions,
     full_name: &str,
-    fields: &FieldMap,
+    fields: &mut FieldMap,
 ) -> Result<(), Error> {
     if !options.restrict_sensitive_entities
         || options.take_account_identity
@@ -563,7 +572,7 @@ pub(super) fn refuse_account_identity(
     }
     let stored = facade
         .find(full_name)?
-        .eq("userId", Value::string(user_id))
+        .eq("userId", Value::string(&user_id))
         .use_cache(false)
         .disable_authz()
         .one()?;
@@ -571,15 +580,23 @@ pub(super) fn refuse_account_identity(
         return Ok(());
     };
     let text = |value: Option<&Value>| value.map(to_plain_string).unwrap_or_default();
-    match set
+    let changed: Vec<&'static str> = set
         .into_iter()
-        .find(|field| text(fields.get(*field)) != text(stored.get(field)))
-    {
-        Some(field) => Err(Error::new(format!(
-            "The {field} {OF_AN_EXISTING} {full_name} is not allowed in this data load"
-        ))),
-        None => Ok(()),
+        .filter(|field| text(fields.get(*field)) != text(stored.get(field)))
+        .collect();
+    let Some(field) = changed.first() else {
+        return Ok(());
+    };
+    if !options.keep_account_identity {
+        return Err(Error::new(format!(
+            "The {field} of an existing {full_name} is not allowed in this data load"
+        )));
     }
+    for field in changed {
+        fields.insert(Arc::from(field), stored.get(field).cloned().unwrap_or(Value::Null));
+    }
+    KEPT_ACCOUNTS.with(|kept| kept.borrow_mut().push(user_id));
+    Ok(())
 }
 
 /// Whether no generic write takes the entity of this name, or of the noun of a `verb#noun` service name
@@ -608,7 +625,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
     let exists = !partial && options.only_create && row_exists(facade, &shape, &fields)?;
     let mut total = 0_u64;
     if !partial && !exists {
-        refuse_account_identity(facade, options, &shape.full_name, &fields)?;
+        refuse_account_identity(facade, options, &shape.full_name, &mut fields)?;
         // The record a write that fails names: the data may hold many of the entity (TOOL-UI-005).
         let label = record_label(&shape, &fields);
         let written = if options.only_create {
@@ -669,7 +686,7 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
     facade
         .transactions_for(entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
-            refuse_account_identity(facade, options, &shape_of(facade, entity)?.full_name, &fields)?;
+            refuse_account_identity(facade, options, &shape_of(facade, entity)?.full_name, &mut fields)?;
             if options.only_create {
                 if !row_exists(facade, &*shape_of(facade, entity)?, &fields)? {
                     value_from(facade, entity, &fields)?.create(facade)?;

@@ -32,8 +32,9 @@ use super::{
     stamp, take_errors, text_of, GET_DATA, INCLUDE_LIST, INTERNAL_RUN, PUT_DATA, RUN_SYNC,
 };
 use crate::context::ExecutionContext;
-use crate::entity::load_feed::{load_entity_xml_text, LoadOptions, OF_AN_EXISTING};
-use crate::entity::{Condition, EntityFacade};
+use crate::entity::load_feed::{load_entity_xml_text, take_kept_accounts, LoadOptions};
+use crate::entity::query_rest::{ciphertext_fields, replica_xml_element};
+use crate::entity::{sensitive, Condition, EntityFacade};
 
 pub(super) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -265,20 +266,27 @@ pub(super) fn put_data(
         restrict_sensitive_entities: true,
         // ... unless this server is set to follow its source's accounts
         take_account_identity: follows_accounts,
+        // ... while on another an account keeps its own, and the rest of the sync goes on
+        keep_account_identity: true,
         // ... and a service job, which runs with authorization off
-        refused_packages: vec!["moqui.service.job".to_string()],
+        refused_packages: sensitive::REPLICA_REFUSED_PACKAGES
+            .iter()
+            .map(|package| (*package).to_string())
+            .collect(),
         ..LoadOptions::default()
     };
-    let loaded = load_entity_xml_text(facade, PUT_DATA, &text, &options).map_err(|err| {
-        if err.to_string().contains(OF_AN_EXISTING) {
-            LibError::new(
-                "This server does not take changed accounts from a sync (entity-facade@sync-account-identity)",
-            )
-            .with_source(err)
-        } else {
-            err
-        }
-    })?;
+    let _ = take_kept_accounts();
+    let loaded = load_entity_xml_text(facade, PUT_DATA, &text, &options);
+    let kept = take_kept_accounts();
+    if !kept.is_empty() {
+        tracing::warn!(
+            "put#EntitySyncData: {} accounts keep their sign-in fields here, which the source has otherwise \
+             (entity-facade@sync-account-identity is off): {}",
+            kept.len(),
+            named(kept.iter().map(String::as_str))
+        );
+    }
+    let loaded = loaded?;
     let stored = i64::try_from(loaded.records).unwrap_or(i64::MAX);
     Ok(BTreeMap::from([("recordsStored".to_string(), Value::I64(stored))]))
 }
@@ -313,17 +321,21 @@ pub(super) fn get_data(
         max_sync
     };
 
+    // a sync partner is not an admin: never the entities generic access does not read (login keys, sign-in factors,
+    // secret configuration, the audit entities), and a replica holds no password field. Nor one the partner's load
+    // refuses, which would refuse the rest with it: only its own services write it there
+    let (entries, refused): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+        let entity_name = map_text(entry, "entityName");
+        !sensitive::is_restricted_entity_or_view(facade, &entity_name)
+            && !sensitive::is_replica_refused(facade, &entity_name)
+    });
+    let mut left_out: BTreeSet<String> = refused.iter().map(|entry| map_text(entry, "entityName")).collect();
+
     let mut xml = String::from("<entity-facade-xml>");
     let mut record_count = 0_i64;
     while record_count < threshold && split_thru <= max_sync {
         for entry in &entries {
             let entity_name = map_text(entry, "entityName");
-            // a sync partner is not an admin: never the entities generic access does not read (login keys, sign-in
-            // factors, secret configuration, the audit entities), and a replica holds no password field
-            if crate::entity::sensitive::is_restricted_entity_or_view(facade, &entity_name) {
-                tracing::error!("get#EntitySyncData: entity {entity_name} is not available to a sync partner, skipped");
-                continue;
-            }
             let mut find = facade
                 .find(&entity_name)?
                 .condition(Condition::greater("lastUpdatedStamp", stamp(split_from)))
@@ -335,13 +347,19 @@ pub(super) fn get_data(
             record_count += current;
             if current > 0 {
                 let levels = if flag(entry.get("dependents")) { 2 } else { 0 };
-                write_records(facade, &entity_name, find, levels, &mut xml)?;
+                write_records(facade, &entity_name, find, levels, &mut xml, &mut left_out)?;
             }
         }
         split_from = split_thru;
         split_thru = split_from + split;
     }
     xml.push_str("</entity-facade-xml>");
+    if !left_out.is_empty() {
+        tracing::warn!(
+            "get#EntitySyncData: left out what a sync partner does not take: {}",
+            named(left_out.iter().map(String::as_str))
+        );
+    }
 
     // The end of the last split read, or the start when none was: the Java returned the split after it (`splitThru`),
     // which the run stored as lastSuccessfulSyncTime, so the records of that next split were never read
@@ -427,6 +445,18 @@ pub(super) fn include_list(
     Ok(BTreeMap::from([("entityIncludeList".to_string(), Value::List(list))]))
 }
 
+/// The most names one log line gives.
+const NAMED: usize = 100;
+
+fn named<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let more = names.len().saturating_sub(NAMED);
+    let mut text = names.take(NAMED).collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        text.push_str(&format!(" and {more} more"));
+    }
+    text
+}
+
 /// Append each record of `find` as its XML element, written from the open cursor as Java's sync iterates; a record's
 /// dependents are read beside it. On a database that runs no other query while a cursor is open (MySQL,
 /// [`EntityFacade::streams_beside_queries`]) records with dependents are read first.
@@ -436,6 +466,7 @@ fn write_records(
     find: crate::entity::EntityFind,
     levels: i64,
     xml: &mut String,
+    left_out: &mut BTreeSet<String>,
 ) -> Result<(), LibError> {
     let beside = levels == 0 || facade.streams_beside_queries(entity_name);
     // as stored, or a service's transaction cache would give the rows opened and every encrypted field be left out
@@ -443,12 +474,12 @@ fn write_records(
     let mut held = Vec::new();
     while let Some(value) = cursor.next_value()? {
         if beside {
-            xml.push_str(&crate::entity::query_rest::guarded_xml_element(
+            xml.push_str(&replica_xml_element(
                 facade,
                 entity_name,
-                &crate::entity::query_rest::ciphertext_fields(facade, &value),
+                &ciphertext_fields(facade, &value),
                 levels,
-                crate::entity::query_rest::RecordGuard::Replica,
+                left_out,
             )?);
         } else {
             held.push(value);
@@ -456,12 +487,12 @@ fn write_records(
     }
     cursor.close()?;
     for value in held {
-        xml.push_str(&crate::entity::query_rest::guarded_xml_element(
+        xml.push_str(&replica_xml_element(
             facade,
             entity_name,
-            &crate::entity::query_rest::ciphertext_fields(facade, &value),
+            &ciphertext_fields(facade, &value),
             levels,
-            crate::entity::query_rest::RecordGuard::Replica,
+            left_out,
         )?);
     }
     Ok(())

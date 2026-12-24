@@ -681,6 +681,23 @@ pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str)
             .unwrap_or(false)
 }
 
+/// Packages whose rows a sync partner's data does not write: the service jobs, which run with authorization off.
+pub const REPLICA_REFUSED_PACKAGES: &[&str] = &["moqui.service.job"];
+
+/// Whether a replica takes no row of the entity from an entity sync: no generic write does ([`is_write_refused`]), or it
+/// is of [`REPLICA_REFUSED_PACKAGES`]. Asked by the server that sends, so it sends none, and by the one that loads.
+#[must_use]
+pub fn is_replica_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_write_refused(facade, entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(REPLICA_REFUSED_PACKAGES
+                    .iter()
+                    .any(|package| entity.full_name.starts_with(&format!("{package}."))))
+            })
+            .unwrap_or(false)
+}
+
 /// Whether the definition of the entity, or of a member of a view, closes it to generic reads (`generic-access`
 /// `none`). [`is_restricted_entity_or_view`] asks this and the names.
 #[must_use]

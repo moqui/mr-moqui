@@ -336,7 +336,7 @@ fn list_tree(
     let mut fields = record.fields.clone();
     inherit_pk_fields(facade, &record.entity, ancestor, &mut fields)?;
     convert_fields(facade, &record.entity, &mut fields)?;
-    refuse_account_identity(facade, options, &record.entity, &fields)?;
+    refuse_account_identity(facade, options, &record.entity, &mut fields)?;
     let pk_names = facade.with_entity(&record.entity, |entity, _, _| {
         Ok(entity
             .pk_field_names()
