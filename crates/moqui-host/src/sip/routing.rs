@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use moqui_xmpp::framing;
+use moqui_xmpp::jingle::Jingle;
 use moqui_xmpp::minidom::Element;
 use serde_json::Value as Json;
 use tokio::sync::Semaphore;
@@ -31,8 +32,6 @@ use tokio::sync::Semaphore;
 use super::jingle::Via;
 use super::text;
 
-/// The trunks' calls whose route is asked at once; the others wait, as long as their callers do.
-const CALLS: usize = 16;
 /// The Jingle calls routed at once, from everywhere, from one server and on one bridge's session, which has one number.
 const SESSIONS: usize = 32;
 const SERVER_SESSIONS: usize = 8;
@@ -60,6 +59,8 @@ struct Later {
     bytes: usize,
     /// The administrator blocked its server meanwhile.
     blocked: bool,
+    /// Its end is among the stanzas: nothing after it matters.
+    ended: bool,
 }
 
 /// What waited for a session ([`Routing::end_session`]).
@@ -70,7 +71,8 @@ pub(super) struct Waited {
 }
 
 pub(super) struct Routing {
-    /// The places of the trunks' calls.
+    /// The places of the trunks' calls whose route is asked at once ([`moqui_core::comms::work_at_once`]); the others
+    /// wait, as long as their callers do.
     pub(super) places: Arc<Semaphore>,
     /// The trunks' calls on their way.
     calls: usize,
@@ -83,7 +85,7 @@ pub(super) struct Routing {
 impl Default for Routing {
     fn default() -> Routing {
         Routing {
-            places: Arc::new(Semaphore::new(CALLS)),
+            places: Arc::new(Semaphore::new(moqui_core::comms::work_at_once())),
             calls: 0,
             sessions: HashMap::new(),
             dials: HashSet::new(),
@@ -107,6 +109,11 @@ impl Routing {
 
     pub(super) fn end_dial(&mut self, leg: &str) {
         self.dials.remove(leg);
+    }
+
+    /// The outbound Jingle calls on their way.
+    pub(super) fn dials(&self) -> usize {
+        self.dials.len()
     }
 
     /// The call of session `key` is being routed, its peer on `domain`; false when as many as may are already.
@@ -143,13 +150,18 @@ impl Routing {
         self.sessions.contains_key(key)
     }
 
-    /// Keep `stanza` for session `key` while its call is routed; false when it is not, or as much as may is kept.
+    /// Keep `stanza` for session `key` while its call is routed; false when it is not, or as much as may is kept. The
+    /// session's end is kept always.
     pub(super) fn keep_stanza(&mut self, key: &SessionKey, stanza: &Element) -> bool {
         let Some(later) = self.sessions.get_mut(key) else {
             return false;
         };
+        if later.ended {
+            return true;
+        }
         let bytes = framing::weight(stanza);
-        if later.stanzas.len() >= LATER || later.bytes + bytes > LATER_BYTES {
+        later.ended = Jingle::of_iq(stanza).is_some_and(|jingle| jingle.action == "session-terminate");
+        if !later.ended && (later.stanzas.len() >= LATER || later.bytes + bytes > LATER_BYTES) {
             return false;
         }
         later.bytes += bytes;

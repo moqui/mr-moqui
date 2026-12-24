@@ -460,6 +460,8 @@ enum Command {
     JingleDialed(Box<jingle::DialedSession>),
     /// A trunk's call's route is decided.
     IncomingRouted(Box<RoutedCall>),
+    /// The caller of a trunk's call was gone before its route was asked.
+    IncomingGone,
     /// Domains an administrator blocked: their Jingle calls end.
     JingleBlocked(Arc<moqui_xmpp::s2s::limits::Blocks>),
     /// An outbound Jingle proposal rang its time.
@@ -1985,6 +1987,11 @@ impl Engine {
         self.routing.begin_call();
         tokio::spawn(async move {
             let _place = places.acquire_owned().await;
+            // a caller who hung up, or was refused, while the call waited: nobody is asked or rung
+            if call.reply.is_closed() {
+                let _ = commands.send(Command::IncomingGone);
+                return;
+            }
             // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
             let owner = if links {
                 owners::number_route(&factory, &to, by_trunk, dedicated).await
@@ -2018,6 +2025,17 @@ impl Engine {
             srtp_required,
             answer: routed,
         } = routed;
+        // decided just as the engine stopped: its call ends with the engine's others
+        if self.stopping.load(Ordering::Acquire) {
+            let _ = call.reply.send(Decision::Reject(503));
+            if let Ok(out) = &routed {
+                let (room, leg) = (text(out, "callSessionId"), text(out, "callLegId"));
+                if !room.is_empty() && !leg.is_empty() {
+                    self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine stopped");
+                }
+            }
+            return;
+        }
         // V2: voicemail busy or access sends it to voicemail at once; voicemailSeconds is how long it rings before it does
         let mut voicemail_now = None;
         let mut ring_seconds = None;
@@ -2254,6 +2272,10 @@ impl Engine {
             Command::IncomingRouted(call) => {
                 self.routing.end_call();
                 self.incoming_routed(*call).await;
+                self.kept_controls().await;
+            }
+            Command::IncomingGone => {
+                self.routing.end_call();
                 self.kept_controls().await;
             }
             Command::JingleBlocked(blocks) => self.jingle_blocked(&blocks),

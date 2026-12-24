@@ -136,17 +136,6 @@ pub(crate) struct S2sBind {
     pub(crate) through_edge: bool,
 }
 
-/// The stanzas of other servers a service works at once: a quarter of the request workers (`tools@request-pool-max`,
-/// whose pool their services run on too), at least 2, so that web requests keep the rest. More wait at the servers
-/// that sent them.
-fn work_at_once() -> usize {
-    let workers: usize = moqui_core::context::conf_env::setting("tools@request-pool-max")
-        .trim()
-        .parse()
-        .unwrap_or(16);
-    (workers / 4).max(2)
-}
-
 impl S2sBind {
     /// Federation's settings by `setting` (trimmed, empty when unset), with `shared_host` (`xmpp-server@host`) for the
     /// port's host and `dialback_secret` read by its handle ([`DIALBACK_SECRET`]): none while [`ENABLED`] is not true. A
@@ -309,7 +298,11 @@ impl Federation {
         bind: &S2sBind,
         edge: Option<&Arc<moqui_core::context::ExecutionContextFactory>>,
     ) -> Result<Federation, String> {
-        let router = Arc::new(HostRouter::new(&domains, runtime.clone(), work_at_once()));
+        let router = Arc::new(HostRouter::new(
+            &domains,
+            runtime.clone(),
+            moqui_core::comms::work_at_once(),
+        ));
         let s2s = streams(
             runtime,
             runtime_dir,
@@ -1062,14 +1055,15 @@ fn passed_children(stanza: &Element, taken: fn(&str, &str) -> bool) -> Vec<Eleme
         .collect()
 }
 
-/// What an occupant's message to a room passes on besides its text and links: what it replies to, corrects or reacts to,
-/// its ids, receipts and marks, hints, and the previews of its links.
+/// What an occupant's message to a room passes on besides its text and links: what it replies to, corrects, takes back or
+/// reacts to, its ids, receipts and marks, hints, and the previews of its links.
 fn passed_to_room(name: &str, namespace: &str) -> bool {
     matches!(
         (name, namespace),
         ("reply", ns::REPLY)
             | ("fallback", ns::FALLBACK)
             | ("replace", ns::CORRECT)
+            | ("retract", ns::RETRACT)
             | ("reactions", ns::REACTIONS)
             | ("origin-id", ns::SID)
             | ("thread", ns::CLIENT)
@@ -1113,12 +1107,14 @@ fn to_sessions(server: &Server, user_id: &str, domain: &str, stanza: &Element) {
     } else {
         stanza.clone()
     };
+    // contacts announce themselves all at once: each one's presence counts alone, the domain's rate holding for them all
+    let counted_by = if stanza.name() == "presence" { sender.as_str() } else { domain };
     for entry in server.registry.sessions_of(user_id) {
         // one waiting for its resumption is offline to others, as to another user here
         if entry.is_detached() {
             continue;
         }
-        let routed = server.registry.route(domain, &sender, &entry, stanza.clone());
+        let routed = server.registry.route(counted_by, &sender, &entry, stanza.clone());
         if routed != Routed::Sent {
             tracing::debug!("XMPP s2s: a {} from {from} not passed on: {routed:?}", stanza.name());
         }

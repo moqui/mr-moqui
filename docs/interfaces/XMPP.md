@@ -196,7 +196,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
   and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
-  to, corrects or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  to, corrects, takes back or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
   what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
@@ -328,7 +328,8 @@ with a second factor signs in with an app password, which is made after it.
 - A connection must sign in and bind a resource within a minute (closed at the next 30-second tick), and one with
   nothing from the client for 10 minutes is closed.
 - At most 20 connections from one source (an IPv4 address or an IPv6 /64; over WebSocket, the client a trusted proxy
-  names) and 10,000 in all, TCP and WebSocket counted together. Failed sign-ins are counted per address, as above.
+  names; a trusted proxy's own TCP connections, a load balancer's, are not held to it) and 10,000 in all, TCP and
+  WebSocket counted together. Failed sign-ins are counted per address, as above.
 - Stream management keeps at most 1,000 unacknowledged stanzas; past that the oldest go and the session cannot be
   resumed. A user has at most 10 sessions waiting for resumption.
 - A stanza acts on at most 20 reactions, invitations or linked uploads; a session asks a client about at most 4

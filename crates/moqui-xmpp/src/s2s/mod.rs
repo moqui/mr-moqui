@@ -43,6 +43,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use minidom::Element;
+use moqui_lib::sync::lock;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
@@ -142,6 +143,12 @@ impl Counters {
     }
 }
 
+/// The most stanzas of one remote domain that wait to be returned to their senders.
+const RETURNED_OF_ONE: usize = pool::QUEUE / 4;
+
+/// How many stanzas of each remote domain wait to be returned.
+type Returning = Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
 /// Federation on one node: the settings, the TLS, the outbound streams and the limits every stream shares.
 pub struct S2s {
     config: S2sConfig,
@@ -151,6 +158,7 @@ pub struct S2s {
     router: Arc<dyn Router>,
     /// The errors of stanzas that could not go, on their way to the router ([`hand_back`]).
     returned: mpsc::Sender<(String, Element)>,
+    returning: Returning,
     resolver: Arc<dyn resolve::Resolver>,
     connector: Arc<dyn Connector>,
     pub limits: limits::Limits,
@@ -184,8 +192,9 @@ impl S2s {
         }
         let runtime =
             Handle::try_current().map_err(|err| format!("federation starts within a Tokio runtime: {err}"))?;
-        let (returned, returning) = mpsc::channel(pool::QUEUE);
-        runtime.spawn(hand_back(returning, Arc::clone(&router)));
+        let (returned, to_return) = mpsc::channel(pool::QUEUE);
+        let returning = Returning::default();
+        runtime.spawn(hand_back(to_return, Arc::clone(&returning), Arc::clone(&router)));
         Ok(Arc::new(S2s {
             limits: limits::Limits::new(config.rate, config.burst),
             domains: std::sync::RwLock::new(config.domains.clone()),
@@ -193,6 +202,7 @@ impl S2s {
             tls,
             router,
             returned,
+            returning,
             resolver,
             connector,
             pool: pool::Pool::default(),
@@ -321,11 +331,11 @@ impl S2s {
     }
 
     /// Return `stanza`, which could not go to `domain`, to its sender as a stanza error (RFC 6120 §8.3.3), unless it
-    /// is an error or a result itself: an iq's error to the request that waits for it at once, any other in its turn
-    /// ([`hand_back`]).
+    /// is an error or a result itself, or a presence, whose sender nobody tells: an iq's error to the request that waits
+    /// for it at once, a message's in its turn ([`hand_back`]), one domain's in at most [`RETURNED_OF_ONE`] places.
     pub(crate) fn bounce(&self, domain: &str, stanza: &Element, condition: &str) {
         let kind = attr(stanza, "type");
-        if kind == "error" || (stanza.name() == "iq" && kind == "result") {
+        if kind == "error" || stanza.name() == "presence" || (stanza.name() == "iq" && kind == "result") {
             return;
         }
         let wait = if condition == "remote-server-timeout" {
@@ -337,7 +347,17 @@ impl S2s {
         if stanza.name() == "iq" {
             return self.deliver(domain, error, Place::default());
         }
-        if self.returned.try_send((domain.to_string(), error)).is_err() {
+        let waiting = {
+            let mut of_domains = lock(&self.returning);
+            let waiting = of_domains.entry(domain.to_string()).or_default();
+            let has_place = *waiting < RETURNED_OF_ONE && self.returned.try_send((domain.to_string(), error)).is_ok();
+            *waiting += usize::from(has_place);
+            if *waiting == 0 {
+                of_domains.remove(domain);
+            }
+            has_place
+        };
+        if !waiting {
             tracing::debug!("XMPP s2s: too many stanzas come back: one to {domain} is not returned to its sender");
         }
     }
@@ -346,9 +366,18 @@ impl S2s {
 /// Hand the errors of stanzas that could not go to `router`, one after another and each in a [`Place`] as another
 /// server's stanza is, so that a server that fails with many stanzas waiting takes no more of the router's work than one
 /// that sends; until the last holder of federation goes.
-async fn hand_back(mut returning: mpsc::Receiver<(String, Element)>, router: Arc<dyn Router>) {
-    while let Some((domain, error)) = returning.recv().await {
+async fn hand_back(mut returned: mpsc::Receiver<(String, Element)>, returning: Returning, router: Arc<dyn Router>) {
+    while let Some((domain, error)) = returned.recv().await {
         let place = router.place().await;
+        {
+            let mut of_domains = lock(&returning);
+            if let Some(waiting) = of_domains.get_mut(&domain) {
+                *waiting -= 1;
+                if *waiting == 0 {
+                    of_domains.remove(&domain);
+                }
+            }
+        }
         router.route(&domain, error, place);
     }
 }

@@ -709,8 +709,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   its own takes nothing of the others', and past any of them its stream is read no faster. A block list, and at most
   16 pending dialback verifications and 128 authenticated domains a stream; a dialback answer counts only for a request
   the stream made and waits for. The services of other servers' stanzas run at most a quarter of the request workers at
-  once, the streams unread while they are taken, and the stanzas that come back undeliverable are worked in the same
-  places, one after another; stanza size and depth as the client streams', with a bound on its parts and a
+  once, the streams unread while they are taken, and the messages that come back undeliverable are worked in the same
+  places, one after another, a domain's in a part of them (`RETURNED_OF_ONE` in `s2s/mod.rs`); stanza size and depth as the client streams', with a bound on its parts and a
   smaller size before its stream is authenticated (`MAX_PARTS` and `UNAUTHENTICATED_MAX` in `framing.rs`); connections counted per source with the client ports'. What waits to go out is bounded
   by its memory as well as its count, a remote domain and in all (`s2s/pool.rs`), so a server that takes nothing costs a
   known amount;

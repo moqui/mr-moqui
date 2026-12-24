@@ -179,7 +179,7 @@ pub(crate) fn publish(factory: &moqui_core::context::ExecutionContextFactory, gu
 
 /// `factory`'s web listeners' guard, once `http::listen` made it: before then (an SSH connection while the server
 /// starts), none.
-#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "ssh", feature = "xmpp")), allow(dead_code))]
 pub(crate) fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Option<Arc<Guard>> {
     let slot = factory.extension_if_present::<Published>()?;
     let weak = moqui_lib::sync::lock(&slot.0).clone();
@@ -452,7 +452,7 @@ impl Guard {
     }
 
     /// Whether `peer` is a trusted proxy, whose connections are those of its clients.
-    #[cfg_attr(not(feature = "edge"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "edge", feature = "xmpp")), allow(dead_code))]
     pub(crate) fn trusts(&self, peer: IpAddr) -> bool {
         self.conf().addressing.is_trusted(peer.to_canonical())
     }

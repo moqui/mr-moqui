@@ -145,7 +145,7 @@ fn a_room_tells_a_remote_member_of_their_removal_its_closing_and_an_invitation()
 }
 
 /// A room passes an occupant's message to each of the others with the text and links it took, the marks that go with
-/// them (a reply, a correction) and nothing else; one who joins gets the occupants, their own presence and the subject.
+/// them (a reply, a correction, a retraction) and nothing else; one who joins gets the occupants, their own presence and the subject.
 #[test]
 fn a_room_passes_on_a_message_and_answers_a_join() {
     let room = "family@rooms.a.example";
@@ -159,7 +159,7 @@ fn a_room_passes_on_a_message_and_answers_a_join() {
     let sent = answer(
         "<message xmlns='jabber:client' type='groupchat' id='m1' from='bob@b.example/phone' to='family@rooms.a.example'>\
             <body>as I wrote</body><subject>no</subject><reply xmlns='urn:xmpp:reply:0' id='r1' to='family@rooms.a.example/Cat'/>\
-            <replace xmlns='urn:xmpp:message-correct:0' id='m0'/><other xmlns='urn:example:other'/></message>",
+            <replace xmlns='urn:xmpp:message-correct:0' id='m0'/><retract xmlns='urn:xmpp:message-retract:1' id='m0'/><other xmlns='urn:example:other'/></message>",
         serde_json::json!({"outcome": "reflect", "nick": "Bob", "occupantList": occupants, "body": "as I wrote",
             "oobList": ["https://b.example/f.png"]}),
     );
@@ -175,8 +175,8 @@ fn a_room_passes_on_a_message_and_answers_a_join() {
             "as I wrote"
         );
         assert!(copy.has_child("reply", moqui_xmpp::ns::REPLY) && copy.has_child("replace", moqui_xmpp::ns::CORRECT));
-        assert!(copy.has_child("x", moqui_xmpp::ns::OOB));
-        assert_eq!(copy.children().count(), 4);
+        assert!(copy.has_child("retract", moqui_xmpp::ns::RETRACT) && copy.has_child("x", moqui_xmpp::ns::OOB));
+        assert_eq!(copy.children().count(), 5);
     }
     let joined = answer(
         "<presence xmlns='jabber:client' from='cat@c.example/desk' to='family@rooms.a.example/Cat'/>",

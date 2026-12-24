@@ -474,6 +474,13 @@ fn what_comes_for_a_call_on_its_way_waits_for_it() {
     assert!(routing.is_routing(&call));
     assert!(routing.keep_stanza(&call, &stanza("a")) && routing.keep_stanza(&call, &stanza("b")));
     assert!(!routing.keep_stanza(&key("s2", "+15550100009@gateway.example"), &stanza("c")));
+    // the session's end is kept, and is the last of it
+    let end: moqui_xmpp::minidom::Element =
+        "<iq xmlns='jabber:client' type='set' id='end' from='+15550100009@gateway.example' \
+        to='+15550100003@moqui.local'><jingle xmlns='urn:xmpp:jingle:1' action='session-terminate' sid='s1'/></iq>"
+            .parse()
+            .unwrap();
+    assert!(routing.keep_stanza(&call, &end) && routing.keep_stanza(&call, &stanza("d")));
     assert!(routing.keep_control(&answer));
     let dial = serde_json::json!({"action": "dial", "callLegId": "leg-2"});
     assert!(!routing.keep_control(&dial), "a dial never waits");
@@ -485,7 +492,7 @@ fn what_comes_for_a_call_on_its_way_waits_for_it() {
     assert!(routing.begin_session(&key("s1", "y@other.example"), "other.example"));
     let waited = routing.end_session(&call);
     let ids: Vec<Option<&str>> = waited.stanzas.iter().map(|stanza| stanza.attr("id")).collect();
-    assert_eq!(ids, [Some("a"), Some("b")]);
+    assert_eq!(ids, [Some("a"), Some("b"), Some("end")]);
     assert!(!waited.blocked);
     assert_eq!(routing.take_controls(), [answer]);
 }

@@ -670,7 +670,7 @@ impl Engine {
             self.note_leg(&room, &leg, "failed", Some(403), why);
             return;
         };
-        if self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
+        if self.max_concurrent > 0 && self.legs.len() + self.routing.dials() >= self.max_concurrent {
             self.note_leg(&room, &leg, "failed", Some(403), "tooManyCalls");
             return;
         }
