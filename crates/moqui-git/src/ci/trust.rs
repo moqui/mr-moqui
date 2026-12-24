@@ -83,6 +83,27 @@ pub fn is_protected(entity: &EntityFacade, repository_id: &str, event: Event, re
         .any(|rule| rule.push_group.is_some() || (rule.require_merge_request && rule.required_approvals >= 1)))
 }
 
+/// Whether the protected ref of `run` vouches for its commit when the run is made again: the run was a protected one,
+/// and the ref still has the commit. A run from before the ref was protected, or of a commit the ref was moved off or
+/// made anew without, builds what no rule of the ref let in; its new run has none of the ref's secrets.
+pub(crate) fn vouched_for(provider: &crate::GitProvider, run: &EntityValue) -> Result<bool, Error> {
+    if !is_yes(run, "protectedRef") {
+        return Ok(false);
+    }
+    let repository_id = field(run, "repositoryId").unwrap_or_default();
+    let (Some(ref_name), Some(commit)) = (
+        field(run, "refName"),
+        field(run, "commitId").and_then(|id| gix::ObjectId::from_hex(id.as_bytes()).ok()),
+    ) else {
+        return Ok(false);
+    };
+    let Some(head) = provider.resolve_commit(&repository_id, &ref_name)? else {
+        return Ok(false);
+    };
+    let repo = provider.repo(&repository_id)?;
+    crate::revwalk::is_ancestor(repo.store.as_ref(), &commit, &head)
+}
+
 /// A secret a job is given: the variable and the value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Given {
@@ -212,8 +233,9 @@ pub(crate) fn environment_named(
         .cloned())
 }
 
-/// The secrets the job of `spec` (its `jobSpecJson`) is given in `run`: none for an untrusted run; otherwise each one it
-/// asks for whose scope the run meets, the repository's before its owner's. A secret that is not given leaves its
+/// The secrets the job of `spec` (its `jobSpecJson`) is given in `run`: none for an untrusted run or one its protected
+/// ref does not vouch for ([`vouched_for`]); otherwise each one it asks for whose scope the run meets, the repository's
+/// before its owner's. A secret that is not given leaves its
 /// variable unset. `touch` records the use (`GitCiSecretUse.lastUsedDate`).
 pub fn secrets_for(
     entity: &EntityFacade,
@@ -221,7 +243,7 @@ pub fn secrets_for(
     spec: &serde_json::Value,
     touch: bool,
 ) -> Result<Vec<Given>, Error> {
-    if !is_yes(run, "trusted") {
+    if !is_yes(run, "trusted") || is_yes(run, "outsideRef") {
         return Ok(Vec::new());
     }
     let asks: Vec<(String, String)> = spec["secrets"]

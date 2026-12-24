@@ -61,6 +61,9 @@ pub struct RunRequest {
     pub retry_of_run_id: Option<String>,
     /// A schedule run of the default branch or a protected one ([`trust::Origin::schedule_own_ref`]).
     pub schedule_own_ref: bool,
+    /// A run made again whose protected ref does not vouch for its commit ([`trust::vouched_for`]): it is run with no
+    /// secrets.
+    pub outside_ref: bool,
 }
 
 impl RunRequest {
@@ -81,6 +84,7 @@ impl RunRequest {
             environment_id: None,
             retry_of_run_id: None,
             schedule_own_ref: false,
+            outside_ref: false,
         }
     }
 }
@@ -376,6 +380,7 @@ fn create_run(entity: &EntityFacade, request: &RunRequest, new: &NewRun<'_>) -> 
         run.set("ownerId", opt(new.owner_id.clone()));
         run.set("trusted", yes_no(new.trusted));
         run.set("protectedRef", yes_no(new.protected));
+        run.set("outsideRef", yes_no(request.outside_ref));
         run.set("hidden", yes_no(request.hidden));
         run.set("approvalState", Value::string(new.approval));
         run.set("statusId", status_value(PIPELINE_RUN, new.status));
@@ -512,8 +517,9 @@ fn queue_pipeline(
     if decided.decision == "skip" {
         return Ok(None);
     }
-    let protected =
-        decided.trusted && trust::is_protected(entity, &request.repository_id, request.event, &request.ref_name)?;
+    let protected = decided.trusted
+        && !request.outside_ref
+        && trust::is_protected(entity, &request.repository_id, request.event, &request.ref_name)?;
     // a job in an environment that requires approval holds the whole run for a maintainer's (§8.6), trusted or not:
     // an untrusted run gets no secrets, but its job still deploys to the environment
     let approval_needed = if decided.decision == "allow" {

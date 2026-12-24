@@ -794,6 +794,57 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     );
 }
 
+/// A run made again for a protected branch that still has its commit is a protected run as the first was, the branch's
+/// head or an older commit of it; one of a branch no rule protects is trusted and not protected, as its first was.
+#[test]
+fn a_run_made_again_is_protected_while_its_protected_ref_has_the_commit() {
+    if !git_available() {
+        return;
+    }
+    let fixture = ci_fixture("ci-rerun", "success", "");
+    let base = http_server(fixture.context.factory());
+    define(&fixture, "app", "db");
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("repositoryId", s("app")),
+            ("refPattern", s("main")),
+            ("pushUserGroupId", s("GIT_WRITERS")),
+        ],
+    );
+    let work = Work::new(&fixture, &base, WRITER, "app");
+    let first = work.push(&fixture, &[("ci.xml", &pipeline_file()), ("lock.txt", "v1")], "main");
+    let marks = |run: &EntityValue| {
+        let again = ok(
+            &fixture,
+            WRITER,
+            &format!("{SERVICES}.rerun#PipelineRun"),
+            &[("pipelineRunId", s(&text(run, "pipelineRunId")))],
+        );
+        let made = rows(
+            &fixture,
+            "moqui.resource.GitPipelineRun",
+            &[("pipelineRunId", &to_plain_string(&again["pipelineRunId"]))],
+        )
+        .remove(0);
+        assert_eq!(text(&made, "retryOfRunId"), text(run, "pipelineRunId"));
+        ["trusted", "protectedRef", "outsideRef"].map(|name| text(&made, name))
+    };
+    let run = only_run(&fixture, "app", &first);
+    assert_eq!(marks(&run), ["Y", "Y", "N"], "the head of the protected branch");
+    work.push(&fixture, &[("marker.txt", "next")], "main");
+    assert_eq!(marks(&run), ["Y", "Y", "N"], "an older commit of it");
+
+    let feature = work.push(&fixture, &[("feature.txt", "new")], "feature");
+    assert_eq!(
+        marks(&only_run(&fixture, "app", &feature)),
+        ["Y", "N", "N"],
+        "a branch no rule protects"
+    );
+}
+
 #[test]
 fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     if !git_available() {

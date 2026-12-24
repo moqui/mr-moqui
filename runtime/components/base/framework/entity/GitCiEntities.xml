@@ -41,6 +41,9 @@ along with this software (see the LICENSE.md file). If not, see
             and uses only a pool that takes untrusted runs.</description></field>
         <field name="protectedRef" type="text-indicator"><description>Y when a branch rule names the ref (or, for a
             merge request, never): a secret of the protected or tags scope is given only then</description></field>
+        <field name="outsideRef" type="text-indicator"><description>Y for a run made again of a ref that is protected
+            now, when the run it repeats was not a protected one or the ref no longer has the commit: it is given no
+            secrets, and its protectedRef is N</description></field>
         <field name="hidden" type="text-indicator"><description>Y for a run of a hidden merge request's head: read
             only with authorization disabled, or by the merge request's author</description></field>
         <field name="approvalState" type="text-short"><description>none, waiting, approved, or refused (the

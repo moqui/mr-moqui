@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="runList" type="List"><description>Maps: pipelineRunId, repositoryId, runNum,
                 pipelineName, definitionSource, event, refName, commitId, mergeRequestId, sourceRepositoryId,
-                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
+                triggeredByUserId, ownerId, trusted, protectedRef, outsideRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
                 statusMessage, environmentId, retryOfRunId, createdDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="runCount" type="Integer"/>
         </out-parameters>
@@ -266,7 +266,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="rerun" noun="PipelineRun" type="rust" location="moqui_git::ci::service::rerun_pipeline_run">
         <description>A new run of the same pipeline for the same commit and event, as the caller. A run that was
-            untrusted for where its commits came from stays untrusted. Needs the update right.</description>
+            untrusted for where its commits came from stays untrusted. For a ref that is protected now, a run that was not
+            a protected one, or whose commit the ref no longer has, is given no secrets (outsideRef), and a message says so.
+            Needs the update right.</description>
         <in-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="repositoryId"/>
