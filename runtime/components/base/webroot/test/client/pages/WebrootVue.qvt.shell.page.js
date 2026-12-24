@@ -1494,6 +1494,20 @@ test("a drag of the drawer's border sets its width within the limits, and under 
     assert.equal(moqui.drawerWidth(90, 1600), sizes.min);
 });
 
+test("the drawer at the right has limits of its own: two thirds of the window at most, which leaves it its default from 600 px", () => {
+    const sizes = moqui.traySizes;
+    const width = (saved, viewport) => moqui.drawerWidth(saved, viewport, sizes);
+    assert.deepEqual([width(0, 1600), width(560, 1600), width(100, 1600), width(5000, 1600)], [400, 560, 360, 720]);
+    assert.equal(width(0, 600), 400);
+    assert.equal(width(720, 900), 600);
+    assert.equal(width(560), 560, "a saved width before the window is known");
+    // the user's preference, at a load and when it is set
+    const vm = makeRoot({ trayWidth: 520 });
+    assert.deepEqual([vm.trayWidth, makeRoot({}).trayWidth], [520, 400]);
+    moqui.preferenceAppliers.QUASAR_TRAY_WIDTH("640", vm);
+    assert.equal(vm.trayWidth, 640);
+});
+
 test("a menu whose root has no subscreens starts with the root as its app", () => {
     assert.deepEqual(brief(moqui.drawerRows([{ name: "Hub", title: "Hub", path: "/apps/Hub" }])), [["app", 0, "Hub", true, true, true]]);
     const rows = moqui.drawerRows([{ name: "Hub", title: "Hub", path: "/apps/Hub" }, { name: "Home", title: "Home", path: "/apps/Hub/Home" }]);

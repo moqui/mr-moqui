@@ -366,7 +366,7 @@
 
     // The user's preferences in the page are config.preferences (the snapshot the server wrote). moqui.applyPreference(key, value)
     // keeps a new value there and applies at once one the shell reads: QUASAR_DARK (dark mode), QUASAR_LEFT_OPEN (the app drawer), QUASAR_LEFT_MINI (its rail),
-    // QUASAR_LEFT_WIDTH (its width),
+    // QUASAR_LEFT_WIDTH (its width), QUASAR_TRAY_WIDTH (the width of the drawer at the right, the tray),
     // KEYMAP (the key overrides), SHELL_DENSITY (comfortable or compact: the m-density-compact body class) and the THEME_* appearance
     // keys (moqui.applyAppearance). A response to a request
     // that set preferences carries them (the X-Moqui-Preferences header, which moqui.request reads), and they are applied the same
@@ -377,6 +377,7 @@
         QUASAR_LEFT_OPEN: (value, vm) => { if (vm && "leftOpen" in vm) vm.leftOpen = value === "true"; },
         QUASAR_LEFT_MINI: (value, vm) => { if (vm && "leftMini" in vm) vm.leftMini = value === "true"; },
         QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
+        QUASAR_TRAY_WIDTH: (value, vm) => { if (vm && "trayWidth" in vm) vm.trayWidth = moqui.drawerWidth(value, 0, moqui.traySizes); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
         // Entity Watch: on, the screens loaded from now on are watched
@@ -7552,18 +7553,20 @@
 
     // The sizes of the shell drawer, in px: a dragged width is kept within [min, max] (and at most half the window), and a
     // drag to under snap makes it the rail (miniWidth wide); dragged past snap again, the rail opens at min or more.
-    moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260 };
-    const drawerMax = (viewport) => {
-        const sizes = moqui.drawerSizes;
+    moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260, share: 1 / 2 };
+    // Those of the drawer at the right, the tray (m-shell-tray): no rail, no narrower than its four tabs fit in, and at most two
+    // thirds of the window, so it has its default width from 600 px on (below that it is as wide as the window).
+    moqui.traySizes = { min: 360, max: 720, width: 400, share: 2 / 3 };
+    const drawerMax = (viewport, sizes) => {
         const view = Number(viewport) > 0 ? Number(viewport) : 0;
-        return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view / 2))) : sizes.max;
+        return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view * sizes.share))) : sizes.max;
     };
-    // The drawer's width from the saved one (QUASAR_LEFT_WIDTH) and the window's width: the saved width within the limits,
-    // else the default. Pure, for the node tests.
-    moqui.drawerWidth = (saved, viewport) => {
-        const sizes = moqui.drawerSizes;
+    // A drawer's width from the saved one (QUASAR_LEFT_WIDTH, or QUASAR_TRAY_WIDTH with moqui.traySizes) and the window's width:
+    // the saved width within the limits, else the default. Pure, for the node tests.
+    moqui.drawerWidth = (saved, viewport, limits) => {
+        const sizes = limits || moqui.drawerSizes;
         const width = Number(saved) > 0 ? Math.round(Number(saved)) : sizes.width;
-        return Math.min(Math.max(width, sizes.min), drawerMax(viewport));
+        return Math.min(Math.max(width, sizes.min), drawerMax(viewport, sizes));
     };
     // The drawer after a drag of its right border to x px from its left edge: {mini: true} under snap (the width is
     // left as it was), else {mini: false, width} with the width within the limits. Pure, for the node tests.
@@ -12308,7 +12311,8 @@
         }
     });
 
-    // The tray panel (design §1.4): one panel at the right of the canvas, 400 px from 600 px and the full width below, with a tab
+    // The tray panel (design §1.4): one panel at the right of the canvas, the full width below 600 px; from there on 400 px, or as
+    // wide as its left border was dragged (QUASAR_TRAY_WIDTH, the root's trayResizeStart). It has a tab
     // for each tray screen the theme names. A tab is an m-dynamic-container loaded on its first opening and kept (v-show), so
     // its state lasts across navigation; the root keeps the open state, the tab and each tab's scroll position.
     // Undocked (plans/archive/Terminal-Fancy.md §10.6, D17) a tab is a float of kind tray on its own: its body is held
@@ -12325,12 +12329,18 @@
             // the floated tabs whose window has its body, as text: a change is a move
             moved() { return this.$root.trayTabs.filter((tab) => this.$root.trayFloatTarget(tab.key)).map((tab) => tab.key).join(","); },
             // Undock is offered where something may float (not below 600 px nor on a handheld screen)
-            canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); }
+            canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
+            // the user's width, but not where the tray is as wide as the window or is in a window of its own
+            ownWidth() { return this.$q.screen.width >= 600 && !this.$root.trayGroup; },
+            canResize() { return this.ownWidth && !this.$root.handheld; }
         },
         template:
             '<q-page-sticky v-if="$root.trayMounted" v-show="!groupTarget && $root.trayOpen && $root.trayDockedTabs.length" position="right" expand class="m-tray-sticky">' +
                 '<teleport :to="groupTarget || \'body\'" :disabled="!groupTarget">' +
-                '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap">' +
+                '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap" :style="ownWidth ? {width: $root.trayWidthShown + \'px\'} : undefined">' +
+                    '<div v-if="canResize" class="m-drawer-resize m-tray-resize" :class="{\'m-drawer-resize-active\': $root.trayResizing}" role="separator" aria-orientation="vertical" tabindex="0"' +
+                            ' :aria-label="$root.labels.resizeTray" :aria-valuenow="$root.trayWidthShown" :aria-valuemin="moqui.traySizes.min" :aria-valuemax="$root.trayWidthMax" :title="$root.labels.resizeTray"' +
+                            ' @pointerdown="$root.trayResizeStart" @keydown="$root.trayResizeKey"></div>' +
                     '<div class="row items-center no-wrap q-pl-xs">' +
                         '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps :inline-label="$root.trayDockedTabs.length < 4" narrow-indicator align="left"' +
                                 ' class="col text-grey-7" active-color="primary" indicator-color="primary">' +
@@ -12865,7 +12875,7 @@
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
-        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", openInWindow: "Open in a window",
+        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
@@ -12912,6 +12922,8 @@
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
                 recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
+                // the tray's width (QUASAR_TRAY_WIDTH), and while its border is dragged
+                trayWidth: moqui.drawerWidth(config.trayWidth, 0, moqui.traySizes), trayResizing: false, trayResizeTimer: null, trayResizeFrom: 0,
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
                 recordWalk: recordWalk.load(),
@@ -13388,7 +13400,7 @@
                         const canvas = root.document && root.document.getElementById("m-canvas");
                         const box = canvas ? canvas.getBoundingClientRect() : null;
                         const right = box && box.width ? Math.min(box.right, area.x + area.w) : area.x + area.w;
-                        const w = Math.min(400, area.w);
+                        const w = Math.min(this.trayWidthShown, area.w);
                         return { edge: "right", rect: { x: right - w, y: area.y, w, h: area.h } };
                     } });
                 if (!floats.kinds.trayGroup || floats.kinds.trayGroup.owner !== this) floats.register("trayGroup", {
@@ -13678,24 +13690,30 @@
             // rail and past it again open; the preferences once it is let go
             leftResizeStart(event) {
                 if (event.button !== 0) return;
-                const handle = event.currentTarget;
-                const drawer = handle.closest(".q-drawer");
+                const drawer = event.currentTarget.closest(".q-drawer");
                 const left = drawer ? drawer.getBoundingClientRect().left : 0;
                 const from = { mini: this.leftMini, width: this.leftWidth };
+                this.leftResizing = true;
+                this.dragDrawerBorder(event, (x) => this.leftResizeTo(x - left), () => {
+                    this.leftResizing = false;
+                    this.leftResizeSave(from);
+                });
+            },
+            // a drag of a drawer's border from its pointerdown: to(x) at each move of the pointer, done() once it is let go
+            dragDrawerBorder(event, to, done) {
+                const handle = event.currentTarget;
                 event.preventDefault();
                 // the pointer's events come to the handle while it is held; the document's listeners hear them either way
                 try { if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId); } catch (err) { /* no capture: the document still hears it */ }
-                this.leftResizing = true;
                 const doc = root.document;
                 doc.body.classList.add("m-drawer-resizing");
-                const move = (moveEvent) => this.leftResizeTo(moveEvent.clientX - left);
+                const move = (moveEvent) => to(moveEvent.clientX);
                 const end = () => {
                     doc.removeEventListener("pointermove", move);
                     doc.removeEventListener("pointerup", end);
                     doc.removeEventListener("pointercancel", end);
                     doc.body.classList.remove("m-drawer-resizing");
-                    this.leftResizing = false;
-                    this.leftResizeSave(from);
+                    done();
                 };
                 doc.addEventListener("pointermove", move);
                 doc.addEventListener("pointerup", end);
@@ -13717,6 +13735,32 @@
                 this.leftResizeTimer = setTimeout(() => {
                     this.leftResizeFrom = null;
                     this.leftResizeSave(from);
+                }, 800);
+            },
+            // the tray's left border, as the left drawer's right one: dragged, or 16 px a press of the arrow keys on it; the width
+            // is within moqui.traySizes and saved once the pointer is let go or the keys stop
+            trayResizeTo(width) { this.trayWidth = moqui.drawerWidth(Math.max(1, width), this.$q.screen.width, moqui.traySizes); },
+            trayResizeSave(from) { if (from !== this.trayWidth) this.setPreference("QUASAR_TRAY_WIDTH", String(this.trayWidth)); },
+            trayResizeStart(event) {
+                if (event.button !== 0) return;
+                const right = event.currentTarget.closest(".m-tray").getBoundingClientRect().right;
+                const from = this.trayWidth;
+                this.trayResizing = true;
+                this.dragDrawerBorder(event, (x) => this.trayResizeTo(right - x), () => {
+                    this.trayResizing = false;
+                    this.trayResizeSave(from);
+                });
+            },
+            trayResizeKey(event) {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const from = this.trayResizeFrom || this.trayWidth;
+                this.trayResizeTo(this.trayWidthShown + (event.key === "ArrowLeft" ? 16 : -16));
+                this.trayResizeFrom = from;
+                clearTimeout(this.trayResizeTimer);
+                this.trayResizeTimer = setTimeout(() => {
+                    this.trayResizeFrom = 0;
+                    this.trayResizeSave(from);
                 }, 800);
             },
             getNavHref(navIndex) {
@@ -13983,6 +14027,8 @@
             // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
             leftWidthShown() { return moqui.drawerWidth(this.leftWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
             leftWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
+            trayWidthShown() { return moqui.drawerWidth(this.trayWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes); },
+            trayWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes); },
             shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },

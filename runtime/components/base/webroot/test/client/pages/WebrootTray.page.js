@@ -70,6 +70,67 @@ test("docked, the tray is as it was, with Undock in its strip; Undock floats the
     assert.equal(body("chat").style.display, "", "a floated tab shows whatever the tray's tab");
 });
 
+test("its left border is dragged or moved by the arrow keys for its width, kept as the user's preference; a window of its own has none", async () => {
+    const saved = [];
+    const request = moqui.request;
+    moqui.request = (url, options) => { saved.push([options.params.preferenceKey, options.params.preferenceValue]); return Promise.resolve({}); };
+    const view = vm.$q.screen.width;
+    const max = Math.min(720, Math.floor(view * 2 / 3));
+    const border = () => $("#m-tray .m-tray-resize");
+    const width = () => Math.round($("#m-tray").getBoundingClientRect().width);
+    const pointer = (type, x, extra) => border().dispatchEvent(new PointerEvent(type, Object.assign({ pointerId: 5, pointerType: "mouse", button: 0,
+        clientX: x, clientY: 300, bubbles: true, cancelable: true }, extra)));
+    try {
+        assert.ok(view >= 1000, "a wide page");
+        assert.equal(width(), 400);
+        const separator = ["role", "aria-orientation", "tabindex", "aria-label", "aria-valuemin", "aria-valuemax", "aria-valuenow"];
+        assert.deepEqual(separator.map((name) => border().getAttribute(name)), ["separator", "vertical", "0", "Resize the drawer", "360", String(max), "400"]);
+        const right = $("#m-tray").getBoundingClientRect().right;
+        // the other mouse button does not drag
+        pointer("pointerdown", right - 400, { button: 2 });
+        pointer("pointermove", right - 600);
+        assert.equal(vm.trayWidth, 400);
+        pointer("pointerdown", right - 400);
+        pointer("pointermove", right - 500);
+        await settle();
+        assert.deepEqual([width(), vm.trayResizing, saved.length], [500, true, 0], "it follows the pointer, and is saved once it is let go");
+        pointer("pointerup", right - 500);
+        await settle();
+        assert.deepEqual([vm.trayResizing, document.body.classList.contains("m-drawer-resizing")], [false, false]);
+        assert.deepEqual(saved, [["QUASAR_TRAY_WIDTH", "500"]]);
+        // its limits
+        for (const [x, limit] of [[-200, max], [right - 40, 360], [right + 40, 360]]) {
+            pointer("pointerdown", right - width());
+            pointer("pointermove", x);
+            pointer("pointerup", x);
+            await settle();
+            assert.equal(width(), limit);
+        }
+        // a floated tab dragged home is outlined as wide as the tray is
+        assert.equal(floats.kinds.tray.home("chat").rect.w, 360);
+        // left widens it, right narrows it, saved once the keys stop
+        saved.length = 0;
+        for (const key of ["ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowUp"]) border().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await settle();
+        assert.deepEqual([width(), border().getAttribute("aria-valuenow"), saved.length], [392, "392", 0]);
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        assert.deepEqual(saved, [["QUASAR_TRAY_WIDTH", "392"]]);
+        // as a window it is as wide as the window, with nothing to drag, and docked again it has its width
+        vm.undockTrayGroup();
+        await settle();
+        assert.equal(border(), null);
+        assert.equal(width(), 418);
+        floats.dock(vm.trayGroup.id);
+        await settle();
+        assert.equal(width(), 392);
+    } finally {
+        moqui.request = request;
+        vm.trayWidth = 400;
+        vm.closeTray();
+        await settle();
+    }
+});
+
 test("a floated tab refreshes as a docked one: shellCounts, its own topic and reloadTrayTab; its count follows", async () => {
     reloads.length = 0;
     vm.closeTray();

@@ -15753,8 +15753,8 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "4db1884c", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport } = Vue
+        "m-shell-tray": { hash: "19141936", make: function (Vue) {
+            const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_badge = _resolveComponent("q-badge")
@@ -15784,9 +15784,26 @@
                           flat: "",
                           bordered: "",
                           square: "",
-                          class: "m-tray column no-wrap"
+                          class: "m-tray column no-wrap",
+                          style: _normalizeStyle(_ctx.ownWidth ? {width: _ctx.$root.trayWidthShown + 'px'} : undefined)
                         }, {
                           default: _withCtx(() => [
+                            (_ctx.canResize)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: _normalizeClass(["m-drawer-resize m-tray-resize", {'m-drawer-resize-active': _ctx.$root.trayResizing}]),
+                                  role: "separator",
+                                  "aria-orientation": "vertical",
+                                  tabindex: "0",
+                                  "aria-label": _ctx.$root.labels.resizeTray,
+                                  "aria-valuenow": _ctx.$root.trayWidthShown,
+                                  "aria-valuemin": _ctx.moqui.traySizes.min,
+                                  "aria-valuemax": _ctx.$root.trayWidthMax,
+                                  title: _ctx.$root.labels.resizeTray,
+                                  onPointerdown: _ctx.$root.trayResizeStart,
+                                  onKeydown: _ctx.$root.trayResizeKey
+                                }, null, 42, ["aria-label", "aria-valuenow", "aria-valuemin", "aria-valuemax", "title", "onPointerdown", "onKeydown"]))
+                              : _createCommentVNode("", true),
                             _createElementVNode("div", { class: "row items-center no-wrap q-pl-xs" }, [
                               _createVNode(_component_q_tabs, {
                                 "model-value": _ctx.$root.trayTab,
@@ -15925,7 +15942,7 @@
                             }), 128))
                           ]),
                           _: 1
-                        })
+                        }, 8, ["style"])
                       ], 8, ["to", "disabled"]))
                     ]),
                     _: 1

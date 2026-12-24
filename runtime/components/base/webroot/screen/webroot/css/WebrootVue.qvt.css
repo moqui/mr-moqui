@@ -269,9 +269,11 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .m-palette .q-item__section--avatar.m-palette-icon { min-width:32px; }
 .m-palette .q-item.m-palette-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
 .body--dark .m-palette .q-item.m-palette-active { background:color-mix(in srgb, var(--q-primary) 24%, transparent); }
-/* the tray panel: at the right of the canvas below the header, over the screen; the full width on a phone */
+/* the tray panel: at the right of the canvas below the header, over the screen, as wide as its left border is dragged
+   (m-tray-resize, the shell's trayResizeStart); the full width on a phone */
 .q-page-sticky.m-tray-sticky { z-index:1000; align-items:stretch; justify-content:flex-end; max-width:100%; }
 .m-tray { width:400px; max-width:100%; height:100%; border-top:none; border-bottom:none; border-right:none; }
+.m-drawer-resize.m-tray-resize { left:-5px; right:auto; }
 @media (max-width: 599.98px) { .q-page-sticky.m-tray-sticky, .m-tray { width:100%; } }
 .m-float-body > .m-tray { width:100%; border:none; }
 .m-tray > .row .q-tab { padding:0 8px; min-height:40px; }
