@@ -523,31 +523,52 @@ impl Session {
         }
     }
 
-    /// The last day's messages again (see the module notes): the count stored.
+    /// The last day's messages again (see the module notes), as many as one full page holds, in smaller pages when the
+    /// Mac's answer is too long: the count stored.
     pub fn recheck(&mut self, inner: &Inner, facade: &EntityFacade, slot: &Slot, now: i64) -> usize {
         self.rechecked = Some(now);
         let config = Config::of(&slot.info.config);
         let inbound = Inbound::new(inner, facade, &slot.info, &config, now);
-        match inner
-            .api(&config)
-            .query(now.saturating_sub(RECHECK_MILLIS), 0, self.page())
-        {
-            Ok(list) => list
+        let id = &slot.info.chat_bridge_id;
+        let api = inner.api(&config);
+        let start = now.saturating_sub(RECHECK_MILLIS);
+        let (mut offset, mut size, mut stored) = (0, self.page(), 0);
+        while offset < self.page() {
+            let list = match api.query(start, offset, size) {
+                Ok(list) => list,
+                Err(ApiError::TooLong) if size > 1 => {
+                    size = if size > SMALL_PAGE { SMALL_PAGE } else { 1 };
+                    continue;
+                }
+                Err(ApiError::TooLong) => {
+                    tracing::error!("iMessage bridge {id}: a message is too long to read again and is left");
+                    offset += 1;
+                    size = SMALL_PAGE;
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        "iMessage bridge {id}: the last day was not read again: {}",
+                        config.scrub(&error.text())
+                    );
+                    break;
+                }
+            };
+            stored += list
                 .iter()
                 .filter(|message| {
                     std::panic::catch_unwind(AssertUnwindSafe(|| inbound.apply(message, false)))
                         .is_ok_and(|taken| taken == Taken::Stored)
                 })
-                .count(),
-            Err(error) => {
-                tracing::warn!(
-                    "iMessage bridge {}: the last day was not read again: {}",
-                    slot.info.chat_bridge_id,
-                    config.scrub(&error.text())
-                );
-                0
+                .count();
+            offset += list.len();
+            if list.len() < size {
+                break;
             }
+            // past the one that was long
+            size = size.max(SMALL_PAGE.min(self.page()));
         }
+        stored
     }
 }
 

@@ -55,9 +55,9 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::service::chat_bridge::{
-    delivery_file, replay_take, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome,
-    DeliveryRequest, Encryption, FetchedMedia, Replay, WebhookEventKey, WebhookRequest, WebhookResponse,
-    WebhookVerification,
+    delivery_file, replay_finish, replay_take, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind,
+    DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, Replay, WebhookEventKey, WebhookRequest,
+    WebhookResponse, WebhookVerification,
 };
 use moqui_lib::error::Error as LibError;
 use moqui_lib::http::RestClient;
@@ -606,14 +606,18 @@ impl BlueBubblesAdapter {
         let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
             return WebhookResponse::text(503, "the server is starting");
         };
-        let named = named::Named { guid, event };
-        outcome(
-            if named::read_soon(&self.inner, &factory, &bridge.chat_bridge_id, named) {
-                "queued"
-            } else {
-                "later"
-            },
-        )
+        let named = named::Named {
+            guid,
+            event: event.clone(),
+        };
+        if named::read_soon(&self.inner, &factory, &bridge.chat_bridge_id, named) {
+            return outcome("queued");
+        }
+        // nothing reads it here: the event may come again
+        if let Some(event) = event {
+            replay_finish(&bridge.chat_bridge_id, &event, false);
+        }
+        outcome("later")
     }
 
     /// This node's coordinator, when one runs.

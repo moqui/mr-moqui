@@ -1830,6 +1830,18 @@ fn a_catch_up_of_long_messages_reads_fewer_a_page() {
     assert!(round.complete);
     assert_eq!(bed.messages(&bed.room(DM)).len(), 1);
     assert_eq!(bed.bridge_field("syncCursor"), (t + 60).to_string());
+    // and so does the recheck
+    bed.fake.change("IN-1", |message| {
+        message["text"] = json!("the last, edited");
+        message["dateEdited"] = json!(now());
+    });
+    let recheck = |bed: &Bed| {
+        bed.session
+            .borrow_mut()
+            .recheck(bed.adapter.inner(), &bed.facade, &bed.slot(), now())
+    };
+    recheck(&bed);
+    assert!(bed.messages(&bed.room(DM))[0].1.contains("the last, edited"));
 }
 
 /// The address guard: https to a public Mac (an internal address refused), http only to a private address with
