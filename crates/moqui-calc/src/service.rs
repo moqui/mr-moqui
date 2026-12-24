@@ -192,6 +192,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_calc_ranges)?;
     rust_service!(map, get_calc_room)?;
     rust_service!(map, take_back_calc_edit)?;
+    rust_service!(map, check_calc_agent_read)?;
     Ok(())
 }
 
@@ -787,6 +788,28 @@ fn kept_from_agents(facade: &EntityFacade, sheets: &[DataSheet]) -> Option<Strin
             _ => None,
         }
     })
+}
+
+/// Whether agents may have the saved document of `definitionId` at all ([`kept_from_agents`]): `keptReason` when not. That the
+/// caller may read it is another question (`check#DefinitionRead`).
+fn check_calc_agent_read(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    let row = facade
+        .find("moqui.report.ReportDefinition")?
+        .eq("definitionId", Value::string(text(parameters, "definitionId")))
+        .disable_authz()
+        .one()?;
+    let of = |field: &str| {
+        let value = row.as_ref().and_then(|row| row.get(field));
+        value.map(to_plain_string).unwrap_or_default()
+    };
+    let reason = if of("definitionType") == DEFINITION_TYPE {
+        let body: Json = serde_json::from_str(&of("bodyJson")).map_err(|err| LibError::new(err.to_string()))?;
+        kept_from_agents(facade, &data_sheets(&body))
+    } else {
+        Some("It is not a saved CalcGrid document".to_string())
+    };
+    let reason = reason.map(|reason| ("keptReason".to_string(), Value::string(reason)));
+    Ok(reason.into_iter().collect())
 }
 
 /// The caller's user id, for the rooms and the log.

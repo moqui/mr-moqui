@@ -141,6 +141,7 @@ pub fn edit_board(
     room.held_until = Some(Instant::now() + HOLD);
     drop(room);
     fence::note_live_change();
+    super::tell_watches(key, user_id);
     lock(events()).push(Event::Update {
         document_key: key.to_string(),
         update,

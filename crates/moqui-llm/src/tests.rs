@@ -1262,6 +1262,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::start_agent_run",
         "moqui_llm::services::store_tool_exposure",
         "moqui_llm::agent_admin::get_agent_models",
+        "moqui_llm::agent_admin::stop_agent_watch",
         "moqui_llm::agent_admin::store_agent_definition",
         "moqui_llm::services::submit_agent_input",
         "moqui_llm::services::test_endpoint",

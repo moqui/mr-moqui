@@ -24,7 +24,7 @@ them edit one form together. The version checks some services already do stay as
 - **The shared draft holds only the record's own fields.** The task form also has a private note and the person's own hours; sharing those would show the note and log one person's time as another's.
 - **Not every form co-edits from the start.** It works by itself where a form's fields match its record, and is declared on the main edit forms. Most forms take script-built values.
 - **New rows:** a line added to an open order is noticed (its owner counts as changed). A new row that would match some list's filter is not.
-- **Later, not now:** the plain html client, the terminal, drive text files.
+- **Later, not now:** the plain html client, drive text files. The terminal: P12 and P13.
 
 ## Design
 
@@ -131,6 +131,100 @@ cluster hold the text as a `Y.Text` (`yrs`) and send each other its updates; the
 - A document's own saves carry its key as origin, so its editors are not told.
 - Fixed on the way: `m-coedit` ignores a change of edit rights; an editor joining on another cluster member does not see those already there.
 
+## Agents and the terminal
+
+P1 to P8 are for people at a browser. These phases let AI agents and the terminal client take part. The case they are measured by: several agents, on this server and outside
+it, work on one plan. Each edits the page live, is told when another agent or a person changed it, and sleeps in between without holding a worker or a connection.
+
+### What stands in the way today
+
+- **Nothing can wait for a change.** News go to browser tabs with a socket. A run can pause for a terminal command or its workers, not for a record or a document.
+- **Agents of one user are one person.** A change says which user made it, not which agent. "Not my own edit" by user would hide the others' edits.
+- **A saved page is minutes behind.** A page edited together becomes a version when its editors leave, or after two minutes with no edit; in a git space only then. Agents read the saved page.
+- **An agent's save can be lost.** `update#WikiPage` on a page people have open is written over by the next save of the open document, with no error to either side. In a space on plain
+  files it is not even in a history.
+
+### 9. The `watch` tool
+
+One tool for records and documents (`crates/moqui-llm/src/tools/watch.rs`), found with `find_tools` and pinned by an agent's tool policy where it should always be there: it does not fit
+the tool budget of every agent. It changes nothing but its own rows, so it asks for no approval.
+
+| `action` | Does |
+|---|---|
+| `start` | Watches a `page` (or board), a `sheet`, a screen `path`, or a record (`entity`, `id`) on a screen or by itself. Optional: `hours`, `wake`. The same target again answers the watch there is |
+| `wait` | Until one of the conversation's watches has news, `minutes` at most |
+| `list` | The conversation's watches, and what each has that was not told |
+| `stop` | Ends one or all |
+
+- **What is told:** what changed, who changed it, when, how many edits; of a page the headings of the sections that differ; of a record watched by itself the names of its fields. Never a value or the
+  text: the agent reads that with its usual tools, under its own rights. It is marked as untrusted data, as headings and names are written by others.
+- **Two ways to a record** (decided with the user, 2026-12-24):
+  - **From any screen where it can be watched.** The screen is rendered as the watch's user, so its own authorization, organization and filters decide. Watched are the records that render reads, as for a
+    browser's tab, or with `entity` and `id` that one of them, when the screen is about it or names its id: a screen reads more than it shows. A change is told only when what the screen shows is different, and without field names.
+  - **With the permission `AgentWatchAll`** any record by `entity` and `id`, with no screen and no filter. ADMIN has it. Not the entities no generic tool shows (credentials, keys), and never the name of a field that is
+    encrypted, `ai-opt-out` or named as a secret.
+- **A page** is watched by the wiki's access and the rule of agents' reads (no board of an encrypted room or one with outside members), **a sheet** by its own check and only when it is opened for agents.
+- **Not there and not allowed** are answered alike, as the difference says that it is there.
+- **Asked again** before each telling, as the user is then and with what narrowed the run that asked. A refusal ends the watch and is told. A failure is tried again.
+- **Whose change:** a change's origin has the agent's run and, for an outside agent, its OAuth grant or login key. It is one's own when the run is of the same conversation, or the grant or key the same.
+  So agents of one user hear of each other. Not `login key` alone: an OAuth client gets a new one each hour.
+- **People** are named as the watch's user may see them (`get#UserNames`), an agent as "agent dev for Ana".
+
+### 10. From a change to an agent
+
+1. **Noted** where it was committed: the registry keeps, beside the tabs, the keys that standing watches name (`entity/watch/standing.rs`). An edit of an open page is reported by `moqui-collab` as it is
+   made, on the server that took it (`watch::document_changed`). The version saved from it later is not told again. A sheet's edits are seen by its log's head row.
+2. **Joined:** a thread waits until the target was quiet for 5 seconds, 60 at most. One's own changes move only the mark (below).
+3. **Kept:** one row for each watch, `moqui.agent.AgentWatch`: the position of its last change (`changeSeq`), the position told (`toldSeq`), the changes not told yet, and a `mark` of what the target was: hashes of a page's
+   sections, a sheet's last edit, a hash of the record's fields or of the screen. It holds user ids and hashes, no text and no names.
+4. **Found later:** every 5 minutes each watch's mark is compared with the target. A difference that a live server has not told of in that time is a change by someone unknown: what a server that stopped had not written yet,
+   a pull into a git space, another process on the database. A write that names no record (over 5,000 rows, or begun before anyone watched) only starts this comparison.
+5. **Told:** in the transaction that moves `toldSeq`, so once.
+   - **A run at work** reads one note at its next step: a system note at the end of its history, never the user's words.
+   - **A run in `wait`** is paused (`PauseKind::Watch`, ended as a manager's wait for its workers is): no worker, no lease.
+   - **An ended run:** with `wake` a new turn starts, its input that note. Without, the note waits for the conversation's next turn.
+   - **An outside agent:** its waiting call answers (section 11).
+
+No change falls between two of these: the row is written first and then the run looked for; a pause and the end of a run look at the row once they are committed, and so does the sweep.
+
+**A woken turn** is started by the server, so it is held to what held the run that asked:
+
+- Only for a conversation of the drawer or the terminal that is active, never a worker's, a job's or one driven over a mesh. It takes the narrowing of the run that started the watch, and none when that is gone.
+- It starts under the conversation's lock and only when no run is active there. The user's own turn, or a question or approval that waits for them, always goes first; the note is not input to it.
+- **No endless loops:** none for one's own edit. At most `wakes-per-hour` (6) turns a conversation, and `wakes-unattended` (20) with no word of the user. None after a turn the user stopped, or after three failed in a row,
+  until the user writes. None once half of the user's daily quota is used, and none for the last of the runs the user may have at once. Then the watch only collects, which the user's agent inbox says once.
+- It never tells a private conversation's user of another model on their behalf. Its approvals also go to the agent inbox. The drawer shows why it began.
+
+A watch lasts 24 hours unless it says otherwise, 7 days at most. It ends with its conversation, and an ended one is deleted after a day. Conf `llm-facade/agent-watch`: `enabled`, `quiet-seconds`,
+`longest-quiet-seconds`, `hours`, `max-hours`, `max-per-user`, `wakes-per-hour`, `wakes-unattended`.
+
+### 11. Outside agents (Claude Code, Codex and others)
+
+No one way reaches every harness, so three stand on the same rows, which belong to the OAuth grant or the login key and end with it:
+
+- **The tool over MCP**, as a read (a read-only grant may use it): `wait` answers within 50 seconds, "nothing yet" included, on a thread of its own and not a request worker. At most half of a user's 16 waits
+  and a quarter of the server's are these. No `wake`.
+- **`moqui watch <what> --server URL [--since N] [--timeout S]`** ends when something changed (0), at its time (2) or on an error (1). A harness runs it in the background and goes on when it ends.
+- **MCP Events** (`io.modelcontextprotocol/events`, official since October 2026, in beta): `events/list` and `events/poll`, which fit a server that answers one JSON object. Streams later.
+
+**A webhook for cloud agents comes after these.** The outbox there is reaches only a remote chat member within an open turn, which has no rights outside it. A person's own cloud agent needs an endpoint an administrator
+makes, bound to that person's grant, and a POST that has the watch's id and position alone.
+
+### 12. Pages edited by agents
+
+- **On every server alike:** a document typed in without a pause is stored after 5 seconds, not only once it is quiet, and before a change of it is told; an edit is checked against the stored document under its row's lock.
+- **`page_read`** gives the live text of a page, open or not and on whichever server, with a position and its sections. **`page_edit`** replaces an exact text, inserts after a heading, or replaces a section,
+  against that position: all or nothing, only where the text differs, refused with the present text when it moved. Both as `board_read` and `board_change` do for boards, kept open for a minute so a group of edits is one version.
+- **`update#WikiPage`** on a page that is open goes through the open document, or is refused; it is never written over in silence.
+- **Sections taken:** an agent may say which section it works on, for some minutes. It is shown and told, renewed by its edits, and stops nobody.
+- **Agents among the people:** "Also here" and the editors of a document name an agent and who it works for.
+
+### 13. The terminal
+
+- **Notices and people:** the terminal sends a tab id and its parts, checks quietly as the browser does, and shows "Changed by Ana, F5 reads it" and who else is here on its title line, with no dialog,
+  as every one takes the keys. A typed field whose value changed underneath asks first: today a reload keeps the text and the next save overwrites the other's.
+- **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
+
 ## Phases
 
 One commit each on master, with the specs of what it touched. Each is usable alone; the whole suites run once at the end.
@@ -146,6 +240,11 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P6 Forms together | form keys (`ScreenQvt.js`), the room (`notws/form.rs`, `moqui-collab` `form.rs`), the client (`WebrootTogether.js`), the declared forms of mr-boss and mr-marble | Done 2026-12-24 |
 | P7 Documents and text areas | Knowledge live, names in documents for each who reads them (`watch/names.rs`), sheets and boards in the window of section 6, merged text areas (`form/long.rs`) | Done 2026-12-24 |
 | P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen; the acceptance walk `EntityWatchWalk` (mr-boss) with two browsers; what is left is in [Remaining-Work](Remaining-Work.md#entity-watch) | Done 2026-12-24 |
+| P9 Agents watch | the agent in a change's origin, standing watches, `AgentWatch`, the `watch` tool, `PauseKind::Watch`, the note, `wake` and its limits, a list where a person ends one | Done 2026-12-24 |
+| P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll`; then the endpoint of a person's cloud agent | Planned |
+| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people | Planned |
+| P12 Terminal notices | the tab id and parts of the terminal client, the check, the title line, the question for a typed field | Planned |
+| P13 Terminal together | forms edited together, Knowledge pages live | Planned |
 
 ## Measured
 
@@ -216,6 +315,16 @@ works across them now; what was wrong, each fixed with a test:
   another server; one who joined there was called by their username.
 
 The text of a wiki page in a git repository was not tried: the two servers had a copy each.
+
+P9, agents of this server. Tested in memory with a scripted model (`agent_watch/tests.rs`) and on a seeded server (`moqui-host` `tests/it/agent_watch.rs`: a screen that filters by its user, and a page typed in live). Found on the way:
+
+- **Settings of a component's conf that were never merged:** the merge names each child of `llm-facade`, `resource-facade` and `calls`, and left out `agent-watch`, `self-audit`, `uploads`,
+  `document-reader` and `presenter`: set in a conf file they did nothing (from the environment they worked). All are merged, and a test takes every single element of the conf schema through it.
+- **A page's text** is read for the server once the user's own access was asked: the services that render a page ask for a screen's grant, which a watch at work has not.
+- **A screen says nothing of what it does not show:** a change to another field of a watched record is looked at and dropped. When it falls within the same quiet time as one that shows, both are counted in "changed 2 times".
+- **Two reviews before the commit** found what the tests had not: a change made while the agent's own was looked into went into the mark untold (each change has the time of its commit now, and a mark
+  moved later holds it), a failed look at one watch kept back the news of all, a wait went on when what it waited for was stopped, five watches could take all of the user's runs, and a record that a
+  screen reads without showing could be watched.
 
 ## Verification
 

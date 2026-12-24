@@ -1,0 +1,79 @@
+// System › LLM › Triggers › Watches (what agents watch for changes; docs/ai/Assist.md "Watching for changes"): the list shows a
+// watch that is on, and End ends it, for a holder of AgentAdmin alone.
+// Run: ./moq test tools --spec LlmWatches
+const WATCH = "SPEC_WATCH"
+const STOP = "org.moqui.agent.AgentAdminServices.stop#AgentWatch"
+const row = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().one()
+const remove = () => ec.entity.find("moqui.agent.AgentWatch").condition("agentWatchId", WATCH).disableAuthz().deleteAll()
+const stop = () => {
+    ec.service.sync().name(STOP).parameters({agentWatchId: WATCH}).disableAuthz().call()
+    const errors = ec.message.getErrorsString()
+    ec.message.clearAll()
+    return errors
+}
+
+spec({
+    setupSpec() {
+        login("john.doe")
+        remove()
+        const now = ec.user.timestampMillis(ec.user.nowTimestamp)
+        ec.artifactExecution.disableAuthz()
+        ec.entity.makeValue("moqui.agent.AgentWatch").setAll({agentWatchId: WATCH, userId: ec.user.userId, conversationId: "SPEC_WATCH", agentId: "assist",
+            targetType: "record", targetEntity: "moqui.basic.email.EmailMessage", targetId: "SPEC_RECORD", wake: "Y", fromDate: ec.user.nowTimestamp,
+            expireDate: now + 3600000, changeSeq: 2, toldSeq: 1}).create()
+        ec.artifactExecution.enableAuthz()
+    },
+    cleanupSpec() {
+        ec.message.clearErrors()
+        login("john.doe")
+        remove()
+    }
+})
+
+feature("the list shows a watch that is on, and only an agent administrator ends it", {
+    when() {
+        const list = screenTest("apps/system").render("Llm/Triggers/WatchList", {userId: ec.user.userId}, null)
+        const shown = {errors: list.errorMessages, text: list.output}
+        logout()
+        const unsigned = stop()
+        login("john.doe")
+        const left = row().endedDate
+        const first = stop(), again = stop()
+        return {shown, unsigned, left, first, again, ended: row()}
+    },
+    then({shown, unsigned, left, first, again, ended}) {
+        shown.errors.length == 0
+        shown.text.includes("SPEC_WATCH") && shown.text.includes("stopWatch")
+        !shown.text.includes("EmailMessage") && !shown.text.includes("SPEC_RECORD")
+        unsigned != ""
+        left == null
+        first == ""
+        again.includes("no watch")
+        ended.endedDate != null
+    }
+})
+
+feature("a sheet that is not opened for agents says so, and an open one does not", {
+    when() {
+        const kept = (definitionId) => String(ec.service.sync().name("org.moqui.calc.CalcServices.check#CalcAgentRead")
+            .parameters({definitionId}).disableAuthz().call().keptReason || "")
+        const save = (definitionId, source) => {
+            ec.artifactExecution.disableAuthz()
+            try {
+                ec.entity.makeValue("moqui.report.ReportDefinition").setAll({definitionId, definitionType: "calcgrid", title: definitionId,
+                    bodyJson: JSON.stringify({dataSheets: [{name: "Rows", source}]})}).createOrUpdate()
+            } finally { ec.artifactExecution.enableAuthz() }
+        }
+        login("john.doe")
+        save("SPEC_WATCH_OPEN", {type: "entity", entityName: "moqui.basic.Enumeration"})
+        save("SPEC_WATCH_KEPT", {type: "entity", entityName: "moqui.maps.LocationLatest"})
+        const out = {open: kept("SPEC_WATCH_OPEN"), kept: kept("SPEC_WATCH_KEPT"), none: kept("SPEC_WATCH_NONE")}
+        ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "in", ["SPEC_WATCH_OPEN", "SPEC_WATCH_KEPT"]).disableAuthz().deleteAll()
+        return out
+    },
+    then({open, kept, none}) {
+        open == ""
+        kept.includes("not shared with AI")
+        none.includes("not a saved CalcGrid document")
+    }
+})

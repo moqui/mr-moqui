@@ -348,7 +348,7 @@ fn run_spec(
 /// Why a run that paused for `pause` at the deadline was not answered: one that goes on by itself did not end in time.
 fn unanswered(pause: Option<PauseKind>, timeout: Duration) -> String {
     match pause {
-        Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) => {
+        Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch) => {
             format!("the run did not end within {}s", timeout.as_secs())
         }
         other => format!("the run paused for {other:?}, which the harness does not answer"),
@@ -718,7 +718,9 @@ impl TaskJob<'_> {
                         None => Err("the run waits for an approval the task has no scripted answer for".to_string()),
                     },
                     // it goes on by itself
-                    Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) if Instant::now() < deadline => {
+                    Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch)
+                        if Instant::now() < deadline =>
+                    {
                         std::thread::sleep(Duration::from_millis(200));
                         Ok(())
                     }

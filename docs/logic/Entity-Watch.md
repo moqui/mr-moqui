@@ -150,6 +150,12 @@ all of them. Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
 together by those on one server.
 
+### Agents
+
+An agent can watch too: a record, a page, a sheet or what a screen shows, with the `watch` tool. It is told what changed and by whom, waits for it
+or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). Such a watch is no tab: it lasts for hours, counts
+for none of the limits below, and shows nobody as being at a record.
+
 ## What is watched
 
 Every entity but those that are cached (`cache="true"`), configuration (`use="configuration"`) or logs

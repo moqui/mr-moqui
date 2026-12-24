@@ -147,6 +147,13 @@
         <description>Drop the caller's room; a room not used for twenty minutes is dropped without it.</description>
         <in-parameters><parameter name="roomId" required="true"/></in-parameters>
     </service>
+    <service verb="check" noun="CalcAgentRead" type="rust" location="moqui_calc::service::check_calc_agent_read" transaction="ignore">
+        <description>Whether agents may have a saved document at all: keptReason when a data sheet of it has a field kept from AI
+            (ai-opt-out) or is read by SQL, as open#CalcDocument refuses it to them. That the caller may read it is another
+            question (ReportServices check#DefinitionRead).</description>
+        <in-parameters><parameter name="definitionId" required="true"/></in-parameters>
+        <out-parameters><parameter name="keptReason"/></out-parameters>
+    </service>
     <service verb="get" noun="CalcProfiles" type="rust" location="moqui_calc::service::get_calc_profiles" transaction="ignore">
         <description>How the caller may use CalcGrid: tools (the Tools app's own access: every source of the data grid, no
             filter), the access profiles they hold (profileId, description), and canAuthor (they make and save documents).

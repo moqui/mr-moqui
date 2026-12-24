@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What agents watch for changes (the watch tool, docs/ai/Assist.md "Watching for changes"): the kind, for whom, until when, how
+    many changes there were and how many were told. Not what is watched: that is of the user's conversation with their agent, which
+    an administrator reads with AgentAudit. End stops one; its agent is not told. -->
+<!-- hemp: tools:outline/Triggers -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Watches" default-menu-index="2">
+
+    <transition name="stopWatch" method="post"><service-call name="org.moqui.agent.AgentAdminServices.stop#AgentWatch"/>
+        <default-response url="."/></transition>
+
+    <widgets>
+        <form-list name="WatchList" list="watchList" skip-form="true" header-dialog="true">
+            <entity-find entity-name="moqui.agent.AgentWatch" list="watchList">
+                <search-form-inputs default-order-by="-fromDate"
+                    skip-fields="targetEntity,targetId,targetPath,markText,changesJson,conversationId"/>
+                <econdition field-name="endedDate" operator="is-null"/>
+                <select-field field-name="agentWatchId,userId,agentId,targetType,wake,fromDate,expireDate,changeSeq,toldSeq,changeDate"/>
+            </entity-find>
+            <field name="agentWatchId"><header-field title="Watch" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="agentId"><header-field title="Agent"><text-find size="8" hide-options="true"/></header-field><default-field><display/></default-field></field>
+            <field name="userId"><header-field title="For"><text-find size="10" hide-options="true"/></header-field><default-field>
+                <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
+            <field name="targetType"><header-field title="Kind"/><default-field><display/></default-field></field>
+            <field name="wake"><header-field title="Starts Turns"/><default-field><display/></default-field></field>
+            <field name="fromDate"><header-field title="Since" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="expireDate"><header-field title="Until" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="changeSeq"><header-field title="Changes" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="toldSeq"><header-field title="Told"/><default-field><display/></default-field></field>
+            <field name="changeDate"><header-field title="Last Change" show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="stopButton"><header-field title="End"/><default-field>
+                <link url="stopWatch" text="End" parameter-map="{agentWatchId:agentWatchId}" confirmation="End this watch?"/></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

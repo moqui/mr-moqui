@@ -320,6 +320,9 @@ pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -
         .and_then(|row| text_of(&row, "roleEnumId")))
 }
 
+/// What an agent says where it does not act.
+const OUTSIDERS: &str = "This room has members from outside the organization, so I do not act here.";
+
 /// Whether people from outside the organization are in the room or get what is said in it, whom the agent's replies would
 /// reach: an outside user or actor is a member, or the room is linked to a group of another network
 /// ([`moqui_core::service::chat_outside_rooms`], the one rule).
@@ -640,13 +643,7 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
     };
     if outsiders {
-        post_reply(
-            &room_id,
-            &agent_user_id,
-            prepared.thread_root,
-            "This room has members from outside the organization, so I do not act here.",
-            None,
-        );
+        post_reply(&room_id, &agent_user_id, prepared.thread_root, OUTSIDERS, None);
         return Ok(BTreeMap::new());
     }
     // its pictures, under the room's rules ([`crate::chat_pictures`])
@@ -1202,6 +1199,13 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
                             tracing::error!("chat: what agent run {} waits for was not shown: {error}", run.run_id);
                         }
                     }
+                    // so is what it said before it waits for a change, which may be hours
+                    Some(state) if state.is_paused() && payload["pauseKind"] == PauseKind::Watch.enum_id() => {
+                        stop_typing(factory, &run.run_id);
+                        if let Err(error) = post_said(&facade, &run, &room) {
+                            tracing::error!("chat: what agent run {} said was not posted: {error}", run.run_id);
+                        }
+                    }
                     Some(state) if state.is_paused() || state.is_terminal() => stop_typing(factory, &run.run_id),
                     _ => {}
                 }
@@ -1379,7 +1383,19 @@ fn show_waiting(
     Ok(())
 }
 
-/// What `run` wrote last, posted as it pauses for its workers, when the room does not have it.
+/// Whether people from outside the organization are in the room by now: a run may have waited for hours since it was asked
+/// ([`external_members`]). So when that cannot be told.
+fn outsiders_now(facade: &EntityFacade, room: &Room) -> bool {
+    quietly(|| external_members(facade, &room.room_id)).unwrap_or_else(|error| {
+        tracing::error!(
+            "the members of room {} could not be read, so an agent's answer is not posted: {error}",
+            room.room_id
+        );
+        true
+    })
+}
+
+/// What `run` wrote last, posted as it pauses for its workers or for a change, when the room does not have it.
 fn post_said(facade: &EntityFacade, run: &RunRow, room: &Room) -> Result<(), Error> {
     let last = facade
         .find(run::MESSAGE)?
@@ -1405,7 +1421,7 @@ fn post_said(facade: &EntityFacade, run: &RunRow, room: &Room) -> Result<(), Err
         .filter_map(|part| text_of(part, "textValue"))
         .collect();
     let text = text.join("\n\n");
-    if text.trim().is_empty() || card_of(facade, room, &message_id)?.is_some() {
+    if text.trim().is_empty() || card_of(facade, room, &message_id)?.is_some() || outsiders_now(facade, room) {
         return Ok(());
     }
     let assist = json!({"kind": "reply", "runId": run.run_id, "conversationId": run.conversation_id,
@@ -1608,6 +1624,10 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
             .unwrap_or_else(|| "the run failed".to_string());
             format!("I could not finish that: {}", crate::tools::format::cut(&why, 300))
         }
+    };
+    let text = match text.trim().is_empty() || !outsiders_now(facade, room) {
+        true => text,
+        false => OUTSIDERS.to_string(),
     };
     let message_id = payload["result"]["messageId"].as_str();
     // posted already, as the run paused with it

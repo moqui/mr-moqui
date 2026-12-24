@@ -297,6 +297,7 @@ fn shared_body(own: &str, shared: &Shared) -> Json {
             let names = |names: &[Arc<str>]| names.iter().map(|name| Json::from(&**name)).collect::<Vec<Json>>();
             json!({
                 "user": origin.user.as_deref(), "tab": origin.tab.as_deref(), "document": origin.document.as_deref(),
+                "run": origin.run.as_deref(), "loginKey": origin.login_key.as_deref(),
                 "fields": names(fields), "keys": one.keys, "entities": names(&one.entities),
             })
         })
@@ -363,6 +364,8 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
                 user: text(one, "user"),
                 tab: text(one, "tab"),
                 document: text(one, "document"),
+                run: text(one, "run"),
+                login_key: text(one, "loginKey"),
             },
             fields: names(one, "fields"),
         }),

@@ -308,6 +308,7 @@ fn delete_conversation(
         ]))
         .delete_all()?;
     forget_audits(facade, conversation_id)?;
+    crate::agent_watch::delete_of(facade, conversation_id)?;
     facade
         .find(CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))

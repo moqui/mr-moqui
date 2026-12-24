@@ -78,6 +78,7 @@ pub(crate) const FIELDS: &[&str] = &[
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, store_agent_definition)?;
     rust_service!(map, get_agent_models)?;
+    rust_service!(map, stop_agent_watch)?;
     Ok(())
 }
 
@@ -130,6 +131,19 @@ fn get_agent_models(parameters: &Parameters, facade: &EntityFacade) -> Out {
         )
     });
     Ok(BTreeMap::from([("modelList".to_string(), Value::List(rows.collect()))]))
+}
+
+/// `stop#AgentWatch`: end what an agent watches for changes; its agent is not told.
+fn stop_agent_watch(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    let watch_id = parameters.get("agentWatchId").map(to_plain_string).unwrap_or_default();
+    if !crate::agent_watch::end(facade, &watch_id, crate::agent_watch::EndReason::Stopped)? {
+        add_error(format!("there is no watch {watch_id} that is on"));
+    }
+    Ok(BTreeMap::new())
 }
 
 /// What makes an agent read content other people wrote (plans/archive/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,

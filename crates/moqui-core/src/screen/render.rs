@@ -1001,6 +1001,8 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     // the records this request reads, for the tab it is of (watch.rs); a render within it is not what the tab shows
     let (reading, _paused) = if job.enforce_request_checks {
         (crate::watch::reading(job.request, factory.entity()), None)
+    } else if job.options.noted {
+        (None, None)
     } else {
         (None, Some(crate::watch::read::pause()))
     };

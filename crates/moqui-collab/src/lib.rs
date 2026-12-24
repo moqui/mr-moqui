@@ -1199,11 +1199,20 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     room.last_editor = Some(editor);
     drop(room);
     fence::note_live_change();
+    tell_watches(key, user_id);
     lock(events()).push(Event::Update {
         document_key: key.to_string(),
         update,
     });
     Ok(true)
+}
+
+/// Those who watch the page hear of the edit now, not when a version is saved. An edit of a browser's comes with no context:
+/// its socket tells it.
+fn tell_watches(key: &str, user_id: &str) {
+    if let Ok(facade) = entity() {
+        moqui_core::watch::document_changed(&facade, key, user_id);
+    }
 }
 
 /// The most bytes a co-edited document's state may take: `resource-facade@collab-max-state-bytes`, 8 MiB by default.

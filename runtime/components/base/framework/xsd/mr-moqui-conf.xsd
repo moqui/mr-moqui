@@ -2174,6 +2174,25 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="conversation-days" type="xs:string" default="365"/>
                 <xs:attribute name="private-days" type="xs:string" default="7"/>
             </xs:complexType></xs:element>
+            <xs:element name="agent-watch" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>The watch tool (docs/ai/Assist.md, Watching for changes): agents are told of changes
+                    of records, pages, sheets and screens they watch. It works where entity-watch does.</xs:documentation></xs:annotation>
+                <xs:attribute name="enabled" type="boolean-expandable" default="true"/>
+                <xs:attribute name="quiet-seconds" type="xs:string" default="5">
+                    <xs:annotation><xs:documentation>How long nothing else changes before a change is told.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="longest-quiet-seconds" type="xs:string" default="60">
+                    <xs:annotation><xs:documentation>When a change is told though more keep coming.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="hours" type="xs:string" default="24">
+                    <xs:annotation><xs:documentation>How long a watch lasts that names no time.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="max-hours" type="xs:string" default="168"/>
+                <xs:attribute name="max-per-user" type="xs:string" default="50">
+                    <xs:annotation><xs:documentation>The most watches of one user's agents at once.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-per-hour" type="xs:string" default="6">
+                    <xs:annotation><xs:documentation>How often in an hour a change starts a turn of one conversation; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-unattended" type="xs:string" default="20">
+                    <xs:annotation><xs:documentation>How many such turns follow each other with nothing written by the user; after that
+                        changes wait for them. 0 none.</xs:documentation></xs:annotation></xs:attribute>
+            </xs:complexType></xs:element>
             <xs:element name="self-audit" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>Self audits (docs/ai/Self-Audit.md). One is deleted days after it started, with
                     its findings and reports; 0 keeps them. A person files its reports: the one for the project at issue-url,

@@ -600,6 +600,7 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
                 user: Some(Arc::from(user)),
                 tab: Some(Arc::from(tab)),
                 document: document.map(Arc::from),
+                ..Default::default()
             },
             fields: vec![Arc::from("label")],
         });
@@ -1026,4 +1027,145 @@ fn a_form_is_shared_while_its_page_shows_it() {
     assert!(at(&bob, 2).is_none() && watches.tabs_with_form(70).is_empty());
     assert_eq!(watches.mark_of("ada", 7), watches.mark_of("ada", 7));
     assert_ne!(watches.mark_of("ada", 7), watches.mark_of("ada", 8));
+}
+
+/// The key of the thing `id` and its entity's number, as a standing watch holds it.
+fn thing(facade: &EntityFacade, id: &str) -> (u64, u32) {
+    let key = super::record_key(facade, THING, &values(&[("thingId", text(id))]));
+    (key.unwrap().unwrap(), facade.watches().number(THING))
+}
+
+const AT_ONCE: std::time::Duration = std::time::Duration::ZERO;
+
+#[test]
+fn a_standing_watch_is_told_of_changes_with_no_tab_open() {
+    let facade = open();
+    let watches = facade.watches();
+    for id in ["T1", "T2"] {
+        create(&facade, THING, &[("thingId", text(id)), ("label", text("one"))]);
+    }
+    assert!(!watches.noting() && !watches.any_standing());
+    let one = thing(&facade, "T1");
+    watches.stand("W1", vec![one], None);
+    watches.stand("W2", vec![one, thing(&facade, "T2")], None);
+    assert!(watches.noting() && watches.any_standing());
+    assert!(watches.wait_standing(AT_ONCE).is_empty());
+
+    relabel(&facade, "T1", "two");
+    relabel(&facade, "T1", "three");
+    let mut news = watches.wait_standing(AT_ONCE);
+    news.sort_by(|a, b| a.watch.cmp(&b.watch));
+    let told: Vec<_> = news.iter().map(|one| (&*one.watch, one.key, one.times)).collect();
+    assert_eq!(told, [("W1", Some(one.0), 2), ("W2", Some(one.0), 2)]);
+    assert_eq!(news[0].change.fields, [Arc::<str>::from("label")]);
+
+    relabel(&facade, "T2", "two");
+    let news = watches.wait_standing(AT_ONCE);
+    assert_eq!(news.iter().map(|one| &*one.watch).collect::<Vec<_>>(), ["W2"]);
+
+    // what another member committed is found there, by the same watch
+    let elsewhere = super::Shared {
+        changes: vec![super::SharedChange {
+            keys: vec![one.0],
+            ..Default::default()
+        }],
+        all: false,
+    };
+    watches.receive(&elsewhere);
+    assert!(watches.wait_standing(AT_ONCE).is_empty());
+
+    // an edit of an open document is told as a commit is
+    watches.changed_live(one.0, &Arc::default());
+    assert_eq!(watches.wait_standing(AT_ONCE).len(), 2);
+
+    watches.changed_live(one.0, &Arc::default());
+    assert!(watches.stand_down("W1") && !watches.stand_down("W1"));
+    assert_eq!(
+        watches.wait_standing(AT_ONCE).len(),
+        1,
+        "one that ended is told nothing more"
+    );
+    assert!(watches.stand_down("W2"));
+    assert!(!watches.noting());
+    relabel(&facade, "T1", "four");
+    assert!(watches.wait_standing(AT_ONCE).is_empty());
+}
+
+#[test]
+fn a_standing_watch_misses_nothing_between_its_mark_and_its_start() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let one = thing(&facade, "T1");
+    let interest = watches.take_interest();
+    relabel(&facade, "T1", "before");
+    let mark = watches.mark_now();
+    relabel(&facade, "T1", "after");
+    watches.stand("W1", vec![one], Some(mark));
+    drop(interest);
+    let news = watches.wait_standing(AT_ONCE);
+    assert_eq!(news.iter().map(|one| one.times).collect::<Vec<_>>(), [1]);
+    // held anew it holds the new records alone, and still counts once
+    watches.stand("W1", vec![thing(&facade, "T2")], None);
+    relabel(&facade, "T1", "again");
+    assert!(watches.wait_standing(AT_ONCE).is_empty());
+    assert_eq!(watches.standing().len(), 1);
+    watches.stand_down("W1");
+    assert!(!watches.noting());
+}
+
+/// A screen that is looked at again reads the same records, or others.
+#[test]
+fn a_standing_watch_found_on_the_same_records_again_is_told_of_nothing_twice() {
+    let facade = open();
+    let watches = facade.watches();
+    for id in ["T1", "T2"] {
+        create(&facade, THING, &[("thingId", text(id))]);
+    }
+    let (one, two) = (thing(&facade, "T1"), thing(&facade, "T2"));
+    watches.stand("W1", vec![one], None);
+    let mark = watches.mark_now();
+    relabel(&facade, "T1", "seen");
+    relabel(&facade, "T2", "not held yet");
+    assert_eq!(watches.wait_standing(AT_ONCE).len(), 1);
+    watches.stand_on("W1", &[one], mark);
+    assert!(watches.wait_standing(AT_ONCE).is_empty());
+    // with one more, what was committed since the look began is told
+    watches.stand_on("W1", &[one, two], mark);
+    let news = watches.wait_standing(AT_ONCE);
+    assert!(news.iter().any(|told| told.key == Some(two.0)), "{news:?}");
+    watches.stand_down("W1");
+}
+
+#[test]
+fn a_standing_watch_is_told_when_which_records_changed_is_not_known() {
+    let facade = open();
+    let watches = facade.watches();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    let one = thing(&facade, "T1");
+    let tx = facade.transactions_for(THING).unwrap();
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        relabel(&facade, "T1", "before anyone watched");
+        watches.stand("W1", vec![one], None);
+        Ok(())
+    })
+    .unwrap();
+    let news = watches.wait_standing(AT_ONCE);
+    assert_eq!(news.iter().map(|one| one.key).collect::<Vec<_>>(), [None]);
+    watches.stand_down("W1");
+}
+
+#[test]
+fn who_waits_for_news_is_woken_by_them() {
+    let facade = open();
+    create(&facade, THING, &[("thingId", text("T1"))]);
+    facade.watches().stand("W1", vec![thing(&facade, "T1")], None);
+    let waiting = {
+        let facade = facade.clone();
+        std::thread::spawn(move || facade.watches().wait_standing(std::time::Duration::from_secs(10)))
+    };
+    let began = std::time::Instant::now();
+    relabel(&facade, "T1", "two");
+    assert_eq!(waiting.join().unwrap().len(), 1);
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
 }

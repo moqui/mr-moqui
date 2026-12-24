@@ -66,6 +66,7 @@ pub mod suggest;
 pub mod tasks;
 pub mod title;
 pub mod ui;
+pub mod watch;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -411,10 +412,12 @@ pub enum PauseKind {
     Wait,
     /// The tab the user works in, asked for something of its page ([`page`]): a few seconds at most.
     Page,
+    /// A change of something the conversation watches ([`crate::agent_watch`]), until the time `pauseRef` says.
+    Watch,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 9] = [
+    pub const ALL: [PauseKind; 10] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
@@ -424,6 +427,7 @@ impl PauseKind {
         PauseKind::Worker,
         PauseKind::Wait,
         PauseKind::Page,
+        PauseKind::Watch,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -437,6 +441,7 @@ impl PauseKind {
             PauseKind::Worker => "AgpsWorker",
             PauseKind::Wait => "AgpsWait",
             PauseKind::Page => "AgpsPage",
+            PauseKind::Watch => "AgpsWatch",
         }
     }
 
@@ -447,7 +452,10 @@ impl PauseKind {
     /// Whether the run goes on by itself, with no one to decide or answer: its watcher ends the pause
     /// ([`crate::run::waits`]).
     pub fn goes_on_alone(self) -> bool {
-        matches!(self, PauseKind::Wait | PauseKind::Page | PauseKind::Worker)
+        matches!(
+            self,
+            PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch
+        )
     }
 
     /// An authentication need is AuthRequired; the rest are InputRequired.

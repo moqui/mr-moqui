@@ -21,6 +21,7 @@ use serde_json::{json, Value as Json};
 
 use super::state::{user_now, week_start, DrawerState};
 use super::{Answer, Caller, DrawerError, Params};
+use crate::agent_watch::EndReason;
 use crate::approval::{self, Channel, DecideError, Decider, Decision};
 use crate::conf::Tier;
 use crate::prompt::{build_tail, Surface};
@@ -710,6 +711,12 @@ pub(super) fn retry(caller: &Caller, params: &Params) -> Answer {
             ));
         }
     }
+    // one that a change began has no message to send again
+    if quietly(|| crate::agent_watch::wake::began_last(&caller.facade, &conversation_id))? {
+        return Err(DrawerError::conflict(
+            "a change it watches for started that turn, and no message of yours: write to it to go on",
+        ));
+    }
     let (text, stored) = last_user_message(caller, &conversation_id)?
         .filter(|(text, _)| !text.trim().is_empty())
         .ok_or_else(|| DrawerError::conflict("this conversation has no message to retry"))?;
@@ -813,7 +820,24 @@ pub(super) fn archive(caller: &Caller, params: &Params) -> Answer {
     }
     let status = if archived { ARCHIVED } else { ACTIVE };
     set_status(caller, &conversation_id, status)?;
+    if archived {
+        crate::agent_watch::end_all(&caller.facade, &conversation_id, EndReason::Closed)?;
+    }
     Ok(json!({"conversationId": conversation_id, "statusId": status}))
+}
+
+/// `POST stopWatch`: end what an agent of the user watches for changes (`watchId`, of the list `tasks` answers).
+/// `{"watchId", "stopped"}`.
+pub(super) fn stop_watch(caller: &Caller, params: &Params) -> Answer {
+    let watch_id = params.required("watchId")?;
+    if !quietly(|| crate::agent_watch::of_user(&caller.facade, &caller.user_id))?
+        .iter()
+        .any(|watch| watch.watch_id == watch_id)
+    {
+        return Err(DrawerError::not_found("watch", &watch_id));
+    }
+    let stopped = crate::agent_watch::end(&caller.facade, &watch_id, EndReason::Stopped)?;
+    Ok(json!({"watchId": watch_id, "stopped": stopped}))
 }
 
 /// `POST summarize`: the user's own conversation (`conversationId`) has its earlier messages summarized by its next

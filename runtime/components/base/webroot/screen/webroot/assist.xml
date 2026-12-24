@@ -87,6 +87,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'archive').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="stopWatch" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'stopWatch').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- The answer of the tab that follows the conversation to what the page tool asked of it (llm/assist/page.rs). -->
     <transition name="page" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'page').disableAuthz().call()</script></actions>

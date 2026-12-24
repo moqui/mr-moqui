@@ -194,6 +194,7 @@ pub struct Engine {
     started: AtomicBool,
     parallel_reads: usize,
     waits: waits::Waits,
+    watch_nudges: crate::agent_watch::keeper::Nudges,
 }
 
 impl Engine {
@@ -204,6 +205,10 @@ impl Engine {
 
     pub(crate) fn waits(&self) -> &waits::Waits {
         &self.waits
+    }
+
+    pub(crate) fn watch_nudges(&self) -> &crate::agent_watch::keeper::Nudges {
+        &self.watch_nudges
     }
 
     pub fn hub(&self) -> Arc<RunHub> {
@@ -293,6 +298,7 @@ pub fn engine(factory: &ExecutionContextFactory) -> Arc<Engine> {
             hub: Arc::new(RunHub::new()),
             started: AtomicBool::new(false),
             waits: waits::Waits::default(),
+            watch_nudges: crate::agent_watch::keeper::Nudges::default(),
         }
     })
 }
@@ -400,6 +406,8 @@ pub struct RunRow {
     pub parent_run_id: Option<String>,
     /// The mode it started with; it works in its conversation's as it is now ([`crate::approval::mode::of_run`]).
     pub mode: crate::approval::mode::Mode,
+    /// A change its agent watches for began it, and no user ([`crate::agent_watch::wake`]).
+    pub woken: bool,
 }
 
 impl RunRow {
@@ -413,6 +421,7 @@ impl RunRow {
         };
         Self {
             run_id: text_of(row, "agentRunId").unwrap_or_default(),
+            woken: text_of(row, "clientRequestId").is_some_and(|id| id.starts_with(crate::agent_watch::wake::WOKEN)),
             conversation_id: text_of(row, "conversationId").unwrap_or_default(),
             agent_id: text_of(row, "agentId").unwrap_or_default(),
             user_id: text_of(row, "userId").unwrap_or_default(),
@@ -568,6 +577,9 @@ pub struct StartRequest {
     /// The user wrote `text` themselves, in a client's composer ([`crate::approval::auto::shown::said`]): what
     /// Auto-approve takes for their words. `None` for any other message (a canvas button's, a worker's task).
     pub said: Option<Json>,
+    /// A change started it and no user ([`crate::agent_watch::wake`]): `text` is what the agent is told of the change, kept as
+    /// a note and not as a user's message. Nothing is started where the conversation has a run at work.
+    pub woken: Option<crate::agent_watch::wake::Woken>,
 }
 
 /// The metadata of a user message: the `<context>` it was sent with, the page it was sent from, and the mark that its user
@@ -737,7 +749,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         }
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
-        // row made it (AS27), with an error naming it once
+        // row made it (AS27), with an error naming it once, and in a turn that someone's change began
         let vue_sfc_refused = agent.allows_dialect("vue-sfc")
             && agent.row.as_ref().is_some_and(|row| {
                 let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
@@ -751,6 +763,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 }
                 !sources.is_empty()
             });
+        let vue_sfc_refused = vue_sfc_refused || request.woken.is_some();
         let caps =
             caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
@@ -838,6 +851,15 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     });
                 }
                 Begun::Stale => continue,
+                Begun::Busy(state) => {
+                    return Ok(Started {
+                        run_id: String::new(),
+                        conversation_id: request.conversation_id.clone().unwrap_or_default(),
+                        state,
+                        queued: false,
+                        existing: true,
+                    })
+                }
             }
         }
         Err(Error::new("the conversation's active run could not be settled"))
@@ -936,6 +958,25 @@ enum Begun {
     },
     /// The conversation named an active run that had ended; it was cleared.
     Stale,
+    /// A change that was to start it is told to the run at work, or was told.
+    Busy(RunState),
+}
+
+/// How many runs of `user_id` wait for one of the node's agent workers or hold one, without those of workers.
+pub(crate) fn open_runs(facade: &EntityFacade, user_id: &str) -> Result<i64, Error> {
+    facade
+        .find(RUN)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("parentRunId"))
+        .condition(Condition::is_in(
+            "statusId",
+            vec![
+                Value::string(RunState::Submitted.status_id()),
+                Value::string(RunState::Working.status_id()),
+            ],
+        ))
+        .disable_authz()
+        .count()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -996,6 +1037,10 @@ fn begin_run(
                     ));
                 }
                 match at_work.map(|run| run.state) {
+                    // it is told of the change itself
+                    Some(state) if !state.is_terminal() && request.woken.is_some() => {
+                        return Ok(Begun::Busy(state));
+                    }
                     Some(state) if !state.is_terminal() => {
                         let page = request.page.as_ref().map(|page| json!(page));
                         let mut attached = message_metadata(None, page.as_ref(), request.said.as_ref());
@@ -1027,6 +1072,10 @@ fn begin_run(
                         return Ok(Begun::Stale);
                     }
                 }
+            }
+            // nothing is written for a change where it cannot start a turn: it waits, and is tried again
+            if request.woken.is_some() && over_quota.is_some() {
+                return Ok(Begun::Busy(RunState::Rejected));
             }
             conversation_id.clone()
         }
@@ -1087,22 +1136,10 @@ fn begin_run(
     // refused (429), so one user does not fill the pool everyone's steps share (SEC-AI-89); counted under the
     // conversation's transaction, a refusal rolls back what this start wrote. The runs of workers have a limit of their
     // own, for each manager, so a manager beside its workers does not keep its user from another chat
-    let open_runs = most.user_open_runs;
-    if state == RunState::Submitted && open_runs > 0 && request.parent_run_id.is_none() {
-        let open = facade
-            .find(RUN)?
-            .eq("userId", Value::string(&request.user_id))
-            .condition(Condition::is_null("parentRunId"))
-            .condition(Condition::is_in(
-                "statusId",
-                vec![
-                    Value::string(RunState::Submitted.status_id()),
-                    Value::string(RunState::Working.status_id()),
-                ],
-            ))
-            .disable_authz()
-            .count()?;
-        if open >= i64::from(open_runs) {
+    let allowed = most.user_open_runs;
+    if state == RunState::Submitted && allowed > 0 && request.parent_run_id.is_none() {
+        let open = open_runs(facade, &request.user_id)?;
+        if open >= i64::from(allowed) {
             return Err(moqui_core::context::Error::of_kind(
                 moqui_core::context::ErrorKind::Tarpit,
                 format!(
@@ -1217,6 +1254,18 @@ fn begin_run(
     // the AT_LLM tarpit counts a run where it is made, under the conversation's lock: never a message handed to the
     // active run, a step, a start that found the conversation taken, or a send again (J25); a refusal rolls this back
     count_run_hit(&agent.agent_id)?;
+    if let Some(woken) = &request.woken {
+        let note = crate::agent_watch::tell::metadata(true);
+        mode_note::store_parts(facade, &RunRow::of(&run), &[step::Part::text(&request.text)], &note)?;
+        crate::agent_watch::tell::mark_told(facade, &woken.told)?;
+        return Ok(Begun::Started(Started {
+            run_id,
+            conversation_id,
+            state,
+            queued: false,
+            existing: false,
+        }));
+    }
     let page = request.page.as_ref().map(|page| json!(page));
     let metadata = message_metadata(request.tail.as_deref(), page.as_ref(), request.said.as_ref());
     step::append_message(
@@ -1967,7 +2016,7 @@ fn moved(
         row.update(facade)?;
         if to.is_terminal() {
             clear_active(facade, &run.conversation_id, run_id)?;
-            if let Some(kind @ (PauseKind::Wait | PauseKind::Worker)) = pausing {
+            if let Some(kind @ (PauseKind::Wait | PauseKind::Worker | PauseKind::Watch)) = pausing {
                 step::close_waiting_call(facade, &run, kind, sink)?;
             }
             step::close_open_calls(facade, run_id, sink)?;
@@ -1978,6 +2027,13 @@ fn moved(
             tasks::ended(sink.factory().as_ref(), facade, &row)?;
             // once it is committed: its workers end, and a worker's manager goes on
             workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
+            // and what came at its end may start another
+            if let Some(factory) = sink.factory() {
+                let conversation_id = run.conversation_id.clone();
+                facade
+                    .transactions_for(RUN)?
+                    .on_commit(move || crate::agent_watch::keeper::run_ended(&factory, &conversation_id))?;
+            }
         }
         let parent = text_of(&row, "parentRunId");
         let was_asked = run.state.is_paused() && !run.pause_kind.is_some_and(PauseKind::goes_on_alone);

@@ -539,6 +539,44 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_INPUT_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
     </entity>
 
+    <entity entity-name="AgentWatch" package="moqui.agent" use="transactional" cache="never" watch="false">
+        <description>What an agent watches for changes (the watch tool, crates/moqui-llm/src/agent_watch): a wiki page (targetId), a
+            sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
+            those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
+            markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
+            changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
+            last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
+            none; inboxSeq is the change of which the user's inbox said that it waits for them. An ended watch (endedDate, endReason) is told once and goes a day later.</description>
+        <field name="agentWatchId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="agentRunId" type="id"/>
+        <field name="agentId" type="id"/>
+        <field name="targetType" type="text-short"><description>page, sheet, record or screen</description></field>
+        <field name="targetEntity" type="text-medium"/>
+        <field name="targetId" type="text-medium"/>
+        <field name="targetPath" type="text-long"/>
+        <field name="wake" type="text-indicator"/>
+        <field name="fromDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="endReason" type="text-short"><description>stopped, expired, refused or closed</description></field>
+        <field name="changeSeq" type="number-integer"/>
+        <field name="toldSeq" type="number-integer"/>
+        <field name="inboxSeq" type="number-integer"/>
+        <field name="changeDate" type="date-time"/>
+        <field name="markText" type="text-very-long"/>
+        <field name="markDate" type="date-time"/>
+        <field name="checkedDate" type="date-time"/>
+        <field name="changesJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="AGENT_WATCH_CONV"><index-field name="conversationId"/></index>
+        <index name="AGENT_WATCH_USER"><index-field name="userId"/><index-field name="endedDate"/></index>
+        <index name="AGENT_WATCH_ENDED"><index-field name="endedDate"/></index>
+    </entity>
+
     <entity entity-name="AgentMessage" package="moqui.agent" use="transactional" cache="never">
         <description>A message of a conversation, numbered in it (messageSeq): role user, assistant, tool or system. A
             client's own id of a message it sends (clientMessageId) is unique for the user, so a send that is tried again

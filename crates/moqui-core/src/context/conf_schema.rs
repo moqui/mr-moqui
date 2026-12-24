@@ -403,6 +403,17 @@ pub static CATALOG: &[Unit] = &[
             ("conversation-days", Class::Live),
             ("private-days", Class::Live),
         ]),
+        // read by the watch tool and its keeper each time
+        single("agent-watch", LLM).attrs(&[
+            ("enabled", Class::Live),
+            ("quiet-seconds", Class::Live),
+            ("longest-quiet-seconds", Class::Live),
+            ("hours", Class::Live),
+            ("max-hours", Class::Live),
+            ("max-per-user", Class::Live),
+            ("wakes-per-hour", Class::Live),
+            ("wakes-unattended", Class::Live),
+        ]),
         single("self-audit", LLM).attrs(&[
             ("days", Class::Live),
             ("issue-url", Class::Live),

@@ -72,6 +72,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::Worker => "worker",
         PauseKind::Wait => "wait",
         PauseKind::Page => "page",
+        PauseKind::Watch => "watch",
     }
 }
 
@@ -503,6 +504,8 @@ fn run_json(run: &RunRow, row: Option<&EntityValue>, admin: bool) -> Json {
         "tier": run.tier.map(|tier| tier.as_str()),
         // the mode it started with
         "mode": run.mode.as_str(),
+        // a change its agent watches for began it, and no message
+        "woken": run.woken,
         "errorCode": field("errorCode"),
         "errorText": field("errorText"),
         "cost": if admin { json!(run.cost.to_string()) } else { Json::Null },
@@ -1159,7 +1162,9 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             runs.insert(run.run_id.clone(), run);
         }
     }
-    let conversation_ids: BTreeSet<String> = runs.values().map(|run| run.conversation_id.clone()).collect();
+    let watched = quietly(|| crate::agent_watch::of_user(facade, &caller.user_id))?;
+    let mut conversation_ids: BTreeSet<String> = runs.values().map(|run| run.conversation_id.clone()).collect();
+    conversation_ids.extend(watched.iter().map(|watch| watch.conversation_id.clone()));
     let conversations = conversations_by_id(facade, &conversation_ids)?;
     let context = |run_id: Option<String>| -> (Json, Json, Json) {
         let run = run_id.as_ref().and_then(|id| runs.get(id));
@@ -1229,6 +1234,13 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         "running": run_items(&at_work),
         "failed": run_items(&failed.values().iter().collect::<Vec<_>>()),
         "done": run_items(&done.values().iter().collect::<Vec<_>>()),
+        // what the user's agents watch for changes, each to be ended with stopWatch
+        "watching": watched.iter().map(|watch| {
+            let conversation = conversations.get(&watch.conversation_id);
+            json!({"kind": "watch", "watchId": watch.watch_id, "conversationId": watch.conversation_id,
+                "conversationTitle": conversation.and_then(|row| text_of(row, "title")), "summary": watch.target.plain(),
+                "wakes": watch.wake, "expiresAt": watch.expires})
+        }).collect::<Vec<_>>(),
         // threads started by triggered agents come with phase 13.9
         "inbox": Json::Array(Vec::new()),
         "counts": {"waiting": count, "running": at_work.len()},

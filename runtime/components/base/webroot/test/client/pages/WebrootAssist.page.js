@@ -208,7 +208,15 @@ test("a user-only failed run shows its reason and terminal turn answers refresh 
     const rows = assist.threadRows(reopened);
     assert.deepEqual(rows.map(row => row.kind), ["user", "done"]);
     assert.deepEqual([rows[1].failed, rows[1].errorText, rows[1].runId], [true, reason, "R-failed"]);
-    assert.match(assist.components["m-assist-thread"].template, /v-if="row.failed"[^>]*data-assist-action="retry"/);
+    assert.match(assist.components["m-assist-thread"].template, /v-if="row.failed && !row.woken"[^>]*data-assist-action="retry"/);
+
+    // a turn that a change began says so, and has no message to send again
+    const begun = assist.emptyState();
+    assist.snapshot(begun, {conversation: {conversationId: "C-woken"}, runs: [{runId: "R-woken", state: "TASK_STATE_FAILED", errorText: reason, woken: true}],
+        items: [{messageId: "A-woken", role: "assistant", runId: "R-woken", parts: [{kind: "text", text: "One moment"}, {kind: "text", text: "It failed"}]}]}, ctx);
+    const wokenRows = assist.threadRows(begun);
+    assert.deepEqual(wokenRows.map(row => row.kind), ["note", "text", "text", "done"]);
+    assert.deepEqual([wokenRows[0].text, wokenRows[3].woken], [assist.labels.wokenByWatch, true]);
 
     for (const [state, completed] of [["TASK_STATE_CANCELED", false], ["TASK_STATE_COMPLETED", true]]) {
         const ended = assist.emptyState();
@@ -264,6 +272,9 @@ test("card lifecycles: an approval requested and decided, a question asked and a
     // a run that waits for a command goes on by itself: its stream stays open, and its last line comes meanwhile
     assert.deepEqual(next("run.state", { state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsWait", pauseRef: "s1:40@1" }), []);
     assert.equal(state.status, assist.labels.waitingCommand);
+    // as one that waits for a change to something it watches
+    assert.deepEqual(next("run.state", { state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsWatch", pauseRef: "watch@1" }), []);
+    assert.equal(state.status, assist.labels.waitingWatch);
     assist.apply(state, "R1", { seq: null, type: "tool.output", payload: { toolCallId: "T1", line: "Compiling moqui" } }, ctx);
     assert.equal(state.output.T1, "Compiling moqui");
     next("run.state", { state: "TASK_STATE_WORKING" });

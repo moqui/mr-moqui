@@ -258,6 +258,7 @@ pub const EXTERNAL_WITHHELD: &[&str] = &[
     "AgentUse",
     "AgentAdmin",
     "AgentAudit",
+    "AgentWatchAll",
     "LlmGatewayUse",
     "A2aServerUse",
     "McpServerUse",

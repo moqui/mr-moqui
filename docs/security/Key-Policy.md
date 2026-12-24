@@ -94,7 +94,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | Recovery shares | Shamir shares of a 256-bit key | Open the seal; authorize `rekey` and `rotate-root` | Not replaced by either command; made once at `init`, or at a `rekey` off the `dev` seal | - |
 | `entity-facade@crypt-pass`, `@crypt-pass-old` | A pass | Field encryption on a server with no seal; with one, the `field` purpose does it | By hand, with `--force`; the one replaced becomes `crypt-pass-old`, which only opens | Nothing, once the rewrap has run |
 | `entity-facade/datasource@password`, the embedded database's superuser with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
-| `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring; with or without one, by a label of its own, the key of Entity Watch's names | By hand | Sessions, on that server; on a cluster, Entity Watch between the members until each has restarted |
+| `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring; with or without one, by a label of its own, the key of Entity Watch's names | By hand | Sessions, on that server; on a cluster with a seal, Entity Watch between the members until each has restarted (with none, a member with the new key is refused while one with the old runs) |
 | `ssh-server@host-key`, `@host-key-next` | Ed25519 | The SSH server's identity, for git, SFTP and the terminal | In two steps: `moqui operator ssh-host-key next`, then `switch` | Clients that did not take the coming key warn |
 | `terminal@token-key` | HMAC-SHA256 | The token of a program inside a terminal session | By hand | Tokens of sessions that run |
 | `mail-delivery/dkim@key`, `@key-next` | RSA-3072 for one made here, SHA-256; one set by hand as it is | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
@@ -197,7 +197,7 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 kept knowingly: the 80-bit tag of AES-128-CM with HMAC-SHA1-80, the one SRTP suite that phones and trunks offer (a forged
 packet passes once in 2^80 tries, and is one packet of sound), MD5 in SIP digest as the table says, and keys that others
 make, which are taken as they come: a sign-in provider's RSA-2048 (112 bits), an operator's certificate, a DKIM key set by
-hand.
+hand. The 64-bit names of Entity Watch (SipHash-1-3 under a 128-bit key) protect nothing by themselves.
 
 **Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
 encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:

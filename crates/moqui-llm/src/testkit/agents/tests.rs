@@ -299,7 +299,7 @@ fn a_recording_has_the_replies_of_each_worker() {
 #[test]
 fn a_pause_past_the_deadline_says_why_it_was_not_answered() {
     let hour = std::time::Duration::from_secs(3600);
-    for kind in [PauseKind::Worker, PauseKind::Wait, PauseKind::Page] {
+    for kind in [PauseKind::Worker, PauseKind::Wait, PauseKind::Page, PauseKind::Watch] {
         assert_eq!(super::unanswered(Some(kind), hour), "the run did not end within 3600s");
     }
     assert!(super::unanswered(Some(PauseKind::Budget), hour).contains("which the harness does not answer"));

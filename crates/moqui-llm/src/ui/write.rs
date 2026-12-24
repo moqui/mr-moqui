@@ -507,6 +507,7 @@ fn render(
             },
             gate,
             write_fence: true,
+            ..RenderOptions::default()
         })
         .render()
 }

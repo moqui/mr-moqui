@@ -214,7 +214,11 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             .filter_map(|part| text_of(part, "fileName"))
             .map(|name| format!("> **Attached** · {}", crate::prompt::one_line(&name, 200)));
         text.extend(files);
-        if !text.is_empty() && text_of(message, "role").as_deref() != Some(run::mode_note::ROLE) {
+        let note = text_of(message, "role").as_deref() == Some(run::mode_note::ROLE);
+        if note && text_of(message, "metadataJson").is_some_and(|text| crate::agent_watch::tell::wakes(&text)) {
+            out.push("> **A change it watches for** started this turn".to_string());
+        }
+        if !text.is_empty() && !note {
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {

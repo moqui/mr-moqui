@@ -594,6 +594,9 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
     if let Err(refusal) = moqui_collab::apply(doc, &member.actor_key(), &update) {
         return error(slot, doc, client, refusal.code, &refusal.message);
     }
+    if let Some(facade) = factory.entity() {
+        moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
+    }
     lock(refused_in_a_row()).remove(&(slot.id, doc.to_string()));
     if let Some(id) = message.get("id") {
         send(

@@ -1381,6 +1381,12 @@
         <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
             private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
         <retention run-days="90" conversation-days="365" private-days="7"/>
+        <!-- the watch tool (docs/ai/Assist.md, Watching for changes): an agent is told of a change once quiet-seconds passed with
+            no other, after longest-quiet-seconds at most; a watch lasts hours unless the agent asks for up to max-hours; a
+            conversation is woken for a change at most wakes-per-hour times an hour, and wakes-unattended times in a row with
+            nothing written by its user; 0 never wakes one -->
+        <agent-watch enabled="true" quiet-seconds="5" longest-quiet-seconds="60" hours="24" max-hours="168" max-per-user="50"
+                wakes-per-hour="6" wakes-unattended="20"/>
         <!-- self audits (docs/ai/Self-Audit.md): how long one is kept, 0 for always; and where a person files its reports: the
             page of a new issue, and the private address for security problems. Nothing is sent there by the server -->
         <self-audit days="365" issue-url="https://github.com/moqui/mr-moqui/issues/new/choose"

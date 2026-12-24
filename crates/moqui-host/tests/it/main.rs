@@ -39,6 +39,7 @@ mod agent_eval;
 mod agent_members;
 mod agent_remote;
 mod agent_screens;
+mod agent_watch;
 mod agentws;
 mod assist;
 #[cfg(all(feature = "devtools", feature = "tui"))]
