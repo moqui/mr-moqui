@@ -13,10 +13,10 @@
  */
 
 //! What the binary carries for this crate: the framework's macro modules (`template/XmlActions.js`,
-//! `template/screen/ScreenHtml.js` and the others, read from the binary and not from a runtime's disk) and the source
-//! revision. They are not compiled into this crate, which every edit to one and every commit would then compile again
-//! with all that depends on it: the program that links the framework submits a [`BuiltIn`] (moqui-host, from the
-//! files of moqui-embedded-data; moqui-browser, from its preloaded package).
+//! `template/screen/ScreenHtml.js` and the others) and the templates of `moqui autodoc`, read from the binary and not
+//! from a runtime's disk, and the source revision. They are not compiled into this crate, which every edit to one and
+//! every commit would then compile again with all that depends on it: the program that links the framework submits a
+//! [`BuiltIn`] (moqui-host, from the files of moqui-embedded-data; moqui-browser, from its preloaded package).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -42,7 +42,7 @@ inventory::collect!(BuiltIn);
 /// # Errors
 ///
 /// Returns an error when neither has the file.
-pub(crate) fn framework_text(path: &'static str) -> Result<&'static str, Error> {
+pub fn framework_text(path: &'static str) -> Result<&'static str, Error> {
     static TEXTS: Mutex<BTreeMap<&'static str, &'static str>> = Mutex::new(BTreeMap::new());
     let mut texts = lock(&TEXTS);
     if let Some(text) = texts.get(path) {
@@ -55,10 +55,17 @@ pub(crate) fn framework_text(path: &'static str) -> Result<&'static str, Error> 
         Some(text) => text,
         None => source_tree_text(path)?,
     };
-    // kept for the life of the process, as a file compiled in would be; one for each of the few module paths
+    // kept for the life of the process, as a file compiled in would be; one for each of the few paths the code names
     let text: &'static str = Box::leak(text.into_boxed_str());
     texts.insert(path, text);
     Ok(text)
+}
+
+/// The text of a script location that is always the program's own: the helpers of the Autodoc templates, so that
+/// `moqui autodoc` runs no script of the project it documents. None for every other location.
+pub(crate) fn script_text(location: &str) -> Option<Result<&'static str, Error>> {
+    (location == "component://framework/template/autodoc/AutodocLib.js")
+        .then(|| framework_text("template/autodoc/AutodocLib.js"))
 }
 
 fn source_tree_text(path: &str) -> Result<String, Error> {

@@ -14,18 +14,17 @@
 
 //! A doc's text from its template (plans/archive/Autodoc.md, "Templates"): the template of its kind, from the first template
 //! directory that has one, else the framework's; run as a trusted fancy template (`.fancy`, not `.md.fancy`, which makes
-//! HTML) with the doc's data as its names.
+//! HTML) with the doc's data as its names. The framework's are the program's own, as the screen macro modules are, not
+//! those of the runtime being documented: `moqui autodoc` runs nothing of a project it reads.
 
+use moqui_core::built_in::framework_text;
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::script::template::TemplateRegistry;
+use moqui_core::script::template::{renderer_by_class, TemplateRegistry};
 use moqui_lib::error::Error;
 use serde_json::Value as Json;
 
 use super::plan::{DocKind, Page};
 use super::Options;
-
-/// Where the framework's templates are.
-pub const DEFAULT_TEMPLATES: &str = "component://framework/template/autodoc";
 
 /// The template a doc is made with.
 pub(super) fn template_of(page: &Page) -> &'static str {
@@ -44,8 +43,27 @@ pub(super) fn template_of(page: &Page) -> &'static str {
     }
 }
 
-/// The location of the template `name`: the first of the options' directories that has it, else the framework's.
-fn locate(factory: &ExecutionContextFactory, options: &Options, name: &str) -> String {
+/// The framework's template `name`, by its path in the framework component.
+fn built_in(name: &str) -> Option<&'static str> {
+    [
+        "template/autodoc/Index.fancy",
+        "template/autodoc/TypeIndex.fancy",
+        "template/autodoc/EntityPackage.fancy",
+        "template/autodoc/ServiceDirectory.fancy",
+        "template/autodoc/ScreenDirectory.fancy",
+        "template/autodoc/Entity.fancy",
+        "template/autodoc/Service.fancy",
+        "template/autodoc/Screen.fancy",
+        "template/autodoc/ServiceFile.fancy",
+        "template/autodoc/EcaFile.fancy",
+        "template/autodoc/RestFile.fancy",
+    ]
+    .into_iter()
+    .find(|path| path.rsplit('/').next() == Some(name))
+}
+
+/// The location of the template `name` in the first of the options' directories that has it.
+fn locate(factory: &ExecutionContextFactory, options: &Options, name: &str) -> Option<String> {
     for dir in &options.template_dirs {
         let location = format!("{}/{name}", dir.trim_end_matches('/'));
         if factory
@@ -54,10 +72,10 @@ fn locate(factory: &ExecutionContextFactory, options: &Options, name: &str) -> S
             .ok()
             .is_some_and(|resource| resource.exists())
         {
-            return location;
+            return Some(location);
         }
     }
-    format!("{DEFAULT_TEMPLATES}/{name}")
+    None
 }
 
 /// The template `name` run over `data`, its blank lines kept to one between blocks and one newline at its end.
@@ -67,11 +85,20 @@ pub(super) fn render(
     name: &str,
     data: &Json,
 ) -> Result<String, Error> {
-    let location = locate(factory, options, name);
     let value = moqui_lib::json::from_json(data);
-    let text = TemplateRegistry::of(factory)
-        .render_location(factory, &location, Some(&value))
-        .map_err(|err| Error::new(format!("{location}: {err}")))?;
+    let (from, text) = match locate(factory, options, name) {
+        Some(location) => {
+            let text = TemplateRegistry::of(factory).render_location(factory, &location, Some(&value));
+            (location, text)
+        }
+        None => {
+            let path = built_in(name).ok_or_else(|| Error::new(format!("there is no Autodoc template {name}")))?;
+            let renderer = renderer_by_class("fancy").ok_or_else(|| Error::new("no fancy template renderer"))?;
+            let text = framework_text(path).and_then(|source| renderer.render(source, Some(&value)));
+            (path.to_string(), text)
+        }
+    };
+    let text = text.map_err(|err| Error::new(format!("{from}: {err}")))?;
     Ok(tidy(&text))
 }
 

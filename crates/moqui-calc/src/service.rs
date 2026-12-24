@@ -640,6 +640,11 @@ fn room_of(parameters: &BTreeMap<String, Value>, access: &Access, facade: &Entit
     let rooms = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))?;
     let id = text(parameters, "roomId");
     let room = rooms.get(&user_id, &id).and_then(|room| {
+        if let Err(err) = crate::room::mend(&room) {
+            tracing::error!(room = %id, error = %err, "A CalcGrid room is closed: its workbook does not load");
+            rooms.drop_room(&id);
+            return None;
+        }
         let filled_at = {
             let held = moqui_lib::sync::lock(&room);
             (held.profile_id == access.profile_id()).then(|| held.filled_at())?

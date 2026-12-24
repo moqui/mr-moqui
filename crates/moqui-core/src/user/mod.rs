@@ -20,6 +20,7 @@ pub mod canonical;
 pub mod device;
 mod factor;
 mod filter;
+mod kept;
 mod login;
 mod password;
 pub(crate) mod policy;
@@ -42,8 +43,8 @@ pub(crate) use system::{in_own_scope, system_scope_allowed};
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};
 pub(crate) use authz::{
-    denied, denied_by_record, entity_permitted, grant_not_ended, grant_open, is_authz_entity, is_permitted,
-    note_entity_write, permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
+    denied, denied_by_record, grant_not_ended, grant_open, is_authz_entity, is_permitted, note_entity_write,
+    permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]
@@ -55,8 +56,10 @@ pub use factor::{
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
-pub(crate) use filter::{apply_view_filters, document_unheld_entity};
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub(crate) use filter::{
+    apply_view_filters, document_unheld_entity, outside_write, permitted_unfiltered, write_filter,
+};
 pub(crate) use login::end_replaced_keys;
 pub(crate) use login::login_user_local;
 pub(crate) use login::make_access_token;

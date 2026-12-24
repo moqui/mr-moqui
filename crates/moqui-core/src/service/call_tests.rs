@@ -1168,6 +1168,155 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     let err = super::sync_checked(&format!("update#{entity}"), &back, &super::CallOptions::default()).unwrap_err();
     assert!(err.to_string().contains("Status change not allowed"), "{err}");
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
+    // a row the user does not find has no status to change
+    ctx.message().clear_errors();
+    let absent = BTreeMap::from([
+        ("systemMessageId".to_string(), Value::string("M2")),
+        ("statusId".to_string(), Value::string("SmsgConfirmed")),
+    ]);
+    let err = super::sync_checked(&format!("update#{entity}"), &absent, &super::CallOptions::default()).unwrap_err();
+    assert!(
+        err.to_string().contains("Tried to update a value that does not exist"),
+        "{err}"
+    );
+}
+
+/// From a request a status that a flow has is not cleared, by an update or a store, and stays; a blank for a record that
+/// has none, a status in no flow and a call outside a request are written as given.
+#[test]
+fn a_request_does_not_clear_a_status_of_a_flow() {
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let entity = "moqui.service.message.SystemMessage";
+    let mut transition = facade.make_value("moqui.basic.StatusFlowTransition").unwrap();
+    for (name, value) in [
+        ("statusFlowId", "Default"),
+        ("statusId", "SmsgConsuming"),
+        ("toStatusId", "SmsgConsumed"),
+    ] {
+        transition.set(name, Value::string(value));
+    }
+    transition.create(&facade).unwrap();
+    let write = |verb: &str, id: &str, status: Value| {
+        let params = BTreeMap::from([
+            ("systemMessageId".to_string(), Value::string(id)),
+            ("statusId".to_string(), status),
+        ]);
+        super::sync_checked(&format!("{verb}#{entity}"), &params, &super::CallOptions::default())
+    };
+    let status_of = |id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("systemMessageId", Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+            .get("statusId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Message")),
+            bytes::Bytes::new(),
+        );
+        for (id, status) in [("DONE", "SmsgConsumed"), ("LOOSE", "SmsgLoose"), ("NONE", "")] {
+            write("create", id, Value::string(status)).unwrap();
+        }
+        for verb in ["update", "store"] {
+            let refused = write(verb, "DONE", Value::string("")).expect_err("the status stays");
+            assert!(refused.to_string().contains("not cleared"), "{refused}");
+            ctx.message().clear_errors();
+            assert_eq!(status_of("DONE").as_deref(), Some("SmsgConsumed"));
+            write(verb, "DONE", Value::string("SmsgConsumed")).unwrap();
+            write(verb, "NONE", Value::string("")).unwrap();
+        }
+        write("update", "LOOSE", Value::string("")).unwrap();
+        assert_eq!(status_of("LOOSE"), None);
+    }
+    write("update", "DONE", Value::Null).unwrap();
+    assert_eq!(status_of("DONE"), None);
+}
+
+/// A parameter for a record takes one that was found, alone, in a list or as an entry of a map, from a screen or a
+/// request; what else is given for it is as if it were not given, and the service finds the record. A service passes
+/// another what it has.
+#[test]
+fn a_parameter_for_a_record_takes_one_that_was_found() {
+    let (facade, ctx) = seeded_context(&[("R1", "one"), ("R2", "two")]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let path = write_fixture(
+        "record-parameters",
+        r#"<services><service verb="check" noun="Records"><in-parameters>
+                <parameter name="testId"/><parameter name="record" type="EntityValue"/>
+                <parameter name="records" type="EntityList"/>
+                <parameter name="listed" type="List"><parameter name="one" type="org.moqui.entity.EntityValue"/></parameter>
+                <parameter name="given" type="Map"><parameter name="record" type="EntityValue"/><parameter name="note"/></parameter>
+            </in-parameters></service></services>"#,
+    );
+    let (defs, failures) = super::super::define::definitions_in(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let clean = |fields: &[(&str, Value)], outside: bool| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::validate::clean(&defs[0], std::borrow::Cow::Owned(params), Some(&facade), outside).unwrap()
+    };
+    let found = facade.find("moqui.test.TestEntity").unwrap().list().unwrap();
+    let object = |value| Value::Object(moqui_lib::object::HostObject(value));
+    let record = object(Arc::new(Mutex::new(found.values()[0].clone())));
+    let list = object(Arc::new(found.clone()));
+    let entry = |record: Value| {
+        let entries = [
+            ("record".to_string(), record),
+            ("note".to_string(), Value::string("kept")),
+        ];
+        Value::Map(entries.into_iter().collect())
+    };
+    let kept = clean(
+        &[
+            ("testId", Value::string("R1")),
+            ("record", record.clone()),
+            ("records", list),
+            ("listed", Value::List(vec![record.clone(), record.clone()])),
+            ("given", entry(record.clone())),
+        ],
+        true,
+    );
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    let Some(Value::Map(given)) = kept.get("given") else {
+        panic!("{kept:?}")
+    };
+    assert!(matches!(given.get("record"), Some(Value::Object(_))), "{given:?}");
+    for other in [
+        Value::string("R1"),
+        Value::Bool(true),
+        entry(Value::Null),
+        Value::List(vec![Value::string("R1")]),
+        Value::List(vec![record.clone(), Value::string("R1")]),
+    ] {
+        let fields = [
+            ("testId", Value::string("R1")),
+            ("record", other.clone()),
+            ("records", other.clone()),
+            ("listed", other.clone()),
+            ("given", entry(other.clone())),
+        ];
+        let taken = clean(&fields, true);
+        assert_eq!(taken.keys().collect::<Vec<_>>(), ["given", "testId"], "{other:?}");
+        let Some(Value::Map(given)) = taken.get("given") else {
+            panic!("{taken:?}")
+        };
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["note"], "{other:?}");
+    }
+    let within = clean(&[("record", entry(Value::Null))], false);
+    assert!(matches!(within.get("record"), Some(Value::Map(_))), "{within:?}");
 }
 
 /// The framework's staged SystemMessage status (`SmsgStaged`, ServiceEntities.xml): a staged message goes to Consuming

@@ -66,7 +66,7 @@ fn non_empty(text: String) -> Option<String> {
     }
 }
 
-/// A notification to send. Title and link templates expand once, in [`Self::send`].
+/// A notification to send. A title template and the topic's own templates expand once, in [`Self::send`].
 #[derive(Debug, Default)]
 pub struct NotificationMessage {
     topic: String,
@@ -76,7 +76,7 @@ pub struct NotificationMessage {
     direct_only: bool,
     message_map: Option<moqui_lib::object::ValueMap>,
     message_json: Option<String>,
-    title_template: Option<String>,
+    given_title: Option<GivenTitle>,
     link_template: Option<String>,
     title_text: Option<String>,
     link_text: Option<String>,
@@ -90,6 +90,15 @@ pub struct NotificationMessage {
     notification_message_id: Option<String>,
     notify_user_ids: Vec<String>,
     email_message_id_by_user_id: HashMap<String, String>,
+}
+
+/// The title a caller gave.
+#[derive(Debug, Clone)]
+enum GivenTitle {
+    /// As written ([`NotificationMessage::title`]).
+    Text(String),
+    /// Expanded when it is sent ([`NotificationMessage::title_template`]).
+    Template(String),
 }
 
 impl NotificationMessage {
@@ -151,8 +160,17 @@ impl NotificationMessage {
         self
     }
 
+    /// The title, a text taken as written: callers build it from names, addresses and what a person or another server
+    /// wrote, where `${...}` would run as script. One with values to expand is a [`Self::title_template`].
     pub fn title(&mut self, title: impl Into<String>) -> &mut Self {
-        self.title_template = Some(title.into());
+        self.given_title = Some(GivenTitle::Text(title.into()));
+        self
+    }
+
+    /// The title as a template, expanded as script with the message's fields when it is sent: a fixed text of the
+    /// caller's, or one only a holder of `DATABASE_ADMIN` writes, that takes each value by its name in the message.
+    pub fn title_template(&mut self, template: impl Into<String>) -> &mut Self {
+        self.given_title = Some(GivenTitle::Template(template.into()));
         self
     }
 
@@ -327,14 +345,16 @@ impl NotificationMessage {
                 .flatten()
                 .filter(|id| !id.is_empty());
         }
-        let title_template = self
-            .title_template
-            .clone()
-            .filter(|text| !text.is_empty())
-            .or_else(|| topic_title(topic.as_ref(), &type_name));
         let given_link = self.link_template.clone().filter(|text| !text.is_empty());
         let link_template = topic.as_ref().and_then(|row| field_str(row, "linkTemplate"));
-        self.title_text = Some(expand_template(title_template.as_deref().unwrap_or(""), &message)?);
+        self.title_text = Some(match &self.given_title {
+            Some(GivenTitle::Text(text)) if !text.is_empty() => text.clone(),
+            Some(GivenTitle::Template(template)) if !template.is_empty() => expand_template(template, &message)?,
+            _ => {
+                let template = topic_title(topic.as_ref(), &type_name);
+                expand_template(template.as_deref().unwrap_or(""), &message)?
+            }
+        });
         self.link_text = Some(match given_link {
             Some(link) => link,
             None => expand_template(link_template.as_deref().unwrap_or(""), &message)?,
@@ -1292,7 +1312,7 @@ pub(crate) fn service_job_error(
         .notification_type("danger")
         // The title is a template expanded as a script: the job's name and its errors (which may quote stored or
         // entered text) are taken from the message by name, so nothing in them runs.
-        .title(format!("Job Error ${{jobName}} [{job_run_id}] ${{errors}}"))
+        .title_template(format!("Job Error ${{jobName}} [{job_run_id}] ${{errors}}"))
         .message_map(message)
         .user_ids(user_ids.iter().cloned())
         .send()

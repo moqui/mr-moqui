@@ -118,10 +118,7 @@ impl DefaultsReport {
 ///
 /// A root that cannot be read. A file that does not parse is listed in the report and skipped.
 pub fn report_defaults(roots: &[PathBuf]) -> Result<DefaultsReport, Error> {
-    let mut paths = Vec::new();
-    for root in roots {
-        crate::screen_lint::collect_screen_files(root, &mut paths)?;
-    }
+    let mut paths = crate::screen_lint::collect_screen_files(roots)?;
     paths.sort();
     paths.dedup();
     let mut report = DefaultsReport::default();
@@ -143,10 +140,7 @@ pub fn report_defaults(roots: &[PathBuf]) -> Result<DefaultsReport, Error> {
             report.conditional_numbers.push((path.clone(), line));
         }
     }
-    let mut qvue = Vec::new();
-    for root in roots {
-        collect_qvue(root, &mut qvue);
-    }
+    let mut qvue = collect_qvue(roots)?;
     qvue.sort();
     qvue.dedup();
     for path in qvue {
@@ -171,23 +165,11 @@ pub fn report_defaults(roots: &[PathBuf]) -> Result<DefaultsReport, Error> {
     Ok(report)
 }
 
-/// The `.qvue` files under `dir`, but in a build's or a library's directory.
-fn collect_qvue(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || ["build", "target", "node_modules", "libs"].contains(&name.as_str()) {
-            continue;
-        }
-        if path.is_dir() {
-            collect_qvue(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "qvue") {
-            out.push(path);
-        }
-    }
+/// The `.qvue` files under `roots`, but in a build's or a library's directory.
+fn collect_qvue(roots: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    let enters = |name: &str| !name.starts_with('.') && !["build", "target", "node_modules", "libs"].contains(&name);
+    let takes = |path: &Path| path.extension().is_some_and(|ext| ext == "qvue");
+    Ok(crate::walk::project_files(roots, &enters, &takes)?)
 }
 
 /// The lines of the hand-written server-search pickers in a `.qvue` text with no `server-min-length`: they take the

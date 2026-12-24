@@ -836,6 +836,24 @@ const accessSummary = (counts, failed) =>
             .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
     ).slice(0, 255) || "Nothing to revoke"
 
+// The access of an account that is closed already (disabled for good, or past its end date), ended by a job with no signed-in
+// user: what an application scheduled with the end date (Mantle's access end of a separation, party/Lifecycle.js). An open
+// account is refused: revoke#AccountAccess asks who may end its access. kindList narrows the kinds, as there. For scripts on
+// the server only, no service calls it.
+function endClosedAccess(userId, reason, kindList) {
+    const account = one(ACCOUNT, {userId})
+    const disabled = account?.disabled === "Y" && !account.disabledDateTime
+    const ended = (ms(account?.terminateDate) ?? Infinity) <= nowMs()
+    if (!disabled && !ended) throw new Error("The account is open: its access is ended by an administrator")
+    const {counts, failed} = endAccess(userId, accessKinds.filter(kind => !kindList || kindList.includes(kind)), null, true)
+    const summary = accessSummary(counts, failed)
+    ec.logger.warn("Access of the closed account " + account.username + " ended (" + summary + ")" + (text(reason) ? ": " + text(reason) : ""))
+    onItsOwn("Access of " + userId + ": the audit row was not written", () =>
+        accessEvidence(userId, "access", summary, text(reason).slice(0, 255) || null)
+    )
+    return {revokedCounts: counts, failedKinds: failed}
+}
+
 // Each kind of an account's access ended on its own (endKind): for a caller with no transaction in place each in one of its
 // own, so what was ended stays ended and counts holds what was committed; one that fails, or a row of it, is logged and the
 // kind named in failed:
@@ -1140,6 +1158,7 @@ const operations = {
     heldBeyond,
     clientSummary,
     endKeysOnPasswordChange,
+    endClosedAccess,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown identity operation " + op)
         return operations[op](parameters)

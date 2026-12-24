@@ -3,7 +3,8 @@
 Every log the server writes and every table that records who did what: what is in it, its format, where it is kept, who
 can read it and for how long. What each application adds is in its own documents. How a line is written, and what is
 kept out of it, is [Logs and spans](Attack-Surface-Data.md#logs-and-spans); how to use them after a breach is
-[Incident response](Incident-Response.md). All times are UTC.
+[Incident response](Incident-Response.md). What each credential is, and who ends it, is in
+[Credentials](Credentials.md). All times are UTC.
 
 ## Where log lines go
 
@@ -34,9 +35,9 @@ The security events that have a line of their own in the server log, and so in `
 
 | Target | A line for | Has | Limit |
 | --- | --- | --- | --- |
-| `moqui::security::event`, WARN | Each of: a membership of a privileged group, or of one with a sealed permission, added or changed, a component deployed, every credential ended (`revoke#AllAccess`), the server sealed or unsealed, a key rotated, the keyring reset | The event's kind, and a detail with no secret | None |
-| `moqui::security::signin`, INFO, and WARN for a refusal | Each sign-in attempt by any path | Result, method, second factor, name, account, address; never the credential | A client's refusals: 30 a minute, then a count. A key's repeated successes: one a minute |
-| `moqui::security::refused`, WARN | A request refused for its anti-forgery token, site or origin, or by the web protection | Kind (`csrf`, `cross_site`, `origin`, `web_protection`), client, what was asked for | 5 a minute for each client and kind, then a count |
+| `moqui::security::event`, WARN | Each of: a membership of a privileged group, or of one with a sealed permission, added or changed, a component deployed, every credential ended (`revoke#AllAccess`), the server sealed or unsealed, a key rotated, the keyring reset. Keep who may reach the operator socket few, and watch the host's own log of who does | The event's kind, and a detail with no secret | None |
+| `moqui::security::signin`, INFO, and WARN for a refusal | Each sign-in attempt by any path | Result, method, second factor, name, account, address; never the credential | A client's refusals: a limited number a minute, then a count. A key's repeated successes: a line now and then |
+| `moqui::security::refused`, WARN | A request refused for its anti-forgery token, site or origin, or by the web protection | Kind (`csrf`, `cross_site`, `origin`, `web_protection`), client, what was asked for | A limited number a minute for each client and kind, then a count |
 | `moqui.monitor.audit`, WARN, and INFO for incidents, recovery and accounts | What an administrator changes while the server runs: a runtime setting set, extended, reverted or expired, a listener, a reload of the conf or an edit of its file, a component deployed or removed; an incident opened, viewed or changed; a recovery and its decision; a login key made for another account; an agent's account changed | Who, what, and the value before and after where there is one | None |
 | `moqui.report.audit`, INFO | A report run or exported, and a report's definition, schedule or alert rule changed, paused, given to another owner or delivered | Who, which, format and rows | None |
 

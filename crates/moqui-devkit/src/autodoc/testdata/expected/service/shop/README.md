@@ -6,7 +6,7 @@ Up: [Services](../README.md) · [All artifacts](../../README.md)
 
 | File | Services | Component |
 |---|---|---|
-| [OrderServices](OrderServices.md) | 3 | autodoc-shop |
+| [OrderServices](OrderServices.md) | 4 | autodoc-shop |
 
 ## Files, services and interfaces
 
@@ -16,6 +16,7 @@ classDiagram
         +define_OrderInfo()
         +create_Order()
         +get_Order()
+        +count_Orders()
     }
     class define_OrderInfo["define#35;OrderInfo"] {
         <<interface>>

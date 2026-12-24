@@ -52,6 +52,11 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <field name="productId" type="id" is-pk="true"/>
         <field name="organizationPartyId" type="id" is-pk="true"/>
     </entity>
+    <entity entity-name="ProductPlan" package="test.product">
+        <field name="planId" type="id" is-pk="true"/>
+        <field name="ownerPartyId" type="id"/>
+        <field name="planName" type="text-short"/>
+    </entity>
     <view-entity entity-name="ProductBooks" package="test.product">
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>
         <member-entity entity-alias="PROD" entity-name="test.product.Product" join-from-alias="BOOK" filter-through="BOOK">
@@ -77,6 +82,19 @@ fn apply_entity_filters_returns_the_same_condition() {
     let filtered = super::apply_entity_filters("moqui.test.TestEntity", Some(condition.clone()));
     assert_eq!(filtered, Some(condition));
     assert!(super::apply_entity_filters("moqui.test.TestEntity", None).is_none());
+}
+
+#[test]
+fn the_log_lists_the_first_values_of_a_filter_and_counts_the_rest() {
+    let ids = |count: usize| {
+        (0..count)
+            .map(|index| format!("ID{index:03}"))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(super::listed(&ids(2)), "ID000,ID001");
+    let many = super::listed(&ids(super::MAX_LISTED + 1500));
+    assert!(many.starts_with("ID000,ID001,"));
+    assert!(many.ends_with("ID019 and 1500 more"));
 }
 
 #[test]
@@ -187,8 +205,8 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
 fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_members_filter() {
     let (facade, _model_dir) = product_facade();
     let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
-    let books: std::collections::BTreeSet<String> = ["test.product.ProductBook".to_string()].into();
-    let on = |view: &str, filtered: &std::collections::BTreeSet<String>| {
+    let books: std::collections::BTreeSet<&str> = ["test.product.ProductBook"].into();
+    let on = |view: &str, filtered: &std::collections::BTreeSet<&str>| {
         facade
             .with_entity(view, |entity, _, _| {
                 super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
@@ -679,6 +697,199 @@ fn a_withheld_filtered_grant_keeps_its_filters() {
         "withheld, the filtered grant's filters still apply"
     );
     crate::user::withhold::set_withheld(None);
+
+    clear_context_stack();
+    session::reset_session();
+}
+
+/// A write is held to the filters of the grant that authorizes it as a find is, as `write-filters` says: a user of two
+/// organizations writes the rows of either, and with `refuse` a row of another is refused as one the user is not
+/// authorized for. With `log` the write goes on, with `off` no filter is read, and with authorization off, as in a
+/// system job, no write is held.
+#[test]
+fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
+    session::reset_session();
+    clear_context_stack();
+    let runtime = temp_dir("filter-write-runtime");
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = crate::user::session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
+    };
+    let mode = |mode: &str| {
+        factory
+            .set_conf_value(super::WRITE_FILTERS, Some(mode), false)
+            .expect("write-filters");
+    };
+    let (facade, _model_dir) = product_facade();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    session::set_user("write-user", "write-user");
+    let product = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.Product").unwrap();
+        value.set("productId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    {
+        let _guard = context.disable_authz();
+        for name in [
+            "test.product.Product",
+            "test.product.ProductBook",
+            "test.product.ProductPlan",
+        ] {
+            create(
+                &facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "TEST_WRITE"),
+                    ("artifactName", name),
+                    ("artifactTypeEnumId", "AT_ENTITY"),
+                ],
+            );
+        }
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("userGroupId", "ALL_USERS"),
+                ("artifactGroupId", "TEST_WRITE"),
+                ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilterSet",
+            &[("entityFilterSetId", "TEST_WRITE_ORG")],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_A"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.Product"),
+                ("filterMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        // the plans the user finds are listed by id, so what they may create is said apart
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_B"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.ProductPlan"),
+                ("filterMap", "({ planId: filterPlanIds })"),
+                ("writeMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthzFilter",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+            ],
+        );
+        product("P9", "ORG9").create(&facade).unwrap();
+    }
+    context.user_context().insert(
+        "filterOrgIds".to_string(),
+        Value::List(vec![Value::string("ORG1"), Value::string("ORG2")]),
+    );
+    let refused = |result: Result<(), moqui_lib::error::Error>| {
+        let err = crate::context::Error::from(result.expect_err("outside the filters"));
+        assert_eq!(err.kind(), crate::context::ErrorKind::Unauthorized, "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("write-user") && text.contains("test.product.Product"),
+            "{text}"
+        );
+        assert!(!text.contains("ORG9"), "nothing of the row: {text}");
+    };
+    // a stored row outside the filters is one that is not there
+    let absent = |id: &str, operation: &str, result: Result<(), moqui_lib::error::Error>| {
+        assert_eq!(
+            result.expect_err("no such row for the user").to_string(),
+            format!("Tried to {operation} a value that does not exist [test.product.Product: productId={id}]")
+        );
+    };
+
+    // the user's own rows, created, changed and moved between their organizations, stored and deleted
+    mode("refuse");
+    let mut own = product("P1", "ORG1");
+    own.create(&facade).unwrap();
+    own.set("ownerPartyId", Value::string("ORG2"));
+    own.update(&facade).unwrap();
+    product("P1", "ORG1").create_or_update(&facade).unwrap();
+    product("P2", "ORG2").create_or_update(&facade).unwrap();
+    own.delete(&facade).unwrap();
+    assert_eq!(facade.find("test.product.Product").unwrap().delete_all().unwrap(), 1);
+    // an entity no filter names
+    create(
+        &facade,
+        "test.product.ProductBook",
+        &[("productId", "P1"), ("organizationPartyId", "ORG9")],
+    );
+
+    // a row of another organization, before or after the write
+    refused(product("P3", "ORG9").create(&facade));
+    for id in ["P9", "P8"] {
+        absent(id, "update", product(id, "ORG1").update(&facade));
+        absent(id, "delete", product(id, "ORG9").delete(&facade));
+    }
+    product("P4", "ORG1").create(&facade).unwrap();
+    refused(product("P4", "ORG9").update(&facade));
+
+    // a filter that lists the user's rows by id: a new one is held to its write map, a stored one to the list
+    let plan = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    let find_plan = || facade.find("test.product.ProductPlan").unwrap().list().unwrap().len();
+    let listed = |ids: &[&str]| {
+        context.user_context().insert(
+            "filterPlanIds".to_string(),
+            Value::List(ids.iter().map(|id| Value::string(*id)).collect()),
+        );
+    };
+    listed(&["L0"]);
+    plan("L1", "ORG1").create(&facade).unwrap();
+    assert!(plan("L2", "ORG9").create(&facade).is_err());
+    let rename = || {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string("L1"));
+        value.set("planName", Value::string("Autumn"));
+        value.update(&facade)
+    };
+    assert_eq!(
+        rename().expect_err("not in the list").to_string(),
+        "Tried to update a value that does not exist [test.product.ProductPlan: planId=L1]"
+    );
+    assert_eq!(find_plan(), 0);
+    listed(&["L1"]);
+    rename().unwrap();
+    assert_eq!(find_plan(), 1);
+
+    // authorization off, as in a system job
+    {
+        let _guard = context.disable_authz();
+        product("P3", "ORG9").create(&facade).unwrap();
+        product("P3", "ORG9").delete(&facade).unwrap();
+    }
+
+    mode("log");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
+    mode("off");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
 
     clear_context_stack();
     session::reset_session();

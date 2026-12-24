@@ -427,8 +427,8 @@ cut into pieces of 256 points, each simplified by itself, which keeps a few poin
 with a small buffer (Sutherland–Hodgman for rings,
 Liang–Barsky for lines), points thinned to one a pixel, written as one MVT layer `overlay` with each feature's label and
 description. It stops at the first zoom from 12 that keeps every position and point (a map draws that zoom's tiles larger
-past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. Before a zoom is made
-its cost is counted without making it: the feature and tile pairs it would clip (two million at most; a feature's tiles
+past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. The shapes are
+simplified first; then, before a zoom's tiles are made, their cost is counted without making them: the feature and tile pairs it would clip (two million at most; a feature's tiles
 counted from its own points and segments, not only its box, so points far apart or a line across the antimeridian count
 the tiles they touch), the label and description text those pairs carry (256 MiB), and the positions clipped over the
 whole run (100 million); then the tiles allowed (50,000) and their compressed bytes (64 MiB). A zoom is made a tile at a

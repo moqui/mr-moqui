@@ -452,14 +452,11 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
     assert_eq!(sign_in(&[], 3600), "/qapps", "nothing required");
     provider.lock().unwrap().auth_age = 0;
 
-    // The next login without the staff role ends that membership and adds the default group.
+    // The next login without the staff role ends that membership; the default group is for the first sign-in alone.
     provider.lock().unwrap().roles = Vec::new();
     let (_, status, _, text) = sso_login(server, "/qapps", false);
     assert_eq!(status, 302, "{text}");
-    assert_eq!(
-        groups(&facade),
-        [("SSO_DEFAULT".to_string(), true), ("SSO_STAFF".to_string(), false)]
-    );
+    assert_eq!(groups(&facade), [("SSO_STAFF".to_string(), false)]);
 
     // A tampered state is refused and the browser goes back to /Login.
     let (_, status, headers, _) = sso_login(server, "/qapps", true);

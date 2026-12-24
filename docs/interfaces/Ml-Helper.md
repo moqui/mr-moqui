@@ -18,7 +18,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   `scripts/check-packages.sh` checks that the packages' trees hold no candle or gemm. The desktop and Android apps
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
-  its first session, it holds every one of its threads with Landlock (Linux) to:
+  its first session, it holds its process with Landlock (Linux; on a kernel before Landlock's ABI 8 not the threads a GPU
+  driver has started by then) to:
   - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
     files location, `LlmLocalModel.filesLocation`, resolved and checked by the server, each kept only while it still
     resolves to itself), the components' script libraries and model scripts, its own executable file (not the

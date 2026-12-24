@@ -286,7 +286,8 @@ fn document_fault(
     if let Some(why) = acts.acting() {
         return Some(Fault::Is(why));
     }
-    acts.modules.iter().find_map(|location| {
+    let own = |location: &&String| !location.starts_with("http:") && !location.starts_with("https:");
+    acts.modules.iter().filter(own).find_map(|location| {
         let text = factory.resource().get(location).ok()?.read_text().ok()?;
         let mut module = Acts::default();
         module.script(&text);
