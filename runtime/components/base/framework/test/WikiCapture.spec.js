@@ -328,13 +328,22 @@ feature("with a malware scanner set, an image it refuses stays a link and a file
                 images: [3, 4, 5].map(index => ({url: url(index), contentType: "image/png", data: withTail(String(index))}))})
             const asked = scanner.connections() - at
             scanner.start()
-            return {good, bad, down, several, asked}
+            // the time they take together is not the transaction's that keeps the section
+            scanner.slow(400)
+            const slow = ec.service.sync().name(W + "capture#WikiPage").transactionTimeout(1).parameters({
+                wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: "scan-slow",
+                markdown: [6, 7].map(index => `![slow](${url(index)})`).join("\n"),
+                images: [6, 7].map(index => ({url: url(index), contentType: "image/png", data: withTail(String(index))}))}).call()
+            const slowError = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            scanner.slow(0)
+            return {good, bad, down, several, asked, slow: Object.assign({}, slow, {error: slowError})}
         })
         const before = scanner.connections()
         const off = captures("scan-off", EICAR)
         return Object.assign(scanned, {off, contacted: scanner.connections() - before})
     },
-    then({good, bad, down, several, asked, off, contacted}) {
+    then({good, bad, down, several, asked, slow, off, contacted}) {
         /!\[scan-good\]\([^)]*_attachments\/capture-/.test(good.text)
         good.error == "" && good.path
         bad.kept.error == "" && bad.text.includes("![scan-bad](https://example.com/scan-bad.png)")
@@ -343,6 +352,7 @@ feature("with a malware scanner set, an image it refuses stays a link and a file
         down.error.includes("could not be checked for malware just now") && !down.path
         several.error == "" && several.imagesKept == 0
         asked == 1
+        slow.error == "" && slow.imagesKept == 2
         // with no scanner set none is contacted and the same file is kept: the scan is what refused it
         contacted == 0
         off.error == "" && off.path

@@ -438,7 +438,7 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
 | `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
-| `save#Text` | `driveId*`, `path*`, `text`, `versionNote` → `versionName`; refused past the drive's quota |
+| `save#Text` | `driveId*`, `path*`, `text`, `versionNote` → `versionName`; refused past the drive's quota. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
 | `move#Resource`, `copy#Resource` | `driveId*`, `path` or `pathList`, `toDriveId`, `toPath`, `conflictPolicy` → `movedList`, `copiedList` |
@@ -623,7 +623,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | Service | |
 |---|---|
 | `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
-| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId` |
+| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId`. A fetch may take minutes: call it with no transaction in place |
 | `GitServices.get#GitRefs` | `repositoryId*`, `refType` → `defaultBranch`, `headCommitId`, `refList` |
 | `GitServices.get#GitLog` | `repositoryId*`, `revision`, `path`, `afterCommitId`, `limit` → `commitList`, `hasMore` |
 | `GitServices.get#GitCommit` | `repositoryId*`, `commitId*`, `stats` → `commit`, `fileList`, `insertions`, `deletions` |

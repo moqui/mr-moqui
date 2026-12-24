@@ -1502,10 +1502,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- hemp: framework:process/SaveFile -->
-    <service verb="save" noun="Text">
+    <service verb="save" noun="Text" transaction="ignore">
         <description>Write a text file of a drive (a new note, or an edit) with a version note. Edit permission. Refused when
             the drive has a quota the write would pass (the text's UTF-8 bytes less the file it replaces, as upload#Resource
-            counts, a personal drive's owner's call recordings included).</description>
+            counts, a personal drive's owner's call recordings included). With a malware scanner set
+            (resource-facade/malware-scan) the text is scanned first, outside the transaction that writes it: call it with none
+            in place where you can.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -1515,7 +1517,6 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="versionName"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
-            versionName = null
             if (String(path).split('/').includes('..') || !clean(path)) { ec.message.addError(ec.l10n.localize('File not found')); return }
             if (String(path).includes('#')) { ec.message.addError(ec.l10n.localize('A file name may not have # in it')); return }
             path = clean(path)
@@ -1523,6 +1524,21 @@ along with this software (see the LICENSE.md file). If not, see
             const refused = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
                     .refused(text ? [{content: String(text), fileName: path.split('/').pop()}] : [], `drive ${driveId}`)
             if (refused) { ec.message.addError(refused.message); return }
+            versionName = ec.service.sync().name('org.moqui.resource.FileServices.write#Text')
+                    .parameters({driveId: driveId, path: path, text: text, versionNote: versionNote}).call()?.versionName ?? null
+        ]]></script></actions>
+    </service>
+    <service verb="write" noun="Text" allow-remote="false">
+        <description>Internal, for save#Text, which has the rules and checked the path: write the text, in one transaction.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="versionNote"/>
+        </in-parameters>
+        <out-parameters><parameter name="versionName"/></out-parameters>
+        <actions><script><![CDATA[
+            versionName = null
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
