@@ -77,7 +77,9 @@ pub fn keep_answer(facade: &EntityFacade, entity_name: &str, key: String, entiti
         for name in entities {
             match model.entity(&name) {
                 Ok(entity) if entity.is_view => under.extend(super::tx::base_entities(model, entity, 0)),
-                _ => under.push(name),
+                // what a write names, whatever name the reader used
+                Ok(entity) => under.push(entity.full_name.clone()),
+                Err(_) => under.push(name),
             }
         }
         under.sort_unstable();

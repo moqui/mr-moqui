@@ -84,7 +84,7 @@ fn named_record_meets(facade: &EntityFacade, exists: &Exists, fields: &FieldMap)
     for (field, value) in keys {
         find = find.eq(field, value);
     }
-    if find.condition(exists.condition.clone()).list()?.is_empty() {
+    if find.condition(exists.condition.clone()).limit(1).list()?.is_empty() {
         return Ok(false);
     }
     let mut entities = exists.condition.exists_entities();

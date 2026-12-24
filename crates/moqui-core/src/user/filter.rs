@@ -1411,7 +1411,7 @@ fn naming_record(
     let condition = map_conditions(
         model,
         naming,
-        &name,
+        &naming.full_name,
         Relation::Direct,
         &part("_where"),
         (false, ""),
@@ -1422,7 +1422,13 @@ fn naming_record(
         let keys = keys
             .iter()
             .map(|(names, related)| (names[row].clone(), related.clone()));
-        Exists::new(Arc::clone(model), name.as_str(), keys.collect(), condition.clone()).into()
+        Exists::new(
+            Arc::clone(model),
+            naming.full_name.as_str(),
+            keys.collect(),
+            condition.clone(),
+        )
+        .into()
     });
     Ok(named.collect())
 }

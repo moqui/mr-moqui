@@ -593,3 +593,41 @@ fn a_row_is_found_by_a_record_that_names_it() {
         assert_eq!(world.found("Lead", "leadId"), ["L1", "L2", "L4"]);
     });
 }
+
+/// A record may name the row by several fields, all of which count, and the map may call its entity by its short name: a
+/// record the transaction adds counts at once.
+#[test]
+fn a_record_names_a_row_by_all_the_fields_given() {
+    World::new().run(|world| {
+        world.unfiltered(|| {
+            world.unbind("HOLD_ORG");
+            world.store(FILTER_SET, &[("entityFilterSetId", "HOLD_NOTED")]);
+            let map = r#"({ _exists: "PartNote", _on: { orderId: "orderId", partSeqId: "partSeqId" }, _where: {} })"#;
+            world.filter("HOLD_NOTED", "OrderPart", &[("filterMap", map)]);
+            world.bind("HOLD_NOTED");
+            for (order, part) in [("1", "01"), ("1", "02"), ("9", "02")] {
+                world.store("test.hold.OrderPart", &[("orderId", order), ("partSeqId", part)]);
+            }
+            world.store(
+                "test.hold.PartNote",
+                &[("noteId", "n1"), ("orderId", "1"), ("partSeqId", "01")],
+            );
+        });
+        assert_eq!(world.found("OrderPart", "partSeqId"), ["01"]);
+
+        assert!(world.facade.begin("test.hold.OrderPart", None).unwrap());
+        assert_eq!(world.found("OrderPart", "partSeqId"), ["01"]);
+        world.unfiltered(|| {
+            world.store(
+                "test.hold.PartNote",
+                &[("noteId", "n2"), ("orderId", "1"), ("partSeqId", "02")],
+            );
+        });
+        assert_eq!(world.found("OrderPart", "partSeqId"), ["01", "02"]);
+        world
+            .write("OrderPart", &[("orderId", "1"), ("partSeqId", "02"), ("quantity", "7")])
+            .update()
+            .unwrap();
+        world.facade.commit("test.hold.OrderPart").unwrap();
+    });
+}
