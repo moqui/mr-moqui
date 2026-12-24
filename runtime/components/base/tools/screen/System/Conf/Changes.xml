@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Changes" default-menu-index="3">
 
-    <transition name="reloadConf" authz-action="update">
+    <transition name="reloadConf" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.reload#Conf" out-map="reloadOut"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="success">Conf reloaded: ${reloadOut.report?.applied ?? 0} change(s) live, ${reloadOut.report?.pendingRestart ?? 0} waiting for a restart</message>
@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restartServer" authz-action="update">
+    <transition name="restartServer" method="post" authz-action="update">
         <service-call name="org.moqui.dev.DevToolsServices.restart#Server" out-map="restartOut"/>
         <actions><if condition="restartOut.restarting">
             <message type="success">The server is restarting; this page comes back when it is up</message>

@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="leaseId"/></conditional-response>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="instanceDetail"><default-response url="../InstanceDetail"/></transition>
+    <transition name="instanceDetail" method="get"><default-response url="../InstanceDetail"/></transition>
 
     <actions>
         <set field="itemList" from="[]"/>

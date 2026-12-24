@@ -21,13 +21,13 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="clientId" required="true"/>
 
-    <transition name="storeClient"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <transition name="storeClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
-    <transition name="setLoginKey"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
+    <transition name="setLoginKey" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
             in-map="{clientId:clientId, loginKey:loginKey}"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
     <!-- a recent sign-in first (it asks the user to confirm who they are), then the key, shown once after the redirect -->
-    <transition name="makeKey">
+    <transition name="makeKey" method="post">
         <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="." parameter-map="{clientId:clientId}"/><error-response url="." parameter-map="{clientId:clientId}"/>
     </transition>
-    <transition name="callDetail"><default-response url="../../Calls/CallDetail"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../../Calls/CallDetail"/></transition>
 
     <actions>
         <!-- the key made for this client in the last request, taken from the session as it is shown -->

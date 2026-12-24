@@ -21,14 +21,14 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="mcpServerId" required="true"/>
     <parameter name="listNow"/>
 
-    <transition name="storeServer"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
+    <transition name="storeServer" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="setCredential"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"
+    <transition name="setCredential" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServer"
             in-map="{mcpServerId:mcpServerId, authKind:authKind, authSecret:authSecret, authUsername:authUsername, authHeader:authHeader}"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="storeTool"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServerTool"/>
+    <transition name="storeTool" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentMcpServerTool"/>
         <default-response url="." parameter-map="{mcpServerId:mcpServerId}"/></transition>
-    <transition name="listTools"><default-response url="." parameter-map="{mcpServerId:mcpServerId, listNow:'Y'}"/></transition>
+    <transition name="listTools" method="get"><default-response url="." parameter-map="{mcpServerId:mcpServerId, listNow:'Y'}"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentMcpServer" value-field="server"/>

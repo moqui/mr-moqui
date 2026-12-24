@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Trash" default-menu-index="10">
 
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions>
             <service-call name="org.moqui.resource.TrashServices.restore#Item" in-map="{trashId:trashId}" out-map="restored"/>
             <if condition="!ec.message.hasError()">
@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions>
             <service-call name="org.moqui.resource.TrashServices.delete#Item" in-map="{trashId:trashId}"/>
             <if condition="!ec.message.hasError()"><message type="success">Deleted for good</message></if>
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="emptyTrash">
+    <transition name="emptyTrash" method="post">
         <actions>
             <service-call name="org.moqui.resource.TrashServices.empty#Trash" out-map="emptied"/>
             <if condition="!ec.message.hasError()">

@@ -18,8 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Runs" default-menu-index="1">
 
-    <transition name="runDetail"><default-response url="../RunDetail"/></transition>
-    <transition name="conversationDetail"><default-response url="../../Conversations/ConversationDetail"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../RunDetail"/></transition>
+    <transition name="conversationDetail" method="get"><default-response url="../../Conversations/ConversationDetail"/></transition>
 
     <widgets>
         <!-- hemp: tools:outline/AgentRuns#ecyos -->
