@@ -52,7 +52,7 @@ that waits for another change of the settings that bind, or a turn on or change 
 | `smtp-server` `spam-headers` | `X-Spam-Flag,X-Spam-Status,X-Spam` | The gateway's spam verdict fields. A message where one of them starts with `yes` or `true` (`X-Spam-Flag: YES`, `X-Spam-Status: Yes, score=7.2`) goes to the account's Junk folder. |
 | `smtp-server` `plus-separator` | `+` | The plus-addressing characters: `sales+news@example.com` goes to `sales@example.com`. Several characters are each a separator (`+-`); `none` turns it off. |
 | `smtp-server` `max-message-size` | `26214400` (25 MiB) | Bytes, advertised as `SIZE`. A larger message is refused with `552` (at `MAIL FROM` when its `SIZE` says so, else after its data). A message is held in memory while it is stored. |
-| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. With `smtp-server@rspamd-url` also the next past 48 KiB of recipients, which over a hundred of the longest addresses reach. An address over RFC 5321's lengths (254 octets, 64 before the `@`, 128 for a sender's, as a mailing's bounce address may have) gets `501`. |
+| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. With `smtp-server@rspamd-url` also the next past 48 KiB of recipients, which over a hundred of the longest addresses reach. An address over 254 octets gets `501`. |
 | `smtp-server` `max-connections` | `20` | Connections at once; the next gets `421`. |
 | `smtp-server` `command-timeout` | `300` | Seconds for each command line and each chunk of data. |
 | `smtp-server` `session-timeout` | `1800` | Seconds for a whole connection. |

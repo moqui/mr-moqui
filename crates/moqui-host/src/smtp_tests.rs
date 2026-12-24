@@ -1050,22 +1050,28 @@ async fn rspamd_is_told_every_address_whole_or_the_mail_is_not_taken() {
         let domain = &labels[labels.len() - (length - local.len() - 1 - "test".len())..];
         format!("{local}@{domain}test")
     };
-    // a mailing's bounce address holds its recipient's, so real ones have a local part over 64
+    // a mailing's bounce address holds its recipient's, so real ones have a local part over the RFC's 64
     let mailing = "bounces+12345678-1a2b-christopher.montgomery=engineering.example.com@em1234.mail.example.net";
-    assert!(mailing.split('@').next().unwrap().len() > MAX_LOCAL);
+    assert!(mailing.split('@').next().unwrap().len() > 64);
     assert_eq!(client.command(&format!("MAIL FROM:<{mailing}>")).await, "250 2.1.0 Ok");
     client.command("RSET").await;
-    for refused in [long("a".repeat(129), 200), long("a".repeat(10), 255)] {
-        let answer = client.command(&format!("MAIL FROM:<{refused}>")).await;
-        assert_eq!(answer, "501 5.1.7 Sender address too long");
-    }
+    let refused = long("a".repeat(10), 255);
+    let answer = client.command(&format!("MAIL FROM:<{refused}>")).await;
+    assert_eq!(answer, "501 5.1.7 Sender address too long");
     let from = long("a".repeat(128), 254);
     assert_eq!(client.command(&format!("MAIL FROM:<{from}>")).await, "250 2.1.0 Ok");
-    for refused in [long("m".repeat(65), 200), long("many".to_string(), 255)] {
-        let answer = client.command(&format!("RCPT TO:<{refused}>")).await;
-        assert_eq!(answer, "501 5.1.3 Recipient address too long");
-    }
-    let mut taken = 0;
+    let refused = long("many".to_string(), 255);
+    let answer = client.command(&format!("RCPT TO:<{refused}>")).await;
+    assert_eq!(answer, "501 5.1.3 Recipient address too long");
+    // as the forum's address for replies: the route's own, `+` and a token of 32 characters
+    let reply = format!(
+        "many-{}+{}@example.com",
+        "community.announcements.and.questions",
+        "t".repeat(32)
+    );
+    assert!(reply.split('@').next().unwrap().len() > 64);
+    assert_eq!(client.command(&format!("RCPT TO:<{reply}>")).await, "250 2.1.5 Ok");
+    let mut taken = 1;
     let answer = loop {
         let to = long(format!("many{taken:060}"), 254);
         let answer = client.command(&format!("RCPT TO:<{to}>")).await;

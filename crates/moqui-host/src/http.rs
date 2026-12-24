@@ -1649,8 +1649,7 @@ fn security_headers(factory: &Arc<ExecutionContextFactory>) -> serve::SecurityHe
             })
             .collect();
         let status = response.status().as_u16();
-        let (added, policy) =
-            moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
+        let (added, policy) = moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
         let headers = response.headers_mut();
         for (name, value) in added {
             if let (Ok(name), Ok(value)) = (

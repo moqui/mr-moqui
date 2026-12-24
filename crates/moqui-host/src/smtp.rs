@@ -103,11 +103,6 @@ const MAX_COMMAND: usize = 4096;
 /// The octets of an address: RFC 5321's path of 256 with its angle brackets (4.5.3.1.3), so its domain is under 255 too. A
 /// longer one is refused, never cut: what checks the mail is told each address whole.
 const MAX_ADDRESS: usize = 254;
-/// The octets of a recipient's local part (RFC 5321 4.5.3.1.1).
-const MAX_LOCAL: usize = 64;
-/// The octets of a sender's local part: more than the RFC's 64, since a mailing's bounce address holds its recipient's
-/// (`bounces+12345-ab12-ann=example.com@...`).
-const MAX_SENDER_LOCAL: usize = 128;
 /// The bytes of one message's recipients as the headers Rspamd is asked with, where it is asked; the next recipient is
 /// answered 452, so the sender names it in another message. A hundred of the longest fit, and with the other headers they
 /// stay under what a request may have (`resource-facade@outbound-max-header-bytes`, 64 KiB) and what Rspamd reads (80 KiB).
@@ -1817,7 +1812,7 @@ impl<B: Backend> Session<'_, B> {
         let Some((address, parameters)) = parse_path(path) else {
             return self.error("501 5.1.7 Bad sender address syntax").await;
         };
-        if too_long(&address, MAX_SENDER_LOCAL) {
+        if too_long(&address) {
             return self.error("501 5.1.7 Sender address too long").await;
         }
         let dsn = self.esmtp && self.config().dsn;
@@ -1920,7 +1915,7 @@ impl<B: Backend> Session<'_, B> {
         let Some((address, parameters)) = parse_path(path) else {
             return self.error("501 5.1.3 Bad recipient address syntax").await;
         };
-        if too_long(&address, MAX_LOCAL) {
+        if too_long(&address) {
             return self.error("501 5.1.3 Recipient address too long").await;
         }
         let dsn_on = self.esmtp && self.config().dsn;
@@ -2650,9 +2645,10 @@ fn parse_path(text: &str) -> Option<(String, &str)> {
     Some((address.to_string(), rest))
 }
 
-/// Whether `address` is longer than [`MAX_ADDRESS`], or its local part than `local`.
-fn too_long(address: &str, local: usize) -> bool {
-    address.len() > MAX_ADDRESS || address.rsplit_once('@').map_or(address, |(name, _)| name).len() > local
+/// Whether `address` is longer than [`MAX_ADDRESS`]. Its local part may be over the RFC's 64 octets, as a mailing's bounce
+/// address is, which holds its recipient's, and the forum's address for replies, which holds a token.
+fn too_long(address: &str) -> bool {
+    address.len() > MAX_ADDRESS
 }
 
 /// Text from the client for a reply or the log: at most 200 characters.
