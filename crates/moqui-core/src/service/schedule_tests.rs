@@ -1126,6 +1126,66 @@ fn make_outbox_available(facade: &EntityFacade) {
         .unwrap();
 }
 
+/// The rules of a call that is not stored run where the queue has no room for them, and where the pool stops with them
+/// in it.
+#[test]
+fn the_rules_of_a_call_with_a_secret_run_when_the_queue_is_full_or_stops() {
+    for stops in [false, true] {
+        let world = map_rule_world(1, 1);
+        let _entered = world.ctx.enter();
+        let _authz = world.ctx.disable_authz();
+        let factory = world.ctx.factory();
+        let pools = factory.service_pools();
+        let hold = Hold::new();
+        let task_hold = hold.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        pools
+            .submit_task(move || {
+                started_tx.send(()).unwrap();
+                task_hold.wait();
+            })
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        if !stops {
+            pools.submit_task(|| {}).unwrap();
+        }
+        let items = indexmap::IndexMap::from_iter([("color".to_string(), Value::string("blue"))]);
+        let rules = super::super::pool::TxRules {
+            caller: Default::default(),
+            service: "commit#Map".to_string(),
+            when: "tx-commit".to_string(),
+            parameters: BTreeMap::from([
+                ("items".to_string(), Value::Map(items)),
+                (
+                    "tags".to_string(),
+                    Value::List(vec![Value::string("a"), Value::string("b")]),
+                ),
+            ]),
+            results: Some(BTreeMap::from([
+                ("note".to_string(), Value::string("done")),
+                ("apiKey".to_string(), Value::string("a value")),
+            ])),
+            authz: world.ctx.registered_authz(),
+            only: None,
+        };
+        pools.spawn_rules(factory, rules, None);
+        if stops {
+            assert!(rule_row(&world.facade).is_none(), "the queue had room");
+            let stopping = {
+                let factory = Arc::clone(factory);
+                std::thread::spawn(move || factory.service_pools().shutdown_now())
+            };
+            wait_for("the rules to run", || rule_row(&world.facade).is_some());
+            hold.open();
+            stopping.join().unwrap();
+        } else {
+            hold.open();
+        }
+        assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+        assert!(queued_jobs(&world.facade).is_empty() && outbox_rows(&world.facade).is_empty());
+    }
+}
+
 /// plans/archive/High-Level-Review.md HL-025: tx-commit rules that ran after their commit leave no outbox row: the row was
 /// written in the committing transaction and the run deleted it in its own.
 #[test]

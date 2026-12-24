@@ -1053,6 +1053,7 @@ pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &Queu
     refuse_secret_named(&what, &call.parameters)?;
     if let Some(results) = call.rules.as_ref().and_then(|rules| rules.results.as_ref()) {
         crate::vault_hooks::refuse_leased(&what, results).map_err(Error::from)?;
+        refuse_secret_named(&what, results)?;
     }
     let facade = factory
         .entity()

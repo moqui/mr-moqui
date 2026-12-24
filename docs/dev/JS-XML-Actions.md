@@ -341,7 +341,8 @@ is its first child element only.
   attempts, so the rules that ran are not run again. So a `tx-commit` rule runs at least once, and a rule with an
   effect outside the database, such as sending an email, checks that it has not already had it
   (plans/archive/High-Level-Review.md HL-025). A call with a value under a secret's name (`newPassword`, `clientSecret`,
-  `apiKey`) is not kept in the outbox: its rules run once, after the commit. Give a rule an `id`: it names the rule in the log and in the outbox.
+  `apiKey`) is not kept in the outbox: its rules run once, after the commit, and on the caller's thread when the service
+  queue is full or stopping. Give a rule an `id`: it names the rule in the log and in the outbox.
 - **A refusal needs `force-new`.** A `pre-service` rule that calls a service which adds an error stops the guarded
   service. The refusing service joins the guarded service's transaction and marks it rollback-only, so the user sees
   a second error, "Transaction marked for rollback ...", beside the refusal. Give the refusing service
