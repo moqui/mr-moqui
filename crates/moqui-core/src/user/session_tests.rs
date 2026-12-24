@@ -1742,25 +1742,31 @@ fn signing_out_everywhere_from_elsewhere_ends_both_ids_at_once() {
     }
 }
 
-/// An account that is closed signs neither id in.
+/// An account that is closed, or is not there any more, signs neither id in.
 #[test]
 fn a_closed_account_ends_the_old_id_and_the_new() {
-    let (_lock, ctx, facade, _key) = setup();
-    let _entered = ctx.enter();
-    let factory = Arc::clone(ctx.factory());
-    let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
-    let mut account = facade
-        .find("moqui.security.UserAccount")
-        .unwrap()
-        .eq("userId", Value::string("ada"))
-        .one()
-        .unwrap()
-        .unwrap();
-    account.set("disabled", Value::string("Y"));
-    account.update(&facade).unwrap();
-    assert_eq!(user_of(&factory, &old_cookie, None), Some(None));
-    assert_eq!(user_of(&factory, &new_cookie, None), Some(None));
-    assert_eq!(user_of(&factory, &old_cookie, Some(before)), Some(None));
+    for gone in [false, true] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
+        let mut account = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string("ada"))
+            .one()
+            .unwrap()
+            .unwrap();
+        if gone {
+            account.delete(&facade).unwrap();
+        } else {
+            account.set("disabled", Value::string("Y"));
+            account.update(&facade).unwrap();
+        }
+        assert_eq!(user_of(&factory, &old_cookie, None), Some(None), "{gone}");
+        assert_eq!(user_of(&factory, &new_cookie, None), Some(None), "{gone}");
+        assert_eq!(user_of(&factory, &old_cookie, Some(before)), Some(None), "{gone}");
+    }
 }
 
 /// The ids a session had are remembered while it lives, the last of them: by a server that has only its row too, and past

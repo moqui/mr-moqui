@@ -4076,6 +4076,8 @@ fn refresh_from_account() -> Result<(), Error> {
         .one()
         .map_err(Error::from)?
     else {
+        // an account that is not there is closed, as `login::user_account_closed` has it
+        clear_login();
         return Ok(());
     };
     let logged_out = account
