@@ -2113,6 +2113,11 @@ interface MoquiScreenRenderer {
     isAgentRender(): boolean;
     /** The screen rendering now stands at a preview's proposed text (a dev-aide change set, a screen-xml canvas): the macros write a placeholder for its render-mode text, qvt and templates. */
     isOverlaid(): boolean;
+    /** The form and the view whose rows a request asks for on their own; null in any other render. */
+    getListRows(): { formId: string; view: string } | null;
+    /** What is written from here to `endListRows` is the answer to a request for the rows of a view. */
+    startListRows(): void;
+    endListRows(): void;
     doBoundaryComments(): boolean;
     encodeHtml(text: unknown): string;
     getActiveScreenDef(): MoquiScreenDefInfo;

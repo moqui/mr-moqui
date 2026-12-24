@@ -145,7 +145,13 @@ pub fn gate_inline_parameters(inline: &BTreeMap<String, String>) -> Map<String, 
 }
 
 /// Request parameters the transport adds, which are not part of what is approved.
-const TRANSPORT_PARAMETERS: &[&str] = &["moquiSessionToken", "lastStandalone", "renderMode", "moquiFormName"];
+const TRANSPORT_PARAMETERS: &[&str] = &[
+    "moquiSessionToken",
+    "lastStandalone",
+    "renderMode",
+    "moquiFormName",
+    super::list_rows::PARAMETER,
+];
 
 /// The request parameters a held write shows and its hash covers: the transport's own left out, every value as its
 /// text (a list as a list of texts), since a form posts text and the same values may come back typed; an uploaded

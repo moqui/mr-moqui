@@ -1902,7 +1902,14 @@
             } : {};
             // the board, calendar and tree views and the peek pane around the list (a list split in parts with skip-start or skip-end has none)
             const views = cfg.views && !skipStart && !skipEnd ? Object.assign({ valueDescs: cfg.valueDescs.r }, cfg.views) : null;
-            if (views) viewsOpen(info, n, views, formId, { visible, listUrl, multi, skipForm });
+            // a request for the rows of one of the views: they are the answer, and there is no list to write (viewsOpen)
+            const rowsAsked = sri.getListRows();
+            if (views && (!rowsAsked || rowsAsked.formId === formId)) viewsOpen(info, n, views, formId, { visible, listUrl, multi, skipForm });
+            if (rowsAsked) {
+                sri.safeCloseList(info);
+                pop();
+                return;
+            }
 
             if (!skipStart) {
                 if (multi) {
@@ -2194,6 +2201,8 @@
         // opens the record. A column of a status board is each status of its type in sequence order (get#ListViewColumns), and the flow's
         // transitions tell the board where a card may go. A view-tree (style-guide §3.15) has a tree_{index} slot per row: the row's cells in
         // a form of the row, as the list writes them, the first with the tree's indent; a peek-url is the detail the peek pane loads.
+        // The list is always written; the cards (of the board and the calendar) and the tree rows only for the view shown. For another
+        // view the client asks for its rows when it is chosen (sri.getListRows): the same rows as an m-list-view-rows, and nothing else.
         // the key of the user's choice of view (the LIST_VIEW_ preference): the screen's path and the form's name
         const viewsKey = (n) => String(sri.getScreenUrlInstance().path || "").replace(/^\/(apps|qapps)(?=\/|$)/, "") + "#" + at(n, "name");
         const listOf = (text) => idList(text) || [];
@@ -2221,7 +2230,20 @@
             Array.from(out.flow || []).forEach((step) => { const from = String(step.statusId); (flow[from] = flow[from] || []).push(String(step.toStatusId)); });
             return { columns, flow };
         };
+        // the views offered, as moqui.listViews.views gives them, and the one of them the page opens with: the view parameter (a view
+        // of the list; a screen may have a parameter of that name for a choice of its own), else the user's last choice, else the first
+        const viewNames = (n, v) => {
+            const has = { list: true, board: !!v.board, calendar: !!v.calendar, tree: !!v.tree };
+            const named = listOf(at(n, "views")).filter((name, index, all) => has[name] === true && all.indexOf(name) === index);
+            return named.length ? named : Object.keys(has).filter((name) => has[name]);
+        };
         const viewsOpen = (info, n, v, formId, list) => {
+            const names = viewNames(n, v);
+            const rowsAsked = sri.getListRows();
+            if (rowsAsked && !names.includes(rowsAsked.view)) return;
+            const chosen = names.includes(String(ctx("view") || "")) ? String(ctx("view")) : null;
+            const kept = rowsAsked || chosen ? null : ec.user.getPreference("LIST_VIEW_" + viewsKey(n));
+            const shown = rowsAsked ? rowsAsked.view : chosen || (names.includes(kept) ? kept : names[0]);
             const board = v.board;
             const calendar = v.calendar;
             const tree = v.tree;
@@ -2352,18 +2374,27 @@
             let peekCfg = null;
             const peek = viewTransition(at(n, "peek-url"));
             if (peek && v.keys.peek.length) peekCfg = { url: peek.path, parameters: peek.getParameterMap(), keyField: v.keys.peek[0] };
-            w("<m-list-views" + A({
-                id: formId + "_views", "form-name": at(n, "name"), "form-location": viewsKey(n), ":views": js_(listOf(at(n, "views"))), ":rows": js_(rows),
-                ":board": boardCfg ? js_(boardCfg) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null, ":tree": treeCfg ? js_(treeCfg) : null,
-                ":peek": peekCfg ? js_(peekCfg) : null
-            }) + ">\n");
+            const settings = {
+                ":rows": js_(rows), ":board": boardCfg ? js_(boardCfg) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null,
+                ":tree": treeCfg ? js_(treeCfg) : null
+            };
+            if (rowsAsked) {
+                sri.startListRows();
+                w("<m-list-view-rows" + A(Object.assign({ view: shown }, settings)) + ">\n");
+            } else {
+                w("<m-list-views" + A(Object.assign({
+                    id: formId + "_views", "form-name": at(n, "name"), "form-location": viewsKey(n), ":views": js_(listOf(at(n, "views")))
+                }, settings, {
+                    ":peek": peekCfg ? js_(peekCfg) : null, shown, chosen, "rows-url": names.length > 1 ? sri.getCurrentScreenUrl().path : null, "rows-form": formId
+                })) + ">\n");
+            }
             // a card per row, outside the row's form: its cells show their text, links and dialogs as in the list
             push();
             Object.assign(st, { inForm: false, skipForm: true, multi: false, owner: "" });
             const cell = (part) => {
                 if (part && part.cell) part.cell();
             };
-            for (let i = 0; i < info.count && (board || calendar); i++) {
+            for (let i = 0; i < info.count && (shown === "board" || shown === "calendar"); i++) {
                 if (rows[i] && rows[i]._moquiRowType) continue;
                 sri.startFormListRow(info, i);
                 try {
@@ -2388,7 +2419,7 @@
             // a tree row per row of the page: its cells as the list writes them, in a form of the row as the list's (none in a multi or
             // skip-form list), the first with the tree's indent and chevron (m-tree-lead, from the slot's props)
             const rowForm = !(list.multi || list.skipForm);
-            for (let i = 0; i < info.count && tree; i++) {
+            for (let i = 0; i < info.count && shown === "tree"; i++) {
                 if (rows[i] && rows[i]._moquiRowType) continue;
                 sri.startFormListRow(info, i);
                 try {
@@ -2416,6 +2447,10 @@
                 }
             }
             pop();
+            if (rowsAsked) {
+                w("</m-list-view-rows>\n");
+                sri.endListRows();
+            }
         };
 
         // markdown-view: an m-markdown with the markdown as an attribute value (never template text, so nothing in it is compiled), the

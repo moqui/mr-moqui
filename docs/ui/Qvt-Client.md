@@ -214,7 +214,8 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-avatar` | a `q-avatar`: `image` (a face image URL; initials when it does not load), else when `user-id` is set and `qvt.config.avatarUrl` (theme `STRT_AVATAR_URL`) contains `${userId}`, that URL with the id filled in (`moqui.avatar.imageUrl`; a 404 still leaves the initials), else the initials of `name` on a color of the name (`moqui.avatar`), else a person icon; `size` (32px), `color`, `text-color`, `square`, `rounded`, `tooltip` (the name); `presence` (`online`, `away`, `dnd`, `offline`) draws a dot, and `user-id` the dot of that user's presence from the chat store (asked for once mounted), nothing without either |
 | `m-record-card` | a compact card of a record: `record-entity`, `record-id`, and `card-url` (asked once per page for each record, GET with `recordEntity` and `recordId` and `card-parameters`) or `card` (the JSON itself); `dense`. See Record cards below |
 | `m-html-view` | an email or other untrusted HTML body in a frame sandboxed without scripts: `html` (or `text`, a text/plain body), `allow-remote` (a trusted sender: remote images at once), `cid-map` (`{contentId: url}` of the inline images), `collapse-quotes` (true), `images-bar` (true: the "Show images" bar), `dark` (`auto`, `on`, `off`), `title`; emits `remote-images` (how many were hidden), `show-images` (the bar's button was pressed), `loaded` (`{height, blocked}`), `compose` (a `mailto:` link was clicked: `{href, to, cc, bcc, subject, body}`, the fields it has; with no listener it opens as other links do). In XML the `html-view` element. See Email bodies below |
-| `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar or tree over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`. See List views below |
+| `m-list-views` | the views of a form-list (`views`, `view-board`, `view-calendar`, `view-tree`) and its peek pane (`peek-url`): the list in the default slot and its board, calendar or tree over the same rows. `rows` (the page's rows: the fields the views read as plain values, with `{field}_display` text), `board`, `calendar`, `tree` and `peek` (the settings below), `views`, `view`, `form-location` (the key of the `LIST_VIEW_` and `LIST_PEEK_` preferences), `reload` (an m-static-form-list's fetch), `info-url` (`/listViewColumns`); a card is the `card_{index}` slot, else the `card` slot with `{index, row}`; a tree row the `tree_{index}` slot, else the `tree` slot, with `{t, row}`. A server-merged list has `shown` (the view whose rows the server wrote), `chosen` (the view the `view` parameter names), `rows-url` and `rows-form` (where the rows of another view are read). See List views below |
+| `m-list-view-rows`, `m-list-view-slot` | the answer to a request for [the rows of a view](#the-rows-of-a-view): `view`, `rows`, `board`, `calendar` and `tree` as `m-list-views` takes them, and the same slots; it draws nothing itself. `m-list-view-slot` draws one of those slots |
 | `m-list-tree` | the tree of `m-list-views` (`view-tree`): `tree` (the settings below), `items` (the page's rows as `{index, row}`), `pref-key`, `find` (the list's find without the names given), `post` (a transition's POST), `peekable`, `selected` and `peek-field`; emits `select` and `focusrow` (a row), `keys` (the rows shown, in order), `level` (the level it is expanded to) and `moved`. See List views below |
 | `m-tree-lead` | the start of a tree row's first cell: `t` (`level`, `parent`, `open`, `loading`, `indent` px, `deep`, `toggle`) as the indent with the guide lines of the open branches, the level's number past the deepest indent, and the chevron (or the empty gutter of a row with no children) |
 | `m-elapsed` | the time since `from` (epoch millis, as a number or text, a date and time text, or a `Date`) as `h:mm`, ticking as each minute passes; 0:00 before it, nothing without it (`moqui.elapsedText`). In XML through `render-mode` |
@@ -1198,11 +1199,11 @@ priority would make Shift+Right's order differ from the screen's. Plain html sho
 ## List views: board, calendar and tree
 
 style-guide §3.6, §3.7 and §8.2: `<form-list views="board,list,calendar">` with a `view-board` and a `view-calendar` (mr-xml-form.xsd)
-is an `m-list-views` around the list. The views are a client switch over the rows of the list's page (a calendar with `range-find` asks for the rows of its dates, below), so a filter of Find Options or the
+is an `m-list-views` around the list. The views show the rows of the list's page (a calendar with `range-find` asks for the rows of its dates, below), so a filter of Find Options or the
 head, a sort, a saved find, another page or page size change what each shows; the list's nav row (and a head with find fields) stays
 above the board and calendar, its rows are hidden. The switch (`q-btn-toggle`, list, board and calendar icons) is above the list; the view
 is the URL's `view` parameter, else the one chosen for the form in this tab, else the user's `LIST_VIEW_{screen path}#{form}` preference
-(set through `$root.setPreference` on a switch), else the first of `views`. Back to the list after a move, the screen is loaded again
+(set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. Back to the list after a move or an in-place edit, the screen is loaded again
 (`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its rows), so the list has what changed.
 A board or tree without `transition` does not move; the macros leave it out when the view has no `transition`, when the user may not
 use it, or when the view's `move-condition` (mr-xml-form.xsd) is false for the render (a server-static template binds `transition` to
@@ -1236,6 +1237,32 @@ each resource. Times are wall clock in the user's zone (`moqui.listViews.wall` a
 numbers and minutes, so the browser's own zone never counts. The pure part is `moqui.listViews` (`views`, `boardColumns`, `events`,
 `layoutDay`, `monthWeeks`, `moveParams`, `parseTime`, `timeOut`, `onControl`, `visibleDays`, `rangeFinds`, `rangeItems`, `boardFor`,
 `findParams`, `answerRows`).
+
+### The rows of a view
+
+The server-merged macros write the list and the rows of the view the page opens with (the `view` parameter, else the preference, else
+the first): the `card_{index}` slots of a board or a calendar, or the `tree_{index}` slots of a tree. When the user picks another view
+for the first time, `m-list-views` asks the screen's address again with the parameters it has now and `moquiListRows={form id}.{view}`,
+and the answer (`merged-fragment`, `private, no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and
+server-static renders have no such request.
+
+- **The switch.** The view before stays in use until the rows are here (`aria-busy`, and the page's loading bar).
+  Picking another view meanwhile drops the request. When it fails, the view stays and the reason is shown. A view shown for this tab
+  that differs from the one the server wrote (`sessionStorage`) is asked for once the page has loaded.
+- **Which rows.** A view draws the rows of its own answer, values and cells, so a record added since the page shows in it. They are
+  kept for the page: a second switch asks nothing. A move or an in-place edit in a view makes the rows of the others old, and each is read again when it is
+  picked next; back to the list the screen is loaded again.
+- **Selected rows.** A row-selection belongs to the list. While another view shows, a chip says how many rows are selected in the list:
+  a click on it goes back to the list, its remove button clears the selection. A selection that ends because the list is read again
+  is told.
+- **Focus, announcement and address.** The focus stays on the switch, and a `role="status"` element says the view's name once it shows. A page whose address or screen
+  names a view has the one picked put in its address in place (`replaceState`), so a reload, a copied address and the way back show it,
+  and Back does not step through views. A screen's own parameter named `view` whose value is not one of the list's views is left as it is.
+- **What the screen does.** The request is a render of the screen (`crates/moqui-core/src/screen/list_rows.rs`): the same login,
+  authorization, entity filters, screen actions and find. It only reads. It runs in the firm write fence, so a screen whose actions
+  write is refused with that error when a view is picked, where the write would else happen twice: put such a write in a transition.
+  It is not put on the screen history, and messages saved for the next page stay for it. The lists before the one asked for do not run
+  their finds, and the render ends when the rows are written.
 
 **Group by and all rows.** A `view-board` with `group-fields` has `groups` (`{field, label, columns, flow}`, the default field first):
 a Group by menu in the bar while the board shows, the choice kept for the form in this tab (`moqui.listViews.boardFor` is the board as
