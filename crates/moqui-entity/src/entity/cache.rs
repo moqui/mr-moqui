@@ -31,7 +31,7 @@ use moqui_db::dialect::Dialect;
 use moqui_db::model::EntityDefinition;
 use moqui_db::sql::{
     create_table, delete, insert, insert_or_update, select_with_head, update, CompareOp, Condition, FieldRef,
-    LimitOffset, Lock, Nulls, OrderBy,
+    LimitOffset, Lock, Nulls, OrderBy, TableShadow,
 };
 use moqui_lib::cache::{CacheConfig, MCache};
 use moqui_lib::error::Error;
@@ -48,16 +48,20 @@ use crate::transaction::{CacheMode, TransactionManager};
 
 mod batch;
 mod hold;
+mod kept;
+mod parents;
 mod stats;
 mod tx;
 
 use hold::Held;
+pub use kept::{keep_answer, kept_answer};
+pub(crate) use parents::meets;
 pub(crate) use stats::{census_frame, census_measures, end_frame as end_frame_stats};
 pub use stats::{tx_cache_stats, FlushCause, TxCacheStats};
 use tx::overlay_rows;
 pub(crate) use tx::read_shadows;
 pub use tx::{flush_and_disable, flush_before_sql, register_cache_flush};
-pub(crate) use tx::{flush_held_of, member_shadows};
+pub(crate) use tx::{flush_held_of, flush_held_parents, member_shadows};
 
 const LIST_MAX: usize = 10_000;
 const PK_SEP: char = '\u{1f}';
@@ -744,13 +748,18 @@ fn stored_timestamp(stamp: jiff::Timestamp, digits: u8, postgres: bool) -> jiff:
 }
 
 /// The key a select-field find is kept by in a cache frame (`tx::projected_rows`): the find's own key and its fields.
-/// `None` for one that is not kept: a lock, an aggregate, a page, or no fields named.
+/// `None` for one that is not kept: a lock, an aggregate, a page, no fields named, or a condition on another entity's
+/// records, whose writes do not drop it.
 fn projected_key(lookup: &FindLookup, selective: &Selective) -> Option<String> {
     if selective.lock.is_some()
         || selective.aggregate
         || selective.fields.is_empty()
         || lookup.limit.is_some()
         || lookup.offset.is_some()
+        || lookup
+            .condition
+            .iter()
+            .any(|condition| !condition.exists_entities().is_empty())
     {
         return None;
     }
@@ -1605,6 +1614,7 @@ pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
             generation.fetch_add(1, AtomicOrdering::AcqRel);
         }
         super::derived::clear(facade);
+        kept::forget_answers(None);
         (crate::hooks::get().note_write)(None);
         return;
     };
@@ -1615,6 +1625,7 @@ pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
     note_feed_definition(facade, full_name);
     note_localized(facade, full_name);
     super::derived::note_write(facade, full_name);
+    kept::forget_answers(Some(full_name));
     (crate::hooks::get().note_write)(Some(full_name));
 }
 
@@ -1828,11 +1839,27 @@ pub(super) fn sim_written_rows(facade: &EntityFacade, entity_name: &str) -> Resu
     if !view.table {
         return Ok(Vec::new());
     }
-    let rows = load_plain(facade, &meta, None, &[], None, Some(&view.schema), None)?;
+    let rows = load_plain(facade, &meta, None, &[], None, PlainSource::Sim(&view.schema), None)?;
     Ok(rows
         .into_iter()
         .filter(|row| pk_of(row, &meta.pk_fields).is_some_and(|pk| view.hide.contains(&row_key(&meta.full_name, &pk))))
         .collect())
+}
+
+/// Every row in the sim's table of `entity_name`, plain, its replicas too; none when the sim has no such table.
+pub(super) fn sim_table_rows(facade: &EntityFacade, entity_name: &str) -> Result<Vec<FieldMap>, Error> {
+    let meta = read_meta(facade, entity_name)?;
+    let schema = SIM.with(|slot| {
+        let sessions = slot.borrow();
+        let session = sessions
+            .last()
+            .filter(|session| session.tables.contains(&meta.full_name))?;
+        Some(session.schema.clone())
+    });
+    match schema {
+        Some(schema) => load_plain(facade, &meta, None, &[], None, PlainSource::Sim(&schema), None),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// A row this thread's sim changed: its entity (full name), its primary key as `(field, value)` pairs, and its values in
@@ -2223,20 +2250,33 @@ fn note_sim(entity: &str, pk: &str, op: Op, created_table: bool) {
     });
 }
 
+/// Where [`load_plain`] reads.
+#[derive(Clone, Copy)]
+enum PlainSource<'a> {
+    /// The database, with the records a condition names in the tables these stand for
+    /// ([`tx::parent_shadows`]).
+    Database(&'a [TableShadow]),
+    /// The simulation's tables in this schema, which have no other entity a condition may name.
+    Sim(&'a str),
+}
+
 fn load_plain(
     facade: &EntityFacade,
     meta: &ReadMeta,
     condition: Option<&Condition>,
     order: &[OrderBy],
     limit: Option<i64>,
-    overlay_schema: Option<&str>,
+    source: PlainSource<'_>,
     lock: Option<RowLock>,
 ) -> Result<Vec<FieldMap>, Error> {
-    let plan = plan_select(facade, &meta.full_name, condition, order, limit, lock)?;
-    let db_rows = if let Some(schema) = overlay_schema {
-        query_sim(facade, schema, &plan.sql, &plan.params)?
-    } else {
-        query_tx(&plan.tx, &plan.sql, &plan.params)?
+    let shadows = match source {
+        PlainSource::Database(shadows) => shadows,
+        PlainSource::Sim(_) => &[],
+    };
+    let plan = plan_select(facade, &meta.full_name, condition, order, limit, (lock, shadows))?;
+    let db_rows = match source {
+        PlainSource::Sim(schema) => query_sim(facade, schema, &plan.sql, &plan.params)?,
+        PlainSource::Database(_) => query_tx(&plan.tx, &plan.sql, &plan.params)?,
     };
     let mut rows = rows_plain(facade, &meta.full_name, &plan.columns, db_rows)?;
     rows.retain(|row| plan.checks.iter().all(|check| check.holds(row)));
@@ -2301,7 +2341,7 @@ fn plan_select(
     condition: Option<&Condition>,
     order: &[OrderBy],
     limit: Option<i64>,
-    lock: Option<RowLock>,
+    (lock, shadows): (Option<RowLock>, &[TableShadow]),
 ) -> Result<SelectPlan, Error> {
     facade.with_group(entity_name, |entity, dialect, _, tx| {
         if entity.is_view {
@@ -2313,6 +2353,7 @@ fn plan_select(
         let options = moqui_db::sql::SelectOptions {
             lock: lock.map_or(Lock::None, |lock| lock.mode),
             skip_locked: lock.is_some_and(|lock| lock.skip_locked),
+            shadows: shadows.to_vec(),
             ..Default::default()
         };
         // An encrypted field is compared as a find outside the frame compares it: through its blind index.
@@ -2791,6 +2832,26 @@ fn write_condition(condition: &Condition, out: &mut String) {
             });
             out.push(')');
         }
+        Condition::Exists(exists) => {
+            out.push_str("exists(");
+            push_text(out, &exists.entity_name);
+            for (field, related) in &exists.keys {
+                out.push(',');
+                write_field(field, out);
+                out.push('=');
+                push_text(out, related);
+            }
+            out.push(',');
+            write_condition(&exists.condition, out);
+            out.push(')');
+        }
+        Condition::OfMember(entity_alias, inner) => {
+            out.push_str("member(");
+            push_text(out, entity_alias);
+            out.push(',');
+            write_condition(inner, out);
+            out.push(')');
+        }
         Condition::And(list) => write_group("and", list, out),
         Condition::Or(list) => write_group("or", list, out),
     }
@@ -3042,7 +3103,8 @@ fn retype(entity: &moqui_db::model::EntityDefinition, condition: &Condition) -> 
 }
 
 /// Whether a row of these fields meets `condition`, as the entity cache decides it for a held row: Java's
-/// `EntityCondition.mapMatches`. A SQL fragment (`makeConditionWhere`) cannot be checked against a row in memory.
+/// `EntityCondition.mapMatches`. A SQL fragment (`makeConditionWhere`) cannot be checked against a row in memory, and a
+/// condition on another record, which this does not read, is not met ([`meets`] reads it).
 pub fn condition_matches(condition: &Condition, fields: &FieldMap) -> bool {
     eval_condition(condition, fields)
 }
@@ -3079,15 +3141,11 @@ pub fn condition_fields(condition: &Condition, fields: &mut std::collections::BT
             }
         }
         Condition::Not(inner) | Condition::IgnoreCase(inner) => condition_fields(inner, fields),
-        // what a filter map or a find by fields never makes
-        Condition::Bound(..) | Condition::FullText(..) | Condition::Where(_) => {}
-    }
-}
-
-fn row_matches(condition: Option<&Condition>, fields: &FieldMap) -> bool {
-    match condition {
-        None => true,
-        Some(condition) => eval_condition(condition, fields),
+        Condition::Exists(exists) => {
+            fields.extend(exists.keys.iter().map(|(field, _)| field.name.clone()));
+        }
+        // what a filter map or a find by fields never makes, and what only a find of a view has
+        Condition::Bound(..) | Condition::FullText(..) | Condition::Where(_) | Condition::OfMember(..) => {}
     }
 }
 
@@ -3154,6 +3212,8 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
         }
         // A caller-bound placeholder has no value to compare.
         Condition::Bound(..) => false,
+        // Another record, which `parents::meets` reads, and a member of a view, whose rows are not judged in memory.
+        Condition::Exists(_) | Condition::OfMember(..) => false,
         Condition::Like(field, pattern) => compare_like(&field_value(fields, &field.name), pattern),
         Condition::NotLike(field, pattern) => !compare_like(&field_value(fields, &field.name), pattern),
         // As the SQL reads them: the text taken literally, and a null field matches neither.

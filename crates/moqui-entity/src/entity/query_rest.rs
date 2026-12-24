@@ -1681,14 +1681,6 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
         model.complete_view(&mut view)?;
         Ok((view, tx.clone()))
     })?;
-    // As a view entity's read: the frame's held rows of its members are read through shadowed tables, or written first
-    // (plans/archive/TX-Cache.md D5).
-    let members: Vec<String> = view
-        .member_entities
-        .iter()
-        .map(|member| member.entity_name.clone())
-        .collect();
-    let shadows = super::cache::member_shadows(facade, &members, &view.entity_name)?;
     let mut condition = built.condition.clone();
     let mut artifacts = Vec::new();
     if authorize {
@@ -1698,6 +1690,15 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
             condition = (crate::hooks::get().view_filters)(&view, condition);
         }
     }
+    // As a view entity's read: the frame's held rows of its members, and of the records its condition names, are read
+    // through shadowed tables, or written first (plans/archive/TX-Cache.md D5).
+    let mut members: Vec<String> = view
+        .member_entities
+        .iter()
+        .map(|member| member.entity_name.clone())
+        .collect();
+    members.extend(condition.iter().flat_map(Condition::exists_entities));
+    let shadows = super::cache::member_shadows(facade, &members, &view.entity_name)?;
     let statement = facade.with_group(&anchor, |_, dialect, model, _| {
         select_view_with(
             &view,

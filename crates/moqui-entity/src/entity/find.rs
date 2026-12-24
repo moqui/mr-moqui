@@ -863,6 +863,7 @@ impl EntityFind {
             production.offset = None;
             Ok(production.list()?.into_values())
         })?;
+        plan.copy_named(&self.facade, self.combined().as_ref())?;
         Ok(Some(schema))
     }
 
@@ -1096,6 +1097,7 @@ impl EntityFind {
             .unwrap_or(NEAREST_LIMIT)
             .clamp(1, NEAREST_MOST);
         let condition = self.combined();
+        cache::flush_held_parents(&self.facade, condition.as_ref())?;
         let plan = self
             .facade
             .with_read_group(&self.entity_name, false, |entity, dialect, model, tx| {

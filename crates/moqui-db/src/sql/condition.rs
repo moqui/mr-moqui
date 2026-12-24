@@ -25,7 +25,9 @@ use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
 
+use super::exists::Exists;
 use super::ident::quote_ident;
+use super::statement::TableShadow;
 use super::Statement;
 
 /// Entity alias (optional) plus a logical field name. Entity/view builders resolve physical
@@ -242,6 +244,12 @@ pub enum Condition {
     /// `field op ?` for a statement prepared once and bound by the caller on each run. Its slot
     /// in [`Statement::params`] is `Null`; such a caller uses the SQL text only.
     Bound(FieldRef, CompareOp),
+    /// The record a key of this row names is there and meets a condition of its own.
+    Exists(Box<Exists>),
+    /// Of a view: the rows of the member with this entity alias meet the condition, whose fields are the member's own. A
+    /// row of an optional member that does not is one that is not there, and the rest of the view's row stays. It stands
+    /// alone or in an `And`.
+    OfMember(String, Box<Condition>),
 }
 
 /// The comparison between two fields, or against a value bound by the caller.
@@ -453,12 +461,18 @@ impl Condition {
         Self::Where(sql.into())
     }
 
+    /// `condition`, on the member's own fields, of the rows of a view's member.
+    pub fn of_member(entity_alias: impl Into<String>, condition: Condition) -> Self {
+        Self::OfMember(entity_alias.into(), Box::new(condition))
+    }
+
     /// `field op ?`, bound by the caller.
     pub fn bound(field: impl Into<FieldRef>, op: CompareOp) -> Self {
         Self::Bound(field.into(), op)
     }
 
-    /// Rewrite every field in the tree.
+    /// Rewrite every field in the tree, but for those of another entity or of a view's member ([`Self::Exists`],
+    /// [`Self::OfMember`]), which are not the row's.
     #[must_use]
     pub fn map_fields(self, change: &mut impl FnMut(FieldRef) -> FieldRef) -> Self {
         match self {
@@ -490,6 +504,13 @@ impl Condition {
             Self::Or(list) => Self::Or(list.into_iter().map(|child| child.map_fields(change)).collect()),
             Self::Not(inner) => Self::Not(Box::new(inner.map_fields(change))),
             Self::IgnoreCase(inner) => Self::IgnoreCase(Box::new(inner.map_fields(change))),
+            Self::Exists(mut exists) => {
+                for (field, _) in &mut exists.keys {
+                    *field = change(field.clone());
+                }
+                Self::Exists(exists)
+            }
+            Self::OfMember(entity_alias, inner) => Self::OfMember(entity_alias, inner),
         }
     }
 
@@ -504,7 +525,8 @@ impl Condition {
         found
     }
 
-    /// Call `visit` on every field in the tree.
+    /// Call `visit` on every field in the tree: of [`Self::Exists`] the row's own fields that name the record, of
+    /// [`Self::OfMember`] each under the member's alias.
     pub fn visit_fields(&self, visit: &mut impl FnMut(&FieldRef)) {
         match self {
             Self::Equals(field, _)
@@ -536,8 +558,25 @@ impl Condition {
                 }
             }
             Self::Not(inner) | Self::IgnoreCase(inner) => inner.visit_fields(visit),
+            Self::Exists(exists) => {
+                for (field, _) in &exists.keys {
+                    visit(field);
+                }
+            }
+            Self::OfMember(entity_alias, inner) => {
+                let mut fields = Vec::new();
+                inner.push_field_names(&mut fields);
+                for name in fields {
+                    visit(&FieldRef::aliased(entity_alias, name));
+                }
+            }
             Self::Where(_) => {}
         }
+    }
+
+    /// The name of every field [`Self::visit_fields`] visits.
+    fn push_field_names(&self, names: &mut Vec<String>) {
+        self.visit_fields(&mut |field: &FieldRef| names.push(field.name.clone()));
     }
 
     /// `left and right`, either of which may be absent.
@@ -629,6 +668,18 @@ pub(crate) struct Writer<'a> {
     pub dialect: &'a Dialect,
     pub sql: String,
     pub params: Vec<Value>,
+    /// What an [`Condition::Exists`] of the condition is written with.
+    pub(super) reads: Reads<'a>,
+}
+
+/// How a condition names the row it is of from inside a sub-select, and the tables one reads (`exists.rs`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reads<'a> {
+    /// The table whose columns the condition names with no qualifier; `None` when each has one.
+    pub(super) table: Option<&'a str>,
+    pub(super) shadows: &'a [TableShadow],
+    /// How many sub-selects the condition is inside of.
+    pub(super) depth: usize,
 }
 
 impl<'a> Writer<'a> {
@@ -637,6 +688,19 @@ impl<'a> Writer<'a> {
             dialect,
             sql: String::new(),
             params: Vec::new(),
+            reads: Reads::default(),
+        }
+    }
+
+    /// A writer of a condition of rows of `table`, whose sub-selects read tables as `shadows` have them.
+    pub(super) fn reading(dialect: &'a Dialect, table: Option<&'a str>, shadows: &'a [TableShadow]) -> Self {
+        Self {
+            reads: Reads {
+                table,
+                shadows,
+                depth: 0,
+            },
+            ..Self::new(dialect)
         }
     }
 
@@ -664,7 +728,10 @@ impl<'a> Writer<'a> {
 
     /// Render into a separate writer. Used to drop an empty `And` or `Or`.
     fn sub(&self, condition: &Condition, columns: &Columns<'_>) -> Result<Statement, Error> {
-        let mut inner = Writer::new(self.dialect);
+        let mut inner = Writer {
+            reads: self.reads,
+            ..Writer::new(self.dialect)
+        };
         inner.condition(condition, columns)?;
         Ok(inner.finish())
     }
@@ -702,6 +769,8 @@ impl<'a> Writer<'a> {
                 | Condition::Or(_)
                 | Condition::Not(_)
                 | Condition::IgnoreCase(_)
+                | Condition::Exists(_)
+                | Condition::OfMember(..)
                 | Condition::Where(_) => Err(Error::new("ignore-case applies to one comparison")),
                 other => self.compare(other, columns, true),
             },
@@ -723,6 +792,10 @@ impl<'a> Writer<'a> {
                 self.push(")");
                 Ok(())
             }
+            Condition::Exists(exists) => self.exists(exists, columns),
+            Condition::OfMember(entity_alias, _) => Err(Error::new(format!(
+                "a condition of the member {entity_alias} stands alone or in an and, in a find of its view"
+            ))),
             Condition::FullText(field, value) => {
                 let column = columns(field)?;
                 self.full_text(&column, value.clone())

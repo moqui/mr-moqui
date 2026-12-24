@@ -34,7 +34,7 @@ use crate::hooks::{OutsideWrite, WriteCheck};
 use crate::transaction::TransactionManager;
 
 /// The conditions a write is held to, and the fields they read.
-pub(super) struct WriteFilter {
+pub(in crate::entity) struct WriteFilter {
     conditions: Vec<(String, Condition)>,
     fields: BTreeSet<String>,
     refuse: bool,
@@ -42,14 +42,14 @@ pub(super) struct WriteFilter {
 
 impl WriteFilter {
     /// The rows of `keys` that meet the filters, for the statement that writes them.
-    pub(super) fn held_to(&self, keys: Condition) -> Condition {
+    pub(in crate::entity) fn held_to(&self, keys: Condition) -> Condition {
         let mut parts = vec![keys];
         parts.extend(self.conditions.iter().map(|(_, condition)| condition.clone()));
         Condition::and(parts)
     }
 
     /// Whether a write outside the filters is refused, and not only logged.
-    pub(super) const fn refuses(&self) -> bool {
+    pub(in crate::entity) const fn refuses(&self) -> bool {
         self.refuse
     }
 }
@@ -57,7 +57,7 @@ impl WriteFilter {
 impl EntityFacade {
     /// The filters a write of `entity_name` is held to, by the record that authorized the `AT_ENTITY` frame on top of the
     /// stack; `None` when none applies.
-    pub(super) fn write_filter(&self, entity_name: &str) -> Option<WriteFilter> {
+    pub(in crate::entity) fn write_filter(&self, entity_name: &str) -> Option<WriteFilter> {
         let filters = (crate::hooks::get().write_filter)(entity_name)?;
         let mut fields = BTreeSet::new();
         let conditions = filters
@@ -86,11 +86,12 @@ impl EntityFacade {
         row: &FieldMap,
         whole: impl FnOnce() -> Result<Option<FieldMap>, Error>,
     ) -> Result<bool, Error> {
-        let outside: Vec<_> = filter
-            .conditions
-            .iter()
-            .filter(|(_, condition)| !cache::condition_matches(condition, row))
-            .collect();
+        let mut outside = Vec::new();
+        for held in &filter.conditions {
+            if !cache::meets(self, &held.1, row)? {
+                outside.push(held);
+            }
+        }
         if outside.is_empty() {
             return Ok(true);
         }

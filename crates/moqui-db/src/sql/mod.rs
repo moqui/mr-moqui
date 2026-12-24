@@ -24,6 +24,7 @@
 
 pub mod catalog;
 mod condition;
+mod exists;
 mod ident;
 mod statement;
 mod vector;
@@ -36,6 +37,7 @@ pub use condition::{
     comparison, render_condition, typed_value, CompareOp, Condition, FieldRef, LimitOffset, Nulls, OrderBy,
     CONTAINS_WORDS,
 };
+pub use exists::Exists;
 pub use ident::{
     is_mysql, is_sqlite, legacy_name, physical_column_name, physical_name, quote_column, quote_ident,
     quote_physical_ident,

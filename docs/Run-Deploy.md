@@ -2176,8 +2176,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
    without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
-   and `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, without either of which every find of a user with entity
-   filters fails). New seed data is not
+   `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, `entity_filter.empty_means`, `VARCHAR(40)`,
+   `EntityFilter.emptyMeans`, `entity_filter.empty_permission_id`, `VARCHAR(63)`, `EntityFilter.emptyPermissionId`, and
+   `entity_filter_set.include_filter_set_id`, `VARCHAR(40)`, `EntityFilterSet.includeFilterSetId`, without any one of which
+   every find of a user with entity filters fails). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 

@@ -686,6 +686,10 @@ interface MoquiEntityFacade {
         (MoquiMap & { entityName: string; fieldName: string; type: string; inDbView: boolean; deprecated: boolean })[];
     getEntityDefinition(entityName: string): (MoquiMap & {
         entityInfo: MoquiMap & { deprecated: boolean; rebuilt: boolean; runtime: boolean };
+        /** The records that hold this one for the entity filters; null when a mark does not lead to one record. */
+        filterParents: { entityName: string; through: "all" | "any"; empty: "nobody" | "shared" }[] | null;
+        /** A view's members; null for an entity. */
+        memberEntities: { entityAlias: string; entityName: string; optional: boolean; aggregated: boolean }[] | null;
         getFieldInfo(fieldName: string): (MoquiMap & { name: string; type: string; isPk: boolean; deprecated: boolean }) | null;
     }) | null;
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];

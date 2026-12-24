@@ -272,6 +272,7 @@ macro_rules! tools_js {
             fullEntityName: info.fullEntityName, entityName: info.entityName, isViewEntity: info.isViewEntity,
             tableName: info.tableName, groupName: info.groupName, pkFieldNames: info.pkFieldNames,
             allFieldNames: info.allFieldNames, relationshipsInfo: info.relationships, masterNames: info.masterNames,
+            filterParents: info.filterParents, memberEntities: info.memberEntities ?? null,
             entityNode: makeNode({ name: "entity", attributes: info.entityAttributes }),
             dependentsText: info.dependentsText, allDescendants: info.allDescendants,
             prettyName: host.prettyName(info.entityName, null, null),

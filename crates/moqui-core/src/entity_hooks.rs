@@ -70,6 +70,9 @@ moqui_entity::hooks::submit! {
                     )));
                 }
                 ec.push_checked("AT_ENTITY", name, action, Authz::required_if(requires_authz), Tarpit::Skip, None)?;
+                if action == "view" {
+                    crate::user::note_entity_read(name);
+                }
                 ec.set_hit_detail(Some(sub_type), None);
                 Ok(())
             })

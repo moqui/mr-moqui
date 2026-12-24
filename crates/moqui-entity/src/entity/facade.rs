@@ -995,6 +995,12 @@ impl EntityFacade {
         body(&self.inner.model.model())
     }
 
+    /// The model as it is now, for what outlives a call: a condition on another entity's record
+    /// (`moqui_db::sql::Exists`).
+    pub fn shared_model(&self) -> Arc<EntityModel> {
+        self.inner.model.model()
+    }
+
     /// `body` with the definition of `name`, from the file model or else built at runtime ([`super::derived`]), the
     /// dialect of its group, and the file model.
     pub fn with_entity<T>(

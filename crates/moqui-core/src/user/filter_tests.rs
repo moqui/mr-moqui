@@ -100,6 +100,7 @@ fn the_log_lists_the_first_values_of_a_filter_and_counts_the_rest() {
 #[test]
 fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
     let map = |pairs: Vec<(&str, Value)>| -> std::collections::BTreeMap<String, Value> {
         pairs.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
     };
@@ -123,6 +124,7 @@ fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     let condition = facade
         .with_entity("test.product.Product", |entity, _, _| {
             super::map_conditions(
+                &model,
                 entity,
                 "test.product.Product",
                 super::Relation::Direct,
@@ -139,6 +141,20 @@ fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     assert!(!text.contains("_join") && !text.contains("_list"), "{text}");
     assert_eq!(super::comparison_enum("!=").unwrap(), "ENTCO_NOT_EQUALS");
     assert!(super::comparison_enum("sounds-like").is_err());
+}
+
+fn product_map<'m>(
+    model: &'m std::sync::Arc<moqui_db::model::EntityModel>,
+    map: &'m std::collections::BTreeMap<String, Value>,
+) -> super::MapOf<'m> {
+    super::MapOf {
+        model,
+        entity_name: "test.product.Product",
+        map,
+        join_or: false,
+        comparison: "",
+        empties: false,
+    }
 }
 
 /// SEC-DAT-11: on a view with two members of the filter's entity (an invoice's from and to parties) each member is held
@@ -160,16 +176,10 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
         ),
     ]
     .into();
+    let model = facade.shared_model();
     let condition = facade
         .with_entity("test.product.ProductPair", |entity, _, _| {
-            super::conditions_for(
-                entity,
-                "test.product.Product",
-                &filter,
-                (false, ""),
-                false,
-                &Default::default(),
-            )
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
         })
         .unwrap();
     let held = |alias: &str| {
@@ -185,14 +195,7 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     // one member of the entity: the map as it is
     let single = facade
         .with_entity(VIEW, |entity, _, _| {
-            super::conditions_for(
-                entity,
-                "test.product.Product",
-                &filter,
-                (false, ""),
-                false,
-                &Default::default(),
-            )
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
         })
         .unwrap();
     assert_eq!(single, Some(held("ownerPartyId")));
@@ -206,10 +209,11 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     let (facade, _model_dir) = product_facade();
     let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
     let books: std::collections::BTreeSet<&str> = ["test.product.ProductBook"].into();
+    let model = facade.shared_model();
     let on = |view: &str, filtered: &std::collections::BTreeSet<&str>| {
         facade
             .with_entity(view, |entity, _, _| {
-                super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
+                super::conditions_for(entity, &product_map(&model, &filter), false, filtered)
             })
             .unwrap()
     };
@@ -225,6 +229,7 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
 #[test]
 fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
     let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
     let filter: std::collections::BTreeMap<String, Value> =
         [("privateOwnerTermField".to_string(), Value::string("someone"))].into();
     let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -233,6 +238,7 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
         facade
             .with_entity(VIEW, |entity, _, _| {
                 super::map_conditions(
+                    &model,
                     entity,
                     "test.product.Product",
                     super::Relation::Member,
@@ -251,6 +257,7 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
     );
     let refused = facade.with_entity(VIEW, |entity, _, _| {
         super::map_conditions(
+            &model,
             entity,
             "test.product.Product",
             super::Relation::Member,
@@ -716,11 +723,7 @@ fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
         let _lock = crate::user::session::cookie_property_lock();
         ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
     };
-    let mode = |mode: &str| {
-        factory
-            .set_conf_value(super::WRITE_FILTERS, Some(mode), false)
-            .expect("write-filters");
-    };
+    let mode = |mode: &str| write_mode(&factory, mode);
     let (facade, _model_dir) = product_facade();
     factory.set_entity(facade.clone());
     let context = factory.new_context();
@@ -1069,7 +1072,12 @@ fn seed(facade: &EntityFacade) {
     );
 }
 
-fn create(facade: &EntityFacade, name: &str, fields: &[(&str, &str)]) {
+/// `write-filters` for this factory alone: a setting of the process would reach the tests that run beside.
+pub(super) fn write_mode(factory: &ExecutionContextFactory, mode: &str) {
+    factory.set_conf_overlay([(super::WRITE_FILTERS.to_string(), mode.to_string())].into());
+}
+
+pub(super) fn create(facade: &EntityFacade, name: &str, fields: &[(&str, &str)]) {
     let mut value = facade.make_value(name).unwrap();
     for (field, text) in fields {
         value.set(*field, Value::string(*text));
@@ -1103,6 +1111,11 @@ fn has_in(condition: &Condition, field: &str, expected: &[&str]) -> bool {
 }
 
 fn product_facade() -> (EntityFacade, TempDir) {
+    facade_with(PRODUCT_XML)
+}
+
+/// An in-memory database of the framework's entities and those of `entities`, an entity file.
+pub(super) fn facade_with(entities: &str) -> (EntityFacade, TempDir) {
     let root = temp_dir("product-fw");
     let entity_dir = root.path().join("entity");
     let conf_dir = root.path().join("conf");
@@ -1122,7 +1135,7 @@ fn product_facade() -> (EntityFacade, TempDir) {
         }
         moqui_lib::fs_link::link(&entry.path(), &entity_dir.join(entry.file_name())).unwrap();
     }
-    std::fs::write(entity_dir.join("TestProductAuthz.xml"), PRODUCT_XML).unwrap();
+    std::fs::write(entity_dir.join("TestFilterEntities.xml"), entities).unwrap();
     (open_mem(root.path()), root)
 }
 
@@ -1130,10 +1143,10 @@ fn open_mem(framework_dir: &Path) -> EntityFacade {
     crate::testing::open_at(framework_dir)
 }
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -1144,7 +1157,7 @@ impl Drop for TempDir {
     }
 }
 
-fn temp_dir(label: &str) -> TempDir {
+pub(super) fn temp_dir(label: &str) -> TempDir {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
