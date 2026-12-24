@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicU64;
 
 use moqui_lib::object::{to_plain_string, Value};
 
-use crate::seal::keyring::{ACK_ENTITY, ENTITY, FIELD, SESSION};
+use crate::seal::keyring::{Rotated, ACK_ENTITY, ENTITY, FIELD, SESSION};
 use crate::seal::rotate::RotateRoot;
 use crate::seal::{Init, MethodKind, SealConf, UnsealInput};
 
@@ -168,6 +168,10 @@ impl Server {
                 .unwrap();
             keyring::opened_with(&written, &self.facade, purpose) == rows.iter().count()
         })
+    }
+
+    fn rotate(&self, emergency: bool, force: bool, peers: Result<Vec<String>, Error>) -> Result<Rotated, Error> {
+        keyring::rotate_settled(&self.keeper, &self.facade, FIELD, emergency, force, peers)
     }
 
     /// The keyring's rows as they are, by their ids.
@@ -324,21 +328,39 @@ fn the_new_keys_wait_for_every_live_member() {
 fn a_rotation_after_a_new_root_key_is_made_under_its_keys() {
     let server = Server::new();
     server.new_root();
-    let rotated = keyring::rotate_among(&server.keeper, &server.facade, FIELD, true, false, &[]).unwrap();
+    let rotated = server.rotate(true, false, Ok(Vec::new())).unwrap();
     assert_eq!(rotated.key_id, "field.2");
     assert!(server.all_moved());
     server.put("rotated");
     server.reads_all(&server.restarted(), &["before", "rotated"]);
 
     server.new_root();
-    let peers = [PEER.to_string()];
-    let refused = keyring::rotate_among(&server.keeper, &server.facade, FIELD, true, false, &peers).unwrap_err();
+    let peers = vec![PEER.to_string()];
+    let refused = server.rotate(true, false, Ok(peers.clone())).unwrap_err();
     assert!(
         refused.message().contains(PEER) && refused.message().contains("recovery bundle"),
         "{refused}"
     );
-    keyring::rotate_among(&server.keeper, &server.facade, FIELD, true, true, &peers).unwrap();
+    server.rotate(true, true, Ok(peers)).unwrap();
     assert!(server.all_moved());
+    server.reads_all(&server.restarted(), &["before", "rotated"]);
+}
+
+/// While the cluster's members cannot be read the rows stay under the keys every member has: an emergency rotation is
+/// refused, forced too, and another goes on under those keys.
+#[test]
+fn the_new_keys_are_not_put_to_use_while_the_members_cannot_be_read() {
+    let server = Server::new();
+    let before = server.keeper.keyring().unwrap().key.write;
+    server.new_root();
+    let unread = || Err(Error::new("no answer"));
+    for force in [false, true] {
+        let refused = server.rotate(true, force, unread()).unwrap_err();
+        assert!(refused.message().contains("could not be read"), "{refused}");
+    }
+    assert_eq!(server.rotate(false, false, unread()).unwrap().key_id, "field.2");
+    assert_eq!(server.keeper.keyring().unwrap().key.write.as_bytes(), before.as_bytes());
+    server.put("rotated");
     server.reads_all(&server.restarted(), &["before", "rotated"]);
 }
 

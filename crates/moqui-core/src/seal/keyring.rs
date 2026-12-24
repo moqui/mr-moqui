@@ -1189,7 +1189,7 @@ pub struct Rotated {
 /// verify, so one a writer of the database puts back as it was before the rotation verifies no longer. The first
 /// version is made first when the purpose has none.
 ///
-/// On a member of a cluster with other live members ([`crate::cluster::live_peer_ids`]) the new version is made
+/// On a member of a cluster with other live members ([`crate::cluster::live_peers`]) the new version is made
 /// [`PENDING`] and becomes active once every live member has loaded it ([`promote_ready`], run by each member's
 /// heartbeat, §3.4); every member is told to read the keyring again at once. An emergency rotation is active at once
 /// everywhere: the refused version stops verifying on each member as it gets the notice, not a [`RELOAD`] later.
@@ -1214,7 +1214,32 @@ pub fn rotate_with(
     emergency: bool,
     force: bool,
 ) -> Result<Rotated, Error> {
-    let peers = crate::cluster::live_peer_ids(facade);
+    rotate_settled(
+        keeper,
+        facade,
+        name,
+        emergency,
+        force,
+        crate::cluster::live_peers(facade),
+    )
+}
+
+/// [`rotate_with`] with the other live members as they were read: the rows go to a new root key's keys first, which
+/// needs to know them ([`settle::before_rotation`]); the rotation itself takes a cluster that cannot be read for none.
+pub(super) fn rotate_settled(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    name: &str,
+    emergency: bool,
+    force: bool,
+    peers: Result<Vec<String>, Error>,
+) -> Result<Rotated, Error> {
+    purpose(name)?;
+    settle::before_rotation(keeper, facade, &peers, name, emergency, force)?;
+    let peers = peers.unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "the live cluster members were not read");
+        Vec::new()
+    });
     rotate_among(keeper, facade, name, emergency, force, &peers)
 }
 
@@ -1228,7 +1253,6 @@ pub(crate) fn rotate_among(
     peers: &[String],
 ) -> Result<Rotated, Error> {
     let def = purpose(name)?;
-    settle::before_rotation(keeper, facade, peers, name, emergency, force)?;
     // the purpose's versions as they are, its first made if it has none; refused as any use is
     let held = versions(keeper, facade, name)?;
     let keyring = keeper.keyring()?;

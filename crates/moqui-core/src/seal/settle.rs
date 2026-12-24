@@ -256,6 +256,7 @@ pub(super) fn settle_among(
 
 /// Settle before a rotation, so the key it makes is wrapped under the new root key's keys. An emergency one is refused
 /// while a live member does not hold them, unless `force`d: whoever held the old root key would open the key it made.
+/// With the members not read the rows stay under the keys they are under, forced or not, as one may not hold the new.
 ///
 /// # Errors
 ///
@@ -263,7 +264,7 @@ pub(super) fn settle_among(
 pub(super) fn before_rotation(
     keeper: &Keeper,
     facade: &EntityFacade,
-    peers: &[String],
+    peers: &Result<Vec<String>, Error>,
     name: &str,
     emergency: bool,
     force: bool,
@@ -271,7 +272,14 @@ pub(super) fn before_rotation(
     if !keeper.is_settling() {
         return Ok(());
     }
-    match settle_among(keeper, facade, peers, emergency && force, crate::user::now_millis()) {
+    let settled = match peers {
+        Ok(peers) => settle_among(keeper, facade, peers, emergency && force, crate::user::now_millis()),
+        Err(err) => Err(Error::new(format!(
+            "the cluster's live members could not be read, so the new root key's keys are not put to use: {}",
+            err.message()
+        ))),
+    };
+    match settled {
         Ok(Settled::Waiting(without)) if emergency => Err(Error::new(format!(
             "{} not hold the new root key, so a {name} key made now would still open with what the old one opened: \
              restore each from this server's recovery bundle first, or rotate --emergency --force, after which they \
