@@ -870,7 +870,8 @@ fn machine_access_keeps_to_the_docker_hosts_and_images_of_before() {
 }
 
 /// Under machine access only the due credentials of the server whose Docker host changed wait for an approver, users and
-/// admin login together; the job asks and tells once, and one approval lets them go on.
+/// admin login together; the job asks and tells the administrators, whatever they set, not again before its time, and one
+/// approval lets them go on.
 #[test]
 fn only_the_rotation_whose_docker_host_changed_waits() {
     let (ctx, facade) = setup();
@@ -972,11 +973,52 @@ fn only_the_rotation_whose_docker_host_changed_waits() {
         assert_eq!(ran["rotatedCount"], Value::I64(0), "{ran:?}");
         (ran["askedCount"].clone(), ran["waitingCount"].clone())
     };
+    super::load(&facade, "InstanceTypeData.xml");
+    create(
+        &facade,
+        "moqui.security.UserGroupMember",
+        json!({ "userGroupId": "ADMIN", "userId": fleet.vault.maker.user, "fromDate": 0 }),
+    );
+    let told = || {
+        sys(|| {
+            facade
+                .find("moqui.security.user.NotificationMessage")
+                .unwrap()
+                .eq("topic", Value::string("InstanceRotationWaiting"))
+                .list()
+                .unwrap()
+                .iter()
+                .filter(|message| {
+                    facade
+                        .find("moqui.security.user.NotificationMessageUser")
+                        .unwrap()
+                        .eq(
+                            "notificationMessageId",
+                            message.get("notificationMessageId").unwrap().clone(),
+                        )
+                        .eq("userId", Value::string(&fleet.vault.maker.user))
+                        .one()
+                        .unwrap()
+                        .is_some()
+                })
+                .count()
+        })
+    };
     login(&fleet.vault.maker.user);
     let leases_before = leases();
     assert_eq!(job(), (Value::I64(1), Value::I64(0)));
     assert_eq!(leases(), leases_before + 1);
+    assert_eq!(told(), 1);
     assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+    let noted = |since: i64| {
+        moves.iter().all(|binding| {
+            sys(|| rotate::claim::waits_for(&facade, &vault_id, binding, &wait[0].changed, since)).unwrap()
+        })
+    };
+    let now = moqui_core::user::now_millis();
+    assert!(noted(now - 86_400_000));
+    // past its time it is asked and told again
+    assert!(!noted(now + 86_400_000));
     let waiting = sys(|| {
         facade
             .find(ACTION)
@@ -996,6 +1038,7 @@ fn only_the_rotation_whose_docker_host_changed_waits() {
     }
     assert_eq!(job(), (Value::I64(0), Value::I64(1)));
     assert_eq!(leases(), leases_before + 1);
+    assert_eq!(told(), 1);
 
     // one approval of either lets both go on
     let one = planned(&moves[..1]);

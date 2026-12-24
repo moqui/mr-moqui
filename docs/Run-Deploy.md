@@ -3867,11 +3867,12 @@ their change signs in with the admin login the lease holds.
   again while a rotation waits for its lease. Under machine access, when the Docker host or image repository of a login
   changed since the last use ([above](#provisioning)), only the credentials that use that login (a database server's
   admin login and its users) wait, and the others are rotated: the job asks a lease for them and tells the
-  administrators (topic `InstanceRotationWaiting`), once for a change and not each night. Approve that lease, or, when
+  administrators (topic `InstanceRotationWaiting`). While they wait the log has a warning each night, and after
+  `manage@rotate-retry-days` the job asks and tells again. Approve that lease, or, when
   it has ended by its time limit, press Rotate for one of them on System › Instances › Rotation and approve that one;
   the login's new place is kept then and the rest go on at the next run. An item whose last rotation failed within
   `manage@rotate-retry-days` (7) is held back and told to the administrators (topic `InstanceRotationFailed`) instead
-  of being tried each night. Run by a person (authorization on), it rotates only the environments whose approver group
+  of being tried each night. The `ADMIN` group is told of both unless a member turns the topic off. Run by a person (authorization on), it rotates only the environments whose approver group
   they are in. The fleet
   screen's *Items past rotation* column and the gauge `moqui.instance.items_past_rotation` (the shipped alert rule
   `instance-item-past-rotation`) count the due items.

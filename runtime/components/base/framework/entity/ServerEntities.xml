@@ -721,7 +721,7 @@ along with this software (see the LICENSE.md file). If not, see
             same binding is refused by, on any cluster member (the row's key is the binding); and how the last one
             ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days). waitsFor is
             the login that would go elsewhere than before, in words, for which the job asked an approver and told the
-            administrators once; a rotation that ran clears it.</description>
+            administrators, again after manage@rotate-retry-days; a rotation that ran clears it.</description>
         <field name="vaultId" type="id" is-pk="true"/>
         <field name="bindingKey" type="text-medium" is-pk="true"/>
         <field name="claimToken" type="id"/>

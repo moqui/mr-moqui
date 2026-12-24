@@ -219,7 +219,8 @@ pub const WAITING_TOPIC: &str = "InstanceRotationWaiting";
 /// rotates and a member has taken in are rotated under its machine access, or a lease of them is asked for, once while
 /// one waits. Under machine access a login that would go to another Docker host or image repository than before waits for
 /// an approver apart from the others, which go on: its lease is asked for and the administrators are told (topic
-/// `InstanceRotationWaiting`) once, not each night. An item whose last rotation failed within
+/// `InstanceRotationWaiting`), again only after `manage@rotate-retry-days` while it waits, with a warning in the log each
+/// night. An item whose last rotation failed within
 /// `manage@rotate-retry-days` (7) is not tried again: the administrators are told (topic `InstanceRotationFailed`).
 /// Called with authorization on, only the environments whose approver group the caller is in (or that name none) are
 /// rotated. One environment that fails is logged and the rest go on.
@@ -256,11 +257,11 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
         }
         let ran = (|| -> Result<(), LibError> {
             let mut due: Vec<String> = Vec::new();
+            let since = now - retry_days.max(0) * 86_400_000;
             for age in super::due::list(facade, &environment_id, now)? {
                 if !(age.due && age.rotatable && !age.deposited) {
                     continue;
                 }
-                let since = now - retry_days.max(0) * 86_400_000;
                 match super::claim::failed_since(facade, &vault_id, &age.binding, since)? {
                     Some(action_id) => {
                         held += 1;
@@ -271,7 +272,7 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
             }
             let (due, changed) = super::split_changed(facade, &environment_id, due)?;
             for group in &changed {
-                match ask_changed(&factory, facade, &registry, &environment_id, &vault_id, group) {
+                match ask_changed(&factory, facade, &registry, &environment_id, &vault_id, group, since) {
                     Ok(true) => asked += 1,
                     Ok(false) => waiting += 1,
                     Err(err) => {
@@ -314,8 +315,9 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
     ]))
 }
 
-/// Asks a lease for the due bindings of a login that would go elsewhere than before, and tells the administrators; false
-/// when both were done before, or while one of them is being rotated or waits.
+/// Asks a lease for the due bindings of a login that would go elsewhere than before, and tells the administrators; false,
+/// with a warning in the log, when both were done after `since`, or while one of them is being rotated or waits. Noted as
+/// told only once the message is sent.
 fn ask_changed(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -323,29 +325,33 @@ fn ask_changed(
     environment_id: &str,
     vault_id: &str,
     super::Waiting { changed, bindings }: &super::Waiting,
+    since: i64,
 ) -> Result<bool, LibError> {
-    let mut told = true;
+    let (mut told, mut free) = (true, true);
     for binding in bindings {
-        if super::claim::check_free(facade, vault_id, binding).is_err() {
-            return Ok(false);
-        }
-        told &= super::claim::waits_for(facade, vault_id, binding, changed)?;
+        free &= super::claim::check_free(facade, vault_id, binding).is_ok();
+        told &= super::claim::waits_for(facade, vault_id, binding, changed, since)?;
     }
-    if told {
+    if told || !free {
+        tracing::warn!(
+            "Instances: the due rotation of {} in environment {environment_id} still waits for one approval: {changed}",
+            bindings.join(", ")
+        );
         return Ok(false);
     }
     let (requested, _) = super::request(factory, facade, registry, environment_id, bindings)?;
     if let Some(lease_id) = &requested.lease_id {
-        for binding in bindings {
-            super::claim::note_waits(facade, vault_id, binding, lease_id, changed);
+        if tell_waiting(environment_id, bindings, lease_id, changed) {
+            for binding in bindings {
+                super::claim::note_waits(facade, vault_id, binding, lease_id, changed);
+            }
         }
-        tell_waiting(environment_id, bindings, lease_id, changed);
     }
     Ok(true)
 }
 
-/// Tells the administrators that a rotation waits for one approval because of what `changed`.
-fn tell_waiting(environment_id: &str, bindings: &[String], lease_id: &str, changed: &str) {
+/// Tells the administrators that a rotation waits for one approval because of what `changed`; whether that was sent.
+fn tell_waiting(environment_id: &str, bindings: &[String], lease_id: &str, changed: &str) -> bool {
     let named = bindings.join(", ");
     tell(
         WAITING_TOPIC,
@@ -359,7 +365,7 @@ fn tell_waiting(environment_id: &str, bindings: &[String], lease_id: &str, chang
              it from the Rotation page and approve that one"
         ),
         &named,
-    );
+    )
 }
 
 /// Tells the administrators that a due credential is not rotated again because its last rotation failed.
@@ -382,8 +388,9 @@ fn tell_failed(environment_id: &str, binding: &str, action_id: &str, retry_days:
     );
 }
 
-/// Sends the administrators a notification of `topic` about the rotation of `named`; a failure to send is logged.
-fn tell(topic: &str, fields: &[(&str, &str)], title: &str, named: &str) {
+/// Sends the administrators a notification of `topic` about the rotation of `named`, kept and shown as an alert; whether
+/// it was sent (a failure is logged).
+fn tell(topic: &str, fields: &[(&str, &str)], title: &str, named: &str) -> bool {
     let mut message = ValueMap::default();
     for (name, value) in fields {
         message.insert((*name).to_string(), Value::string(*value));
@@ -392,15 +399,18 @@ fn tell(topic: &str, fields: &[(&str, &str)], title: &str, named: &str) {
         .topic(topic)
         .user_group_id("ADMIN")
         .notification_type("warning")
+        .persist(true)
+        .show_alert(true)
         .message_map(message)
         .title(title)
         .send();
-    if let Err(err) = sent {
+    if let Err(err) = &sent {
         tracing::error!(
             "Instances: the administrators were not told of the rotation of {named}: {}",
             err.message()
         );
     }
+    sent.is_ok()
 }
 
 /// Whether a rotation of an instance of the environment waits for its lease now.

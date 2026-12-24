@@ -4277,7 +4277,8 @@ along with this software (see the LICENSE.md file). If not, see
                 refused.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rotate-retry-days" type="xs:string" default="7"><xs:annotation><xs:documentation>On a
                 manager: how many days the rotation job (rotate#DueCredentials) leaves a due item whose last rotation
-                failed, telling the administrators (topic InstanceRotationFailed) instead of trying it each night
+                failed, telling the administrators (topic InstanceRotationFailed) instead of trying it each night, and
+                after how many it asks and tells again of one that waits for an approval (InstanceRotationWaiting)
                 (plans/archive/Vault-Instances.md §4.7). Read at each run of the job.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>

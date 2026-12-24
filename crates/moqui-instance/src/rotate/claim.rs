@@ -115,13 +115,26 @@ pub fn note_waits(facade: &EntityFacade, vault_id: &str, binding: &str, token: &
     });
 }
 
-/// Whether the job asked a lease for `binding` because of `changed` before, and no rotation of it ran since.
-pub fn waits_for(facade: &EntityFacade, vault_id: &str, binding: &str, changed: &str) -> Result<bool, LibError> {
+/// Whether the job asked a lease for `binding` because of `changed` before, no rotation of it ran since, and its row
+/// changed last after `since` (the job's note, or the end of that lease).
+pub fn waits_for(
+    facade: &EntityFacade,
+    vault_id: &str,
+    binding: &str,
+    changed: &str,
+    since: i64,
+) -> Result<bool, LibError> {
     let row = find(facade, ROTATION)?
         .eq("vaultId", Value::string(vault_id))
         .eq("bindingKey", Value::string(binding))
         .one()?;
-    Ok(row.is_some_and(|row| field(&row, "waitsFor") == changed))
+    Ok(row.is_some_and(|row| {
+        field(&row, "waitsFor") == changed
+            && row
+                .get("lastUpdatedStamp")
+                .and_then(moqui_core::user::value_millis)
+                .is_some_and(|at| at > since)
+    }))
 }
 
 /// Lets a claim go, when `token` holds it, with how the rotation ended when it ran (its action's status and id).
