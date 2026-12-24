@@ -1277,6 +1277,8 @@ fn judge(condition: &Condition, values: &FieldMap) -> Option<bool> {
             }
             (!unknown).then_some(false)
         }
+        // every row is in no value, one with an empty field too, as the SQL has it
+        Condition::NotIn(_, list) if list.is_empty() => Some(true),
         Condition::NotIn(name, list) => judge(&Condition::In(name.clone(), list.clone()), values).map(|found| {
             let got_null = field(name).is_none_or(Value::is_null);
             !found && !got_null
