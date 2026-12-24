@@ -54,22 +54,22 @@ enum Stored {
 #[derive(Clone, Debug)]
 struct HttpRef {
     url: String,
-    /// True when sim mode forbids the call.
-    sim: bool,
+    /// Why the call is not made: sim mode, or a factory that only reads files.
+    denied: Option<&'static str>,
     fetched: Arc<OnceLock<Result<String, String>>>,
 }
 
 impl HttpRef {
     fn fetch(&self) -> &Result<String, String> {
-        self.fetched.get_or_init(|| http_get(&self.url, self.sim))
+        self.fetched.get_or_init(|| http_get(&self.url, self.denied))
     }
 }
 
-/// GET through [`crate::outbound`]. Sim mode denies before anything is sent.
-fn http_get(url: &str, sim: bool) -> Result<String, String> {
-    if sim {
+/// GET through [`crate::outbound`]. Nothing is sent when it is `denied`, which says why.
+fn http_get(url: &str, denied: Option<&str>) -> Result<String, String> {
+    if let Some(why) = denied {
         return Err(format!(
-            "HTTP GET {} denied because sim mode is active",
+            "HTTP GET {} denied because {why}",
             crate::outbound::redacted(url)
         ));
     }
@@ -481,6 +481,9 @@ pub struct ResourceFacade {
     /// Shared with the factory. `None` until the host installs an entity facade.
     entity: Arc<RwLock<Option<EntityFacade>>>,
     providers: RwLock<HashMap<String, Arc<dyn crate::native::ResourceProvider>>>,
+    /// A factory booted for its artifacts only ([`super::BootOptions::artifacts_only`]): the files it reads name the
+    /// addresses, so an `http(s)` location is not fetched.
+    artifacts_only: bool,
 }
 
 impl ResourceFacade {
@@ -494,7 +497,13 @@ impl ResourceFacade {
             components: RwLock::new(components),
             entity,
             providers: RwLock::new(HashMap::new()),
+            artifacts_only: false,
         }
+    }
+
+    pub(super) fn with_artifacts_only(mut self, artifacts_only: bool) -> Self {
+        self.artifacts_only = artifacts_only;
+        self
     }
 
     /// Add or replace `component://` roots: a component loaded on a running server (plans/archive/Component-Deploy.md).
@@ -589,7 +598,13 @@ impl ResourceFacade {
                 location: location.to_string(),
                 stored: Stored::Http(HttpRef {
                     url: strip_hash(location).to_string(),
-                    sim: self.installed().is_some_and(|facade| facade.sim_active()),
+                    denied: if self.artifacts_only {
+                        Some("this factory only reads the files of a project")
+                    } else {
+                        self.installed()
+                            .is_some_and(|facade| facade.sim_active())
+                            .then_some("sim mode is active")
+                    },
                     fetched: Arc::new(OnceLock::new()),
                 }),
             }),

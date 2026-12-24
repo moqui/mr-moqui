@@ -30,15 +30,25 @@
 
 use std::cell::Cell;
 
+/// What the entries pass over on this thread ([`skipped`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Skips {
+    Nothing,
+    /// A proposed screen's, in a preview with no runtime of its own ([`PreviewHeld`]).
+    Proposed,
+    /// Every screen's ([`ScreensRead`]).
+    All,
+}
+
 thread_local! {
     /// How many [`PreviewCode`] regions are open on this thread, zero inside a [`lift`].
     static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 thread_local! {
-    /// Set while a preview holds the thread with no runtime of its own ([`PreviewHeld`]): its text runs no code, and
-    /// the render passes over it ([`skipped`]).
-    static SHARED: Cell<bool> = const { Cell::new(false) };
+    /// What is passed over while a preview holds the thread with no runtime of its own ([`PreviewHeld`]), whose text
+    /// runs no code, or a report only reads the screens ([`ScreensRead`]).
+    static SKIPS: Cell<Skips> = const { Cell::new(Skips::Nothing) };
     /// Set while a preview holds the thread with a runtime of its own ([`PreviewHeld`]): the screens' code outside a
     /// region (the framework's render units, the shell's actions) runs on the units' list ([`unit_allowed`]).
     static HELD: Cell<bool> = const { Cell::new(false) };
@@ -49,7 +59,7 @@ thread_local! {
 /// its structure and literal text with its code left out ([`skipped`]).
 pub(crate) struct PreviewHeld {
     _runtime: Option<crate::script::oxide::PreviewRuntime>,
-    shared_before: bool,
+    skips_before: Skips,
     held_before: bool,
 }
 
@@ -60,9 +70,14 @@ impl PreviewHeld {
         if shared {
             tracing::warn!("a preview of proposed screen text renders inside a script: its code is left out");
         }
+        let skips = match SKIPS.with(Cell::get) {
+            Skips::All => Skips::All,
+            _ if shared => Skips::Proposed,
+            _ => Skips::Nothing,
+        };
         Self {
             _runtime: runtime,
-            shared_before: SHARED.with(|held| held.replace(shared)),
+            skips_before: SKIPS.with(|held| held.replace(skips)),
             held_before: HELD.with(|held| held.replace(!shared)),
         }
     }
@@ -70,19 +85,45 @@ impl PreviewHeld {
 
 impl Drop for PreviewHeld {
     fn drop(&mut self) {
-        SHARED.with(|held| held.set(self.shared_before));
+        SKIPS.with(|held| held.set(self.skips_before));
         HELD.with(|held| held.set(self.held_before));
     }
 }
 
-/// Whether a proposed screen's code is passed over now instead of run: a preview holds the thread with no runtime of
-/// its own ([`PreviewHeld`], a preview asked for inside a running script) and a proposed screen's code would run
-/// ([`crate::screen::proposed_running`]). The entries then run nothing and give a placeholder: actions are skipped, a
-/// condition is false, a value or a field's value null, a map empty, and a `${}` template its text with each
-/// expression as [`placeholder`] shows it. The preview shows the proposed screen's labels, structure and literal text.
-/// What reaches [`enter`] anyway is refused there.
+/// No screen's code runs on this thread while it lives, but the framework's render units: a report that only reads the
+/// screens of a project, which `moqui lint --screens --qvt-static` makes of files that anybody may have written. What
+/// would run is passed over ([`skipped`]).
+pub(crate) struct ScreensRead(Skips);
+
+impl ScreensRead {
+    pub(crate) fn hold() -> Self {
+        Self(SKIPS.with(|held| held.replace(Skips::All)))
+    }
+
+    /// Whether one lives on this thread.
+    pub(crate) fn held() -> bool {
+        SKIPS.with(Cell::get) == Skips::All
+    }
+}
+
+impl Drop for ScreensRead {
+    fn drop(&mut self) {
+        SKIPS.with(|held| held.set(self.0));
+    }
+}
+
+/// Whether a screen's code is passed over now instead of run: a preview holds the thread with no runtime of its own
+/// ([`PreviewHeld`], a preview asked for inside a running script) and a proposed screen's code would run
+/// ([`crate::screen::proposed_running`]), or the screens are only read ([`ScreensRead`]). The entries then run nothing
+/// and give a placeholder: actions are skipped, a condition is false, a value or a field's value null, a map empty, and
+/// a `${}` template its text with each expression as [`placeholder`] shows it. The preview shows the proposed screen's
+/// labels, structure and literal text. What reaches [`enter`] anyway is refused there.
 pub(crate) fn skipped() -> bool {
-    SHARED.with(Cell::get) && crate::screen::proposed_running()
+    match SKIPS.with(Cell::get) {
+        Skips::Nothing => false,
+        Skips::Proposed => crate::screen::proposed_running(),
+        Skips::All => true,
+    }
 }
 
 /// What a `${}` template of proposed text shows when its code is skipped ([`skipped`]): its literal text, each
@@ -120,13 +161,19 @@ pub(crate) struct PreviewCode {
 ///
 /// # Errors
 ///
-/// When the preview has no runtime of its own ([`PreviewHeld`]): the text runs no code then. The entries pass over
-/// the text before this ([`skipped`]), so this refuses only what would run anyway.
+/// When the preview has no runtime of its own ([`PreviewHeld`]), or the screens are only read ([`ScreensRead`]): the
+/// text runs no code then. The entries pass over the text before this ([`skipped`]), so this refuses only what would
+/// run anyway.
 pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
+    if ScreensRead::held() {
+        return Err(crate::context::Error::new(
+            "the screens are only read here: none of their code runs",
+        ));
+    }
     if !crate::screen::proposed_running() {
         return Ok(PreviewCode::of(None));
     }
-    if SHARED.with(Cell::get) {
+    if SKIPS.with(Cell::get) == Skips::Proposed {
         return Err(crate::context::Error::new(
             "a preview of proposed screen text inside a script runs none of its code",
         ));

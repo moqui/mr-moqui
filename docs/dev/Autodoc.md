@@ -112,6 +112,10 @@ The templates are trusted fancy templates ([JS-Fancy-Templates](JS-Fancy-Templat
 | `EntityPackage.fancy`, `ServiceDirectory.fancy`, `ScreenDirectory.fancy` | A package |
 | `TypeIndex.fancy`, `Index.fancy` | A tree's index, the root |
 
+These are the program's own, read from the binary as the screen macro modules are, and not from the runtime it
+documents: a change to one takes a build. So `moqui autodoc` runs nothing of the project it reads, but for the templates
+`--templates` names.
+
 A site component's `template/autodoc/<Name>.fancy` takes the place of the framework's template of that name, in the
 Dev AIDE's viewer and export alike. `moqui autodoc --templates DIR` does the same from a directory. A template's names
 are its doc's data: `title`, `name`, `location`, `line`, `component`, `description`, `up`, `rootHref`, then the kind's

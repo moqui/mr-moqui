@@ -404,7 +404,9 @@ a changed conf file without a restart where what reads the setting allows it (Sy
 or SIGHUP, and the file watcher on a dev instance), and lists the rest as waiting for a restart
 ([Component-Deploy](tools/Component-Deploy.md)). Conf merges add components but never remove one. To leave a component out, keep it out of `runtime/components/addon`. The example dev
 component is the exception: `example_disabled=true` leaves it out. The demo dev component is off until
-`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)).
+`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)). The commands that only read a
+project (`moqui check`, `refs`, `lsp`, `lint`, `types`, `autodoc`) take these two from the environment alone, not from
+`runtime/.env`.
 
 ### Settings and the environment
 
@@ -1807,6 +1809,8 @@ the listeners) act on a running server and say that they need one. When a server
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
+Work on the files opens that runtime: the seal's method, and the command or the address it uses, are those its
+`seal.json` and conf name. Do it only in a runtime you trust, not in a copy that somebody else gave you.
 
 **At a terminal**, a `moqui` whose standard input and error are a terminal asks there for what the seal needs instead
 of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,

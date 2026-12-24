@@ -972,6 +972,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
     check_authentication(&info)?;
     drop(url_span);
+    let reads_only = script::preview::ScreensRead::held();
+    if reads_only && (info.file_resource.is_some() || info.target_transition_name.is_some()) {
+        return Err(super::statics::not_run(&info.target_screen.location));
+    }
     // Under a screen that says include-child-content a text file or template renders inside the screens, with the
     // request in the context; a binary file is still sent.
     let child_content = info.file_resource.as_ref().filter(|file| {
@@ -1069,6 +1073,9 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         }
         record_history(job, &state);
         return Ok(());
+    }
+    if reads_only {
+        return Err(super::statics::not_run(&state.url_info.target_screen.location));
     }
     // a qvue asked for as its bundle: the text the render writes is compiled in its place, so it is kept whole
     let bundle = state.render_mode == "qvue" && super::qvue_bundle::asked(job.request);
