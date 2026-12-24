@@ -817,10 +817,12 @@ function exportContext(p) {
 }
 
 // run#ExportRequest: the export of a wizard's request: the registered target's file for this user, or the reason it was
-// refused. The export is run#Export's, called as a service for its own transaction.
+// refused. The export is run#Export's, called as a service for its own transaction. Admin's tool of every target, so it asks
+// for a recent sign-in (docs/security/Recent-Auth.md); an application's own download calls run#Export and does not.
 function exportRequest(p) {
     lib.signedIn()
     if (!ec.user.hasPermission(lib.RUN)) throw new Error(lib.RUN + " is required")
+    UserSecurityChecks.assertRecentAuth()
     const targetId = text(p.targetId)
     const target = getExportFields({targetId}).target || {}
     const out =

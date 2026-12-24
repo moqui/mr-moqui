@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="interface"/>
 
-    <transition name="createInterface">
+    <transition name="createInterface" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempSystemInterface', {component, rootId, title: title || '', name: name || '', format: format || '',
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateInterface">
+    <transition name="updateInterface" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempSystemInterface', {component, rootId, hash: hash || '', interface, title: title || '', format: format || '',
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createField">
+    <transition name="createField" method="post">
         <actions><script><![CDATA[
             if (!String(label || '').trim()) ec.message.addError('Give the field a label')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/SystemInterfaces#ehptq -->
-    <transition name="updateField">
+    <transition name="updateField" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempInterfaceField', {component, rootId, hash: hash || '', interface, fieldId, label: label || '', description: description || ''})
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveField">
+    <transition name="moveField" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempInterfaceField', {component, rootId, hash: hash || '', interface, fieldId, direction})
@@ -73,14 +73,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>

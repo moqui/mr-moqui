@@ -135,7 +135,17 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 /// The address the listener is on, kept on the factory for `Server::smtp_address`.
 #[derive(Default)]
-pub struct SmtpAddress(pub std::sync::Mutex<Option<SocketAddr>>);
+pub struct SmtpAddress(std::sync::Mutex<Option<SocketAddr>>);
+
+impl SmtpAddress {
+    pub(crate) fn get(&self) -> Option<SocketAddr> {
+        *moqui_lib::sync::lock(&self.0)
+    }
+
+    fn set(&self, address: Option<SocketAddr>) {
+        *moqui_lib::sync::lock(&self.0) = address;
+    }
+}
 
 /// An allowed address or network: `10.0.0.5`, `10.0.0.0/8`, `fd00::/8`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -686,7 +696,7 @@ pub(crate) fn serve_on(
         };
         run(factory, listener, shared(Arc::clone(&live), tls, backend), stops);
     }
-    *moqui_lib::sync::lock(&factory.extension(|_| SmtpAddress::default()).0) = Some(address);
+    factory.extension(|_| SmtpAddress::default()).set(Some(address));
     // a send to it is mail to this node itself, which the node DKIM-signs and verifies (moqui-mail auth.rs)
     moqui_mail::auth::note_own_listener(address.port());
     Ok(SmtpServer {
@@ -703,7 +713,7 @@ pub(crate) fn serve_on(
 /// tunnels see no listener. The listener registry's SMTP entry tells it after each action that leaves nothing running.
 pub(crate) fn now_off(factory: &ExecutionContextFactory) {
     if let Some(address) = factory.extension_if_present::<SmtpAddress>() {
-        *moqui_lib::sync::lock(&address.0) = None;
+        address.set(None);
     }
     if let Some(tunnels) = factory.extension_if_present::<SmtpTunnels>() {
         *moqui_lib::sync::lock(&tunnels.0) = None;
@@ -716,7 +726,7 @@ pub(crate) fn now_off(factory: &ExecutionContextFactory) {
 pub(crate) fn running(factory: &ExecutionContextFactory) -> bool {
     factory
         .extension_if_present::<SmtpAddress>()
-        .is_some_and(|address| moqui_lib::sync::lock(&address.0).is_some())
+        .is_some_and(|address| address.get().is_some())
 }
 
 /// What a running listener's loop and sessions stop on, and what counts them.

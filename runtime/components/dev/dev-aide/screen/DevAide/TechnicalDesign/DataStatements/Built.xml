@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="linkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
     <transition-include name="unlinkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
     <!-- the entities of the model, from the index's search: any component's, since an upstream one is extended -->
-    <transition name="entityChoices" read-only="true">
+    <transition name="entityChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'entity', limit: 20}).call() || {}
@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: dev-aide:outline/DataStatements#eujqd -->
-    <transition name="addDataModel">
+    <transition name="addDataModel" method="post">
         <actions><script><![CDATA[
             const entity = String(newEntity || '').trim() || String(entityName || '').trim()
             modelerArtifact = ''

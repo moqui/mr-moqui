@@ -126,6 +126,13 @@
         }
     });
 
+    // signedInAgo(minutes = 0): the session's user signed in as by their password that many minutes ago (null: never), as an
+    // operation that asks for a recent sign-in counts it (require#RecentAuth): for a spec's user with no password. An
+    // internal login (ec.user.internalLoginUser) is none, and one as another user takes it away.
+    define("signedInAgo", (minutes = 0) => {
+        if (minutes == null) __moquiTestHost.setSignedInAgo();
+        else __moquiTestHost.setSignedInAgo(Number(minutes) * 60000);
+    });
     // closedFilters(fn): the entity filters that failed closed while fn ran, each entity and reason once: [{entityName, message}].
     // Such a find answers no records, and the server only logs why.
     define("closedFilters", (fn) => {

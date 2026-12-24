@@ -1090,13 +1090,15 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), linkType: at(n, "link-type"), btnType: at(n, "btn-type"),
                     noParam: at(n, "url-noparam") === "true", target: at(n, "target-window"), load: at(n, "dynamic-load-id"),
-                    recentAuth: xn(at(n, "recent-auth")) === "true",
+                    recentAuth: at(n, "recent-auth"),
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message")
                 };
                 links.set(n, l);
             }
             return l;
         };
+        // an expression is this page's and this row's own, never the one kept with the element
+        const asksFirst = (l) => xn(l.recentAuth) === "true";
 
         // The id of a link in a field: fid's, then the url, its parts read once for each element (a list asks it on every row).
         const linkFieldId = (n) => {
@@ -1189,7 +1191,7 @@
                     href, id: formId || null, target: xn(l.target) || null, "load-id": xn(l.load) || null,
                     "data-confirm": confirmation || null, "aria-label": accessibleLabel, class: textLink ? cls("m-link-text", style) : null,
                     "data-browser-navigation": !screen && parts.url.isTransition(),
-                    "data-recent-auth": !screen && l.recentAuth ? true : null
+                    "data-recent-auth": !screen && asksFirst(l) ? true : null
                 }, keyAttrs(key))) + ">" + (textLink ? inner : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
                     "aria-label": accessibleLabel }, btnKind(btnType, "m-link", style))) + ">" + inner + "</q-btn>") + "</" + tag + ">";
             }
@@ -1607,7 +1609,8 @@
             }
             // the exports in one menu: csv, xlsx, the text dialog (its button is the item), and print
             const exportUrl = (mode, filename) => sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", mode).addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", filename).getUrlWithParams();
-            const exportItem = (href, text, target) => '<q-item clickable v-close-popup tag="a"' + (target ? "" : " download") + A({ href, target: target || null }) + "><q-item-section>" + t(text) + "</q-item-section></q-item>";
+            const asks = xn(at(n, "recent-auth")) === "true";
+            const exportItem = (href, text, target) => '<q-item clickable v-close-popup tag="a"' + (target ? "" : " download") + A({ href, target: target || null, "data-recent-auth": asks && !target ? true : null }) + "><q-item-section>" + t(text) + "</q-item-section></q-item>";
             const csv = at(n, "show-csv-button") === "true";
             const xlsx = at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx");
             const text = at(n, "show-text-button") === "true";

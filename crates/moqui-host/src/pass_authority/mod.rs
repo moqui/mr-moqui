@@ -567,7 +567,9 @@ impl PassAuthority for Authority {
         }
         // PASS's visitors are many behind one client: a visitor's address is whom a scan is counted for
         let owner = malware::owner_of_address(&call.visitor_address);
-        let (bytes, refusal) = scanned(&owner, &file.filename, bytes).await?;
+        let (bytes, refusal) = crate::scan::file(&owner, &file.filename, bytes)
+            .await
+            .map_err(|err| Status::internal(err.to_string()))?;
         if let Some(refusal) = refusal {
             let place = format!("PASS {} from {}", call.operation, call.visitor_address);
             let error = crate::worker::on_pool(&self.factory, move |_| {
@@ -595,17 +597,7 @@ impl PassAuthority for Authority {
     }
 }
 
-/// An upload's bytes, and why the malware scan refuses them, if it does: before a worker takes the call.
-async fn scanned(owner: &str, name: &str, bytes: Vec<u8>) -> Result<(Vec<u8>, Option<malware::Refusal>), Status> {
-    let name = name.to_string();
-    crate::scan::scanned(owner, (bytes, None), move |(bytes, refusal), round| {
-        *refusal = round.scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
-    })
-    .await
-    .map_err(|err| Status::internal(err.to_string()))
-}
-
-/// The authority's answer to an upload the malware scan refused.
+/// The authority's answer to an upload that was refused.
 fn refused_file(file: &malware::Incoming<'_>, refusal: &malware::Refusal) -> core::PassError {
     let err = malware::refuse(file, refusal);
     if refusal.is_for_now() {

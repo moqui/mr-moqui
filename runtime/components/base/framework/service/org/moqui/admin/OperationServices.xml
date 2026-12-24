@@ -793,4 +793,28 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
+    <service verb="rotate" noun="DueKeys" type="rust" location="moqui_core::service::key_age::rotate_due_keys"
+            allow-remote="false" transaction="ignore" outside-effect="process">
+        <description>The daily job rotate_DueKeys_daily: while seal@rotate-due-keys is on, rotate each key of the keyring whose
+            active version is older than seal@key-rotation-days or, of an encryption key, has sealed a quarter of the values one
+            may, as rotate#Key does and never in an emergency; a purpose whose rotation waits for the members of a cluster is
+            left alone, and a rotation that had stopped after its version was written is finished. Each writes an audit row; the administrators are told
+            (topic KeyRotation) which were rotated and which failed, to be tried the next day. With the setting off, nothing.
+            A signed-in caller needs the sealed KEY_ROTATE.</description>
+        <out-parameters>
+            <parameter name="rotatedList" type="List"/>
+            <parameter name="failedList" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="check" noun="KeyAges" type="rust" location="moqui_core::service::key_age::check_key_ages"
+            allow-remote="false" transaction="ignore">
+        <description>The readiness provider admin.keyAges, answering the readiness contract's checks and changing nothing: a
+            warning KEYS_OVERDUE naming each key of the keyring and each secret in the server's store past its age by the key
+            policy (docs/security/Key-Policy.md), with its days, and each encryption key that has sealed a quarter of the values
+            one may, never a value. One given by the conf, the environment or
+            seal.json has no date and is not named. Refuses (PERMISSION_DENIED) a caller with no
+            ADMIN_OPERATION_VIEW.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+    </service>
 </services>

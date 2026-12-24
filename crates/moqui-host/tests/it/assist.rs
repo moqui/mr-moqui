@@ -756,7 +756,9 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_ne!(field(after, "contextVersion"), "40");
 
     // a run that asks for approval: it streams to the pause, the decision is refused for a header login and for
-    // another user, taken from the owner's browser session, and the run resumes and writes
+    // another user, taken from the owner's browser session, and the run resumes and writes. On a busy machine ann's queued
+    // message is answered with the one before it, which leaves a reply of hers
+    fake::clear(ENDPOINT);
     fake::script(
         ENDPOINT,
         vec![

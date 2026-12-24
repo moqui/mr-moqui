@@ -26,6 +26,8 @@ const make = (entityName, fields) => {
 }
 function as(userId, action) {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()

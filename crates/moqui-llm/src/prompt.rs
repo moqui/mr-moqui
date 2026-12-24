@@ -1380,7 +1380,7 @@ pub fn offered_tools(surface: Surface, variant: PromptVariant) -> Vec<ToolSpec> 
 /// A sample page's tail for the preview: the time now in the user's zone and the page.
 pub fn sample_tail(surface: Surface, page: Option<&str>, time_zone: Option<&str>) -> String {
     let zone = time_zone
-        .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
+        .and_then(moqui_core::l10n::zone_by_name)
         .unwrap_or(jiff::tz::TimeZone::UTC);
     build_tail(&TailSpec {
         now: Some(jiff::Timestamp::now().to_zoned_datetime(zone)),

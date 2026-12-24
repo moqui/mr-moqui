@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="findState"/>
     <parameter name="activity" required="true"/>
 
-    <transition name="setObjectives">
+    <transition name="setObjectives" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             lib.write('set#HempActivityObjectives', {component, rootId, hash: caseHash || '', activity, objectiveIds: lib.ids(objectiveIds)})

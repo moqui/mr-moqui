@@ -444,21 +444,6 @@ pub(super) fn normalize(path: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// The bytes of a file of `username` as it is closed, and why the malware scan refuses it, if it does. No request worker
-/// waits for the scanner.
-async fn scanned(
-    username: &str,
-    location: &str,
-    bytes: Vec<u8>,
-) -> Result<(Vec<u8>, Option<malware::Refusal>), StatusReply> {
-    let name = file_name(location).to_string();
-    crate::scan::scanned(username, (bytes, None), move |(bytes, refusal), round| {
-        *refusal = round.scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
-    })
-    .await
-    .map_err(|err| StatusCode::Failure.with_message(err.to_string()))
-}
-
 /// Log and record the refusal of the file at `location`, as the channel's user, `username`: a worker on the root has none.
 fn refused(factory: &ExecutionContextFactory, username: &str, location: &str, refusal: &malware::Refusal) -> CoreError {
     let place = format!("SFTP {location}");
@@ -729,7 +714,9 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         match open {
             Some(Open::Write { location, bytes }) => {
-                let (bytes, refusal) = scanned(&self.held.user, &location, bytes).await?;
+                let (bytes, refusal) = crate::scan::file(&self.held.user, file_name(&location), bytes)
+                    .await
+                    .map_err(|err| StatusCode::Failure.with_message(err.to_string()))?;
                 let (user, peer) = (self.held.user.clone(), self.peer.clone());
                 self.run(move |store| match refusal {
                     Some(refusal) => Err(moqui_core::user::with_client_ip(&peer, || {

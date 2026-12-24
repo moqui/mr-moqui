@@ -163,3 +163,26 @@ feature("each default the documents state of a setting is the default conf's", {
         wrong == []
     }
 })
+
+feature("the certifier's guide says what to set for each requirement that a setting decides, and for no other", {
+    when() {
+        const chapters = Array.from(document("proofs/README.md").matchAll(/\]\((V\d+-[\w-]+\.md)\)/g)).map(([, name]) => name)
+        const decided = new Set()
+        for (const name of chapters)
+            for (const [, id] of document("proofs/" + name).matchAll(/^\| v5\.0\.0-([\d.]+) \| \d \| [^|]* \| Configuration \|/gm)) decided.add(id)
+        const guide = document("proofs/Certifier-Guide.md")
+        const named = new Set()
+        for (const [, cell] of guide.slice(guide.indexOf("## The settings")).matchAll(/^\| (\d[\d., to]*) \|/gm))
+            for (const part of cell.split(",")) {
+                const [first, last] = part.trim().split(" to ")
+                const [chapter, section, number] = first.split(".")
+                for (let at = Number(number); at <= Number((last || first).split(".")[2]); at++) named.add([chapter, section, at].join("."))
+            }
+        return {count: decided.size, missing: Array.from(decided).filter(id => !named.has(id)), other: Array.from(named).filter(id => !decided.has(id))}
+    },
+    then({count, missing, other}) {
+        count > 30
+        missing == []
+        other == []
+    }
+})

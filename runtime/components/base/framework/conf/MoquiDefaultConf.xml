@@ -38,7 +38,7 @@
         authorities its HTTPS is checked against, and transit-token, the file (or systemd:NAME) holding its token. The
         kms and transit settings are read from the conf files only, as socket is. -->
     <seal method="" socket="" shares="5" threshold="3" systemd-creds-command="" unseal-max-delay-seconds="300"
-            drain-seconds="30" zone="all-in-one" key-rotation-days="365" secret-access-retention-days="365"
+            drain-seconds="30" zone="all-in-one" key-rotation-days="365" rotate-due-keys="false" secret-access-retention-days="365"
             kms-provider="" kms-key="" kms-region="" kms-endpoint="" kms-token-endpoint="" kms-credentials=""
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
@@ -768,7 +768,7 @@
                 clients; false leaves it out for everyone, and System shows it to those who may open it. -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
                 http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append="" static-types-append="" show-version="true"
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append="" static-types-append="" show-version="true" leave-notice="false"
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 qvt-static-only="false" transfer-workers="4"
@@ -1003,8 +1003,10 @@
             passwords easier to guess, not harder). screen: a new password may not be common or breached (a list the
             server ships) nor contain a name of the account, the host or the organization (crates/moqui-core/src/user/
             screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
-            answers the organization's names as the list words. None of these stops a sign-in with a password set before. -->
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0"
+            answers the organization's names as the list words. None of these stops a sign-in with a password set before.
+            admin-reset-only: true for administrators who choose no password for anybody else: they have a reset password
+            mailed, for a new account too (docs/security/Attack-Surface-Web.md). -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0" admin-reset-only="false"
                   screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>
@@ -1035,6 +1037,24 @@
             approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
             (userId), where it limits them to organizations. -->
         <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
+        <!-- What an account's owner is told about its sign-in, in the application and by mail (docs/security/
+            Account-Notices.md). enabled: false tells nothing of it, and leaves the notice of a new device. attempt-hours: a
+            mail of a kind of suspicious attempt (a lock, a right password without its second factor, a sign-in after failed
+            attempts) goes to an account at most once in so many hours; what follows is counted and told together after them.
+            failures-before: so many failed attempts before a sign-in are told of. change-minutes: a second change of the
+            same kind (the password, the address, a factor) waits so long. prior-address-days: so long after the email address
+            changed, the one before it is told of other changes too, so whoever moves an account to their own mailbox does
+            not go on unseen; 0 to 179, 0 for the change of the address alone. address-mails-per-day: the most mails in a day
+            to one address: over all accounts for one an account was given in the last 30 days, so many accounts do not write to
+            one stranger, and from the account itself for one it has had. An address its owner verified, or proved as a second
+            factor, has no such limit, and one that is moved away from hears of that. lock-mails-per-hour: the most mails of locked
+            accounts the server sends in an hour, so whoever guesses at many accounts does not fill the relay; more wait for
+            the next hour and are told in the application at once, and with 0 there alone. reminder-days: how many days before a password, printed code, access token or SSH key
+            ends its owner is reminded, comma separated, 1 to 150; empty for never. site-service: a component's service that
+            answers the site of a customer's account (in userId; out siteName, accountUrl, resetUrl; nothing for an account
+            of this server's own applications). The attempts need login@history-store. -->
+        <account-notices enabled="true" attempt-hours="24" failures-before="3" change-minutes="15" prior-address-days="30" address-mails-per-day="8"
+                         lock-mails-per-hour="500" reminder-days="30,7,1" site-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call
@@ -1042,7 +1062,8 @@
             create/update/delete for these IDs is allowed only if the caller already has that permission (LISTENER_CONTROL
             among them: turning the listeners on and off can close every way in). A component adds
             to either list with authz child elements, privileged-group and sealed-permission, never by repeating the
-            attribute, which would replace these defaults. -->
+            attribute, which would replace these defaults. A recent-auth-job child names a service of a component's that asks
+            for a recent sign-in and also runs as a job, whose starter is then asked (docs/security/Recent-Auth.md). -->
         <authz queued-context-service="" privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
                 sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,GIT_REPOSITORY_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN,WIKI_ANY_HTML"/>
     </user-facade>
@@ -1136,6 +1157,16 @@
             requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
             them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
         <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
+        <!-- What is asked of each file a person gives the server by a form, DAV, SFTP, PASS or in a service's own form, before it is
+            kept; both are off.
+            refuse-archive-links: a zip, tar or tar.gz that holds a symbolic or hard link, cannot be read or unpacks to over
+            1 GB is refused. remove-image-metadata: a jpeg, png or webp is kept without where and when it was taken, with what and
+            by whom (EXIF, XMP, IPTC, comments); its picture, colors and the way up it is shown stay. One it cannot be taken
+            off is refused; other kinds of files are kept as they came.
+            personal-drive-max-bytes and personal-drive-max-files: the most each user's own drive (My files) may hold, also
+            when the drive's own limits are higher; empty is no limit but the drive's. -->
+        <uploads refuse-archive-links="false" remove-image-metadata="false" personal-drive-max-bytes=""
+                personal-drive-max-files=""/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
@@ -2160,6 +2191,7 @@
             distributed-cache-invalidate="false" dci-topic-factory="" query-stats="false"
             database-locale="" database-time-zone="UTC"
             rest-max-page-size="1000" screen-max-rows="100000" max-reply-bytes="1073741824"
+            csv-formula-guard="false"
             crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128"
             crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME"
             crypt-read-plain="false" crypt-read-java="false"

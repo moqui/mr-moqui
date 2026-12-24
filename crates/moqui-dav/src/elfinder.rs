@@ -839,14 +839,14 @@ impl Connector {
                     break 'put;
                 }
                 let content = other_text("content");
-                // the file's name may be any, so its text is scanned as an uploaded file was as it arrived; before the
+                // the file's name may be any, so its text is held to what an uploaded file is as it arrives; before the
                 // file is looked up, which may take a database connection
                 let file = malware::Incoming {
                     name: location.rsplit('/').next().unwrap_or_default(),
                     place: "elFinder",
                     giver: malware::Giver::Caller,
                 };
-                if let Err(refused) = malware::take(&file, content.len() as u64, &mut content.as_bytes()) {
+                if let Err(refused) = malware::take_text(&file, &content) {
                     fail(&mut response, refused.message());
                     break 'put;
                 }

@@ -801,3 +801,32 @@ fn a_command_key_ends_with_the_device_that_made_it() {
     let other = load_address(&facade, "CA2").unwrap().unwrap();
     assert!(matches!(other.key, Key::Good(_)) && other.admin_enabled);
 }
+
+/// ASVS 15.4.2: a confirmation is settled once. Of two answers to it that both read it waiting, as one line heard by two
+/// radios, only the first is told it took it, and only that one runs the command; the other changes nothing.
+#[test]
+fn a_confirmation_is_taken_once() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    made(
+        &facade,
+        CONFIRM,
+        &[
+            ("meshAdminConfirmId", Value::string("C1")),
+            ("chatAddressId", Value::string("A1")),
+            ("lineText", Value::string("cache clear")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(waiting(&facade, "A1").unwrap().len(), 1);
+    assert!(settle_confirm(&facade, "C1", "ran"));
+    assert!(!settle_confirm(&facade, "C1", "denied"));
+    let row = facade
+        .find(CONFIRM)
+        .unwrap()
+        .eq("meshAdminConfirmId", Value::string("C1"));
+    assert_eq!(row.one().unwrap().unwrap().get("outcome"), Some(&Value::string("ran")));
+}

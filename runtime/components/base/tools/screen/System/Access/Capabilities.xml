@@ -52,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="groupsParameter" from="typeof groups === 'string' ? groups : Array.from(groups || []).join(',')"/>
@@ -78,6 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="columnNotes" from="columns.filter(row => !row.canManage &amp;&amp; row.manageReason).map(row => row.manageReason)"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container style="row items-center q-col-gutter-sm q-mb-sm">
             <container style="col">
                 <label text="Capabilities" type="h5"/>
@@ -158,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <widgets>
                                 <container style="q-pa-md">
                                     <!-- hemp: tools:outline/Capabilities#edqh9 -->
-                                    <form-single name="ApplyChanges" transition="applyChanges" map="applyValues">
+                                    <form-single name="ApplyChanges" transition="applyChanges" map="applyValues" recent-auth="true">
                                         <field name="appName"><default-field><hidden/></default-field></field>
                                         <field name="groups"><default-field><hidden/></default-field></field>
                                         <field name="kind"><default-field><hidden/></default-field></field>

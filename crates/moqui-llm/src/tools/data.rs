@@ -527,7 +527,7 @@ pub(crate) fn user_now(ctx: &TurnContext<'_>) -> ZonedDateTime {
             })
         })
         .and_then(|user| crate::text_of(&user, "timeZone"))
-        .and_then(|zone| jiff::tz::TimeZone::get(&zone).ok())
+        .and_then(|zone| moqui_core::l10n::zone_by_name(&zone))
         .unwrap_or(jiff::tz::TimeZone::UTC);
     jiff::Timestamp::now().to_zoned_datetime(zone)
 }

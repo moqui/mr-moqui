@@ -20,8 +20,25 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="userAccountDetail" method="get"><default-response url="../UserAccountDetail"/></transition>
     <transition name="createUserAccount" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAccount"/>
         <default-response url="."/></transition>
+    <transition name="createUserAccountForReset" method="post"><service-call name="org.moqui.impl.UserServices.create#UserAccountForReset"/>
+        <default-response url="."/></transition>
 
+    <actions>
+        <!-- password@admin-reset-only: a new account's user gets a reset password by mail, none is chosen here -->
+        <set field="adminResetOnly" from="ec.user.loginRules.adminResetOnly"/>
+    </actions>
     <widgets>
+        <section name="CreateAccount"><condition><expression>adminResetOnly</expression></condition><widgets>
+        <container-dialog id="CreateUserAccountForResetDialog" button-text="Create User Account">
+            <label type="p" text="Administrators choose no password here: a reset password is mailed to the new user, who then chooses their own."/>
+            <form-single name="CreateUserAccountForReset" transition="createUserAccountForReset">
+                <field name="username"><default-field><text-line size="20"/></default-field></field>
+                <field name="emailAddress"><default-field title="Email"><text-line size="60"/></default-field></field>
+                <field name="userFullName"><default-field title="Full Name"><text-line size="40"/></default-field></field>
+                <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+            </form-single>
+        </container-dialog>
+        </widgets><fail-widgets>
         <container-dialog id="CreateUserAccountDialog" button-text="Create User Account">
             <!-- hemp: tools:outline/UserAccounts#eit8l -->
             <form-single name="CreateUserAccount" transition="createUserAccount">
@@ -36,6 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        </fail-widgets></section>
         <!-- hemp: tools:outline/UserAccounts#ehmjy -->
         <form-list name="UserAccountList" list="userAccountList" skip-form="true" header-dialog="true" saved-finds="true"
                 select-columns="true" show-xlsx-button="true" show-csv-button="true" show-page-size="true">

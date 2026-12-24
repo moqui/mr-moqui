@@ -105,6 +105,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="run-on-error" type="boolean" default="false">
                 <xs:annotation><xs:documentation>Run even after another rule of the same change failed.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="transaction-timeout" type="xs:positiveInteger">
+                <xs:annotation><xs:documentation>How many seconds the rule's transaction may take, 60 when not given: each rule
+                    of an event after the change (ref-update, commit, tag, post-receive) runs in one of its own. For a rule that
+                    goes through all commits of a change.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 </xs:schema>

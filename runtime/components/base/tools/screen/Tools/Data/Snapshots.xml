@@ -19,6 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="exportSnapshot" method="post" begin-transaction="false" authz-action="update">
         <actions>
+            <!-- before the job is made, whose start asks too -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 if (!entitiesToInclude) entitiesToInclude = null
                 if (entitiesToInclude != null && !Array.isArray(entitiesToInclude)) entitiesToInclude = [entitiesToInclude]
@@ -36,9 +39,11 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="baseFilename"><message>Started Export Entity Data Snapshot ${baseFilename} (Job ID ${jobRunId})</message></if>
         </actions>
         <default-response url="."/>
+        <error-response url="."/>
     </transition>
-    <!-- a snapshot holds any record, a holder's with every password hash and encrypted value: whoever takes one is asked what
-        whoever brings one is (uploadSnapshot) -->
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+    <!-- a snapshot holds any record, a holder's with every password hash and encrypted value: whoever takes one, by its export
+        or its download, is asked what whoever brings one is (uploadSnapshot) -->
     <transition name="downloadSnapshot" method="get" begin-transaction="false" read-only="true" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
@@ -184,9 +189,10 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-dialog id="ExportDialog" button-text="Export Snapshot">
             <!-- hemp: tools:outline/DataFiles#efgqh -->
-            <form-single name="ExportData" transition="exportSnapshot">
+            <form-single name="ExportData" transition="exportSnapshot" recent-auth="true">
                 <field name="entitiesToInclude"><default-field tooltip="Defaults to include all if none selected and one or more skip entities specified">
                     <drop-down allow-multiple="true" size="80">
                         <list-options list="ec.entity.getAllEntitiesInfo('fullEntityName', null, false, true)" key="${fullEntityName}"/>

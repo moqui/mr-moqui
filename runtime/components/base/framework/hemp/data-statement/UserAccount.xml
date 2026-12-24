@@ -63,6 +63,13 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="designs" ref="story/AccessControl#arjtp"/>
         <link type="implements" artifact="entity:moqui.security.UserLoginHistory"/>
     </statement>
+    <statement id="dntc4">
+        <text>User Account has the notices its user is given of attempts to sign in, of changes to what signs in and of what
+            is about to end, each with when it was told.</text>
+        <link type="designs" ref="story/SignIn#a4vnc"/>
+        <link type="implements" artifact="entity:moqui.security.AccountNotice"/>
+        <link type="implements" artifact="entity:moqui.security.AccountNoticeMail"/>
+    </statement>
     <statement id="d9m4k">
         <text>User Account someone opens for themselves can be used only once their address is verified by a
             challenge.</text>

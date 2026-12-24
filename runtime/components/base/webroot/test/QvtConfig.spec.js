@@ -64,6 +64,15 @@ feature('a forced or locked mode takes precedence over the saved choice', {
     }
 })
 
+feature('the shell asks before a link to another site only with webapp@leave-notice on', {
+    expect() {
+        assert.equal(configFor({}).leaveNotice, false)
+        const asks = configFor({}, 'true', name => name.endsWith('webapp[webroot]@leave-notice') ? 'true' : null)
+        assert.equal(asks.leaveNotice, true)
+        assert.ok(asks.labels.leaveNote.includes('{host}'))
+    }
+})
+
 // v5.0.0-13.4.6: a deployment may keep the version out of what its users see
 feature('the shell gives the version of MR Moqui unless webapp@show-version is false', {
     expect() {

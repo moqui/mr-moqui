@@ -35,8 +35,8 @@ pub(super) struct ConfCache {
     artifact: HashMap<String, HashMap<String, bool>>,
     /// `user-facade` child attributes: `(child, attribute)` to the non-empty value.
     user_facade: HashMap<(String, String), String>,
-    /// The `name`s of the `user-facade` `authz` children, by element (`sealed-permission`, `privileged-group`), in conf
-    /// order: what the components add to the attribute lists.
+    /// The `name`s of the `user-facade` `authz` children, by element (`sealed-permission`, `privileged-group`,
+    /// `recent-auth-job`), in conf order: what the components add to the attribute lists.
     authz_names: HashMap<String, Vec<String>>,
     /// `webapp` attributes: `(webapp name, attribute)` to the raw value, `${}` not yet expanded.
     webapp: HashMap<(String, String), String>,

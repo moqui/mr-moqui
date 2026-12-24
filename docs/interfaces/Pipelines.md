@@ -324,8 +324,8 @@ the image's own `/etc/passwd` may make uid 0) is refused before it starts), a re
 root with a sized tmpfs at `/tmp` (`container-tmp-mb`) and the working directory (`container-workdir`, `/workspace`)
 on a tmpfs of `container-workspace-mb` (4096; it counts toward `memoryMb`), or, when the pool sets `diskMb`, on the
 root filesystem `diskMb` sizes, which is then writable: the working directory is never unbounded. Then the pool's
-limits and network mode, the name `moqui-ci-<server id>-<jobRunId>` and the labels `moqui.ci.job`, `moqui.ci.run`
-and `moqui.ci.server`. Its environment is the server's URL, the job token and the job run's id; the job's own
+limits and network mode, the name `moqui-ci-<server id>-<jobRunId>` and the labels `moqui.ci.job`, `moqui.ci.run`,
+`moqui.ci.server` and `moqui.ci.runtime`. Its environment is the server's URL, the job token and the job run's id; the job's own
 variables and its secrets are asked for by the runner with the token, and are never in the container's definition.
 
 An image the host does not have is pulled for a trusted pool, one pull at a time a host (others go on), for at most
@@ -347,7 +347,9 @@ engine gave a volume anyway, are refused before it starts, and so is an image wi
 `memoryMb`, where nothing would bound the tmpfs.
 
 The names carry this server's id (`git-ci` `server-id`, else the public URL's host), and a removal or a cleanup
-touches only containers with this server's label, so two servers can share a host. The cleanup leaves a container
+touches only containers with this server's label, so two servers can share a host. The cleanup, which names no container, goes by the
+label of its runtime too (of the runtime directory's path, the same on every node of a cluster that has it at one place), so a second
+server with the same id on a machine loses none; and a test run cleans up nothing. The cleanup leaves a container
 made after it read which jobs run (a job that just started). The image must have a directory at the working directory
 that the user can write when `diskMb` is set, as `moqui-build` has.
 

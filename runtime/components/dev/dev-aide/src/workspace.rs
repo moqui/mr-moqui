@@ -88,6 +88,9 @@ pub(crate) struct Context {
     pub worker: bool,
     /// The worktrees of a worker's manager, each as `redirect` has them: those of its own roots too, whose branch it merges.
     pub manager: Vec<(String, String)>,
+    /// Whether a person writes, who is asked for a recent sign-in before a write of conf ([`Context::confirm_conf`]): not
+    /// an agent's session, whose writes are granted by its tier and approvals, nor work that answers for itself.
+    pub asks: bool,
 }
 
 #[cfg(test)]
@@ -114,6 +117,7 @@ impl Context {
             borrowed: Vec::new(),
             worker: false,
             manager: Vec::new(),
+            asks: false,
         };
         (ec, context)
     }
@@ -205,6 +209,7 @@ impl Context {
             borrowed: Vec::new(),
             worker: false,
             manager: Vec::new(),
+            asks: moqui_core::service::asks_a_person(),
         })
     }
 
@@ -227,6 +232,7 @@ impl Context {
             borrowed: Vec::new(),
             worker: false,
             manager: Vec::new(),
+            asks: false,
         })
     }
 
@@ -287,6 +293,33 @@ impl Context {
             Some(value) => value == "true",
             None => self.settings.allow_upstream_edits,
         }
+    }
+
+    /// Whether `resolved` of `root` is conf this server runs with, or a directory that holds some: a file of `runtime/conf`, a
+    /// component's `MoquiConf.xml`, loaded or not, or the default conf. Never in a worktree, which is not loaded.
+    pub(crate) fn is_conf(&self, root: &Root, resolved: &confine::Resolved) -> bool {
+        let path = &resolved.path;
+        root.worktree_of.is_none()
+            && (path.file_name().is_some_and(|name| name == "MoquiConf.xml")
+                || path.join("MoquiConf.xml").is_file()
+                || confine::hidden_below_full(path, self.factory.runtime_dir())
+                || moqui_core::context::conf_reload::view::files(&self.factory).is_ok_and(|files| {
+                    let real = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+                    files.iter().any(|file| real(&file.path).starts_with(path))
+                }))
+    }
+
+    /// Ask the person who writes conf ([`Context::is_conf`]) for a recent sign-in, as System › Conf does for the same files
+    /// (docs/security/Recent-Auth.md).
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal, on which the page asks and sends again.
+    pub(crate) fn confirm_conf(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
+        if self.asks && self.is_conf(root, resolved) {
+            return moqui_core::service::assert_person_confirmed();
+        }
+        Ok(())
     }
 
     /// Why the current user may not write `relative` in `root`, or `Ok` when they may.
@@ -731,6 +764,10 @@ fn get_file(
         .map(|(_, letter)| letter.to_string())
         .unwrap_or_default();
     out.insert("status".into(), Value::string(status));
+    out.insert(
+        "asksRecentAuth".into(),
+        Value::Bool(read_only.is_none() && context.asks && context.is_conf(root, &resolved)),
+    );
     out.insert("readOnly".into(), Value::Bool(read_only.is_some()));
     out.insert("readOnlyReason".into(), read_only.map_or(Value::Null, Value::string));
     out.insert(
@@ -1098,6 +1135,7 @@ fn save_checked(
     if let Some(why) = refused_save(context, root, resolved, content) {
         return Err(LibError::new(why));
     }
+    context.confirm_conf(root, resolved)?;
     let body = match endings {
         Endings::AsGiven => content.to_string(),
         Endings::File => {
@@ -1202,6 +1240,7 @@ fn create_file(
     if resolved.path.exists() {
         return Err(LibError::new(format!("{} is there already", resolved.relative)));
     }
+    context.confirm_conf(root, &resolved)?;
     let content = text(parameters, "text");
     write_atomic(&resolved.path, content.as_bytes())?;
     let hash = sha256(content.as_bytes());
@@ -1277,6 +1316,8 @@ fn rename_path(
     if to.path.exists() {
         return Err(LibError::new(format!("{} is there already", to.relative)));
     }
+    context.confirm_conf(root, &from)?;
+    context.confirm_conf(root, &to)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &to.relative)?;
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;
@@ -1364,6 +1405,7 @@ pub(crate) fn remove_path(
     if base.is_some() && before.as_deref() != base {
         return Err(LibError::new("it changed meanwhile, so it was not deleted"));
     }
+    context.confirm_conf(root, resolved)?;
     if resolved.path.is_dir() {
         std::fs::remove_dir_all(&resolved.path)
     } else {
@@ -1640,13 +1682,13 @@ fn set_upstream_edits(
 }
 
 /// `set#Setting`: an instance-wide setting of Settings (siteComponents, networkGit), for the full tier; network git in
-/// shared mode is for admins.
+/// shared mode is for admins. It asks a person for a recent sign-in, as each setting of the instance does.
 fn set_setting(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    let _context = Context::of(ec, Tier::Full)?;
+    let context = Context::of(ec, Tier::Full)?;
     let _authz = ec.disable_authz();
     let name = text(parameters, "settingName");
     if !matches!(name.as_str(), "siteComponents" | "networkGit") {
@@ -1656,6 +1698,9 @@ fn set_setting(
         return Err(LibError::new(
             "Network git on a shared dev server is enabled by an admin",
         ));
+    }
+    if context.asks {
+        moqui_core::service::assert_person_confirmed()?;
     }
     let value = text(parameters, "settingValue");
     let facade = ec.factory().entity().ok_or_else(|| LibError::new("no entity facade"))?;
@@ -2174,6 +2219,33 @@ mod tests {
         assert_eq!(crate::site::class_of("my-site"), "MySite");
         assert_eq!(crate::site::class_of("acme_corp"), "AcmeCorp");
         assert_eq!(sha256(b"").len(), 64);
+    }
+
+    /// A person is asked before conf the server runs with is written, wherever it is; not about another file, nor in a
+    /// worktree, which is not loaded; an agent's session is not asked.
+    #[test]
+    fn a_person_who_writes_conf_is_asked() {
+        let dir = std::env::temp_dir().join(format!("dev-aide-conf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut root = Context::root_at("r", &dir);
+        let (ec, mut context) = Context::of_roots(vec![root.clone()]);
+        let _entered = ec.enter();
+        let asked = |context: &Context, root: &Root, path: &str| {
+            context
+                .confirm_conf(root, &context.resolve(root, path).unwrap())
+                .is_err()
+        };
+        assert!(!asked(&context, &root, "shop/MoquiConf.xml"), "an agent's session");
+        context.asks = true;
+        assert!(asked(&context, &root, "shop/MoquiConf.xml"));
+        assert!(!asked(&context, &root, "shop/component.xml"));
+        assert!(!asked(&context, &root, "shop"), "a directory without one");
+        std::fs::create_dir_all(dir.join("shop")).unwrap();
+        std::fs::write(dir.join("shop/MoquiConf.xml"), "<moqui-conf/>").unwrap();
+        assert!(asked(&context, &root, "shop"), "a component's directory");
+        root.worktree_of = Some("main".into());
+        assert!(!asked(&context, &root, "shop/MoquiConf.xml"), "a worktree");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

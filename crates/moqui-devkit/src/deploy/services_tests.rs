@@ -52,6 +52,9 @@ fn sign_in_admin(context: &ExecutionContext, entity: &moqui_core::entity::Entity
     }
     moqui_core::user::internal_login_user("gate.admin").unwrap();
     assert!(moqui_core::user::is_in_group("ADMIN").unwrap());
+    // who they are was confirmed now, as each of these asks (docs/security/Recent-Auth.md)
+    let now = format!("{} GATE_ADMIN", moqui_core::user::now_millis());
+    moqui_core::user::set_session_attribute(moqui_core::user::LAST_AUTH, Some(&now));
 }
 
 /// MD5-5: the services record a caught error by the kind it was made with. A component no deploy loaded is a refusal

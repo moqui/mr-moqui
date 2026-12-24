@@ -26,10 +26,10 @@ fn entry(registry: &Registry, user_id: &str, resource: &str, queue: usize) -> (E
         resource: resource.to_string(),
         tx,
         overflow: Arc::new(Notify::new()),
-        notify: Arc::new(Mutex::new(HashSet::new())),
+        notify: Interests::default(),
         available,
         carbons,
-        blocked: Arc::new(Mutex::new(None)),
+        blocked: SharedBlocks::default(),
         detached: Arc::new(AtomicBool::new(false)),
     };
     registry.register(entry.clone());
@@ -162,7 +162,7 @@ fn overflow_not_notified(entry: &Entry) -> bool {
 fn a_blocked_senders_stanza_never_reaches_the_queue() {
     let registry = Registry::default();
     let (bob, mut bob_rx) = entry(&registry, "bob", "phone", 4);
-    *lock(&bob.blocked) = Some(HashSet::from(["eve@example.com".to_string()]));
+    bob.blocked.set(HashSet::from(["eve@example.com".to_string()]));
     for n in 0..10 {
         assert_eq!(
             registry.route("eve", "eve@example.com", &bob, stanza(n)),

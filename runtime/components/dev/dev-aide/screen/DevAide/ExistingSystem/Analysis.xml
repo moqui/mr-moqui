@@ -29,27 +29,27 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="story"/>
 
-    <transition name="createItem"><service-call name="org.moqui.devaide.HempServices.create#HempAnalysisItem"/>
+    <transition name="createItem" method="post"><service-call name="org.moqui.devaide.HempServices.create#HempAnalysisItem"/>
         <actions><message type="success">Description saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="updateItem"><service-call name="org.moqui.devaide.HempServices.update#HempAnalysisItem"/>
+    <transition name="updateItem" method="post"><service-call name="org.moqui.devaide.HempServices.update#HempAnalysisItem"/>
         <actions><message type="success">Description saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="deleteItem"><service-call name="org.moqui.devaide.HempServices.delete#HempItem"
+    <transition name="deleteItem" method="post"><service-call name="org.moqui.devaide.HempServices.delete#HempItem"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="restoreItem"><service-call name="org.moqui.devaide.HempServices.restore#HempItem"
+    <transition name="restoreItem" method="post"><service-call name="org.moqui.devaide.HempServices.restore#HempItem"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="addExisting"><service-call name="org.moqui.devaide.HempServices.add#HempLink"
+    <transition name="addExisting" method="post"><service-call name="org.moqui.devaide.HempServices.add#HempLink"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="removeExisting"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
+    <transition name="removeExisting" method="post"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
         <default-response url="."/><error-response url="."/></transition>
     <!-- the upstream screens and services an overlap may name, from the artifact index's search: exact ids, 20 at most
         searched, the site components' left out (the existing system is the upstream components; the service refuses one) -->
-    <transition name="artifactChoices" read-only="true">
+    <transition name="artifactChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'screen,screen-extend,form,transition,service,rest', limit: 20}).call() || {}

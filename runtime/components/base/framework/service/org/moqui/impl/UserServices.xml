@@ -97,6 +97,12 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="userId" required="true"/></out-parameters>
         <actions>
+            <!-- with password@admin-reset-only a signed-in user chooses no password for somebody else's new account; the
+                service below makes one that nobody sees -->
+            <if condition="ec.user.loginRules.adminResetOnly &amp;&amp; ec.user.userId &amp;&amp; !Array.from(ec.artifactExecution.getStack())
+                    .some(frame =&gt; frame.name === 'org.moqui.impl.UserServices.create#UserAccountForReset')">
+                <return error="true" message="Administrators choose no password here: create the account for a reset (create#UserAccountForReset), which mails its user one"/></if>
+
             <!-- see if username already in use (instead of catching on unique index) -->
             <entity-find entity-name="moqui.security.UserAccount" list="existingUaList">
                 <econdition field-name="username" ignore-case="true"/></entity-find>
@@ -109,6 +115,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
             </if>
 
+            <if condition="ipAllowed">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(null, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
+            </if>
+
             <service-call name="create#moqui.security.UserAccount" out-map="context" in-map="context"/>
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="updateOut"
                 in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify,
@@ -119,6 +130,27 @@ along with this software (see the LICENSE.md file). If not, see
                 <message public="true" type="danger">Because of password issues not creating account with username ${username}</message>
                 <return error="true" message="Removed temporary account with username ${username} for password issues"/>
             </else-if></if>
+        </actions>
+    </service>
+    <service verb="create" noun="UserAccountForReset" allow-remote="false">
+        <description>An account whose user chooses the password: create#UserAccount with a random password that nobody sees,
+            then the reset password mailed to its address (reset#Password). The one way for a signed-in user to make an
+            account where user-facade/password@admin-reset-only is true (OWASP ASVS v5.0.0-6.4.6).</description>
+        <in-parameters>
+            <parameter name="username" required="true"/>
+            <parameter name="emailAddress" required="true"><text-email/></parameter>
+            <parameter name="userFullName"/>
+            <parameter name="partyId"/>
+        </in-parameters>
+        <out-parameters><parameter name="userId" required="true"/></out-parameters>
+        <actions>
+            <!-- the ending meets whatever min-digits and min-others ask -->
+            <set field="unseen" from="ec.user.randomString(40) + '0-'.repeat(8)"/>
+            <service-call name="org.moqui.impl.UserServices.create#UserAccount" out-map="context"
+                    in-map="{username: username, emailAddress: emailAddress, userFullName: userFullName, partyId: partyId,
+                        newPassword: unseen, newPasswordVerify: unseen}"/>
+            <check-errors/>
+            <service-call name="org.moqui.impl.UserServices.reset#Password" in-map="{userId: userId}"/>
         </actions>
     </service>
     <service verb="update" noun="UserAccount">
@@ -140,7 +172,13 @@ along with this software (see the LICENSE.md file). If not, see
                 over. An empty value clears the field, so it is a change when a value is stored: clearing disabled or
                 ipAllowed re-enables an account or lifts its address rule. -->
             <set field="accountFields" from="ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')"/>
+            <!-- an address is stored with nothing around it, so that it is one account's -->
+            <if condition="emailAddress"><set field="emailAddress" from="String(emailAddress).trim()"/></if>
             <set field="changedFields" from="accountFields.changed(userAccount, context)"/>
+            <!-- one address and no list of them: what is mailed to the account goes to its user alone -->
+            <if condition="emailAddress &amp;&amp; changedFields.includes('emailAddress') &amp;&amp;
+                    !ec.resource.script('component://framework/service/org/moqui/impl/AccountMail.js').isAddress(emailAddress)">
+                <return error="true" message="Give one email address"/></if>
             <!-- The email address and the provider link (externalUserId and externalAuthFlowId: who signs in through SSO)
                 recover or take over the account: a session changes them, on its own account or as an administrator on
                 another's, only after signing in, or confirming who it is, in the last five minutes (check#AccountAction
@@ -166,6 +204,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-find entity-name="moqui.security.UserAccount" list="existingUaList">
                     <econdition field-name="emailAddress" ignore-case="true"/></entity-find>
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
+            </if>
+            <!-- the allowed addresses hold for open sessions too (OWASP ASVS v5.0.0-8.2.4): patterns a sign-in reads, the
+                caller's own address among their own, and an administrator left who can sign in (Identity.js) -->
+            <if condition="context.containsKey('ipAllowed') &amp;&amp; String(ipAllowed ?? '') !== String(userAccount.get('ipAllowed') ?? '')">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(userId, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
             </if>
 
             <service-call name="update#moqui.security.UserAccount" in-map="context"/>
@@ -246,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- Every refusal of the old password answers passwordUpdatePublicMsg and takes as long as a wrong password:
                 checkOldPassword with no user burns the same argon2 verify (SEC-WEB-02). It asks the account's ipAllowed too,
                 as a sign-in does. -->
-            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword)</script>
+            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword, userId || username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             <set field="userId" from="userAccount.get('userId')"/>
             <set field="username" from="userAccount.get('username')"/>
@@ -258,6 +302,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="adminPath">
                 <set field="heldBeyond" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').heldBeyond(userId)"/>
                 <if condition="heldBeyond"><return error="true" message="${heldBeyond}: its password is not yours to set"/></if>
+                <!-- nor any other's where password@admin-reset-only is true (OWASP ASVS v5.0.0-6.4.6) -->
+                <if condition="ec.user.loginRules.adminResetOnly">
+                    <return error="true" message="Administrators choose no password here: send the account its reset password instead"/></if>
                 <!-- and only after the administrator signed in, or confirmed who they are, in the last five minutes
                     (require#RecentAuth, which a caller with authorization disabled passes), so a stolen session sets no
                     password; the browser's form asks and sends again on X-Moqui-Reauth -->
@@ -269,7 +316,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!adminPath &amp;&amp; ((userAccount.get('disabled') == 'Y' &amp;&amp; !userAccount.get('disabledDateTime')) ||
                     (userAccount.get('terminateDate') &amp;&amp; ec.user.timestampMillis(userAccount.get('terminateDate')) &lt; ec.user.timestampMillis(ec.user.nowTimestamp)))">
                 <log level="warn" message="Password change refused for closed account ${userId}"/>
-                <script>ec.user.checkOldPassword(null, oldPassword)</script>
+                <script>ec.user.checkOldPassword(null, oldPassword, username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
             <if condition="!adminPath">
@@ -319,7 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
                         is given, one check of the user runs at a time, a wrong password counts as a failed login and
                         every refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02). So the second factor's
                         message below answers only a caller who passed the gate with the right password. -->
-                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword)"/>
+                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword, username)"/>
                     <if condition="!proof">
                         <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
@@ -339,11 +386,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </if>
 
                 <!-- The proof stands on the account as it was read above. Its row is held from here until the change is
-                    stored: a password set, or an end of the account's access, that came meanwhile ends this change too. -->
+                    stored: a password set, or an end of the account's access, that came meanwhile ends this change too. So
+                    one proof makes one change: of two at once on the same password, the second waits here and is refused. -->
                 <entity-find-one entity-name="moqui.security.UserAccount" value-field="accountNow" for-no-key-update="true">
                     <field-map field-name="userId"/></entity-find-one>
-                <if condition="['passwordSetDate', 'accessEndedDate'].some(name =&gt;
-                        ec.user.timestampMillis(accountNow?.get(name)) !== ec.user.timestampMillis(userAccount.get(name)))">
+                <if condition="accountNow == null || ['passwordSetDate', 'accessEndedDate'].some(name =&gt;
+                        ec.user.timestampMillis(accountNow.get(name)) !== ec.user.timestampMillis(userAccount.get(name)))">
                     <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             </if>
 
@@ -1173,8 +1221,10 @@ along with this software (see the LICENSE.md file). If not, see
             </service-call>
             <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
 
-            <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent -->
-            <if condition="userAccount.get('emailAddress') &amp;&amp; userAccount.get('emailAddress') != emailAddress">
+            <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
+                the first code to one just added needs none where that it was added is told by mail (AccountNotice.js) -->
+            <if condition="userAccount.get('emailAddress') &amp;&amp; userAccount.get('emailAddress') != emailAddress &amp;&amp;
+                    !(userAuthcFactor.get('needsValidation') == 'Y' &amp;&amp; ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').tellsByMail())">
                 <service-call name="org.moqui.mail.EmailServices.send#EmailTemplate" async="true">
                     <field-map field-name="emailTemplateId" value="ADDED_EMAIL_AUTHC_FACTOR"/>
                     <field-map field-name="toAddresses" from="userAccount.get('emailAddress')"/>
@@ -1270,14 +1320,13 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="create" noun="UserAuthcFactorEmail">
-        <description>Creates a UserAuthcFactor entry for email</description>
+        <description>Creates a UserAuthcFactor entry for email. The address is a second factor, and shown to be the user's, once a
+            code sent to it was given back (needsValidation N); a caller never says so.</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
             <parameter name="fromDate" type="Timestamp" default="ec.user.nowTimestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
-            <parameter name="factorTypeEnumId" default-value="UafEmail"/>
             <parameter name="factorOption" required="true"><text-email/></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1295,6 +1344,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="userAuthcFactorCount" from="userFactorList.filter(factor =&gt; factor.factorOption == factorOption).length"/>
             <if condition="userAuthcFactorCount == 0"><then>
                 <!-- If there are no UserAuthcFactor entries for this user with the same email, create the UserAuthcFactor. -->
+                <set field="factorTypeEnumId" value="UafEmail"/><set field="needsValidation" value="Y"/>
                 <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
                 <!-- don't send code email on create, do it manually if needed from UI:
                 <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId}" out-map="context"/> -->
@@ -1306,14 +1356,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="create" noun="UserAuthcFactorSms">
         <description>Creates a UserAuthcFactor entry for SMS; refused while user-facade/login@phone-codes is false. The number is
-            a second factor once a code sent to it was given back (needsValidation N).</description>
+            a second factor once a code sent to it was given back (needsValidation N); a caller never says so.</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
             <parameter name="fromDate" type="Timestamp" default="ec.user.nowTimestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
-            <parameter name="factorTypeEnumId" default-value="UafSms"/>
             <parameter name="factorOption" required="true"><matches regexp="^\+?\d[-\. \d]*\d\d$" message="Please enter a valid phone number"/></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1330,6 +1378,7 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-find>
             <set field="userAuthcFactorCount" from="userFactorList.filter(factor =&gt; factor.factorOption == factorOption).length"/>
             <if condition="userAuthcFactorCount == 0"><then>
+                <set field="factorTypeEnumId" value="UafSms"/><set field="needsValidation" value="Y"/>
                 <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
             </then><else>
                 <return error="true" message="Entry already exists for ${factorOption}"/>
@@ -1343,7 +1392,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId" required="true"/>
             <parameter name="thruDate" type="Timestamp"><description>No end when empty. An end given here ends the
                 factor for good: with no other, the password alone signs in after it.</description></parameter>
-            <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1353,6 +1401,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <set field="factorTypeEnumId" value="UafTotp"/>
+            <set field="needsValidation" value="Y"/>
             <set field="fromDate" from="ec.user.nowTimestamp"/>
             <set field="factorOption" from="ec.user.totpSecret()"/>
             <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
@@ -1384,7 +1433,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <service-call name="org.moqui.impl.UserServices.create#UserAuthcFactorTotp"
                                   in-map="{userId: userId, thruDate: thruDate}" out-map="userFactor"/>
                     <set field="factorOption" from="userFactor.factorOption"/>
-                    <set field="needsValidation" from="userFactor.needsValidation"/>
+                    <set field="needsValidation" value="Y"/>
                 </then><else>
                     <!-- If this service is called and a factorId is specified, get the userFactor from the database -->
                     <entity-find-one entity-name="moqui.security.UserAuthcFactor" value-field="userFactor">

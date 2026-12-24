@@ -38,6 +38,8 @@ function serviceUser(username, fullName, group) {
 
 feature("the walk's presenter profile, its two service users and its scripted model exist", {
     when() {
+        // an administrator's to give, with authorization off too (admin/GrantGuard.js)
+        login("john.doe")
         ensure("moqui.security.UserGroup", {userGroupId: VIEW_GROUP}, {description: "Presenter walk: views BasicComms"})
         ensure("moqui.security.ArtifactAuthz", {artifactAuthzId: VIEW_GROUP}, {userGroupId: VIEW_GROUP,
             artifactGroupId: "BASIC_COMMS", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})

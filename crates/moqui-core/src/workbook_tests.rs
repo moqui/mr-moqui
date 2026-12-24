@@ -60,6 +60,38 @@ fn typed_cells_on_two_sheets_are_read_back_by_another_reader() {
     assert_eq!(notes.get_value((1, 2)), Some(&Data::String("two\nlines".to_string())));
 }
 
+/// v5.0.0-1.2.10 (docs/security/proofs/V1-Encoding-and-Sanitization.md): a text like a formula has Excel's quote mark, so
+/// that it stays a text when a person edits its cell; the text itself is as given, a plain one has no mark, and the rest of
+/// the style is kept. It does not prove what a spreadsheet other than Excel does with the mark.
+#[test]
+fn a_text_like_a_formula_has_the_quote_mark_and_reads_back_as_it_was() {
+    let mut book = WorkbookWriter::new().unwrap();
+    let bold = book.style(&CellStyle {
+        bold: true,
+        ..CellStyle::default()
+    });
+    let sheet = book.add_sheet("Notes").unwrap();
+    for (row, text) in (1..).zip(["=HYPERLINK(\"http://x\")", "@SUM(A1)", "plain", "-12.50"]) {
+        book.text(sheet, row, 1, text, bold).unwrap();
+    }
+    let model = open_xlsx(&book.to_xlsx().unwrap(), "notes").unwrap();
+    let cell = |row: i32| {
+        let style = model.get_style_for_cell(0, row, 1).unwrap();
+        (
+            model.get_localized_cell_content(0, row, 1).unwrap(),
+            style.quote_prefix,
+            style.font.b,
+        )
+    };
+    assert_eq!(cell(3), ("plain".to_string(), false, true));
+    assert!(!cell(4).1, "a plain number is no formula");
+    for (row, text) in [(1, "=HYPERLINK(\"http://x\")"), (2, "@SUM(A1)")] {
+        let (content, quoted, bold) = cell(row);
+        assert_eq!(content.trim_start_matches('\''), text);
+        assert!(quoted && bold, "{text}");
+    }
+}
+
 #[test]
 fn a_written_workbook_opens_in_the_engine_and_calculates() {
     let mut book = WorkbookWriter::new().unwrap();

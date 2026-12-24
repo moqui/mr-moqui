@@ -1,7 +1,8 @@
 // Entity data export (screen/Tools/Data/Export.xml, EntityExport): its filter is a JSON object of field values, parsed
 // and never evaluated, since an expression there ran as a server script with the caller's ec (plans/archive/Security-Review.md
 // SEC-TLS-01). The transition is not read-only, so a GET with URL parameters does not run it: the client check of that
-// is in framework/test/client/SecurityScreens.spec.js.
+// is in framework/test/client/SecurityScreens.spec.js. The two lists of any entity, Browse's and a data view's, are exports
+// too as a file or with no page limit (docs/security/Recent-Auth.md).
 // Run: ./moq test tools --spec EntityExport
 const marker = "runtime://tmp/EntityExportSpec.ran"
 const ran = () => !!ec.resource.getLocationReference(marker)?.getExists()
@@ -75,6 +76,7 @@ feature("a snapshot is named by what it holds, and a full one is its holders'", 
         const made = ["SpecSnapPart.zip", "SpecSnapPart-partial.zip", "SpecSnapFull.zip", "SpecSnapFull-partial.zip"]
         const exportAs = (username, baseFilename) => {
             ec.user.internalLoginUser(username)
+            signedInAgo()
             const was = ec.artifactExecution.disableAuthz()
             try {
                 ec.service.sync().name("org.moqui.impl.EntityServices.export#EntityDataSnapshot")
@@ -106,6 +108,56 @@ feature("a snapshot is named by what it holds, and a full one is its holders'", 
     },
 })
 
+feature("a list of any entity as a file, or with no page limit, is for who signed in a moment ago", {
+    when() {
+        const view = "SpecExportView"
+        const sys = (run) => {
+            const was = ec.artifactExecution.disableAuthz()
+            try { return run() } finally { if (!was) ec.artifactExecution.enableAuthz() }
+        }
+        const entities = ["DbViewEntityAlias", "DbViewEntityMember", "DbViewEntity"].map((name) => "moqui.entity.view." + name)
+        sys(() => {
+            const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
+            make(entities[2], { dbViewEntityName: view, packageName: "spec" })
+            make(entities[1], { dbViewEntityName: view, entityAlias: "MASTER", entityName: "moqui.basic.Uom" })
+            for (const fieldAlias of ["uomId", "description"])
+                make(entities[0], { dbViewEntityName: view, fieldAlias, entityAlias: "MASTER", fieldName: fieldAlias })
+        })
+        const render = (path, parameters, mode) => {
+            const { output, errorMessages } = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode(mode)
+                .render("Data/" + path, parameters, null)
+            ec.message.clearAll()
+            return { output: String(output), told: Array.from(errorMessages || []).join(" ") }
+        }
+        const uom = { uomId: "WT_kg" }
+        const files = () => ({
+            list: render("Browse/AutoFind", { aen: "moqui.basic.Uom", ...uom, pageNoLimit: "true" }, "csv"),
+            view: render("Views/ViewDbView", { dbViewEntityName: view, ...uom }, "csv"),
+        })
+        try {
+            signedInAgo(6)
+            const stale = files()
+            const unlimited = render("Browse/AutoFind", { aen: "moqui.basic.Uom", ...uom, pageNoLimit: "true" }, "html")
+            const rows = render("Browse/AutoFind/actions/ListEntityValue", { aen: "moqui.basic.Uom", ...uom, pageNoLimit: "true" }, "html")
+            const page = render("Browse/AutoFind", { aen: "moqui.basic.Uom", ...uom }, "html")
+            signedInAgo()
+            return { stale, unlimited, rows, page, recent: files() }
+        } finally {
+            sys(() => entities.forEach((entity) => ec.entity.find(entity).condition("dbViewEntityName", view).deleteAll()))
+        }
+    },
+    then({ stale, unlimited, rows, page, recent }) {
+        const asked = ({ output, told }) => told.includes("Confirm it is you") && !output.includes("WT_kg")
+        asked(stale.list) && asked(stale.view)
+        asked(unlimited) && asked(rows)
+        recent.list.told + recent.view.told + page.told == ""
+        recent.list.output.includes("WT_kg") && recent.view.output.includes("WT_kg")
+        page.output.includes("WT_kg")
+        // the browser asks before it follows the two links of the list
+        page.output.match(/<a [^>]*renderMode=(?:csv|xlsx)[^>]*>/g).filter((link) => link.includes("data-recent-auth")).length == 2
+    },
+})
+
 // SEC-DAT-89: a snapshot import restores any record, so it needs the sealed
 // ADMIN_BACKUP_DOWNLOAD (an ADMIN without it is refused before anything is read); john.doe holds it
 feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
@@ -125,6 +177,7 @@ feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
         } finally { if (!was) ec.artifactExecution.enableAuthz() }
         const importAs = (username) => {
             ec.user.internalLoginUser(username)
+            signedInAgo()
             try {
                 ec.service.sync().name("org.moqui.impl.EntityServices.import#EntityDataSnapshot")
                     .parameters({zipFilename: "NoSuchSpecSnapshot.zip"}).disableAuthz().call()

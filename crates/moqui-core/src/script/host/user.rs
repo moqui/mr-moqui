@@ -79,7 +79,7 @@ pub(super) static USER: HostClass = HostClass {
         method!(
             "ec.user",
             "checkOldPassword",
-            [OptNullableText, OptNullableText],
+            [OptNullableText, OptNullableText, OptNullableText],
             None,
             check_old_password
         ),
@@ -166,6 +166,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
         method!("ec.user", "loginKeyId", [], None, leaf, login_key_id),
         method!("ec.user", "agentId", [], None, leaf, agent_id),
+        method!("ec.user", "agentAtWork", [], None, leaf, agent_at_work),
         method!("ec.user", "loginRules", [], login_rules),
         method!("ec.user", "initialAdminLocal", [], None, leaf, initial_admin_local),
     ],
@@ -430,7 +431,7 @@ fn default_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
 fn set_time_zone(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let zone = call.opt_text(0).filter(|zone| !zone.trim().is_empty());
     if let Some(zone) = zone.as_deref() {
-        if jiff::tz::TimeZone::get(zone).is_err() {
+        if crate::l10n::zone_by_name(zone).is_none() {
             return Err(HostError::message(format!("Time zone {zone} is not known")));
         }
     }
@@ -567,6 +568,12 @@ fn agent_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(agent.into())
 }
 
+/// `agentAtWork`: [`crate::user::withhold::agent_at_work`], `agentId` and, as `_NA_`, a session narrowed for an agent that
+/// is not named.
+fn agent_at_work(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::user::withhold::agent_at_work().into())
+}
+
 fn has_permission(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let permission = call.text_or_empty(0);
     crate::user::has_permission(&permission)
@@ -692,6 +699,7 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
         history_limit,
         email_expire_hours,
         email_require_change,
+        admin_reset_only,
         sent_code_minutes,
         sent_codes_per_hour,
         phone_codes,
@@ -702,6 +710,7 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
     map.insert("historyLimit".to_string(), Value::I64(history_limit));
     map.insert("emailExpireHours".to_string(), Value::I64(email_expire_hours));
     map.insert("emailRequireChange".to_string(), Value::Bool(email_require_change));
+    map.insert("adminResetOnly".to_string(), Value::Bool(admin_reset_only));
     map.insert("sentCodeMinutes".to_string(), Value::I64(sent_code_minutes));
     map.insert("sentCodesPerHour".to_string(), Value::I64(sent_codes_per_hour));
     map.insert("phoneCodes".to_string(), Value::Bool(phone_codes));
@@ -717,14 +726,14 @@ fn hash_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `getCredentialsMatcher(hashType, base64).doCredentialsMatch`: `plain` against a stored hash, argon2 or a legacy
 /// digest. An empty stored hash never matches.
-/// `ec.user.checkOldPassword(userId, oldPassword)`: the old password of a password change, behind the login gate
-/// ([`crate::user::check_old_password`]): what it is, `password` or `resetPassword`, or null when refused. A null or
-/// unknown `userId` is refused after the same work as a wrong password.
+/// `ec.user.checkOldPassword(userId, oldPassword, givenName)`: the old password of a password change, behind the login
+/// gate ([`crate::user::check_old_password`]): what it is, `password` or `resetPassword`, or null when refused. A null or
+/// unknown `userId` is refused after the same work as a wrong password, `givenName` being what the caller named it by.
 fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = call.text_or_empty(0);
     let old_password = call.text_or_empty(1);
     text_or_null(
-        crate::user::check_old_password(&user_id, &old_password)
+        crate::user::check_old_password(&user_id, &old_password, &call.text_or_empty(2))
             .map(|proof| proof.map(|proof| proof.as_str().to_string())),
     )
 }
@@ -1097,7 +1106,7 @@ fn session_time_zone_name() -> String {
         .ok()
         .flatten()
         .map(|name| name.trim().to_string())
-        .filter(|name| jiff::tz::TimeZone::get(name).is_ok())
+        .filter(|name| crate::l10n::zone_by_name(name).is_some())
         .unwrap_or_else(crate::l10n::server_time_zone_name)
 }
 

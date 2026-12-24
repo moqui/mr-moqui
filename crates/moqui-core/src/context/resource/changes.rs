@@ -552,6 +552,25 @@ impl ResourceFacade {
                 .db_resource_tree_size(location, walk)
                 .map_err(Error::from);
         }
+        self.tree_total(location, walk, |stat| stat.size)
+    }
+
+    /// How many files are under a location (1 for a file), for a quota: an error past [`SizeWalk::MAX_ENTRIES`] files and
+    /// directories. The placeholder that keeps an empty folder of a git drive counts as one.
+    pub fn tree_file_count(&self, location: &str) -> Result<u64, Error> {
+        let location = strip_hash(location);
+        let walk = &mut SizeWalk::default();
+        if self.provider(location)?.is_none() && scheme_of(location) == "dbresource" {
+            return self
+                .db_facade()?
+                .db_resource_file_count(location, walk)
+                .map_err(Error::from);
+        }
+        self.tree_total(location, walk, |_| 1)
+    }
+
+    /// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
+    fn tree_total(&self, location: &str, walk: &mut SizeWalk, of: impl Fn(&ResourceStat) -> u64) -> Result<u64, Error> {
         let mut total = 0u64;
         let mut pending = vec![(location.to_string(), 0usize)];
         while let Some((location, depth)) = pending.pop() {
@@ -560,7 +579,7 @@ impl ResourceFacade {
                 continue;
             };
             if stat.is_file {
-                total = total.saturating_add(stat.size);
+                total = total.saturating_add(of(&stat));
             } else if depth <= 64 {
                 pending.extend(
                     self.list(&location)?

@@ -142,7 +142,8 @@ along with this software (see the LICENSE.md file). If not, see
             that ends at total joins the file (complete true); the attachment services take it by uploadId. A chunk of a
             complete upload changes nothing (complete true). A total other than the upload's, or a chunk past it, is an
             error. With a malware scanner set (resource-facade/malware-scan) the joined file is scanned before the upload is
-            complete, outside any transaction: one that is refused is an error, and the upload is gone. While the scanner does
+            complete, outside any transaction: one that is refused is an error, and the upload is gone, as for one that the
+            settings of resource-facade/uploads refuse. While the scanner does
             not answer the upload is kept, not complete, and unscanned says so: any chunk of it sent again has it scanned again.
 
             Limits: a chunk other than the last is at least client-sync@upload-min-chunk-bytes (256 KB by default); a user has at
@@ -182,13 +183,16 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(scanned.message)
                 return
             }
+            // what is to be kept in its place: a picture without its metadata
+            if (scanned.content) ec.resource.getLocationReference(`${kept.toScan.storeLocation}/file`).putBytes(scanned.content)
             ec.entity.makeValue('moqui.basic.client.ClientUpload').setAll(key).set('completedDate', ec.user.nowTimestamp).update()
             complete = true
         ]]></script></actions>
     </service>
     <service verb="keep" noun="UploadChunk" allow-remote="false">
         <description>Internal, for upload#Chunk, which has the rules: keep the chunk, and join the file with the last one. toScan is
-            the upload whose joined file waits for the malware scan, while a scanner is set: it is not complete yet.</description>
+            the upload whose joined file waits for MalwareServices.scan#File, while that asks anything of a file: it is not
+            complete yet.</description>
         <in-parameters>
             <parameter name="uploadId" required="true"/>
             <parameter name="offset" type="Long" required="true"/>
@@ -227,7 +231,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (row && Number(row.totalSize) !== size) { ec.message.addError(ec.resource.expand('The upload ${uploadId} is of another file', '', {uploadId: uploadId})); return }
             if (row && row.completedDate != null) { received = Number(row.receivedSize); complete = true; return }
             received = row ? Number(row.receivedSize || 0) : 0
-            const scans = !!ec.factory.getConfValue('resource-facade/malware-scan@address')
+            // the whole file is held to the rules for what arrives, and scanned: a chunk is no archive and no picture
+            const scans = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js').isOn()
             const waiting = (upload) => ({storeLocation: String(upload.storeLocation), fileName: upload.fileName, contentType: upload.contentType})
             // joined, and not scanned when it was
             if (row && received === size) {
@@ -345,7 +350,8 @@ along with this software (see the LICENSE.md file). If not, see
             location = `${row.storeLocation}/file`
             fileName = row.fileName || 'file'
             contentType = row.contentType || 'application/octet-stream'
-            fileSize = Number(row.totalSize || 0)
+            // a picture whose metadata was taken off is smaller than what was sent
+            fileSize = Number(ec.resource.getLocationReference(location).getSize())
         ]]></script></actions>
     </service>
 

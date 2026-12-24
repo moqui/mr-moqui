@@ -899,7 +899,11 @@ impl Node<'_> {
                     self.answer("Not run.", false, Some(&user.user_id));
                     return true;
                 }
-                settle_confirm(self.facade, &confirm.confirm_id, "ran");
+                // of two answers at once, as one heard by two radios, one runs it
+                if !settle_confirm(self.facade, &confirm.confirm_id, "ran") {
+                    self.refuse(user, "confirm", "it was answered already");
+                    return true;
+                }
                 self.audit(Some(user), "confirmed", 0);
                 Node {
                     confirmed: true,
@@ -1089,7 +1093,7 @@ impl Node<'_> {
         // the prompt's place rule, decided when the line was sent (queue#NodeLine): an XMPP client, an API key or a
         // scheduled send has no request that meets it; a bridged line has its admin session instead
         if !self.place && !admin_session {
-            refuse("not from a place the command line is open to");
+            refuse("not from a place or a session the command line is open to");
             return;
         }
         let call = CommandLineCall {

@@ -25,7 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
     server can restart for this user (a dev instance, restart#Server), Load, Deploy and Update also have a choice that
     restarts the server right after. Load Data loads a loaded component's data files again (load#ComponentData). A
     working clone with changes asks again before Remove sets it aside. Deploying needs the sealed COMPONENT_DEPLOY
-    permission, and on a production instance moqui_conf__component_deploy__enabled=true. -->
+    permission, and on a production instance moqui_conf__component_deploy__enabled=true; Load, Load Data, Deploy, Update
+    and Remove, a sign-in in the last five minutes too (docs/security/Recent-Auth.md). -->
 <!-- hemp: tools:outline/Components -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Components" default-menu-index="20" default-menu-group="Server" menu-image="sym_o_extension" menu-image-type="icon">
@@ -114,6 +115,8 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+
     <parameter name="dataName"/>
     <parameter name="dirtyName"/>
     <parameter name="dirtyChanges"/>
@@ -165,6 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-box><box-header title="Found in a Component Directory"/><box-body>
             <section name="FoundSection" condition="foundList.length > 0"><widgets>
                 <!-- hemp: tools:outline/Components#ej3l3 -->
@@ -208,7 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <section name="LoadSection" condition="refusalList.length == 0"><widgets>
                     <!-- hemp: tools:outline/Components#eavu9 -->
-                    <form-single name="LoadForm" transition="loadComponent">
+                    <form-single name="LoadForm" transition="loadComponent" recent-auth="true">
                         <field name="componentName"><default-field><hidden default-value="${preview.component}"/></default-field></field>
                         <field name="dataTypes"><default-field title="Data to load"
                                 tooltip="Data files that declare no type load with any choice; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
@@ -250,12 +254,12 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="restartNeeded"><default-field title="Restart needed"><display/></default-field></field>
                     <field name="dataTypeText"><default-field title="Data files"><display/></default-field></field>
                     <field name="deployLink"><default-field title="">
-                        <link url="deployComponent" text="Deploy" link-type="hidden-form-link" btn-type="primary" condition="!refusals"
+                        <link url="deployComponent" text="Deploy" link-type="hidden-form-link" recent-auth="true" btn-type="primary" condition="!refusals"
                                 confirmation="Deploy ${componentName} now and load its ${stagedTypes || 'seed, seed-initial and install'} data?">
                             <parameter name="componentName"/><parameter name="mode" value="now"/><parameter name="dataTypes" from="stagedTypes"/></link>
-                        <link url="deployComponent" text="At Next Start" link-type="hidden-form-link" condition="!refusals">
+                        <link url="deployComponent" text="At Next Start" link-type="hidden-form-link" recent-auth="true" condition="!refusals">
                             <parameter name="componentName"/><parameter name="mode" value="restart"/><parameter name="dataTypes" from="stagedTypes"/></link>
-                        <link url="deployComponent" text="Deploy and Restart" link-type="hidden-form-link" condition="!refusals &amp;&amp; restartAllowed"
+                        <link url="deployComponent" text="Deploy and Restart" link-type="hidden-form-link" recent-auth="true" condition="!refusals &amp;&amp; restartAllowed"
                                 confirmation="Deploy ${componentName} and restart the server now? Sessions are lost; it loads at the start, with its data.">
                             <parameter name="componentName"/><parameter name="mode" value="restart-now"/><parameter name="dataTypes" from="stagedTypes"/></link>
                         <link url="discardDeploy" text="Discard" link-type="hidden-form-link" btn-type="danger">
@@ -272,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-list name="DirtyList" list="dirtyList" skip-form="true">
                     <field name="text"><default-field title="Change"><display/></default-field></field>
                 </form-list>
-                <link url="removeComponent" text="Remove Anyway" link-type="hidden-form" btn-type="danger"
+                <link url="removeComponent" text="Remove Anyway" link-type="hidden-form" recent-auth="true" btn-type="danger"
                         parameter-map="{componentName: dirtyName, confirmDirty: 'true'}"/>
                 <link url="." text="Cancel" link-type="anchor"/>
             </box-body></container-box>
@@ -281,7 +285,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="DataSection" condition="dataComponent"><widgets>
             <container-box><box-header title="Load Data of ${dataComponent}"/><box-body>
                 <!-- hemp: tools:outline/Components#emlhu -->
-                <form-single name="LoadDataForm" transition="loadData">
+                <form-single name="LoadDataForm" transition="loadData" recent-auth="true">
                     <field name="componentName"><default-field><hidden default-value="${dataComponent}"/></default-field></field>
                     <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                         <text-line size="40" default-value="seed"/></default-field></field>
@@ -306,14 +310,14 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="removeLink"><default-field title="">
                         <link url="checkUpdate" text="Check for Update" link-type="hidden-form-link"
                                 condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed'"><parameter name="componentName"/></link>
-                        <link url="updateComponent" text="Update" link-type="hidden-form-link" condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed'"
+                        <link url="updateComponent" text="Update" link-type="hidden-form-link" recent-auth="true" condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed'"
                                 confirmation="Update ${componentName} to the head of ${branch} and load its changed seed data?">
                             <parameter name="componentName"/></link>
-                        <link url="updateComponent" text="Update and Restart" link-type="hidden-form-link"
+                        <link url="updateComponent" text="Update and Restart" link-type="hidden-form-link" recent-auth="true"
                                 condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed' &amp;&amp; restartAllowed"
                                 confirmation="Update ${componentName}, then restart the server for the changes that wait for a restart? Sessions are lost.">
                             <parameter name="componentName"/><parameter name="mode" value="restart-now"/></link>
-                        <link url="removeComponent" text="Remove" link-type="hidden-form-link" btn-type="danger"
+                        <link url="removeComponent" text="Remove" link-type="hidden-form-link" recent-auth="true" btn-type="danger"
                                 condition="statusId != 'DcpRemoved'"
                                 confirmation="Leave ${componentName} out at the next start? Its directory is moved aside; its tables and data stay.">
                             <parameter name="componentName"/></link>

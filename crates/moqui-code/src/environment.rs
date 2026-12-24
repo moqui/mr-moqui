@@ -21,6 +21,7 @@
 
 use std::path::Path;
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -102,7 +103,12 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
     row.set("settingKey", Value::string(ID_SETTING));
     row.set("preferenceValue", Value::string(&id));
     row.set("changedDate", crate::support::stamp(crate::support::now_millis()));
-    if let Err(err) = row.create(facade) {
+    let created = {
+        // the server's own row, as the reads above: the caller may be a socket's user, who has no authorization for it
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create(facade)
+    };
+    if let Err(err) = created {
         // another node stored one first
         if let Some(stored) = read_row()? {
             write_file(runtime, &stored);

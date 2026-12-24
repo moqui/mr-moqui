@@ -64,7 +64,7 @@ use gix::ObjectId;
 use super::store::{GitStore, RefEdit, RefOutcome};
 use super::{GitProvider, Repo, RepositoryKind, GIT_ARTIFACT_TYPE};
 use crate::{events, revwalk};
-use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{AgentOrigin, Error, ExecutionContext, ExecutionContextFactory};
 use moqui_core::service::RequestPool;
 use moqui_lib::object::Value;
 
@@ -424,6 +424,9 @@ enum Refusal {
 /// What a request with no credentials is told, whatever the reason: nothing of the answer tells a repository that is
 /// not there from one the request may not view, or from a push.
 const LOG_IN: &str = "log in to reach this repository";
+
+/// The push option of a push that an agent made in its user's name: what its rules do is then an agent's work.
+pub const AGENT_OPTION: &str = "moqui-agent";
 
 /// The `Retry-After` seconds of a [`Refusal::Busy`].
 const BUSY_RETRY_SECONDS: u64 = 5;
@@ -1252,6 +1255,20 @@ impl Session<'_> {
                 return Err(err);
             }
         };
+        // an agent's push says so (Dev AIDE's do): it can only take from what the user's own push may do
+        if request.options.iter().any(|option| option == AGENT_OPTION) {
+            ExecutionContext::with_current(|ec| {
+                if ec.agent_origin().is_none() {
+                    ec.set_agent_origin(Some(AgentOrigin {
+                        agent_id: "_NA_".to_string(),
+                        run_id: None,
+                        withheld: None,
+                        floor_scope: None,
+                        mesh_session: None,
+                    }));
+                }
+            });
+        }
         if let Some(reason) = Some(viewer)
             .filter(|viewer| *viewer)
             .and_then(|_| self.provider.review_refusals_over())

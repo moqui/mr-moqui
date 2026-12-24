@@ -87,6 +87,7 @@ pub(crate) fn match_rules_with(facade: &EntityFacade, entity_name: &str, operati
 pub fn is_security_check(actions: &str) -> bool {
     actions.contains("UserSecurityChecks.assert")
         || actions.contains("component://framework/service/org/moqui/admin/GrantGuard.js")
+        || actions.contains("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
 }
 
 /// Whether a rule runs under a load's switch that turns entity ECA rules off ([`crate::entity::WriteSwitches`]): a

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What an account's owner is told about its sign-in (docs/security/Account-Notices.md; OWASP ASVS v5.0.0-6.3.5, 6.3.7,
+    6.4.5): every service is an operation of AccountNotice.js, which has the rules and the reasons. None is remote, and no
+    group is authorized to call one, so nobody asks for a notice to another account. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="note" noun="SignIn" authenticate="anonymous-all" allow-remote="false">
+        <description>What the rule UserLoginHistoryNotice asks once a sign-in attempt's history row is written: a lock, a right
+            password that waits for its second factor, and a sign-in after several failed attempts are noted, to be told
+            after the commit; the second only when no sign-in the same way followed within ten minutes. noted is false for
+            a sign-in with nothing to say of its attempts, whose device may still be a new one (notify#NewDeviceSignIn).</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="visitId"/>
+            <parameter name="successfulLogin"/>
+            <parameter name="resultEnumId"/>
+            <parameter name="failedBefore" type="Integer"/>
+            <parameter name="signedInSession"/>
+            <parameter name="clientIpAddress"/>
+            <parameter name="clientUserAgent"/>
+        </in-parameters>
+        <out-parameters><parameter name="noted" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('noteSignIn', {userId, visitId, successfulLogin, resultEnumId, failedBefore, signedInSession, clientIpAddress, clientUserAgent}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="note" noun="Change" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>What the rules of a changed sign-in detail ask in the transaction of the change: write#Change once it is
+            committed, as nobody, whoever made the change and whatever they renamed. It reads and writes nothing
+            itself.</description>
+        <in-parameters><parameter name="change" type="Map" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('noteChange', change))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="write" noun="Change" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>Write the notices of a committed change ({userId, eventDate, visitId, byUserId, notices}), in a transaction of
+            their own of a few seconds at most, so that one that cannot be written undoes nothing and a lock holds up nobody for
+            long: what was not told is logged as an error. Of an account nobody used yet none.</description>
+        <in-parameters><parameter name="change" type="Map" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('writeChange', change))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="send" noun="AccountNotices" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>Tell an account's owner what is due: in the application, and by mail to the account's address, for a changed
+            detail to every address shown to be the owner's and for some time to the one before a changed address. At most one
+            mail of a kind in its period. Called after the commit of what happened, by a worker, and by the job for what
+            waited; an address whose mail failed is tried three times, whatever the others did.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('send', {userId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="run" noun="AccountNotices" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>send#AccountNotices for each account with a notice that waited for its time or a mail to try again
+            (ServiceJob account_notices).</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('run', {}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SignInUser -->
+    <service verb="send" noun="ExpiryReminders" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>Remind each account's owner of the second factors, printed codes, access tokens, keys and password that
+            end soon, once at each of the times of user-facade/account-notices@reminder-days, and remove the notices told
+            long ago (ServiceJob account_expiry_reminders, daily).</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('remind', {}))</script></actions>
+    </service>
+</services>

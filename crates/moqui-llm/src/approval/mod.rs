@@ -365,6 +365,52 @@ pub struct ApprovalRequest {
     pub document: Option<grant::DocumentAsk>,
     /// What the tool needs again when its call resumes ([`ApprovalView::kept`]); no card shows it.
     pub kept: Json,
+    /// The sign-in that approving it asks of the person ([`Decider::confirm`]).
+    pub sign_in: SignIn,
+}
+
+/// The sign-in that approving an act asks of the person, as doing it themselves would (docs/security/Recent-Auth.md, "An
+/// agent's action"). A service or a screen asks where it runs, and there refuses an agent, which has no sign-in, so its
+/// approval asks nothing here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignIn {
+    #[default]
+    None,
+    /// A recent one: a write of the server's conf.
+    Recent,
+    /// What the command line asks: a recent one as it is opened, and none while it is used.
+    Shell,
+}
+
+impl SignIn {
+    fn as_str(self) -> &'static str {
+        match self {
+            SignIn::None => "",
+            SignIn::Recent => "recent",
+            SignIn::Shell => "shell",
+        }
+    }
+
+    /// Keeps it in the snapshot of an approval, which only the server writes.
+    fn keep(self, snapshot: &mut Json) {
+        if self != SignIn::None {
+            snapshot["signIn"] = json!(self.as_str());
+        }
+    }
+
+    /// Asks the person who decides in the request in progress.
+    fn confirm(self) -> Result<(), DecideError> {
+        let shell = moqui_core::service::OpenedTool::Shell;
+        if self == SignIn::None || (self == SignIn::Shell && shell.is_open()) {
+            return Ok(());
+        }
+        moqui_core::service::assert_person_confirmed()
+            .map_err(|error| DecideError::SignIn(error.message().to_string()))?;
+        if self == SignIn::Shell {
+            shell.open();
+        }
+        Ok(())
+    }
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -462,6 +508,15 @@ impl ApprovalView {
         self.snapshot
             .get("changes")
             .and_then(|changes| serde_json::from_value(changes.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    /// The sign-in its approval asks for. One kept with none, which the user's edits made one that asks, is the tool's to
+    /// refuse as it runs.
+    pub fn sign_in(&self) -> SignIn {
+        [SignIn::Recent, SignIn::Shell]
+            .into_iter()
+            .find(|one| self.snapshot["signIn"] == one.as_str())
             .unwrap_or_default()
     }
 
@@ -898,6 +953,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     if !request.kept.is_null() {
         snapshot["kept"] = request.kept.clone();
     }
+    request.sign_in.keep(&mut snapshot);
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }
@@ -1098,6 +1154,7 @@ fn deny(
         return refused();
     };
     let mut snapshot = json!({"summary": what, "changes": request.changes});
+    request.sign_in.keep(&mut snapshot);
     if request.target_kind == TargetKind::ScreenTool {
         // what the call is checked against as it runs, should the user allow it once
         snapshot["screenTool"] = request.snapshot.clone();
@@ -1332,6 +1389,15 @@ pub fn unjudged_files(ctx: &TurnContext<'_>) -> Result<Vec<String>, Error> {
     };
     let _lifted = fence::lift();
     quietly(read)
+}
+
+/// The sign-in that the card of `approval_id` asked for: for a tool whose arguments the user may edit, which carries out no
+/// act that asks for one where its card did not. None when it cannot be read.
+#[must_use]
+pub fn sign_in_of(approval_id: &str) -> SignIn {
+    factory_and_facade()
+        .and_then(|(_, facade)| quietly(|| load(&facade, approval_id)).ok().flatten())
+        .map_or(SignIn::None, |view| view.sign_in())
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
@@ -1786,6 +1852,9 @@ impl Channel {
 pub struct Decider {
     user_id: String,
     channel: Channel,
+    /// They confirmed who they are a moment ago by other means than the session's sign-in (a ticket), or are no person
+    /// (a scripted user): [`Decider::confirm`] does not ask.
+    confirmed: bool,
 }
 
 impl Decider {
@@ -1809,6 +1878,7 @@ impl Decider {
             Ok(Some((user_id, _address))) if !user_id.is_empty() => Ok(Self {
                 user_id,
                 channel: Channel::Mesh,
+                confirmed: false,
             }),
             Ok(_) => Err(refused()),
             Err(error) => Err(format!("the mesh admin session was not read: {error}")),
@@ -1846,7 +1916,11 @@ impl Decider {
             },
             None => return Err(refused()),
         };
-        Ok(Self { user_id, channel })
+        Ok(Self {
+            user_id,
+            channel,
+            confirmed: false,
+        })
     }
 
     /// [`Decider::from_request`], or for a request signed in by a `login_key` (the terminal pane over `moqui tui
@@ -1878,6 +1952,7 @@ impl Decider {
             .ok_or_else(|| refused.clone())?;
         if ticket::holds(decider_ticket, &user_id, &key_hash) {
             Ok(Self {
+                confirmed: ticket::is_recent(decider_ticket),
                 user_id,
                 channel: Channel::Tui,
             })
@@ -1893,7 +1968,36 @@ impl Decider {
         Self {
             user_id: user_id.to_string(),
             channel,
+            confirmed: true,
         }
+    }
+
+    /// A person as a request of theirs makes one, for the tests of what their approval asks.
+    #[cfg(test)]
+    pub(crate) fn person(user_id: &str, channel: Channel) -> Self {
+        Self {
+            confirmed: false,
+            ..Self::scripted(user_id, channel)
+        }
+    }
+
+    /// Asks the person for the sign-in that approving `view` asks for ([`SignIn`]). Over a mesh there is none to have.
+    ///
+    /// # Errors
+    ///
+    /// [`DecideError::SignIn`] when it is not recent, with the answer's header set, on which the client asks and sends
+    /// the decision again; [`DecideError::Refused`] over a mesh.
+    pub(crate) fn confirm(&self, view: &ApprovalView) -> Result<(), DecideError> {
+        let sign_in = view.sign_in();
+        if self.confirmed || sign_in == SignIn::None {
+            return Ok(());
+        }
+        if self.channel == Channel::Mesh {
+            return Err(DecideError::Refused(
+                "this is approved in the app, where a recent sign-in is asked for".to_string(),
+            ));
+        }
+        sign_in.confirm()
     }
 
     pub fn user_id(&self) -> &str {
@@ -1957,6 +2061,8 @@ pub enum DecideError {
     NotFound,
     /// It may not be decided (already decided, expired, its run ended, a decision it does not take): why.
     Refused(String),
+    /// It asks for a recent sign-in ([`Decider::confirm`]): the client asks for one and sends the decision again.
+    SignIn(String),
     Failed(String),
 }
 
@@ -1964,7 +2070,7 @@ impl std::fmt::Display for DecideError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DecideError::NotFound => f.write_str("there is no such approval"),
-            DecideError::Refused(text) | DecideError::Failed(text) => f.write_str(text),
+            DecideError::Refused(text) | DecideError::SignIn(text) | DecideError::Failed(text) => f.write_str(text),
         }
     }
 }
@@ -1996,7 +2102,8 @@ impl DecideError {
 ///
 /// # Errors
 ///
-/// [`DecideError::NotFound`] for another user's approval or none, [`DecideError::Refused`] when it cannot be decided.
+/// [`DecideError::NotFound`] for another user's approval or none, [`DecideError::Refused`] when it cannot be decided,
+/// [`DecideError::SignIn`] when approving it asks for a recent sign-in ([`SignIn`]).
 pub fn decide(
     factory: &Arc<ExecutionContextFactory>,
     approval_id: &str,
@@ -2224,6 +2331,10 @@ fn decide_in(
             (ApprovalStatus::Rejected, "rejected")
         }
     };
+    // who may not approve it was told so; the act is asked for as the person's own would be
+    if to == ApprovalStatus::Approved {
+        decider.confirm(&view)?;
+    }
     let mut sink = EventSink::new(factory, facade, &view.run_id, &view.user_id);
     let feedback = match decision {
         Decision::Reject { .. } if member => None,

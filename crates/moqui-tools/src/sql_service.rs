@@ -38,6 +38,8 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, run_sql)?;
     rust_service!(map, cancel_sql_run)?;
     rust_service!(map, explain_sql)?;
+    rust_service!(map, open_sql_runner)?;
+    rust_service!(map, check_sql_runner)?;
     rust_service!(map, get_sql_catalog)?;
     rust_service!(map, list_database_statements)?;
     rust_service!(map, reset_database_statements)?;
@@ -57,9 +59,18 @@ fn none() -> Out {
     Ok(BTreeMap::new())
 }
 
+/// Whether the caller may run SQL now, or keep SQL to run: the permission ([`may_use_sql`]), in a session that opened the
+/// SQL Runner after a recent sign-in (`open#SqlRunner`, or a run while the sign-in is recent). It stays open while it is
+/// used, so a person at work is not asked at each run; whatever calls the service meets the same check, but a schedule's run
+/// of a saved workbook, which has nobody to ask (`moqui_core::service::SavedSql`)
+/// (docs/security/Recent-Auth.md).
+pub fn may_run_sql() -> bool {
+    may_use_sql() && moqui_core::service::require_opened_tool(moqui_core::service::OpenedTool::SqlRunner)
+}
+
 /// SQL needs `SQL_RUNNER_WEB` and authorization for all actions on the Tools app (§14.1), as the SQL screen checks:
 /// asked here whatever calls the service.
-pub fn may_run_sql() -> bool {
+fn may_use_sql() -> bool {
     if !moqui_core::user::has_permission("SQL_RUNNER_WEB").unwrap_or(false) {
         add_error("SQL needs the SQL_RUNNER_WEB permission");
         return false;
@@ -119,6 +130,18 @@ pub(crate) fn current_user() -> Option<String> {
 
 fn int(value: usize) -> Value {
     Value::I64(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// `open#SqlRunner`: the SQL page or form is opened: the recent sign-in is asked for here, so not at a run
+/// ([`may_run_sql`]). Out: `opened`.
+fn open_sql_runner(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
+    Ok(BTreeMap::from([("opened".to_string(), Value::Bool(may_run_sql()))]))
+}
+
+/// `check#SqlRunner`: whether a run would ask for the sign-in now, asking nobody and opening nothing. Out: `asks`.
+fn check_sql_runner(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
+    let asks = !moqui_core::service::OpenedTool::SqlRunner.needs_no_sign_in();
+    Ok(BTreeMap::from([("asks".to_string(), Value::Bool(asks))]))
 }
 
 /// `classify#Sql`: the statements of `sqlText` and the one-time token a run with changes allowed needs.
@@ -216,7 +239,7 @@ fn run_sql(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
 
 /// `cancel#SqlRun`: cancel the run `runId` (the user's own, or any with `DATABASE_ADMIN`).
 fn cancel_sql_run(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    if !may_run_sql() {
+    if !may_use_sql() {
         return none();
     }
     let run_id = text(parameters, "runId");
@@ -305,7 +328,7 @@ fn explain_sql(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> O
 /// `get#SqlCatalog`: the editor's completion schema: `tables` (table name to its column names; a table outside the
 /// connection's schema is `schema.table`) and `entities` (entity name to its table), for the group's entities.
 fn get_sql_catalog(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    if !may_run_sql() {
+    if !may_use_sql() {
         return none();
     }
     let Some(group) = group_of(parameters, facade) else {
@@ -478,7 +501,7 @@ fn reset_database_statements(parameters: &BTreeMap<String, Value>, facade: &Enti
 
 /// `find#SqlHistory`: the current user's own SQL audit rows, newest first: the history of the SQL screen.
 fn find_sql_history(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    if !may_run_sql() {
+    if !may_use_sql() {
         return none();
     }
     let Some(user) = current_user() else {
@@ -546,7 +569,7 @@ fn saved_query_value(row: &moqui_core::entity::EntityValue) -> Value {
 
 /// `find#SavedQueries`: the user's own saved queries and the shared ones, by description.
 fn find_saved_queries(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
-    if !may_run_sql() {
+    if !may_use_sql() {
         return none();
     }
     let user = current_user().unwrap_or_default();

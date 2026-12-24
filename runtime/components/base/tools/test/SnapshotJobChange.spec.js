@@ -1,14 +1,16 @@
 // A person who writes a job that imports a snapshot, its schedule, service or a parameter, is asked for a sign-in of the last
 // five minutes (docs/security/Recent-Auth.md), whatever way they write it: the schedule then runs it with nobody to ask.
-// The generic tools write no job for anyone. Another job is changed as before, and a load with nobody signed in is not
-// asked. The rule is Security.eecas.xml's SnapshotImportJob*; that the schedule's own run is not asked: crates/moqui-core
-// service/recent_auth_tests.rs.
+// So is a person who makes any job, or changes its service, a parameter or whom it runs as; the rest of another job, its
+// schedule among it, is changed as before. The generic tools write no job for anyone, and a load with nobody signed in is
+// not asked. The rule is Security.eecas.xml's RecentAuthJob*; what the schedule's own run then does, and that it is not
+// asked: crates/moqui-core service/recent_auth_tests.rs.
 // Run: ./moq test tools --spec SnapshotJobChange
 const IMPORT = "org.moqui.impl.EntityServices.import#EntityDataSnapshot", WRAP = "moqui.tools.DatabaseLoadServices.run#LoadWrap"
 const NOOP = "org.moqui.impl.BasicServices.noop"
 const REFUSAL = "Confirm it is you"
 const JOB = "moqui.service.job.ServiceJob", PARAMETER = "moqui.service.job.ServiceJobParameter"
 const REGISTRATION = "moqui.server.JobRegistration", DESCRIPTOR = "moqui.server.RecoveryDescriptor", LOCK = "moqui.service.job.ServiceJobRunLock"
+const USERS = "moqui.service.job.ServiceJobUser", DEFINITION = "moqui.server.JobParameterDefinition"
 const OPERATIONS = "org.moqui.admin.OperationServices."
 // SPEC_SJC imports a snapshot, SPEC_SJC_WRAP does as its parameter says, SPEC_SJC_DATA loads data by the same service,
 // SPEC_SJC_OTHER does neither; SPEC_SJC_NEW* are made by the ways
@@ -24,7 +26,7 @@ const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, t
 const of = (entity) => ec.entity.find(entity).condition("jobName", "in", names).useCache(false)
 const removeRows = () => sys(() => {
     ec.entity.find(DESCRIPTOR).condition("descriptorKey", "specSjc").deleteAll()
-    for (const entity of [REGISTRATION, LOCK, PARAMETER, JOB]) of(entity).deleteAll()
+    for (const entity of [DEFINITION, REGISTRATION, LOCK, PARAMETER, USERS, JOB]) of(entity).deleteAll()
 })
 const makeRows = () => sys(() => {
     removeRows()
@@ -135,22 +137,83 @@ feature("without a recent sign-in no way a person has writes a job that imports 
     },
 })
 
-feature("a job of another service is written without being asked, and so is one by a load with nobody signed in or by the import", {
+// what any job runs, changed: OTHER's service asks nothing; ETL is a job that runs as the user its row names
+const ETL = "org.moqui.dev.EtlServices.run#EtlMapping"
+const PREFERENCE = "create#moqui.server.InstancePreference"
+const whatRuns = {
+    service: () => page("service", "updateJob", { jobName: OTHER, serviceName: PREFERENCE }),
+    parameterAdded: () => page("parameterAdded", "createJobParameter", { jobName: OTHER, parameterName: "preferenceKey", parameterValue: "x" }),
+    parameter: () => page("parameter", "updateJobParameter", { jobName: OTHER, parameterName: "zipFilename", parameterValue: "b.zip" }),
+    parameterRemoved: () => page("parameterRemoved", "deleteJobParameter", { jobName: OTHER, parameterName: "dummyFks" }),
+    runsAs: () => page("runsAs", "createJobUser", { jobName: DATA, userId: ec.user.userId, receiveNotifications: "Y" }),
+    registeredParameter: () => asUser(() => { call(OPERATIONS + "store#Job", { jobName: DATA, parameterName: "mappingId", parameterValue: "b", reason: "Spec",
+        expectedRevision: ec.service.sync().name(OPERATIONS + "get#Job").parameters({ jobName: DATA }).call()?.job?.revision }) }),
+    made: () => asUser(() => call("create#" + JOB, { jobName: NEW, serviceName: PREFERENCE, cronExpression: CRON })),
+    madeByScript: () => asUser(() => { make(JOB, { jobName: NEW + "2", serviceName: NOOP }) }),
+}
+const makeOthers = () => sys(() => {
+    makeRows()
+    make(JOB, { jobName: DATA, serviceName: ETL })
+    make(REGISTRATION, { jobName: DATA, scheduleEditable: "Y", pauseEditable: "Y", minIntervalMinutes: 1 })
+    make(DEFINITION, { jobName: DATA, parameterName: "mappingId", title: "Mapping", valueType: "text" })
+})
+const users = () => sys(() => of(USERS).orderBy("jobName,userId").list().map((row) => row.jobName + ":" + row.userId).join())
+
+feature("a person who makes any job, or changes its service, a parameter or whom it runs as, is asked; not one who changes the rest of it", {
+    when() {
+        const run = (minutes) => {
+            const out = {}
+            headers = {}
+            for (const way of Object.keys(whatRuns)) {
+                login("john.doe")
+                makeOthers()
+                const before = written() + users()
+                signedInAgo(minutes)
+                out[way] = { told: told(whatRuns[way]), wrote: written() + users() != before, header: headers[way] }
+            }
+            return out
+        }
+        const old = run(6), recent = run(1)
+        makeOthers()
+        signedInAgo(6)
+        const before = written()
+        const rest = [
+            page("rest", "updateJob", { jobName: OTHER, serviceName: NOOP, cronExpression: LATER, paused: "Y", description: "Spec", priority: "3", errorHistoryOnly: "Y" }),
+            page("rest", "updateJobParameter", { jobName: OTHER, parameterName: "zipFilename", parameterValue: "a.zip" }),
+            page("rest", "createJobUser", { jobName: OTHER, userId: ec.user.userId, receiveNotifications: "Y" }),
+            page("rest", "updateJobUser", { jobName: OTHER, userId: ec.user.userId, receiveNotifications: "N" }),
+            page("rest", "deleteJobUser", { jobName: OTHER, userId: ec.user.userId }),
+        ].join("")
+        const changed = written() != before
+        // a component's own job, made with authorization off in a person's request, and the end of one
+        const component = told(() => sys(() => { make(JOB, { jobName: NEW, serviceName: NOOP, cronExpression: CRON }) }))
+        const ended = told(() => asUser(() => call("delete#" + JOB, { jobName: NEW })))
+        const left = sys(() => ec.entity.find(JOB).condition("jobName", NEW).useCache(false).count())
+        login("john.doe")
+        return { old, recent, rest, header: headers.rest, changed, component, ended, left }
+    },
+    then({ old, recent, rest, header, changed, component, ended, left }) {
+        const named = (found, wrong) => Object.keys(found).filter((way) => wrong(found[way])).map((way) => way + ": " + JSON.stringify(found[way])).join("; ")
+        named(old, (way) => !way.told.includes(REFUSAL) || way.wrote) == ""
+        // a browser's form asks and sends again on this
+        Object.keys(old).filter((way) => old[way].header == "required").join() == "service,parameterAdded,parameter,parameterRemoved,runsAs"
+        named(recent, (way) => way.told != "" || !way.wrote) == ""
+        rest == "" && header == null && changed
+        component == "" && ended == "" && left == 0
+    },
+})
+
+feature("a job of another service has its schedule changed without being asked, and one is loaded with nobody signed in or by the import", {
     when() {
         makeRows()
         ec.user.logoutUser()
         ec.user.internalLoginUser("john.doe")
         const other = [
             page("other", "updateJob", { jobName: OTHER, cronExpression: LATER, paused: "Y" }),
-            page("other", "createJobParameter", { jobName: OTHER, parameterName: "loadKind", parameterValue: "snapshot" }),
-            page("other", "updateJobParameter", { jobName: OTHER, parameterName: "zipFilename", parameterValue: "b.zip" }),
-            page("other", "deleteJobParameter", { jobName: OTHER, parameterName: "dummyFks" }),
             // a data load by the service that also wraps an import
             page("other", "updateJob", { jobName: DATA, cronExpression: LATER }),
-            page("other", "updateJobParameter", { jobName: DATA, parameterName: "zipFilename", parameterValue: "b.zip" }),
         ].join("")
-        const values = sys(() => [ec.entity.find(JOB).condition("jobName", "in", [OTHER, DATA]).condition("cronExpression", LATER).useCache(false).count(),
-            ec.entity.find(PARAMETER).condition("jobName", OTHER).useCache(false).count()].join())
+        const values = sys(() => ec.entity.find(JOB).condition("jobName", "in", [OTHER, DATA]).condition("cronExpression", LATER).useCache(false).count())
         const row = (jobName) => `<entity-facade-xml><${JOB} jobName="${jobName}" serviceName="${IMPORT}" cronExpression="${CRON}"/></entity-facade-xml>`
         // the import of a snapshot asked before it began, so it does not ask again for a job among its records
         const restored = told(() => sys(() => { ec.entity.makeDataLoader().restoreSnapshot(true).xmlText(row(NEW)).load() }))
@@ -161,7 +224,7 @@ feature("a job of another service is written without being asked, and so is one 
         return { other, values, restored, seeded, loaded, asks: names.slice(0, 4).map((jobName) => UserSecurityChecks.jobAsksRecentAuth(jobName)).join() }
     },
     then({ other, values, restored, seeded, loaded, asks }) {
-        other == "" && values == "2,2"
+        other == "" && values == 2
         restored == "" && seeded == "" && loaded == 2
         asks == "true,true,false,false"
     },
@@ -170,8 +233,8 @@ feature("a job of another service is written without being asked, and so is one 
 feature("the job's page asks in place, in a terminal by a form of its own", {
     when() {
         makeRows()
-        const detail = (mode) => {
-            const out = String(render("System", "Operations/JobDetail", { jobName: IMPORTS }, null, mode).output)
+        const detail = (mode, jobName = IMPORTS) => {
+            const out = String(render("System", "Operations/JobDetail", { jobName }, null, mode).output)
             ec.message.clearAll()
             return out
         }
@@ -182,16 +245,19 @@ feature("the job's page asks in place, in a terminal by a form of its own", {
         const still = page("confirm", "updateJob", { jobName: IMPORTS, cronExpression: LATER })
         const right = page("confirm", "confirmSignIn", { jobName: IMPORTS, password: "moqui" })
         const saved = page("confirm", "updateJob", { jobName: IMPORTS, cronExpression: LATER })
-        const html = detail("html")
+        const html = detail("html"), other = detail("html", OTHER)
         login("john.doe")
-        return { terminal, wrong, still, right, saved, html }
+        return { terminal, wrong, still, right, saved, html, other }
     },
-    then({ terminal, wrong, still, right, saved, html }) {
-        terminal.includes("This job imports a data snapshot") && terminal.includes("Your password")
+    then({ terminal, wrong, still, right, saved, html, other }) {
+        terminal.includes("needs a sign-in of the last five minutes") && terminal.includes("Your password")
         wrong.includes("not valid") && still.includes(REFUSAL)
         right == "" && saved == ""
-        // the registered schedule, the settings, Run directly now and the new parameter; each parameter's two rows and its Delete
-        html.split("data-recent-auth").length - 1 == 4 + 2 * 3
-        !html.includes("This job imports a data snapshot")
+        // the registered schedule and run, the settings, the service, Run directly now, the new parameter and the new user; each
+        // parameter's two rows and its Delete. Of another job, read after it: the service, the new parameter, and each parameter's
+        // two rows and Delete, not Run directly now
+        const asks = (page) => page.split("data-recent-auth").length - 1
+        asks(html) == 7 + 2 * 3 && asks(other) == 2 + 2 * 3
+        !html.includes("needs a sign-in of the last five minutes")
     },
 })

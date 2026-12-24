@@ -19,7 +19,8 @@
 //! do at the prompt ([`shell::run_here`]), with the prompt's audit row of kind `chat`. Only `service`, `entity`, `js`,
 //! `cache` and `status` are offered: no shell, session or program, and no multi-line `js` block.
 //!
-//! The prompt's place rule (this machine, or `terminal@remote` with HTTPS and a recent sign-in) is [`place`], asked by
+//! The prompt's place rule (this machine, or `terminal@remote` with HTTPS and a recent sign-in) and its opening (the
+//! session opened a command line after a recent sign-in, or signed in just now) are [`place`], asked by
 //! `queue#NodeLine` when the message is sent, in the sender's request; with no HTTP request (an XMPP app password, an API
 //! key, a scheduled send) it is closed.
 //!
@@ -48,22 +49,18 @@ moqui_core::extension::submit! {
     }
 }
 
-/// The `moqui>` prompt's own check of the current request, as a command line session's open asks it
-/// ([`access::check`]): false with no HTTP request in place.
+/// The `moqui>` prompt's own checks of the current request, as a command line session's open asks them
+/// ([`access::check`], [`access::check_opened`]): false with no HTTP request in place.
 fn place(factory: &ExecutionContextFactory) -> bool {
     if moqui_core::web::current_request().is_none() {
         return false;
     }
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
     let recent = |millis: i64| moqui_core::user::recent_auth(millis);
-    access::check(
-        access::Switches::of(factory),
-        crate::term::session::Kind::Command,
-        &access::Facts::of_current_request(),
-        &permitted,
-        &recent,
-    )
-    .is_ok()
+    let (kind, facts) = (crate::term::session::Kind::Command, access::Facts::of_current_request());
+    access::check(access::Switches::of(factory), kind, &facts, &permitted, &recent)
+        .and_then(|()| access::check_opened(kind, &facts, &recent))
+        .is_ok()
 }
 
 /// The hook: one line, one answer; an empty line asks whether the command line is open to the user.

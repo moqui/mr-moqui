@@ -41,14 +41,15 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the job's settings and values, and which of them its owner leaves open</shows>
             <interaction>the schedule, a pause or the priority changed with a reason, or a value changed; the
                 instance administrator changes the records directly</interaction>
-            <response>a change of a job that imports a data snapshot asks who has not signed in a moment ago to confirm it is
-                them</response>
+            <response>a change of what a job runs, its service, its values or its user, and any change of a job that imports a
+                data snapshot, asks who has not signed in a moment ago to confirm it is them</response>
             <link type="designs" ref="story/KeepOperating#ag5sw"/>
             <link type="designs" ref="framework:story/JobsAndServices#a9us9"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobFacts"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobConfiguration"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobParameters"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#ServiceJobForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#ServiceJobService"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#UpdateJobParameter"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#CreateJobParameter"/>
         </element>

@@ -61,8 +61,9 @@ Secrets are masked as `••••••`: an attribute the conf schema marks s
 attribute matches. The terminal shows the same tree. Viewing needs the `ADMIN` group (`get#ConfView`).
 
 **Edit** changes one conf file at a time. Choose the file, or open it from a source on Settings, which goes to its
-line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has. The editor is the framework's
-XML code editor:
+line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has, and saving a sign-in in the last five
+minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks and saves what was typed; the terminal's form has the
+password for it. The editor is the framework's XML code editor:
 
 - completion comes from `mr-moqui-conf.xsd`;
 - the gutter marks each element's class: **L** live (in effect when saved), **A** apply (built again when saved) and
@@ -187,10 +188,12 @@ and asks again with **Remove Anyway**, which moves the clone aside with its chan
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
 with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
-than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well;
-the command line (`moqui load`) and a start have no such check. On a production instance demo data also needs
-`confirmDemoData`: without it these services name the demo accounts and load nothing
-([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
+than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well.
+A person is asked for a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)) to load, load data,
+deploy, update or remove, not to preview, so none of these is done with an API key: a pipeline uses
+[an attested deploy](#the-gate). The command line (`moqui load`) and a start have no such checks.
+On a production instance demo data also needs `confirmDemoData`: without it these services name the demo accounts and load
+nothing ([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,

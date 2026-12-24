@@ -18,8 +18,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Not read-only: with output file or dir it writes on the server, and a read-only transition runs on a GET with
         URL parameters and no session token (plans/archive/Security-Review.md SEC-TLS-01). -->
+    <!-- The exports here take records in bulk, so each asks for a recent sign-in (docs/security/Recent-Auth.md). -->
     <transition name="EntityExport" method="post" begin-transaction="false" authz-action="update">
         <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 const edw = ec.entity.makeDataWriter()
                 // the place on the server a file or directory output writes: a name under runtime/export, never a path of
@@ -94,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 } else if (context.output == "browser") {
                     // The data writer has no writer(Writer): it answers the text, which is sent as a download
                     const stamp = ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd_HHmm')
+                    edw.formulaGuard(ec.factory.getConfValue('entity-facade@csv-formula-guard') == 'true')
                     if (fileType == 'CSV' && Array.isArray(entityNames) && entityNames.length > 1) {
                         // more than one entity as CSV is a zip with a file for each, written to the user's own
                         // temporary place and sent from there; the user's earlier ones are removed first (the
@@ -181,7 +185,8 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addError(problem)
                     return
                 }
-            }
+            // a Tools user takes any document whole; a report screen's reader the rows of a report they may read
+            } else if (!ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent) return
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
             fromUpdateStamp = fromUpdateStamp ? ec.l10n.parseTimestamp(fromUpdateStamp, null) : null
@@ -210,6 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize("No Data Documents specified, not exporting anything."))
                 return
             }
+            if (!ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent) return
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
             // the place on the server a file or directory output writes: a name under runtime/export, never a path of
@@ -257,10 +263,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-box><box-header title="Entity data"/><box-body>
             <!-- hemp: tools:outline/DataFiles#e2wxf -->
-            <form-single name="ExportData" transition="EntityExport">
+            <form-single name="ExportData" transition="EntityExport" recent-auth="true">
                 <field name="entityNames">
                     <default-field><drop-down allow-multiple="true" size="80">
                         <list-options list="ec.entity.getAllEntitiesInfo('fullEntityName', null, false, true)" key="${fullEntityName}"/>
@@ -298,7 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <container-box><box-header title="Data documents"/><box-body>
             <!-- hemp: tools:outline/DataFiles#e2wxf -->
-            <form-single name="ExportDocuments" transition="exportDocuments">
+            <form-single name="ExportDocuments" transition="exportDocuments" recent-auth="true">
                 <field name="dataDocumentIds">
                     <default-field><drop-down allow-multiple="true" size="10">
                         <entity-options key="${dataDocumentId}" text="${dataDocumentId} - ${documentName}">

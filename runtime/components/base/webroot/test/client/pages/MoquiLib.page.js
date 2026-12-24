@@ -1003,7 +1003,7 @@ test("drafts: what one user wrote never reaches the next, from a tab left open, 
         assert.deepEqual(kept(), ["R2"]);
         // records of Ann's that are there all the same, whatever wrote them: sealed with the browser's key, in the clear, of no one
         localStorage.setItem("s7:" + room("R3"), await leftOpen.draftSeal.seal("ann's, sealed"));
-        localStorage.setItem("s7:" + room("R4"), leftOpen.drafts.clearRecord("ANN", "ann's, clear"));
+        localStorage.setItem("s7:" + room("R4"), JSON.stringify({ v: 1, user: "ANN", text: "ann's, clear" }));
         localStorage.setItem("s7:" + room("R5"), "of no one");
         const next = await openTab(frames, "s7", "BOB");
         assert.deepEqual(["R2", "R3", "R4", "R5"].map((id) => next.drafts.get(room(id))), ["bob's", null, null, null]);
@@ -1048,7 +1048,7 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         moqui.drafts.cache = null; moqui.drafts.loading = null;
         const write = async () => {
             await moqui.drafts.put("boss.chat.draft.R1", "<p>not sent</p>");
-            localStorage.setItem("s2:moqui.chat.outbox.ANN", JSON.stringify([{ clientRef: "c1", chatRoomId: "R1" }, { clientRef: "c2", chatRoomId: "R1" }]));
+            for (const ref of ["c1", "c2"]) localStorage.setItem("s2:moqui.chat.outbox.ANN/" + ref, await moqui.sealUnsent("a message"));
         };
         localStorage.setItem("s2:moqui.crypto.device.ANN", "a key's place");
         localStorage.setItem("s3:boss.chat.draft.R1", "another server's");
@@ -1059,11 +1059,11 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         moqui.claimUnsent("ANN");
         assert.equal(moqui.unsentCount(), 3);
         // another user: the first one's go, this one's own outbox stays
-        localStorage.setItem("s2:moqui.chat.outbox.BOB", JSON.stringify([{ clientRef: "b1", chatRoomId: "R2" }]));
+        localStorage.setItem("s2:moqui.chat.outbox.BOB/b1", "bob's");
         moqui.claimUnsent("BOB");
         assert.equal(moqui.unsentCount(), 1);
         assert.equal(localStorage.getItem("s2:boss.chat.draft.R1"), null);
-        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN"), null);
+        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN/c1"), null);
         assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
         // the sign-out
         await write();

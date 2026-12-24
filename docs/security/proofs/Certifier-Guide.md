@@ -77,24 +77,43 @@ proofs of it and a result. Attach them as evidence.
 
 ## The settings a deployment makes
 
-The Configuration rows, and what each asks of you. The row in the matrix names the exact setting.
+The Configuration rows, and what each asks of you. The row in the matrix names the exact setting. An attribute with no
+element before it is of `webapp-list/webapp[webroot]`.
 
 | Requirement | What to set |
 | --- | --- |
-| 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `webapp-list/webapp[webroot]@https-enabled`, and no published plain-http port but a redirect |
+| **Connections and hosts** | |
+| 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `@https-enabled`, and no published plain-http port but a redirect |
 | 12.2.2 | a publicly trusted certificate: ACME on System › Certificates, or the operator's own |
+| 12.3.1 to 12.3.3 | TLS on every link: `mail-delivery@mx-require-tls` or MTA-STS, datasource `sslmode` `verify-full`, an https search URL, the cluster's TLS port |
+| 3.7.4 | the domain sent to the browsers' preload list, with `preload` in the `Strict-Transport-Security` header |
+| 4.1.3, 15.3.4 | behind a proxy, `@client-ip-header` with `@trusted-proxies`; a proxy that sets, not appends, the forwarding headers (SEC-WEB-91) |
+| 1.3.6, 13.2.4, 13.2.5 | `resource-facade@outbound-hosts`, the hosts an address from a user may name, and an egress firewall: internal addresses are refused on production, no other is |
+| 11.4.1 | with SIP on, `sip-server@md5-digest` false, where every phone and trunk knows SHA-256 |
 | 11.7.1 | a host that encrypts memory, a confidential virtual machine or the firmware's setting ([Run-Deploy](../../Run-Deploy.md#memory-encryption)); no proof reads it |
 | 13.4.1 | deploy from `./moq archive` or the binary, not a checkout |
-| 2.4.1, 6.3.1 | `webapp-list/webapp[webroot]/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
-| 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render` under the webroot webapp) |
-| 3.5.4 | a host per application: a `root-screen` per `host` with `framework-routes="refuse"` |
-| 4.1.3, 15.3.4 | behind a proxy, `@client-ip-header` with `@trusted-proxies`; a proxy that sets, not appends, the forwarding headers (SEC-WEB-91) |
-| 6.2.10 | `user-facade/password@change-weeks` 0 |
-| 6.3.3 | `requireAuthcFactor` Y on the groups that must use a second factor (`ALL_USERS` for everyone) |
-| 12.3.1 to 12.3.3 | TLS on every link: `mail-delivery@mx-require-tls` or MTA-STS, datasource `sslmode` `verify-full`, an https search URL, the cluster's TLS port |
-| 13.2.4, 13.2.5 | an egress firewall: the framework refuses internal addresses on production but keeps no allowlist of its own |
+| 13.4.6 | `@show-version` false |
 | 15.2.3 | a production build (`./moq build --enterprise` or without `devtools`) and `instance@purpose` production |
 | 16.2.2, 16.4.2, 16.4.3 | a synchronized clock; log files left at their defaults (0600 in a 0700 directory); `telemetry@otlp-endpoint` to ship logs |
+| **Requests and pages** | |
+| 2.4.1, 6.3.1, 15.2.2 | `/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
+| 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render`) |
+| 3.4.7 | `@csp-append` with `report-uri`, the address browsers report violations to |
+| 3.5.4 | a host per application: a `root-screen` per `host` with `framework-routes="refuse"` |
+| 3.7.3 | `@leave-notice` true: a link to another site asks first |
+| **Sign-in and sessions** | |
+| 6.2.10 | `user-facade/password@change-weeks` 0 |
+| 6.3.3, 6.3.4 | `requireAuthcFactor` Y on the groups that must use a second factor (`ALL_USERS` for everyone) |
+| 6.4.6 | `user-facade/password@admin-reset-only` true: an administrator has a reset mailed and chooses no password |
+| 6.5.5 | `user-facade/login@authenticator-drift-steps` 0, where the phones' clocks are right |
+| 6.3.4, 6.8.4 | on each OpenID provider, "Sign-in level required" or "Sign-in method required", and "Minutes since the sign-in" |
+| 7.3.2, 7.6.1 | `session-config@absolute-hours`: a session ends that long after its sign-in, used or not |
+| **Files and data** | |
+| 5.4.3 | `resource-facade/malware-scan@address`, a ClamAV `clamd` you run |
+| 5.2.4 | `resource-facade/uploads@personal-drive-max-bytes` and `@personal-drive-max-files`, and a drive's own quota |
+| 5.2.5 | `resource-facade/uploads@refuse-archive-links` true |
+| 14.2.8 | `resource-facade/uploads@remove-image-metadata` true |
+| 1.2.10 | `entity-facade@csv-formula-guard` true, where people open the entities' CSV in a spreadsheet |
 
 The [production checklist](../../Run-Deploy.md#production-checklist) covers these and the rest of a deployment.
 

@@ -743,7 +743,7 @@ fn allow_once_is_good_for_one_call() {
     let bed = bed("once", r#"enabled="true" max-denials-in-row="0" max-denials="0""#);
     let _entered = bed.ctx.enter();
     let deny = || answer("deny", "none", "No.");
-    let write = |id: &str, key: &str| tool_step(id, "test_approve", json!({"key": key}));
+    let write = |id: &str, key: &str| tool_step(id, "test_approve", json!({"key": key, "signIn": "recent"}));
     fake::script(&bed.judge, vec![deny()]);
     let replies = vec![write("t1", "auto-once"), fake::Reply::text("It was denied.")];
     let run = say(&bed, None, "Write it", Some(Mode::Auto), replies);
@@ -756,6 +756,12 @@ fn allow_once_is_good_for_one_call() {
         )
     };
     assert!(matches!(allow("someone.else"), Err(DecideError::NotFound)));
+    // allowing what asks a person for a recent sign-in asks for one, as approving it does
+    let person = Decider::person(USER, Channel::Drawer);
+    assert!(matches!(
+        auto::denied::allow_once(&bed.factory, &denied.approval_id, &person),
+        Err(DecideError::SignIn(_))
+    ));
     let allowed = allow(USER).unwrap();
     assert_eq!(allow(USER).unwrap(), allowed, "a second click makes no second one");
     fake::script(&bed.judge, vec![deny(), deny()]);

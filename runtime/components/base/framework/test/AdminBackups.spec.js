@@ -22,12 +22,15 @@ const make = (entityName, fields) => {
 }
 function as(userId, action) {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()
     } finally {
         ec.message.clearErrors()
         ec.user.internalLoginUser("john.doe")
+        signedInAgo()
         ec.artifactExecution.disableAuthz()
     }
 }
@@ -84,6 +87,7 @@ const archiveFiles = [
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
+        signedInAgo()
         ec.artifactExecution.disableAuthz()
         for (const [key, userId] of Object.entries(users))
             make("moqui.security.UserAccount", {
@@ -101,6 +105,7 @@ spec({
     },
     cleanupSpec() {
         ec.user.internalLoginUser("john.doe")
+        signedInAgo()
         ec.artifactExecution.disableAuthz()
         clearRuns()
         find(LOCK, {jobName: JOB}).deleteAll()

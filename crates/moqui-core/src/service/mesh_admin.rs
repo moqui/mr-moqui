@@ -1203,9 +1203,11 @@ fn waiting(facade: &EntityFacade, address_id: &str) -> Result<Vec<EntityValue>, 
     Ok(rows.values().to_vec())
 }
 
-fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) {
+/// Settle a confirmation that waits: true when this call did, false when another had (or it failed, which is logged).
+fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) -> bool {
     let settled = facade.find(CONFIRM).and_then(|find| {
         find.eq("meshAdminConfirmId", Value::string(confirm_id))
+            .condition(Condition::is_null("settledDate"))
             .disable_authz()
             .update_all(vec![
                 ("settledDate".to_string(), stamp(now)),
@@ -1213,9 +1215,9 @@ fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) {
                 ("lineText".to_string(), Value::Null),
             ])
     });
-    if let Err(error) = settled {
-        tracing::error!("mesh admin: confirmation {confirm_id} was not settled: {error}");
-    }
+    settled
+        .inspect_err(|error| tracing::error!("mesh admin: confirmation {confirm_id} was not settled: {error}"))
+        .is_ok_and(|count| count > 0)
 }
 
 fn settle_confirms(facade: &EntityFacade, address_id: &str, outcome: &str, now: i64) {
@@ -1298,9 +1300,10 @@ pub fn take_confirm(
     }))
 }
 
-/// Settle a confirmation taken ([`take_confirm`]) with `outcome` (ran, approved, denied, refused).
-pub fn settle_confirm(facade: &EntityFacade, confirm_id: &str, outcome: &str) {
-    settle(facade, confirm_id, outcome, now_millis());
+/// Settle a confirmation taken ([`take_confirm`]) with `outcome` (ran, approved, denied, refused). True when it still
+/// waited: of two answers to it at once, as one heard by two radios, only one gets true, and only that one runs it.
+pub fn settle_confirm(facade: &EntityFacade, confirm_id: &str, outcome: &str) -> bool {
+    settle(facade, confirm_id, outcome, now_millis())
 }
 
 /// A failure of the line's address (a wrong confirmation number), as the replay checks count one.

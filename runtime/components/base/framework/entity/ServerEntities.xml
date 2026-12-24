@@ -1172,6 +1172,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="findService" type="text-medium"/>
         <field name="viewPermission" type="text-medium"/>
         <field name="importPermission" type="text-medium"/>
+        <field name="recentAuth" type="text-indicator"><description>Y for a rows import whose rows give access: applying it
+            and a retry ask the importer for a sign-in in the last five minutes, once for the file</description></field>
         <field name="exportService" type="text-medium"/>
         <field name="exportPermission" type="text-medium"/>
         <field name="ownerRoute" type="text-medium"/>

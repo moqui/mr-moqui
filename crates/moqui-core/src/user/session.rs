@@ -58,8 +58,15 @@ pub(crate) struct AuthzCache {
     /// How many of those this session has passed. A read that one passed under is of memberships from before it, so it is
     /// not kept ([`super::authz`] `cached`).
     pub(crate) boundaries_passed: u64,
-    /// The count of membership writes when their dates were last noted ([`super::authz`] `note_written_boundaries`).
+    /// The count of membership writes when they were last read ([`super::authz`] `note_written_memberships`).
     pub(crate) memberships_read: Option<u64>,
+    /// The groups that read found, whoever made it and whether or not it was kept in `groups`.
+    pub(crate) groups_read: Option<Arc<std::collections::HashSet<String>>>,
+    /// The groups `unnarrowed` was read for: once they are not `groups_read`, the checks go.
+    pub(crate) checked_groups: Option<Arc<std::collections::HashSet<String>>>,
+    /// The count of writes to the checks' own rows that `checks` and `unnarrowed` are as of ([`super::authz`]
+    /// `CHECK_WRITES`).
+    pub(crate) check_writes: u64,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
@@ -3238,11 +3245,9 @@ pub struct Identity {
     factor_required: Option<Json>,
     /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
     key_login: Option<Json>,
-    /// The recent sign-in stamps (`login.rs`), so a local login does not take or drop the session user's.
     signed_in: Option<Json>,
-    last_auth: Option<Json>,
-    last_strong_auth: Option<Json>,
-    reauth_password: Option<Json>,
+    /// The recent sign-in stamps (`login.rs` `SIGN_IN_STAMPS`), so a local login does not take or drop the session user's.
+    stamps: [Option<Json>; super::login::SIGN_IN_STAMPS.len()],
     login_key_kind: Option<super::login::LoginKeyKind>,
     login_key_id: Option<String>,
     device_key: Option<String>,
@@ -3268,9 +3273,7 @@ pub fn identity() -> Identity {
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
         key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
         signed_in: session.attributes.get(SIGNED_IN).cloned(),
-        last_auth: session.attributes.get(super::login::LAST_AUTH).cloned(),
-        last_strong_auth: session.attributes.get(super::login::LAST_STRONG_AUTH).cloned(),
-        reauth_password: session.attributes.get(super::login::REAUTH_PASSWORD).cloned(),
+        stamps: super::login::SIGN_IN_STAMPS.map(|name| session.attributes.get(name).cloned()),
         login_key_kind: session.login_key_kind,
         login_key_id: session.login_key_id.clone(),
         device_key: session.device_key.clone(),
@@ -3306,10 +3309,10 @@ pub fn restore_identity(identity: &Identity) {
             (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
             (super::login::KEY_LOGIN, &identity.key_login),
             (SIGNED_IN, &identity.signed_in),
-            (super::login::LAST_AUTH, &identity.last_auth),
-            (super::login::LAST_STRONG_AUTH, &identity.last_strong_auth),
-            (super::login::REAUTH_PASSWORD, &identity.reauth_password),
-        ] {
+        ]
+        .into_iter()
+        .chain(super::login::SIGN_IN_STAMPS.into_iter().zip(&identity.stamps))
+        {
             match value {
                 Some(value) => put_json(session, key, value.clone()),
                 None => {
@@ -4060,6 +4063,14 @@ fn refresh_from_account() -> Result<(), Error> {
         clear_login();
         return Ok(());
     }
+    // the address a sign-in is held to holds for the session it began (ASVS 8.2.4); the user's groups are the ones this
+    // request's authorization reads and keeps
+    let groups = || Ok(super::authz::current_user_groups()?.iter().cloned().collect());
+    if !super::login::session_address_allowed(&facade, &account, &binding_address(), groups)? {
+        clear_login();
+        set_session_attribute(super::login::KEY_LOGIN, None);
+        return Ok(());
+    }
     // a login a key began ends with that key
     if !super::login::key_login_stands(&user_id)? {
         clear_login();
@@ -4082,6 +4093,25 @@ fn refresh_from_account() -> Result<(), Error> {
         set_time_zone(zone.as_deref());
     }
     Ok(())
+}
+
+/// The client's address of the work a session is bound for: the web request's, which its [`VisitRequest`] has before the
+/// request is installed, else what the work gave ([`super::login::client_ip`]). Empty for the server's own.
+fn binding_address() -> String {
+    VISIT_REQUEST
+        .with(|slot| slot.borrow().as_ref().map(|request| request.client_ip.clone()))
+        .filter(|address| !address.is_empty())
+        .unwrap_or_else(super::login::client_ip)
+}
+
+/// The client of the work a session is bound for, as a [`VISIT`] names it: its address and its user agent, empty where
+/// there is none. For what is kept of a request whose visit may be taken back with it (a failed login's history row).
+pub(super) fn request_client() -> [(&'static str, String); 2] {
+    let agent = VISIT_REQUEST.with(|slot| slot.borrow().as_ref().map(|request| cut(&request.user_agent, 255)));
+    [
+        ("clientIpAddress", binding_address()),
+        ("clientUserAgent", agent.unwrap_or_default()),
+    ]
 }
 
 fn ensure_visit(factory: &ExecutionContextFactory, visitor_cookie: Option<&str>) -> Result<(), Error> {

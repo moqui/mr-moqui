@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
 
     <!-- hemp: dev-aide:outline/StoryFind#e89ji -->
-    <transition name="createStory">
+    <transition name="createStory" method="post">
         <actions><script><![CDATA[
             created = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempStory', {component, rootId, title, name, kind, description})

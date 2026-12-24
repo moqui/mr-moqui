@@ -53,6 +53,13 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   Who wrote the change decides it only where the rule allows self-approval, as for the order itself; the rules judge the order's real total after the change (2026-12-24).
 - O18. Money that a payment gateway has taken is refunded, not cancelled: no void or cancel of such a payment by anyone, nor by cancelling its
   invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
+- O19. Cancelling an order releases the card authorizations it leaves (the user, 2026-12-24), as does cancelling a part whose
+  authorization nothing else on the order needs. The cancel never waits for the gateway or fails by it; what is not released stays an alert
+  for Accounting. This is the one exception to O2. On a **completed** order an authorization is not released, unless the order was paid another
+  way and is **fully paid** (the user, 2026-12-24). Paid means a card payment captured, though the processor has not settled it yet, or a check or other
+  payment received and recorded, though it is not cleared or reconciled yet; one only promised or authorized does not count. Read so: everything
+  shipped is billed, and every invoice of the order is covered by such payments, other than the one released. This holds too for a partly shipped order that ends completed when the rest is cancelled or rejected: its left
+  authorization is released once the order is paid so, by the daily job if not at once, and stands with the alert until then.
 
 **Custom fields**
 
@@ -103,9 +110,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   all organizations; a person makes an item in a first status of its flow, an import in any; the Default flow gets no roles or field rules.
 - T12. Commands (2026-12-24, recommended in the design; the user may change them): one refused line of a mail refuses all its commands and keeps
   the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
-  on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; the mail of a
-  private reply is deleted once its note is saved; a word may name several items.
-- F11. Custom fields on BOSS's screens (2026-12-24, recommended; the user may change them): an employee's fields belong to the employment; fields of an
+  on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; a private note is answered
+  on the page and not by mail, and no mail is deleted; a word may name several items.
+- F11. Custom fields on BOSS's screens (2026-12-24): an employee's fields belong to the employment, not the person (the user agreed); recommended, and the user may change them: fields of an
   approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
 
 ## Context
@@ -382,8 +389,8 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
 | 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
-| 10 | Tasks | rights and once of a commit's word merged 2026-12-24; words and time of commits being fixed after review; email replies being built |
-| 11 | Last | designed; settings, record boxes, lists and new forms being built, then tasks and orders |
+| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail built, in review |
+| 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import and orders built, not reviewed; demo fields last ([handoff](Order-Task-Handoff.md)) |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |

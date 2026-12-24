@@ -283,7 +283,14 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                     status["upstream"].as_str().unwrap_or("its remote")
                 )
             };
+            let changes = context
+                .root(&root)
+                .ok()
+                .and_then(|root| context.git().read(&root.path, &UNPUSHED).ok())
+                .map(|log| named_items(&log))
+                .unwrap_or_default();
             let request = ApprovalRequest {
+                changes,
                 target_kind: TargetKind::Tool,
                 target_name: format!("git push in {root}"),
                 classification: Classification::External,
@@ -299,6 +306,59 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
             format!("{other}: the action is status, diff, log, commit, push, worktree, merge_main or land."),
         )),
     }
+}
+
+/// The messages of the commits that a push would send, each after its id: at most 500.
+const UNPUSHED: [&str; 4] = ["log", "--max-count=500", "--format=%x00%h %B", "@{upstream}..HEAD"];
+/// The most work items of a push that its approval names.
+const ITEMS_NAMED: usize = 50;
+
+/// What the messages of commits ([`UNPUSHED`]) say of work items: each ID as `PROJ-12` with the words before it, which may
+/// ask for a status, and the time after it (`@2h`). The words that act are the server's to know, so every ID is named.
+fn named_items(log: &str) -> Vec<ChangeRow> {
+    let mut rows = Vec::new();
+    for commit in log.split('\0').filter(|commit| !commit.is_empty()) {
+        let (id, message) = commit.split_once(' ').unwrap_or((commit, ""));
+        let words: Vec<&str> = message.split_whitespace().collect();
+        let mut before: Vec<&str> = Vec::new();
+        for (at, word) in words.iter().enumerate() {
+            let item = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            if !is_item(item) {
+                before.push(word);
+                continue;
+            }
+            if rows.len() == ITEMS_NAMED {
+                return rows;
+            }
+            let time = words.get(at + 1).filter(|next| next.starts_with('@')).copied();
+            // two words, for one that takes the other back (don't fix PROJ-12)
+            let mut said = before
+                .get(before.len().saturating_sub(2)..)
+                .unwrap_or_default()
+                .to_vec();
+            said.push(item);
+            said.extend(time);
+            rows.push(ChangeRow {
+                field: item.to_string(),
+                label: item.to_string(),
+                proposed: format!("{} (commit {id})", said.join(" ")),
+                ..ChangeRow::default()
+            });
+        }
+    }
+    rows
+}
+
+/// Whether a word has the form of a work item's ID: a project's key in capitals, a dash and a number.
+fn is_item(word: &str) -> bool {
+    word.split_once('-').is_some_and(|(key, number)| {
+        key.starts_with(|c: char| c.is_ascii_uppercase())
+            && key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+    })
 }
 
 /// What a `vcs` answer says first when it shows an `AGENTS.md` that is not its owner's committed instructions.

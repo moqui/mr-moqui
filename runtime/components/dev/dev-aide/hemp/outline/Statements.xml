@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>requirements.xml saved, or the Activities dialog, or the item left as its tombstone; an idea marked
                 incorporated with no activity is a warning of the save</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Statements.xml#StatementRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Statements.xml#updateRequirement:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Statements.xml#updateRequirement:post"/>
             <link type="designs" ref="story/GatherRequirements#ab3gn"/>
             <link type="designs" ref="story/GatherRequirements#av2ln"/>
             <field id="fe5gq" label="Status"><description>an idea's: open until the activities it concerns carry it, then

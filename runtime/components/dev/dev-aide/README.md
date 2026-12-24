@@ -62,8 +62,9 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   editors against a throw-away root, the HEMP operations on a throw-away root and one render of the story editor (`HempOps`), the Boards' Draw sketch and
   story flow as data, a board's save and its conflict, and one render of the list and of the board editor's terminal
   form (`HempBoards`), the three-way data load, a hosted root on a scratch repository, Replace, the
-  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links (the
-  sections the skills name among them) and the Book screen.
+  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, the book's links (the
+  sections the skills name among them) and the Book screen, and that each transition names its HTTP method and a GET writes
+  nothing (`TransitionMethods`).
 - `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections and its
   sides by flow (`--lib browser`), the edit buffers, the data load, the
   local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in runs on a real engine

@@ -422,6 +422,7 @@ pub fn run_spec(job: &EntityValue, pool: &EntityValue, server_url: &str, job_tok
                 field(job, "pipelineRunId").unwrap_or_default(),
             ),
             (driver::LABEL_SERVER.to_string(), driver::server_id()),
+            (driver::LABEL_RUNTIME.to_string(), driver::this_runtime()),
         ],
         services: spec["services"]
             .as_array()
@@ -1040,7 +1041,10 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
             Err(err) => tracing::error!(job = %job_run_id, "a stale queued job run was not ended: {err}"),
         }
     }
-    // what ended or lost runs left on the hosts
+    // what ended or lost runs left on the hosts; a test run's hosts are the machine's own, where it cleans up nothing
+    if moqui_core::seal::test_run() {
+        return Ok(ended);
+    }
     let hosts: BTreeSet<String> = entity
         .find(RUNNER_POOL)?
         .list()?

@@ -65,6 +65,7 @@ fn a_key_past_its_policy_or_near_the_nonce_limit_is_warned_of() {
     assert_eq!(field["ageDays"], 30);
     assert_eq!(field["overdue"], false);
     assert_eq!(field["nearLimit"], true, "{field}");
+    assert_eq!(field["activeNearLimit"], false, "the version written under has 10");
     assert!(field["warning"].as_str().unwrap().contains("nonce limit"));
     assert_eq!(field["versionList"].as_array().unwrap().len(), 2);
 

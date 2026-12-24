@@ -69,6 +69,9 @@ pub struct WorkbookWriter {
     sheets: usize,
     strings: HashMap<String, i32>,
     styles: HashMap<CellStyle, i32>,
+    /// The engine's style of each index of `styles`, and the index of the same with Excel's quote mark once a text needed
+    /// it ([`Self::text`]).
+    made: HashMap<i32, (Style, Option<i32>)>,
     /// The widest text of each column of each sheet, in characters, for [`Self::fit_columns`].
     widths: Vec<HashMap<i32, usize>>,
 }
@@ -86,6 +89,7 @@ impl WorkbookWriter {
             sheets: 0,
             strings: HashMap::new(),
             styles: HashMap::new(),
+            made: HashMap::new(),
             widths: Vec::new(),
         })
     }
@@ -136,10 +140,22 @@ impl WorkbookWriter {
         }
         let index = self.model.workbook.styles.create_new_style(&made);
         self.styles.insert(style.clone(), index);
+        self.made.insert(index, (made, None));
         index
     }
 
-    /// Write a text cell. The text is stored as it is: nothing is parsed as a formula, a number or a date.
+    /// The style `style` with Excel's quote mark (`quotePrefix`).
+    fn quoted(&mut self, style: i32) -> i32 {
+        let (made, quoted) = self.made.entry(style).or_default();
+        *quoted.get_or_insert_with(|| {
+            made.quote_prefix = true;
+            self.model.workbook.styles.create_new_style(made)
+        })
+    }
+
+    /// Write a text cell. The text is stored as it is: nothing is parsed as a formula, a number or a date. One a
+    /// spreadsheet would run as a formula if it were typed ([`moqui_lib::string::csv_formula_guarded`]) has Excel's quote
+    /// mark in its style, so it stays a text when a person edits the cell too; the mark is no part of what is read back.
     ///
     /// # Errors
     ///
@@ -153,6 +169,10 @@ impl WorkbookWriter {
             self.model.workbook.shared_strings.push(text.to_string());
             self.strings.insert(text.to_string(), index);
             index
+        };
+        let style = match moqui_lib::string::csv_formula_guarded(text) {
+            std::borrow::Cow::Owned(_) => self.quoted(style),
+            std::borrow::Cow::Borrowed(_) => style,
         };
         let longest = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
         self.note_width(sheet, column, longest);

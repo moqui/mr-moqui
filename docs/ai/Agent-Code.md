@@ -119,6 +119,11 @@ version; the hello and `server.getConfig` carry those to a signed-in user.
 
 An unknown name or a value of the wrong type is refused before anything is stored. A null value restores the default.
 
+A change of a `server` or `policy` setting asks for a sign-in of the last five minutes, as every setting of the instance
+does ([Recent-Auth](../security/Recent-Auth.md#administrators-tools)). A frame of the socket carries no such sign-in, so
+`settings.updateServer` answers `reauth_required`: a client changes a server setting by `update#Settings` with the user's
+session. The user's own settings (`client`) are not asked about.
+
 ## Test
 
 `./moq test agent-code` runs the regression specs; `cargo test -p moqui-code` runs the unit tests.

@@ -473,6 +473,17 @@ fn io_error(location: &str, err: &std::io::Error) -> Error {
     Error::new(format!("{location}: {err}"))
 }
 
+/// The factory's entity facade as it is when it is asked for: the host installs it after boot.
+#[derive(Clone)]
+pub struct EntitySlot(Arc<RwLock<Option<EntityFacade>>>);
+
+impl EntitySlot {
+    #[must_use]
+    pub fn get(&self) -> Option<EntityFacade> {
+        moqui_lib::sync::read(&self.0).clone()
+    }
+}
+
 pub struct ResourceFacade {
     runtime_dir: PathBuf,
     /// `component://` roots by component name; a component loaded on a running server is added
@@ -534,8 +545,8 @@ impl ResourceFacade {
 
     /// The entity facade slot shared with the factory, for a provider that reads and writes through it (the `git`
     /// scheme of moqui-git).
-    pub fn entity_slot(&self) -> Arc<RwLock<Option<EntityFacade>>> {
-        Arc::clone(&self.entity)
+    pub fn entity_slot(&self) -> EntitySlot {
+        EntitySlot(Arc::clone(&self.entity))
     }
 
     /// The runtime directory, which `runtime://` locations resolve against.

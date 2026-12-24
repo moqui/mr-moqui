@@ -110,6 +110,13 @@ function enabledFlows(proposed = {}) {
 const providerSignIn = (account, flows) =>
     !!account.externalUserId && (account.externalAuthFlowId ? flows.has(String(account.externalAuthFlowId)) : flows.size === 1)
 
+// Whether these lists of allowed addresses, an account's and its groups', admit an address: with none any is, else one that
+// matches is enough, as at a sign-in (crates/moqui-core/src/user/login.rs match_ip_allowed).
+function admitted(lists, clientIp) {
+    const patterns = lists.filter(list => !!text(list))
+    return !patterns.length || patterns.some(list => WebUtilities.ipMatches(String(list), clientIp))
+}
+
 // Why the account is not a usable path at the moment, or null when it is.
 function unusable(userId, at, memberRows, proposed, context) {
     const stored = one("moqui.security.UserAccount", {userId})
@@ -135,15 +142,52 @@ function unusable(userId, at, memberRows, proposed, context) {
     const factor = signIn.factorIds.some(factorId => openFactors.has(factorId) && !endedFactors.has(factorId))
     const noWay = signIn.required && !signIn.factorIds.length && !signIn.accountEmail
     if (!factor && (noWay || groups.some(group => group.requireAuthcFactor === "Y"))) return "FACTOR_REQUIRED"
-    if (context.clientIp) {
-        const patterns = [account.ipAllowed, ...groups.map(group => group.ipAllowed)].filter(
-            pattern => !!String(pattern || "").trim()
-        )
-        if (patterns.length && !patterns.some(pattern => WebUtilities.ipMatches(String(pattern), context.clientIp)))
-            return "IP_NOT_ALLOWED"
-    }
+    if (context.clientIp && !admitted([account.ipAllowed, ...groups.map(group => group.ipAllowed)], context.clientIp))
+        return "IP_NOT_ALLOWED"
     return null
 }
+// The allowed addresses as a sign-in reads them (crates/moqui-core/src/web/mod.rs ip_matches): comma separated, each an IPv4
+// address whose parts are a number, * or a range, or an IPv6 address. One that no address can match is refused too.
+function validIpAllowed(value) {
+    if (!value) return true
+    return value.split(",").every(part => {
+        const pattern = part.trim()
+        if (!pattern) return false
+        if (pattern.includes(":"))
+            return /^[0-9A-Fa-f:.]+$/.test(pattern) && !pattern.includes(":::") && pattern.split("::").length <= 2 &&
+                (pattern.includes("::") || pattern.includes(".") || pattern.split(":").length === 8)
+        const parts = pattern.split(".")
+        return parts.length === 4 && parts.every(item => {
+            const [, low, high] = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(item) || []
+            return item === "*" || (low !== undefined && Number(high ?? low) <= 255 && Number(low) <= Number(high ?? low))
+        })
+    })
+}
+// Why an account's allowed addresses may not become ipAllowed, or null when they may: a pattern no sign-in reads; on the
+// caller's own account, lists (its own and its groups', one that matches is enough) that leave out the address they work
+// from, which would end this very session (ASVS 8.2.4); or no administrator left who can sign in from here. Asked by every
+// service that sets the field (update#UserAccount, Mantle's store#Account). An account not made yet has no userId.
+function ipAllowedRefusal(userId, ipAllowed) {
+    const list = text(ipAllowed)
+    if (!validIpAllowed(list))
+        return {
+            reasonCode: "IP_INVALID",
+            reason: ec.l10n.localize("Allowed IPs are comma separated IPv4 addresses (each part a number, * or a range like 0-31) or IPv6 addresses")
+        }
+    if (!userId) return null
+    const clientIp = text(ec.user.getClientIp())
+    if (clientIp && userId === ec.user.userId) {
+        const groups = Array.from(ec.user.getUserGroupIdSet()).map(userGroupId => one("moqui.security.UserGroup", {userGroupId}))
+        if (!admitted([list, ...groups.map(group => group?.ipAllowed)], clientIp))
+            return {
+                reasonCode: "OWN_ADDRESS",
+                reason: ec.l10n.localize("Your own address is not among the allowed IPs, so you would be signed out here: add it") + " (" + clientIp + ")"
+            }
+    }
+    const path = administrationPath({accounts: {[userId]: {ipAllowed: list || null}}})
+    return path.allowed ? null : {reasonCode: path.reasonCode, reason: path.reason}
+}
+
 // The usable paths at a moment, with the change applied or not.
 function countPaths(at, proposed, context) {
     const userIds = candidates(proposed)
@@ -1286,6 +1330,8 @@ const operations = {
 }
 ;({
     administrationPath,
+    validIpAllowed,
+    ipAllowedRefusal,
     grantWindow,
     heldBeyond,
     clientSummary,

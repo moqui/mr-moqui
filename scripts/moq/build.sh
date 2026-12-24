@@ -1109,7 +1109,7 @@ build_gpl_helper() {
         if [ "$(cat "$ffmpeg_used" 2>/dev/null || true)" != "$ffmpeg_stamp" ]; then
             info "FFmpeg changed since the GPL helper's last build: cleaning ffmpeg-sys-next" >&2
             (
-                [ -z "$restore" ] || dry_run || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                [ -z "$restore" ] || dry_run || trap "gpl_helper_restore_lock $(printf %q "$dir")" EXIT
                 dry_run || gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
                 cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
                     "${patches[@]}" -p ffmpeg-sys-next
@@ -1135,8 +1135,10 @@ build_gpl_helper() {
             # Only an EXIT trap: bash runs it when a signal kills the subshell too (checked on bash 3.2.57 and 5.3, INT
             # and TERM), and the subshell still dies of the signal, so a Ctrl-C stops ./moq build as well. A trap on INT
             # or TERM would turn that death into a plain exit, and the build would go on.
+            # The directory is written into it: bash runs it with this function's locals gone, where $dir is a caller's
+            # (./moq archive has one of its own).
             (
-                [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                [ -z "$restore" ] || trap "gpl_helper_restore_lock $(printf %q "$dir")" EXIT
                 gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
                 cd "$dir" || exit 1
                 if [ "$media" != plain ]; then

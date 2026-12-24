@@ -26,6 +26,7 @@
 //! ec.resource.getChildChanges(location)    -> [{name, isFile, size, versionName, date, userId, note}]
 //! ec.resource.getChangeLog(location, limit)-> [{versionName, previousVersionName, versionDate, userId, note, paths}]
 //! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
+//! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
@@ -111,6 +112,7 @@ macro_rules! files_js {
         maxMillis == null
             ? host.filesTreeSize(String(location))
             : host.filesTreeSize(String(location), Number(maxMillis));
+    ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
@@ -172,6 +174,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesChildChanges", [Text], files_child_changes),
     method!("tools", "filesChangeLog", [Text, Number], files_change_log),
     method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
+    method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
@@ -528,6 +531,12 @@ fn files_tree_size(call: &mut Call<'_>) -> Result<Ret, HostError> {
         return Ok(Ret::Value(Value::Null));
     }
     Ok(Ret::Value(Value::I64(i64::try_from(size?).unwrap_or(i64::MAX))))
+}
+
+fn files_tree_file_count(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let count = with_resources(|resources| resources.tree_file_count(&location))?;
+    Ok(Ret::Value(Value::I64(i64::try_from(count).unwrap_or(i64::MAX))))
 }
 
 /// `getContentAddress(location)`: what the storage names the content by, for a reader to pin

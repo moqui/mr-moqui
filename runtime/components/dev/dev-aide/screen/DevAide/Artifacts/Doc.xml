@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Docs" default-menu-index="5" allow-extra-path="true">
     <parameter name="artifactId"/>
     <parameter name="includeSource"/>
-    <transition name="doc"><default-response url="."/></transition>
+    <transition name="doc" method="get"><default-response url="."/></transition>
 
     <actions>
         <set field="docPath" from="(sri.getScreenUrlInfo().extraPathNameList || []).join('/')"/>

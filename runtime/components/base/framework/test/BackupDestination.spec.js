@@ -3,7 +3,8 @@
 // sets a backup job's directory or mirror nor repoints the remote it mirrors to, its message type or that type's send path
 // (Security.eecas.xml BackupDestination*, BackupDestination.js),
 // and backup#EmbeddedDatabase called by name with another destination is refused before anything is dumped
-// (service/backup.rs). Another job's parameters and the remote's name stay open; a holder changes the destination.
+// (service/backup.rs). Another job's parameters and the remote's name stay open; a holder changes the destination, after a
+// sign-in in the last five minutes (docs/security/Recent-Auth.md).
 // Run: ./moq test framework --spec BackupDestination
 const JOB = "backup_EmbeddedDatabase_daily"
 const REMOTE = "EmbeddedDbBackup"
@@ -51,8 +52,10 @@ const updateRemote = fields => () => {
     row.setFields(fields, true, null, null)
     row.update()
 }
-const as = (userId, run) => {
+// as the user, whose sign-in was that many minutes ago
+const as = (userId, run, minutesAgo = 0) => {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    signedInAgo(minutesAgo)
     try {
         return run()
     } finally {
@@ -126,6 +129,7 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
             })
         }))
         out.pinned = pinned
+        out.stale = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: null})), 10)
         out.kept = one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sshHostKeyHash === PIN
         out.cleared = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: null})))
         out.afterOperator = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
@@ -150,6 +154,7 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.unpinned.includes("ADMIN_BACKUP_DOWNLOAD")
         out.inside.includes("ADMIN_BACKUP_DOWNLOAD")
         out.pinned == ""
+        out.stale.includes("Confirm it is you")
         out.kept
         out.cleared == ""
         out.renamed == ""

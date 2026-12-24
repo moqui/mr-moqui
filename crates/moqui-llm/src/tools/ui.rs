@@ -367,6 +367,7 @@ fn propose_run(
         outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
+        sign_in: approval::SignIn::None,
         plan_allows: None,
         asks: None,
         facts: json!({"method": held.method, "path": held.path, "transition": held.held["transition"],

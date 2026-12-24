@@ -37,6 +37,8 @@ const find = (entityName, conditions) => ec.entity.find(entityName).condition(co
 const rows = (entityName, conditions) => Array.from(find(entityName, conditions).list())
 function as(username, action) {
     ec.user.internalLoginUser(username)
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()

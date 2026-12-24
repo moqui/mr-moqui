@@ -452,3 +452,37 @@ feature("a #mode link that needs a recent sign-in is followed once the user conf
         asked == 1
     },
 })
+
+// A page's own request with `reauth` (moqui.request: the SQL Runner, the data grid, ETL, the conf editor), which no form asks for:
+// an answer refused for want of a recent sign-in asks, and the request is sent once more; a cancel gives the page the refusal.
+const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url);
+        if (age > 300) return Promise.resolve(new Response('{"errors": "Confirm it is you"}', {status: 401, headers: {"Content-Type": "application/json", "X-Moqui-Reauth": "required"}}));`)
+feature("a page's request that is refused for want of a recent sign-in asks and is sent once more, a cancel giving the refusal", {
+    when() {
+        const page = browser.newPage()
+        page.setContent(qvtRequest)
+        page.waitFor(() => window.moqui && moqui.reauth && document.querySelector("#file"))
+        const { answer, cancel } = confirmStep(page, ".q-dialog")
+        const run = () => page.evaluate(() => {
+            window.outcome = ""
+            moqui.request("/run", { method: "POST", params: { a: "b" }, reauth: true })
+                .then((response) => { window.outcome = "ran " + response.status }, (refusal) => { window.outcome = "refused " + refusal.json.errors })
+        })
+        const outcome = () => page.waitFor(() => window.outcome || null)
+        run()
+        cancel()
+        const cancelled = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        run()
+        answer("right")
+        const confirmed = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        run()
+        const recent = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        page.close()
+        return { cancelled, confirmed, recent }
+    },
+    then({ cancelled, confirmed, recent }) {
+        cancelled == "refused Confirm it is you, sent 1"
+        confirmed == "ran 200, sent 3"
+        recent == "ran 200, sent 4"
+    },
+})

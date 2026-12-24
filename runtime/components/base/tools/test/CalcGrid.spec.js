@@ -93,6 +93,7 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const others = {blockJson: outsider.blockJson, errors: ec.message.getErrorsString()}
         ec.message.clearErrors()
         assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         call("calcClose", {roomId}, "post")
         const closed = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
         return {opened, sheet, cells, texts, tooMany, exported, others, closed, preview}
@@ -226,6 +227,7 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = ec.resource.script("component://tools/template/CalcGrid.js").access()
         assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         // the screen's terminal render, its list and a sheet, is crates/moqui-host's monitor_tui test's
         ec.message.clearErrors()
         return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}
@@ -519,6 +521,73 @@ feature("a saved document is scheduled as its workbook: an Excel file with its d
         values["Summary!A1"] == dataRows
         preview.contentType == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         String(preview.filename).endsWith(".xlsx")
+    },
+})
+
+feature("a workbook over SQL goes out on its schedule with nobody to ask, and who keeps its SQL or sends it now signed in a moment ago", {
+    when() {
+        const id = "spec-calcgrid-sql", location = "runtime://tmp/spec-calcgrid-sql.xlsx"
+        const S = "org.moqui.report.ReportServices."
+        setConf("report@save-roots", "runtime://tmp/")
+        const tell = (name, parameters) => {
+            const out = ec.service.sync().name(S + name).parameters(parameters).call() || {}
+            const told = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            return {out, told}
+        }
+        const sys = (work) => {
+            const was = ec.artifactExecution.disableAuthz()
+            try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() }
+        }
+        const sql = (text) => ({type: "sql", db: "", sql: text})
+        signedInAgo(0)
+        const opened = call("calcOpen", {sourceJson: JSON.stringify(sql("SELECT ENUM_ID FROM ENUMERATION WHERE ENUM_TYPE_ID = 'ArtifactType'"))}, "post")
+        const saved = call("calcSave", {roomId: opened.json.roomId, title: "Spec SQL", definitionId: id}, "post")
+        call("calcClose", {roomId: opened.json.roomId}, "post")
+        const stored = (tell("get#Definition", {definitionId: id}).out || {}).definition
+        const schedule = tell("create#Schedule", {definitionId: id, cronExpression: "0 * * * * ?", saveToLocation: location})
+        const screenScheduledId = schedule.out.screenScheduledId
+        const file = () => {
+            const reference = ec.resource.getLocationReference(location), there = reference.exists
+            if (there) reference.delete()
+            return there
+        }
+        // another session, whose sign-in is an hour old and which opened no SQL Runner
+        ec.user.logoutUser()
+        login("john.doe")
+        signedInAgo(60)
+        const body = (text) => Object.assign({}, stored.body, {dataSheets: Array.from(stored.body.dataSheets).map(sheet => Object.assign({}, sheet, {source: sql(text)}))})
+        const old = {
+            scheduled: sys(() => tell("run#ScheduledReport", {screenScheduledId})), file: file(),
+            sent: tell("send#Report", {screenScheduledId}), noFile: !file(),
+            written: tell("save#Definition", {definition: Object.assign({}, stored, {body: body("SELECT USERNAME FROM USER_ACCOUNT")})}),
+            copied: tell("copy#Definition", {definitionId: id, newDefinitionId: id + "-copy"}),
+            // the SQL it has is kept with no question
+            titled: tell("save#Definition", {definition: Object.assign({}, stored, {title: "Spec SQL, renamed"})})
+        }
+        signedInAgo(1)
+        const recent = {sent: tell("send#Report", {screenScheduledId}), file: file()}
+        sys(() => {
+            for (const occurrence of ec.entity.find("moqui.report.ReportOccurrence").condition("screenScheduledId", screenScheduledId).list())
+                ec.entity.find("moqui.report.ReportRecipientDelivery").condition("reportOccurrenceId", occurrence.reportOccurrenceId).deleteAll()
+            for (const entity of ["moqui.report.ReportOccurrence", "moqui.screen.ScreenScheduledLock", "moqui.report.ReportSchedule", "moqui.screen.ScreenScheduled"])
+                ec.entity.find(entity).condition("screenScheduledId", screenScheduledId).deleteAll()
+        })
+        call("calcDelete", {definitionId: id}, "post")
+        ec.message.clearErrors()
+        return {saved, schedule, old, recent}
+    },
+    then({saved, schedule, old, recent}) {
+        const asked = (result) => result.told.includes("sign in again")
+        !saved.json.errors
+        schedule.told == ""
+        old.scheduled.told == "" && old.scheduled.out.sent === true
+        old.file
+        asked(old.sent) && old.noFile
+        asked(old.written) && asked(old.copied)
+        old.titled.told == ""
+        recent.sent.told == "" && recent.sent.out.sent === true
+        recent.file
     },
 })
 

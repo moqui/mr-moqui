@@ -211,7 +211,7 @@
         return xml("container-box", [["name", name]], xml("box-header", [["title", spec.title || name]]) + "<box-body></box-body>");
     };
     // Add button (11.2): a transition that calls a service, and a link to it.
-    ops.transitionXml = (spec) => xml("transition", [["name", spec.transition]], xml("service-call", [["name", spec.service], ["in-map", "true"]]) +
+    ops.transitionXml = (spec) => xml("transition", [["name", spec.transition], ["method", "post"]], xml("service-call", [["name", spec.service], ["in-map", "true"]]) +
         "<default-response url=\".\"/>");
     ops.linkXml = (spec) => xml("link", [["url", spec.transition], ["text", spec.text], ["btn-type", "primary"]]);
     // the transition's place in a screen file: before its actions and widgets
@@ -236,9 +236,9 @@
         if (first.position === "before" && first.at.length === 1 && path[0] >= first.at[0]) path[0]++;
         return [first].concat(insertAt(ops.linkXml(spec)).map((op) => Object.assign({}, op, { at: path })));
     };
-    // Add row action: a list column whose link calls a transition with the row's key.
+    // Add row action: a list column whose link posts the row's key to a transition (Add button's takes a POST alone).
     ops.rowActionXml = (spec) => xml("field", [["name", spec.name || "rowAction"]], xml("default-field", [["title", ""]],
-        xml("link", [["url", spec.transition], ["text", spec.text], ["link-type", "anchor"], ["parameter-map", spec.keyField ? "{" + spec.keyField + ": " + spec.keyField + "}" : ""]])));
+        xml("link", [["url", spec.transition], ["text", spec.text], ["link-type", "hidden-form-link"], ["parameter-map", spec.keyField ? "{" + spec.keyField + ": " + spec.keyField + "}" : ""]])));
     // The text a double click edits: a label's text, a link's text, a box header's title.
     ops.textAttribute = (node) => node && ({ label: "text", link: "text", "box-header": "title", "default-field": "title", "container-box": null })[node.name] || null;
     // The widgets Insert offers (11.2), each as it is written.

@@ -27,17 +27,17 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="tab"/>
     <parameter name="confirmRemove"/>
 
-    <transition name="saveBuffer">
+    <transition name="saveBuffer" method="post">
         <actions><script>ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').save('entity:' + String(artifact || '').replace(/^(entity|view-entity):/, ''))</script></actions>
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="saveMine">
+    <transition name="saveMine" method="post">
         <actions><script>ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').save('entity:' + String(artifact || '').replace(/^(entity|view-entity):/, ''), [{rootId, path}])</script></actions>
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="takeDisk">
+    <transition name="takeDisk" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').discard('entity:' + String(artifact || '').replace(/^(entity|view-entity):/, ''), {rootId, path})
             ec.message.addMessage(ec.l10n.localize("The disk's text is back; the other staged files stay"), 'info')
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
-    <transition name="discardBuffer">
+    <transition name="discardBuffer" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js').discard('entity:' + String(artifact || '').replace(/^(entity|view-entity):/, ''))
             ec.message.addMessage(ec.l10n.localize('The unsaved changes are discarded'), 'info')
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab"/></error-response>
     </transition>
     <!-- the related entity of a Reference or a relationship: the index's entities by name -->
-    <transition name="entityChoices" read-only="true">
+    <transition name="entityChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'entity,view-entity', limit: 20}).call() || {}
@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the edits: each builds its operations (GuidedOps.js) for the element the edits go to, made first when missing -->
-    <transition name="updateField">
+    <transition name="updateField" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></error-response>
     </transition>
-    <transition name="addField">
+    <transition name="addField" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -125,7 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></error-response>
     </transition>
-    <transition name="removeField">
+    <transition name="removeField" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></error-response>
     </transition>
-    <transition name="moveField">
+    <transition name="moveField" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -148,7 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="fields"/></error-response>
     </transition>
-    <transition name="addRelationship">
+    <transition name="addRelationship" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="relationships"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="relationships"/></error-response>
     </transition>
-    <transition name="removeRelationship">
+    <transition name="removeRelationship" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="relationships"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="relationships"/></error-response>
     </transition>
-    <transition name="addIndex">
+    <transition name="addIndex" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -190,7 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="indexes"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="indexes"/></error-response>
     </transition>
-    <transition name="removeIndex">
+    <transition name="removeIndex" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -204,7 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the table: what the table check never does, for the full tier, planned then run with the table's name typed back -->
-    <transition name="planDdl">
+    <transition name="planDdl" method="post">
         <actions><script><![CDATA[
             const entityName = String(artifact || '').replace(/^(entity|view-entity):/, '')
             const out = ec.service.sync().name('org.moqui.devaide.EntityServices.plan#EntityDdl')
@@ -215,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="table"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="table"/></error-response>
     </transition>
-    <transition name="runDdl">
+    <transition name="runDdl" method="post">
         <actions><script><![CDATA[
             const entityName = String(artifact || '').replace(/^(entity|view-entity):/, '')
             const out = ec.service.sync().name('org.moqui.devaide.EntityServices.run#EntityDdl').parameters({entityName, action: ddlAction,
@@ -228,11 +228,11 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="table"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="table"/></error-response>
     </transition>
-    <transition name="cancelDdl">
+    <transition name="cancelDdl" method="post">
         <actions><script>ec.web.sessionAttributes.remove('DevAideGuided.ddl.' + String(artifact || '').replace(/^(entity|view-entity):/, ''))</script></actions>
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="table"/></default-response>
     </transition>
-    <transition name="loadSeed">
+    <transition name="loadSeed" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.devaide.EntityServices.load#SeedFile').parameters({rootId, path}).call() || {}
             if (!ec.message.hasError()) ec.message.addMessage('Loaded ' + out.records + ' records from ' + out.file, 'success')
@@ -242,7 +242,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the seed file's records: a record by its outline key (seedPath) and entity, its columns posted as seed_<name>
         and one more attribute by name; staged with the load flag, so the file loads after Save -->
-    <transition name="setSeedValue">
+    <transition name="setSeedValue" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -267,7 +267,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="seed"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="seed"/></error-response>
     </transition>
-    <transition name="addSeedRecord">
+    <transition name="addSeedRecord" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)
@@ -289,7 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="seed"/></default-response>
         <error-response url="../Edit"><parameter name="artifact"/><parameter name="tab" value="seed"/></error-response>
     </transition>
-    <transition name="removeSeedRecord">
+    <transition name="removeSeedRecord" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const entity = guided.entityContext(artifact)

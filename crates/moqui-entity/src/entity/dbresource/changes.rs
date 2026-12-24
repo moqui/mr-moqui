@@ -286,6 +286,41 @@ impl EntityFacade {
         Ok(total)
     }
 
+    /// How many files are under `location` (1 for a file, 0 where nothing is), as far as `walk` lets.
+    pub fn db_resource_file_count(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
+        self.ensure_db_tables()?;
+        let parts = db_parts(location)?;
+        let start = if parts.is_empty() {
+            None
+        } else {
+            match self.node_at(&parts)? {
+                None => return Ok(0),
+                Some(node) if node.is_file => return Ok(1),
+                Some(node) => Some(node.id),
+            }
+        };
+        let mut count = 0u64;
+        let mut pending = vec![(start, 0usize)];
+        while let Some((parent, depth)) = pending.pop() {
+            if depth > MAX_DEPTH {
+                tracing::warn!(
+                    location,
+                    "dbresource tree is deeper than {MAX_DEPTH}; the count stops there"
+                );
+                continue;
+            }
+            for row in self.rows_under(parent.as_deref())? {
+                walk.count()?;
+                if row.is_file {
+                    count += 1;
+                } else {
+                    pending.push((Some(row.id), depth + 1));
+                }
+            }
+        }
+        Ok(count)
+    }
+
     /// The paths, relative to `location`, of the files under the directory at `location`, at most `limit`, in name
     /// order by directory.
     pub fn db_resource_files_under(&self, location: &str, limit: usize) -> Result<Vec<String>, Error> {

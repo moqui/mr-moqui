@@ -33,10 +33,10 @@ mod push;
 mod sm;
 pub mod xml;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use minidom::Element;
@@ -168,7 +168,7 @@ pub struct Session {
     pub(crate) overflow: Arc<Notify>,
     pub(crate) available: Arc<AtomicBool>,
     pub(crate) carbons: Arc<AtomicBool>,
-    pub(crate) notify: Arc<Mutex<HashSet<String>>>,
+    pub(crate) notify: crate::registry::Interests,
     pub(crate) sm: Option<sm::Sm>,
     pub(crate) csi_inactive: bool,
     /// Presence and chat states held while the client is inactive (XEP-0352), by sender.
@@ -234,7 +234,7 @@ impl Session {
             overflow: Arc::new(Notify::new()),
             available,
             carbons,
-            notify: Arc::new(Mutex::new(HashSet::new())),
+            notify: crate::registry::Interests::default(),
             sm: None,
             csi_inactive: false,
             held: Vec::new(),
@@ -244,7 +244,7 @@ impl Session {
             user_ids: HashMap::new(),
             sent_refs: VecDeque::new(),
             ids: HashMap::new(),
-            blocked: Arc::new(Mutex::new(None)),
+            blocked: crate::registry::SharedBlocks::default(),
             caps_asked: HashMap::new(),
             remote_subscribers: Vec::new(),
             last_beat: None,
@@ -632,10 +632,10 @@ impl Session {
             resource: self.resource.clone().unwrap_or_default(),
             tx: tx.clone(),
             overflow: Arc::clone(&self.overflow),
-            notify: Arc::clone(&self.notify),
+            notify: self.notify.clone(),
             available: Arc::clone(&self.available),
             carbons: Arc::clone(&self.carbons),
-            blocked: Arc::clone(&self.blocked),
+            blocked: self.blocked.clone(),
             detached: Arc::clone(&self.detached_shared),
         });
         self.tx = Some(tx);

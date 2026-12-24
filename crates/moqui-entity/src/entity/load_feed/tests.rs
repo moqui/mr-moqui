@@ -1610,6 +1610,9 @@ fn every_user_security_checks_assert_is_a_security_check() {
         "UserSecurityChecks.assertStoredTemplate(templateText)",
         "UserSecurityChecks.assertTranslation(localized)",
         "UserSecurityChecks.assertDocumentCondition(fieldPath)",
+        // the two rules of a grant that are in a file of their own
+        "ec.resource.script(\"component://framework/service/org/moqui/admin/GrantGuard.js\").check('x')",
+        "ec.resource.script(\"component://framework/service/org/moqui/admin/GrantRecentAuth.js\").check('x')",
     ] {
         assert!(super::is_security_check(actions), "{actions}");
     }

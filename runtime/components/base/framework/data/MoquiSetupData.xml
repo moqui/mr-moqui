@@ -334,6 +334,26 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.user.NotificationTopic topic="AccountSignIn" inboxEnumId="NinNotifications" description="Sign-in from a new device"
             titleTemplate="New sign-in to your account from ${clientSummary}" typeString="warning" showAlert="Y" persistOnSend="Y"
             receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_SIGN_IN"/>
+    <!-- What an account's owner is told about its sign-in (org.moqui.impl.AccountNoticeServices, docs/security/
+        Account-Notices.md). AccountSecurity: attempts that should worry them and changed details, in the application; their
+        mails are the notice's own (AccountNotice.js tell), to more than the account's address, so the topic names no
+        template and no preference turns them off. AccountReminder: credentials that end soon, mailed by the topic, which a
+        person may turn off. An app sets the linkTemplate of both to its page of the account's settings, which the mails
+        link to; a site's customers get their site's page (user-facade/account-notices@site-service). -->
+    <moqui.basic.email.EmailTemplate emailTemplateId="ACCOUNT_NOTICE" description="Notice about an account's sign-in" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/AccountNoticeEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="${title}" sendPartial="Y"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AccountNoticeEmail" description="Format a notice about an account's sign-in"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AccountNoticeEmail" artifactTypeEnumId="AT_XML_SCREEN"
+            artifactName="classpath://screen/AccountNoticeEmail.xml" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AccountNoticeEmail" artifactGroupId="AccountNoticeEmail"
+            userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+    <moqui.security.user.NotificationTopic topic="AccountSecurity" inboxEnumId="NinNotifications" description="Sign-in and its details"
+            titleTemplate="${noticeText}" typeString="warning" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AccountReminder" inboxEnumId="NinNotifications" description="Password, key or code that ends soon"
+            titleTemplate="${noticeText}" typeString="info" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_NOTICE"/>
     <!-- to the apps the account is signed in to; the mails are the recovery's own (FactorRecovery.js notify) -->
     <moqui.security.user.NotificationTopic topic="FactorRecovery" inboxEnumId="NinNotifications" description="Second factor recovery"
             titleTemplate="${noticeText}" typeString="warning" showAlert="Y" persistOnSend="Y"

@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/SignIn#avwwp"/>
     <link type="designs" ref="story/SignIn#alcwy"/>
     <link type="designs" ref="story/SignIn#a9wad"/>
+    <link type="designs" ref="story/SignIn#a4vnc"/>
     <link type="designs" ref="story/SignIn#a8udi"/>
     <link type="designs" ref="story/ClientsAndEdge#aw2ga"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.login#UserAccount"/>
@@ -24,6 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.login#User"/>
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.handle#Callback"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.notify#NewDeviceSignIn"/>
+    <link type="implements" artifact="eeca:component://framework/entity/Security.eecas.xml#UserLoginHistoryNotice"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.note#SignIn"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.note#Change"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.write#Change"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.send#AccountNotices"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.run#AccountNotices"/>
+    <link type="implements" artifact="service:org.moqui.impl.AccountNoticeServices.send#ExpiryReminders"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.renew#UserDeviceKey"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.revoke#UserDeviceKey"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.issue#Delegation"/>
@@ -36,6 +44,9 @@ along with this software (see the LICENSE.md file). If not, see
         user.</text></step>
     <step id="t51gs"><text>Start the session as the user and record the sign-in.</text></step>
     <step id="t1xlz"><text>Tell the user of a sign-in from a device not seen before.</text></step>
+    <step id="t7ntm"><text>Tell the user of attempts that locked the account, of a right password no code came after and of
+        a sign-in after failed ones; and, apart from any sign-in, of a change to what signs in and of what ends
+        soon.</text></step>
     <step id="tikpb"><text>Give a client app a key of its own for the device, and a new one before it
         ends.</text></step>
     <step id="teok9"><text>Give a registered program a credential for the user for minutes, renewed while it is

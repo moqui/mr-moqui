@@ -166,3 +166,73 @@ feature("v5.0.0-7.4.4: the signed-in shell shows a sign-out, in the html and the
         /"logoutUrl"\s*:\s*"[^"]*\/Login\/logout"/.test(qvt)
     },
 })
+
+// The caller's sign-in is one that proves nothing about who is there now: a login key of the account, as a stolen session
+// is once its sign-in is five minutes old. The page's own form asks as it reads the answer's header and sends again.
+// Does not prove: that five minutes make a sign-in old, nor the other operations that ask (a backup, the SQL Runner, the
+// command line, a component deploy, a conf edit): in-process, RecentAuthOperations and the Rust tests the matrix names.
+const operator = () => {
+    needsFixtures("sec.all.only, who may do anything in Tools and System")
+    const s = session()
+    const signIn = s.formLogin("sec.all.only", "Garnet-ridge-57!")
+    assert(signIn.status == 302 && !toSignIn(signIn), `the sign-in did not succeed: HTTP ${signIn.status}`)
+    const { loginKey } = session().post("/rest/login",
+        { json: { username: "sec.all.only", password: "Garnet-ridge-57!", createLoginKey: true }, csrf: false }).json()
+    assert(loginKey, "no login key")
+    return { s, post: (path, form) => ({
+        byKey: session().post(path, { form, loginKey, expect: null }),
+        signedIn: s.post(path, { form, csrf: s.token(), expect: null }),
+    }), get: (path) => ({ byKey: session().get(path, { loginKey, expect: null }), signedIn: s.get(path, { expect: null }) }) }
+}
+const askedFor = (res) => res.header("X-Moqui-Reauth") == "required"
+
+feature("v5.0.0-7.5.3: records are exported only to a caller who signed in a moment ago", {
+    when() {
+        const { s, post } = operator()
+        s.get(TOOLS_PAGE)
+        return post("/apps/tools/Data/Export/EntityExport", { entityNames: "moqui.basic.Uom", output: "browser", fileType: "XML" })
+    },
+    then({ byKey, signedIn }) {
+        askedFor(byKey)
+        !byKey.text.includes("uomId=")
+        // the control: the same account and request after a password
+        !askedFor(signedIn)
+        signedIn.text.includes("uomId=\"")
+    },
+})
+
+// The other way to every record of an entity, by an address alone: Browse's list as a file.
+feature("v5.0.0-7.5.3: a list of an entity's records is a file only for a caller who signed in a moment ago", {
+    when() {
+        const { get } = operator()
+        const list = "/apps/tools/Data/Browse/AutoFind?aen=moqui.basic.Uom"
+        const file = (mode) => get(`${list}&renderMode=${mode}&pageNoLimit=true&lastStandalone=true&saveFilename=ListEntityValue.${mode}`)
+        return { csv: file("csv"), xlsx: file("xlsx").byKey, page: get(`${list}&renderMode=html`).byKey }
+    },
+    then({ csv, xlsx, page }) {
+        // an error, not a file that holds the refusal
+        askedFor(csv.byKey) && csv.byKey.status == 400
+        !csv.byKey.text.includes("Kilogram")
+        askedFor(xlsx) && xlsx.status == 400
+        // the controls: the same address after a password, and the list a page at a time
+        !askedFor(csv.signedIn)
+        csv.signedIn.text.includes("Kilogram")
+        !askedFor(page)
+        page.status == 200
+    },
+})
+
+feature("v5.0.0-7.5.3: access is given only by a caller who signed in a moment ago", {
+    when() {
+        const { s, post } = operator()
+        s.get(TOOLS_PAGE)
+        // a grant that ended long ago gives nothing; making one asks all the same
+        return post("/apps/system/Access/GroupDetail/createUserGroupPermission", { userGroupId: "SEC_NONE_GROUP",
+            userPermissionId: "AgentUse", fromDate: "2001-01-01 00:00:00", thruDate: "2001-01-02 00:00:00" })
+    },
+    then({ byKey, signedIn }) {
+        askedFor(byKey)
+        !askedFor(signedIn)
+        signedIn.status < 400
+    },
+})

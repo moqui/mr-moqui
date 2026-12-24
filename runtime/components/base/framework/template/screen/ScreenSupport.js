@@ -351,7 +351,7 @@
         const csv = (value, field) => {
             let text = value == null ? "" : cell(value);
             const numeric = field && field.type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text);
-            if (typeof value === "string" && !numeric && /^[=+@\-\t\r]/.test(text)) text = "'" + text;
+            if (typeof value === "string" && !numeric && /^[\t\r\0]|^\s*[=+\-@]/.test(text)) text = "'" + text;
             return '"' + text.replace(/"/g, '""') + '"';
         };
         // Only typed presentation values are formatted. Data exports below keep the original frame cells.
