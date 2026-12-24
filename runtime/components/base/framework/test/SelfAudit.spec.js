@@ -49,6 +49,8 @@ spec({
         call("create#" + P + "AgentToolCall", {toolCallId: "SA_T_BACK_T", agentRunId: "SA_T_BACK_R", stepSeq: 1, toolName: "screen", statusId: "AgtcDone", startedDate: new Date(FROM + 2 * DAY), takenBackDate: new Date(FROM + 2 * DAY)})
         conversation("SA_T_PRIVATE", 3, {isPrivate: "Y", privateDate: new Date(FROM)})
         conversation("SA_T_LOCAL", 4, {localOnly: "Y"})
+        call("create#" + P + "AgentDefinition", {agentId: "SA_T_KEEPS", agentName: "Keeps to local models", localOnly: "Y"})
+        conversation("SA_T_KEPT", 4, {agentId: "SA_T_KEEPS"})
         conversation("SA_T_OUTSIDE", 5, {startServiceName: "org.moqui.agent.AgentCodeServices.start#Turn"})
         conversation("SA_T_OLD", -5)
     },
@@ -61,7 +63,7 @@ feature("an estimate counts what would be read and leaves out what may not be", 
         plan.conversationCount == 2
         plan.wholeCount == 1
         plan.leftOut.private == 1
-        plan.leftOut.local == 1
+        plan.leftOut.local == 2
         plan.leftOut.harness == 1
         plan.isLocal == false
         plan.isFew == true
@@ -99,6 +101,7 @@ feature("an audit stops at its cost limit with what it has, goes on, and ends wi
         num(done.cost) > 0
         its.SA_T_PRIVATE.leftOut == "private"
         its.SA_T_LOCAL.leftOut == "local"
+        its.SA_T_KEPT.leftOut == "local"
         its.SA_T_OLD == null
         its.SA_T_BACK.signs == "takenBack"
         Object.values(its).filter(row => row.stateName === "done").every(row => row.groupSeqId != null)

@@ -538,6 +538,8 @@ pub struct StartRequest {
     /// a run that keeps to local models and brought it about does not hold it to them ([`model::started_local`]). Set by
     /// the adapter that read those itself, never from a service's parameter.
     pub answers_all: bool,
+    /// Its words are of a conversation that keeps to local models, so this one does from now on.
+    pub keep_local: bool,
     /// The tier the client chose (the drawer's Fast, Balanced, Thorough); an agent that names its own keeps it, and a
     /// message queued to an active run leaves that run's as it is.
     pub tier: Option<Tier>,
@@ -788,7 +790,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
             }
         }
-        let hold_local = model::started_local(&llm, &facade, request);
+        let hold_local = request.keep_local || model::started_local(&llm, &facade, request);
         let private = match (&request.conversation_id, &request.parent_run_id) {
             (None, None) => crate::private::Start::of(&facade, request.private.as_ref())?,
             // a conversation that is there keeps its own mark, and a worker's goes by its manager's

@@ -314,6 +314,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="publicKey" type="text-long"><description>RSA public key for key based authentication</description></field>
         <field name="hasLoggedOut" type="text-indicator"><description>Set to Y when user logs out and to N when user logs in.
             If user is session authenticated on request and this is Y then treat as if user not authenticated.</description></field>
+        <field name="accessEndedDate" type="date-time"><description>When every sign-in of the account was last ended at once
+            (IdentityServices revoke#OwnAccess, revoke#AccountAccess, revoke#AllAccess, and an emergency key rotation that
+            ends every session): an SSH connection signed in by the account's password before it ends. An ordinary sign-out does not set it.</description></field>
         <!-- hemp: framework:data-statement/UserAccount#dnkd8 -->
         <field name="disabled" type="text-indicator" default="'N'" enable-audit-log="update"/>
         <field name="disabledDateTime" type="date-time"/>
@@ -1032,7 +1035,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="WebPushSubscription" package="moqui.security.user" cache="never">
         <description>A device a user gets pushes on, by provider (pushProviderEnumId). PushWeb: a browser's Web Push
             subscription (the Push API's PushSubscription). A browser has one endpoint; storing it for another user moves
-            it, so pushes never cross an account switch. Logout deletes it. PushFcm: a native app's Firebase Cloud
+            it, so pushes never cross an account switch. Logout deletes it, and so does the end of its session by a
+            password change or a revoke; a session that only timed out keeps it. PushFcm: a native app's Firebase Cloud
             Messaging registration (register#PushDevice, plans/archive/Mobile-Desktop.md §5), its token in endpoint, tied to the
             device key it was registered with (loginKey): revoking the key deletes it, renewing the key moves it to the new
             key, and one whose key has ended is deleted at the next push. Either one the push service answers as gone
@@ -1057,7 +1061,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
         <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
-        <field name="visitId" type="id"><description>The visit that stored it, for logout</description></field>
+        <field name="visitId" type="id"><description>The visit that stored it, whose end deletes a browser's</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastSuccessDate" type="date-time"/>
         <field name="lastFailureDate" type="date-time"/>

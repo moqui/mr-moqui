@@ -87,7 +87,9 @@ fn no_answer_plays_the_greeting_and_beep_then_records_an_ogg_until_the_hash_key(
     assert_eq!(recorded.error, None);
     assert_eq!(recorded.duration_ms, 1500);
     let bytes = std::fs::read(&recorded.plan.path).unwrap();
-    let packets = moqui_audio::ogg::packets(&bytes).unwrap();
+    let packets = moqui_audio::ogg::packets(&bytes)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     assert!(packets[0].starts_with(b"OpusHead") && packets[1].starts_with(b"OpusTags"));
     let pcm = moqui_audio::ogg::decode_opus(&bytes, 60).unwrap();
     assert!(

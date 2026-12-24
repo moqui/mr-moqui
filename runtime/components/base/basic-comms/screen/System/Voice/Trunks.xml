@@ -50,7 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
             addressText: t.host + (t.port ? ':' + t.port : ''),
             securityText: (t.transportEnumId === 'VtrTls' ? 'TLS' : t.transportEnumId === 'VtrTcp' ? 'TCP' : 'UDP') + ', ' +
                 (t.mediaEncryptionEnumId === 'VmePlain' ? L('plain RTP') : 'SRTP'),
-            profileLine: (t.profileText || '') + (t.profileVerified ? '' : ' · ' + L('not verified live')),
+            profileLine: (t.profileText || '') + (t.profileVerified ? '' : ' · ' + L('not verified live')) +
+                (t.ownPhoneNumber ? ' · ' + ec.resource.expand(L('set up by the person of ${number}'), '', {number: t.ownPhoneNumber}) : ''),
             emergencyText: t.emergencyCapable === 'Y' ? L('Yes') : L('No'),
             statusLine: (t.disabled === 'Y' ? L('Disabled') : t.statusText || L('Not checked yet')) + (t.lastStatusDate ? ' · ' + when(t.lastStatusDate) : ''),
             statusColor: t.disabled === 'Y' ? 'grey' : t.statusId === 'VtsFailed' ? 'negative' : ['VtsRegistered', 'VtsOk'].includes(t.statusId) ? 'positive' : 'grey',

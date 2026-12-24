@@ -106,6 +106,13 @@ fn login(user_id: &str) {
     moqui_core::user::internal_login_user(user_id).unwrap();
 }
 
+/// A new code to link a radio, for the signed-in user, who signed in now.
+fn link_code() -> String {
+    let user = moqui_core::user::current_user_id().unwrap().expect("a user");
+    moqui_core::user::session::set_session_attribute("moquiLastAuth", Some(&format!("{} {user}", now())));
+    out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode")
+}
+
 fn options() -> ConnectOptions {
     ConnectOptions {
         command_timeout: Duration::from_secs(1),
@@ -419,7 +426,7 @@ impl Bed {
     /// alice's code, sent from Ann's radio: Ann's radio is alice's address.
     fn link(&self) {
         login("alice");
-        let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+        let code = link_code();
         self.say(&code);
         let heard = self.heard();
         assert!(
@@ -541,7 +548,7 @@ fn a_radio_is_linked_with_a_one_time_code_and_unlinked_at_once() {
     );
 
     login("alice");
-    let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+    let code = link_code();
     assert_eq!(code.len(), 8);
     // a wrong code is answered; the right one links
     let wrong = if code == "00000000" { "11111111" } else { "00000000" };
@@ -838,7 +845,7 @@ fn a_registered_keys_command_reaches_the_command_dispatch_as_its_user() {
     // verified: the radio is on a loopback address; one on another host only when its network is trusted
     assert!(bed.verified());
     bed.set_radio(&[("tcpHost", text("192.168.7.40"))]);
-    assert!(!bed.verified(), "anyone on that network could take the radio over");
+    assert!(!bed.verified(), "a radio on TCP is only as safe as its network");
     bed.set_radio(&[("trustNetwork", text("Y"))]);
     assert!(bed.verified());
     bed.set_radio(&[("tcpHost", text("127.0.0.1")), ("trustNetwork", text("N"))]);

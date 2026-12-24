@@ -406,7 +406,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Add or change a number (E.164 from what is given): its trunk, the user it rings, its emergency location,
             and its messaging bridge (C4-SMS: an SMS ChatBridge its texts go through, or an RCS one, whose texts go RCS first;
             empty for none; the system number, VoicePolicy.smsSystemNumber, never an RCS one: reasonCode systemNumber). The
-            VoiceAdmin permission.</description>
+            VoiceAdmin permission. A trunk the number's person set up from its own account (VoiceTrunk.ownPhoneNumber) is
+            removed when the number is routed elsewhere or goes by another trunk (trunkCleared: the number has none now), and
+            is no other number's to use (reasonCode ownTrunk).</description>
         <in-parameters>
             <parameter name="phoneNumber" required="true"/>
             <parameter name="voiceTrunkId"/>
@@ -422,6 +424,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="phoneNumber"/>
+            <parameter name="trunkCleared" type="Boolean"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('storeNumber', context))</script></actions>

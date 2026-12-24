@@ -594,7 +594,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.store#LocalizedMessage` | `original*`, `locale*`, `localized`, `expectedRevision` |
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
-| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts` |
+| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |

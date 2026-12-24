@@ -26,8 +26,9 @@
 // hash or session token); and revoke#AccountAccess, which ends another user's sessions on every server, the login keys
 // (access tokens, device keys and session keys, so a notification socket on a key closes at its next check; with the grants
 // of the account's MCP clients, so none refreshes its access token), app passwords
-// (XMPP's sign-in), SSH keys and SIP phones (each live SIP engine drops the phone), pauses the agent triggers that run as the
-// user and asks the user's open agent runs to cancel. The framework knows no organization: a caller that scopes identities
+// (XMPP's sign-in), SSH keys and SIP phones (each live SIP engine drops the phone), linked mesh radios, its other tokens and
+// the links it made (accessKinds), pauses the agent triggers that run as the user and asks the user's open agent runs to
+// cancel; what it set that others may use is named and left (leftOfAccount). The framework knows no organization: a caller that scopes identities
 // (Mantle's IdentityServices, an app's screens) checks the target first and asks for ADMIN_IDENTITY_GLOBAL where the identity
 // is shared beyond the caller's scope (design §4.1).
 const ADMIN_GROUP = "ADMIN"
@@ -196,9 +197,26 @@ const renewedMark = "renewed:"
 const SSH_KEY = "moqui.security.UserSshKey"
 const SIP_DEVICE = "moqui.call.SipDevice"
 const FACTOR = "moqui.security.UserAuthcFactor"
+const WEB_PUSH = "moqui.security.user.WebPushSubscription"
 const ACCOUNT = "moqui.security.UserAccount"
 const DAY = 86400000
-const accessKinds = ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "agents"]
+const MESH_ADDRESS = "moqui.chat.ChatAddress"
+// What revoke#AccountAccess ends of one account.
+const accessKinds = [
+    "sessions",
+    "loginKeys",
+    "appPasswords",
+    "sshKeys",
+    "sipDevices",
+    "meshRadios",
+    "fastTokens",
+    "deviceCredentials",
+    "passDelegations",
+    "ingestKeys",
+    "shareLinks",
+    "callLinks",
+    "agents"
+]
 const signedInUser = () => {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to see sessions"))
     return ec.user.userId
@@ -411,7 +429,8 @@ function accessEvidence(userId, fieldName, summary, reason) {
 }
 
 // get#AccountCredentials: an account's credentials, metadata only (never a secret, hash, verifier or factor option): the
-// sign-in factors, access tokens, app and device keys (an MCP client's connection too), app passwords, SSH keys and phones,
+// sign-in factors, access tokens, app and device keys (an MCP client's connection too), app passwords, SSH keys, phones and
+// linked mesh radios,
 // current ones (with includeEnded the ended too). The caller's own, or another's with ADMIN_IDENTITY_VIEW.
 function accountCredentials(p) {
     const {userId} = target(p, IDENTITY_VIEW)
@@ -499,26 +518,39 @@ function accountCredentials(p) {
             lastUsedDate: ms(seen[row.sipDeviceId]),
             thruDate: ms(row.revokedDate)
         })
+    for (const row of rows(MESH_ADDRESS, {userId}).filter(row => all || !row.thruDate))
+        credentials.push({
+            kind: "meshRadio",
+            credentialId: row.chatAddressId,
+            description: row.addressName || "Mesh radio",
+            fingerprint: row.fingerprint || "",
+            fromDate: ms(row.linkedDate),
+            lastUsedDate: ms(row.lastHeardDate),
+            thruDate: ms(row.thruDate)
+        })
     return {factorList: factors, singleUseCodeCount: singleUse, credentialList: credentials}
 }
 
 /**
- * The live location shares a device key sends stop with the key (plans/archive/Location-Sharing.md §3.4), as the other revoke
- * paths do (user/login.rs): in a transaction of its own (the service is force-new), its errors logged and cleared so
- * they never reach the credential's end.
+ * What a device key made or sends ends with the key, as the other revoke paths do (user/login.rs): its live location shares
+ * (plans/archive/Location-Sharing.md §3.4) and the command key it made for a mesh radio. Each in a transaction of its own (the
+ * services'), its errors logged and cleared so they never reach the credential's end.
  */
-function stopKeyShares(loginKey, userId) {
-    ec.message.pushErrors()
-    try {
-        ec.service.sync().name("org.moqui.maps.LocationServices.stop#DeviceShares").parameters({userLoginKeyId: loginKey, ownerUserId: userId})
-            .disableAuthz().call()
-        if (ec.message.hasError()) ec.logger.warn(`The location shares of an ended device key: ${ec.message.errorsString}`)
-    } catch (err) {
-        ec.logger.warn(`The location shares of an ended device key were not stopped: ${err && err.message ? err.message : err}`)
-    } finally {
-        ec.message.clearErrors()
-        ec.message.popErrors()
+function endKeyUses(loginKey, userId) {
+    const end = (what, name, parameters) => {
+        ec.message.pushErrors()
+        try {
+            ec.service.sync().name(name).parameters(parameters).disableAuthz().call()
+            if (ec.message.hasError()) ec.logger.warn(`${what} of an ended device key: ${ec.message.errorsString}`)
+        } catch (err) {
+            ec.logger.warn(`${what} of an ended device key not ended: ${err && err.message ? err.message : err}`)
+        } finally {
+            ec.message.clearErrors()
+            ec.message.popErrors()
+        }
     }
+    end("The location shares", "org.moqui.maps.LocationServices.stop#DeviceShares", {userLoginKeyId: loginKey, ownerUserId: userId})
+    end("The radio command key", "org.moqui.chat.MeshAdminServices.end#DeviceCommandKey", {userLoginKeyId: loginKey})
 }
 
 // The MCP OAuth grants (an MCP client's connection, crates/moqui-llm/src/mcp/oauth) that can still give an access token: not
@@ -576,39 +608,122 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
         row.set("thruDate", ec.user.nowTimestamp)
         row.update()
         ended.push(row.loginKey)
-        stopKeyShares(row.loginKey, userId)
+        endKeyUses(row.loginKey, userId)
     }
     return endedKeyCount(ended, grants)
 }
 
-// End one credential of the account, or every one of its kind: the number that were current.
-function endCredential(userId, kind, credentialId) {
-    const now = ec.user.nowTimestamp
-    const byId = (entity, idField, conditions = {}) => {
-        let found = find(entity, Object.assign({userId}, conditions))
-        if (credentialId) found = found.condition(idField, credentialId)
-        return Array.from(found.list())
+// The kinds that are rows an account holds and one write ends, for one account and for them all: each entity with the field
+// that names the account, which rows are current and what ends them. A shared device is its display account's, whoever
+// registered it.
+const unset = field => row => !row[field]
+const before = field => row => (ms(row[field]) ?? Infinity) > nowMs()
+const revokedNow = () => ({revokedDate: ec.user.nowTimestamp})
+const revokedByMe = () => ({revokedDate: ec.user.nowTimestamp, revokedByUserId: ec.user.userId})
+const heldRows = {
+    fastTokens: [["moqui.xmpp.XmppFastToken", "userId", before("expireDate"), () => ({expireDate: ec.user.nowTimestamp})]],
+    deviceCredentials: [["moqui.security.DeviceCredential", "displayUserId", unset("revokedDate"), revokedByMe]],
+    passDelegations: [["moqui.security.public.DelegatedSession", "userId", unset("revokedDate"), revokedNow]],
+    ingestKeys: [["moqui.monitor.IngestKey", "userId", row => row.revoked !== "Y", () => ({revoked: "Y"})]],
+    shareLinks: [
+        ["moqui.resource.ResourceShare", "createdByUserId", row => !!row.linkTokenHash && !row.revokedDate, revokedNow],
+        ["moqui.chat.ChatInviteLink", "createdByUserId", unset("revokedDate"), revokedByMe]
+    ]
+}
+
+// End the rows of a kind of heldRows, of userId or of every account (null); onError gets a row's failure, and with none it is
+// thrown. The number ended.
+function endHeldRows(kind, userId, onError) {
+    let ended = 0
+    for (const [entity, ownerField, live, set] of heldRows[kind])
+        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError)
+    return ended
+}
+
+// Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written is given
+// to onError and the rest go on, or with none thrown. The number ended.
+function endRows(entity, conditions, live, set, onError) {
+    let ended = 0
+    for (const row of rows(entity, conditions)) {
+        if (!live(row)) continue
+        try {
+            for (const [field, value] of Object.entries(set)) row.set(field, value)
+            row.update()
+            ended++
+        } catch (error) {
+            if (!onError) throw error
+            onError(entity, error)
+        }
     }
+    return ended
+}
+
+// What the account set that goes on without it and that others may use, so revoke#AccountAccess ends none of it and names it
+// for the administrator to decide: {kind, id, name, where}, never a secret: an outside address by its host alone, since its
+// path or query may hold the receiver's key. At most 200 of a kind.
+function leftOfAccount(userId) {
+    const left = []
+    const add = (kind, entity, conditions, isOpen, view) => {
+        try {
+            for (const row of rows(entity, conditions).filter(isOpen).slice(0, 200)) left.push(Object.assign({kind}, view(row)))
+        } catch (error) {
+            ec.logger.error("Access of " + userId + ": its " + kind + " were not read: " + error.message)
+            left.push({kind, id: null, name: "Not read: see the log", where: ""})
+        }
+    }
+    const enabled = row => row.disabled !== "Y"
+    const host = url => WebUtilities.urlParts(String(url || ""))?.host
+    const repository = row => one("moqui.resource.GitRepository", {repositoryId: row.repositoryId})?.name || row.repositoryId || ""
+    const mirror = row => ({id: row.mirrorId, name: host(row.url) || row.mirrorId, where: repository(row)})
+    add("gitMirror", "moqui.resource.GitRepositoryMirror", {createdByUserId: userId}, enabled, mirror)
+    add("gitMirror", "moqui.resource.GitRepositoryMirror", {credentialUserId: userId}, row => enabled(row) && row.createdByUserId !== userId, mirror)
+    add("gitWebhook", "moqui.resource.GitWebhook", {createdByUserId: userId}, enabled, row => ({
+        id: row.webhookId,
+        name: row.description || host(row.url) || row.webhookId,
+        where: repository(row)
+    }))
+    add("chatBridge", "moqui.chat.ChatBridge", {ownerUserId: userId}, row => row.statusId !== "CbsDisabled", row => ({
+        id: row.chatBridgeId,
+        name: row.name || row.chatBridgeId,
+        where: row.adapterName || row.typeEnumId || ""
+    }))
+    add("sharedDevice", "moqui.security.DeviceCredential", {registeredByUserId: userId},
+        row => !row.revokedDate && row.displayUserId !== userId && (ms(row.expireDate) ?? Infinity) > nowMs(),
+        row => ({id: row.deviceCredentialId, name: row.deviceName || row.deviceCredentialId, where: row.displayUserId || ""}))
+    return left
+}
+
+// End one credential of the account, or every one of its kind: the number that were current. With onError a row that one
+// write ends and that cannot be written is given to it and the rest go on; any other error is thrown.
+function endCredential(userId, kind, credentialId, onError = null) {
+    const now = ec.user.nowTimestamp
+    const endOwn = (entity, idField, live, set) =>
+        endRows(entity, Object.assign({userId}, credentialId ? {[idField]: credentialId} : {}), live, set, onError)
     let ended = 0
     if (kind === "loginKeys" || kind === "accessToken" || kind === "deviceKey" || kind === "loginKey") {
         ended += endLoginKeys(userId, credentialId)
     } else if (kind === "appPasswords" || kind === "appPassword") {
-        for (const row of byId(APP_PASSWORD, "appPasswordId").filter(row => !row.revokedDate)) {
-            row.set("revokedDate", now)
-            row.update()
-            ended++
-        }
+        ended += endOwn(APP_PASSWORD, "appPasswordId", unset("revokedDate"), {revokedDate: now})
     } else if (kind === "sshKeys" || kind === "sshKey") {
-        for (const row of byId(SSH_KEY, "sshKeyId").filter(row => (ms(row.thruDate) ?? Infinity) > nowMs())) {
-            row.set("thruDate", now)
-            row.update()
-            ended++
-        }
+        ended += endOwn(SSH_KEY, "sshKeyId", before("thruDate"), {thruDate: now})
     } else if (kind === "sipDevices" || kind === "sipDevice") {
         const out = ec.resource
             .script("component://framework/service/org/moqui/call/SipDevices.js")
             .execute("revokeUserDevices", {userId, sipDeviceId: credentialId || null})
         ended += Number(out.revokedCount || 0)
+    } else if (kind === "meshRadios" || kind === "meshRadio") {
+        const out = ec.resource
+            .script("component://framework/service/org/moqui/chat/Mesh.js")
+            .execute("revokeUserAddresses", {userId, chatAddressId: credentialId || null})
+        ended += Number(out.revokedCount || 0)
+    } else if (kind === "callLinks") {
+        // with their guests, whose legs close (Calls.js)
+        const out = ec.resource
+            .script("component://framework/service/org/moqui/call/Calls.js")
+            .execute("revokeUserLinks", {userId})
+        ended += Number(out.revokedCount || 0)
+    } else if (Object.hasOwn(heldRows, kind) && !credentialId) {
+        ended += endHeldRows(kind, userId, onError)
     } else if (kind === "agents") {
         // the triggers that run as the user (theirs, or their agent's run-as user) pause with their cron jobs
         const agentIds = new Set(rows("moqui.agent.AgentDefinition", {runAsUserId: userId}).map(row => row.agentId))
@@ -640,8 +755,9 @@ function endCredential(userId, kind, credentialId) {
 }
 
 // revoke#AccountAccess: another user's access ended at once (impl-admin F3, F42): their sessions on every server, login keys,
-// app passwords, SSH keys and phones, the agent triggers that run as them paused and their open agent runs asked to cancel;
-// or one credential (credentialKind and credentialId). The account itself is left as it is: disabling it is the lifecycle's
+// app passwords, SSH keys, phones and mesh radios, their other tokens and the links they made (accessKinds), the agent
+// triggers that run as them paused and their open agent runs asked to cancel; or one credential (credentialKind and
+// credentialId). What they set that others may use is left and answered in leftList (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's
 // (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
 // target and asks for ADMIN_IDENTITY_GLOBAL where the identity is shared); the caller's own credentials are Commons
 // Account's self-service. Each kind on its own: one that fails is named and the others still end.
@@ -667,9 +783,10 @@ function revokeAccountAccess(p) {
     // sending again; a job or a caller with authorization disabled passes), as revoke#Sessions
     if (kinds.length) {
         const recent = ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent
-        if (!recent) return {revokedCounts: {}, failedKinds: [], reasonCode: "reauthRequired"}
+        if (!recent) return {revokedCounts: {}, failedKinds: [], leftList: [], reasonCode: "reauthRequired"}
     }
     const {counts, failed} = endAccess(userId, kinds, single ? text(p.credentialId) || null : null, !single)
+    const leftList = single ? [] : leftOfAccount(userId)
     // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential
     accessEvidence(
         userId,
@@ -689,19 +806,26 @@ function revokeAccountAccess(p) {
             " (" +
             JSON.stringify(counts) +
             ")" +
+            (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + row.id)) : "") +
             (reason ? ": " + reason : "")
     )
-    return {revokedCounts: counts, failedKinds: failed}
+    return {revokedCounts: counts, failedKinds: failed, leftList}
 }
 
-// Each kind of an account's access ended on its own (one that fails is logged and named in failed, the others still end):
+// Each kind of an account's access ended on its own (one that fails, or a row of it, is logged and the kind named in
+// failed; the others still end):
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
-// no row names yet signs out at its next request (the session refresh); the others by endCredential, all of the kind or
+// no row names yet signs out at its next request (the session refresh), and accessEndedDate, which ends the SSH
+// connections signed in by its password (user/standing.rs); the others by endCredential, all of the kind or
 // the one credentialId. Who may do it is the caller's to check.
 function endAccess(userId, kinds, credentialId, markLoggedOut) {
     const counts = {}
     const failed = []
     for (const kind of kinds) {
+        const rowFailed = (entity, error) => {
+            ec.logger.error("Access of " + userId + ": a row of " + entity + " (" + kind + ") not revoked: " + error.message)
+            if (!failed.includes(kind)) failed.push(kind)
+        }
         try {
             if (kind === "sessions") {
                 counts.sessions = Number(UserSecurityChecks.endUserSessions(userId, null))
@@ -710,38 +834,40 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
                     .disableAuthz().call()
                 if (markLoggedOut) {
                     const value = ec.entity.makeValue(ACCOUNT)
-                    value.setFields({userId, hasLoggedOut: "Y"}, true, null, null)
+                    value.setFields({userId, hasLoggedOut: "Y", accessEndedDate: ec.user.nowTimestamp}, true, null, null)
                     value.update()
                 }
-            } else counts[kind] = endCredential(userId, kind, credentialId)
+            } else counts[kind] = endCredential(userId, kind, credentialId, rowFailed)
         } catch (error) {
             ec.logger.error("Access of " + userId + ": " + kind + " not revoked: " + error.message)
-            failed.push(kind)
+            if (!failed.includes(kind)) failed.push(kind)
         }
     }
     return {counts, failed}
 }
 
 // The kinds the account's own "sign out everywhere and end my keys and app passwords" ends.
-const ownAccessKinds = ["sessions", "loginKeys", "appPasswords"]
+const ownAccessKinds = ["sessions", "loginKeys", "appPasswords", "meshRadios"]
 
 // What a password change ends with it when asked to, or always after a reset password or by an administrator
-// (UserServices update#Password): the account's login keys (device keys, access tokens and MCP clients' grants) and app
-// passwords, as ownAccessKinds; SSH keys and phones are left. The device key the change itself is made with stays: it is
+// (UserServices update#Password): the account's login keys (device keys, access tokens and MCP clients' grants), app
+// passwords and mesh radios, as ownAccessKinds; SSH keys and phones are left. The device key the change itself is made with stays: it is
 // that app's session. In the caller's transaction, and an error is the caller's, so a change that promised this ends
 // nothing by halves. The number ended.
 function endKeysOnPasswordChange(userId, reason) {
     const keptKey = ec.user.loginKeyKind === "device" && ec.user.userId === userId ? ec.user.loginKeyId : null
     const loginKeys = endLoginKeys(userId, null, keptKey)
     const appPasswords = endCredential(userId, "appPasswords", null)
-    if (loginKeys + appPasswords)
-        accessEvidence(userId, "access", `loginKeys: ${loginKeys}, appPasswords: ${appPasswords}`, reason)
-    return loginKeys + appPasswords
+    const meshRadios = endCredential(userId, "meshRadios", null)
+    const ended = loginKeys + appPasswords + meshRadios
+    if (ended)
+        accessEvidence(userId, "access", `loginKeys: ${loginKeys}, appPasswords: ${appPasswords}, meshRadios: ${meshRadios}`, reason)
+    return ended
 }
 
 // revoke#OwnAccess: the caller's own account, signed out everywhere (every session on every server, this one at its next
-// request through hasLoggedOut) with its login keys (access tokens, device and sign-in keys) and app passwords ended
-// (SEC-WEB-06). Self-service, so no permission, but the sign-in in the last five minutes (require#RecentAuth); the
+// request through hasLoggedOut) with its login keys (access tokens, device and sign-in keys), app passwords and mesh radios
+// ended (SEC-WEB-06). Self-service, so no permission, but the sign-in in the last five minutes (require#RecentAuth); the
 // revocation path of revoke#AccountAccess, with its evidence.
 function revokeOwnAccess(p) {
     const userId = signedInUser()
@@ -765,9 +891,11 @@ function revokeOwnAccess(p) {
 // ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
-// that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys, MCP clients' grants),
-// appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
-// delegated sessions), ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
+// that asks kept so its operator can go on; with the pushes of the browsers whose sessions end, and the SSH connections
+// signed in by a password), loginKeys (access tokens, device and sign-in keys, MCP clients' grants), appPasswords (XMPP's
+// sign-in too), sshKeys, sipDevices, meshRadios (the radios linked to accounts, with their command keys and the link codes
+// not used yet), fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's delegated sessions),
+// ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
 // (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
 const allAccessKinds = [
@@ -776,6 +904,7 @@ const allAccessKinds = [
     "appPasswords",
     "sshKeys",
     "sipDevices",
+    "meshRadios",
     "fastTokens",
     "deviceCredentials",
     "passDelegations",
@@ -787,27 +916,26 @@ const allAccessKinds = [
     "jobs"
 ]
 
-// Each row of entity that live() holds open gets the fields of set; one that cannot be written is logged and the
-// rest go on. The number ended.
-function endRows(entity, live, set) {
-    let ended = 0
-    for (const row of rows(entity, {})) {
-        if (!live(row)) continue
+// Every browser's push subscription but the asking session's, also of an account no session row names. A native app's
+// registration ends with its device key.
+function endBrowserPushes(me) {
+    const devices = find(WEB_PUSH, {}).selectFields("webPushSubscriptionId,userId,visitId,pushProviderEnumId").list()
+    for (const row of Array.from(devices)) {
+        if ((row.pushProviderEnumId || "PushWeb") !== "PushWeb") continue
+        if (row.userId === me && row.visitId && row.visitId === ec.user.visitId) continue
         try {
-            for (const [field, value] of Object.entries(set)) row.set(field, value)
-            row.update()
-            ended++
+            row.delete()
         } catch (error) {
-            ec.logger.error("revoke#AllAccess: a row of " + entity + " was not ended: " + error.message)
+            ec.logger.error("revoke#AllAccess: a browser's pushes to " + row.userId + " were not ended: " + error.message)
         }
     }
-    return ended
 }
 
 function endEverywhere(kind, me, pausedJobNames) {
     const now = ec.user.nowTimestamp
-    const open = field => row => (ms(row[field]) ?? Infinity) > nowMs()
-    const unset = field => row => !row[field]
+    const logged = (entity, error) => ec.logger.error("revoke#AllAccess: a row of " + entity + " was not ended: " + error.message)
+    const endAll = (entity, live, set) => endRows(entity, {}, live, set, logged)
+    if (Object.hasOwn(heldRows, kind)) return endHeldRows(kind, null, logged)
     if (kind === "sessions") {
         let ended = 0
         const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
@@ -822,7 +950,10 @@ function endEverywhere(kind, me, pausedJobNames) {
         // the caller's own other visits; the one asking is kept
         const others = rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId)
         if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
-        endRows(ACCOUNT, row => row.userId !== me && row.hasLoggedOut !== "Y", {hasLoggedOut: "Y"})
+        // the caller too is signed out of an SSH connection by password, as one by key is (sshKeys)
+        endAll(ACCOUNT, row => row.userId !== me, {hasLoggedOut: "Y", accessEndedDate: now})
+        find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now})
+        endBrowserPushes(me)
         return ended
     }
     if (kind === "loginKeys") {
@@ -830,11 +961,11 @@ function endEverywhere(kind, me, pausedJobNames) {
             ec.logger.error("revoke#AllAccess: an MCP OAuth grant of " + grant.userId + " was not revoked: " + error.message)
         )
         const ended = []
-        for (const row of rows(LOGIN_KEY, {}).filter(open("thruDate"))) {
+        for (const row of rows(LOGIN_KEY, {}).filter(before("thruDate"))) {
             try {
                 row.set("thruDate", now)
                 row.update()
-                stopKeyShares(row.loginKey, row.userId)
+                endKeyUses(row.loginKey, row.userId)
                 ended.push(row.loginKey)
             } catch (error) {
                 ec.logger.error("revoke#AllAccess: a login key of " + row.userId + " was not ended: " + error.message)
@@ -842,8 +973,8 @@ function endEverywhere(kind, me, pausedJobNames) {
         }
         return endedKeyCount(ended, grants)
     }
-    if (kind === "appPasswords") return endRows(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
-    if (kind === "sshKeys") return endRows(SSH_KEY, open("thruDate"), {thruDate: now})
+    if (kind === "appPasswords") return endAll(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
+    if (kind === "sshKeys") return endAll(SSH_KEY, before("thruDate"), {thruDate: now})
     if (kind === "sipDevices") {
         let ended = 0
         const users = new Set(rows(SIP_DEVICE, {}).filter(unset("revokedDate")).map(row => row.userId).filter(Boolean))
@@ -859,35 +990,42 @@ function endEverywhere(kind, me, pausedJobNames) {
         }
         return ended
     }
-    if (kind === "fastTokens") return endRows("moqui.xmpp.XmppFastToken", open("expireDate"), {expireDate: now})
-    if (kind === "deviceCredentials")
-        return endRows("moqui.security.DeviceCredential", unset("revokedDate"), {revokedDate: now, revokedByUserId: me})
-    if (kind === "passDelegations")
-        return endRows("moqui.security.public.DelegatedSession", unset("revokedDate"), {revokedDate: now})
+    if (kind === "meshRadios") {
+        let ended = 0
+        const mesh = ec.resource.script("component://framework/service/org/moqui/chat/Mesh.js")
+        const users = new Set(
+            rows(MESH_ADDRESS, {thruDate: null})
+                .concat(rows("moqui.chat.ChatAddressLinkCode", {usedDate: null}).filter(before("expireDate")))
+                .map(row => row.userId)
+                .filter(Boolean)
+        )
+        for (const userId of users) {
+            try {
+                ended += Number(mesh.execute("revokeUserAddresses", {userId}).revokedCount || 0)
+            } catch (error) {
+                ec.logger.error("revoke#AllAccess: the mesh radios of " + userId + " were not unlinked: " + error.message)
+            }
+        }
+        return ended
+    }
     if (kind === "ciTokens")
         return (
-            endRows("moqui.resource.GitRunner", row => !!row.tokenHash && open("tokenExpireDate")(row), {tokenExpireDate: now}) +
-            endRows(
+            endAll("moqui.resource.GitRunner", row => !!row.tokenHash && before("tokenExpireDate")(row), {tokenExpireDate: now}) +
+            endAll(
                 "moqui.resource.GitRunnerPool",
-                row => !!row.registrationTokenHash && open("registrationTokenExpireDate")(row),
+                row => !!row.registrationTokenHash && before("registrationTokenExpireDate")(row),
                 {registrationTokenExpireDate: now}
             ) +
-            endRows("moqui.resource.GitJobRun", row => !!row.tokenHash && open("tokenExpireDate")(row), {tokenExpireDate: now})
-        )
-    if (kind === "ingestKeys") return endRows("moqui.monitor.IngestKey", row => row.revoked !== "Y", {revoked: "Y"})
-    if (kind === "shareLinks")
-        return (
-            endRows("moqui.resource.ResourceShare", row => !!row.linkTokenHash && !row.revokedDate, {revokedDate: now}) +
-            endRows("moqui.chat.ChatInviteLink", unset("revokedDate"), {revokedDate: now, revokedByUserId: me})
+            endAll("moqui.resource.GitJobRun", row => !!row.tokenHash && before("tokenExpireDate")(row), {tokenExpireDate: now})
         )
     if (kind === "callLinks")
         return (
-            endRows("moqui.call.CallLink", unset("revokedDate"), {revokedDate: now}) +
-            endRows("moqui.call.CallGuest", unset("revokedDate"), {revokedDate: now})
+            endAll("moqui.call.CallLink", unset("revokedDate"), {revokedDate: now}) +
+            endAll("moqui.call.CallGuest", unset("revokedDate"), {revokedDate: now})
         )
     if (kind === "agents") {
-        let ended = endRows("moqui.agent.AgentTrigger", row => row.paused !== "Y", {paused: "Y"})
-        ended += endRows(
+        let ended = endAll("moqui.agent.AgentTrigger", row => row.paused !== "Y", {paused: "Y"})
+        ended += endAll(
             "moqui.agent.AgentRun",
             row =>
                 ["AgrSubmitted", "AgrWorking", "AgrInputRequired", "AgrAuthRequired"].includes(row.statusId) &&

@@ -2050,6 +2050,8 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
+        // and the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
+        crate::service::mesh_admin::forget_device_key(&facade, &hashed);
         // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         revoke_key_app_passwords(&facade, &hashed);
     }
@@ -2142,6 +2144,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     old.update(&facade)?;
     // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
+    // and the command key it made for a mesh radio, which ends with it
+    crate::service::mesh_admin::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
     // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)

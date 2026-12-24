@@ -746,8 +746,8 @@ impl Radio {
 
 /// Whether the link to bridge `bridge_id`'s radio is trusted, so its registered addresses' lines are verified senders
 /// (plans/archive/Chat-Mesh.md §4.5): a serial radio; a TCP radio on a loopback address literal; a TCP radio elsewhere
-/// only when an administrator trusts its network (`MeshRadio.trustNetwork`), since anyone there can take the radio over
-/// (CM0) and post as any registered address. False when the row cannot be read.
+/// only when an administrator trusts its network (`MeshRadio.trustNetwork`), since a radio on TCP has no password and is
+/// only as safe as its network (CM0). False when the row cannot be read.
 pub fn link_trusted(facade: &EntityFacade, bridge_id: &str) -> bool {
     let row = facade
         .find(RADIO)

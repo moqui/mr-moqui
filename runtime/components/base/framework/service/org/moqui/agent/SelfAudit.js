@@ -138,11 +138,14 @@ function conversationsOf(period, offset, limit) {
         .selectFields("conversationId,userId,chatRoomId,startServiceName,localOnly,isPrivate,lastMessageDate,lastMessageSeq,createdDate")
         .orderBy("conversationId").offset(offset).limit(limit).list())
 }
+// Whether its runs keep to local models: by its own mark, or by its agent's or its feature's setting, as the server has it
+const keepsLocal = conversation => conversation.localOnly === "Y"
+    || call("org.moqui.agent.AgentAdminServices.check#ConversationClosed", {conversationId: conversation.conversationId}).keepsLocal
 // Why nobody's audit, or not one with this model, reads the conversation; null when it may
 function leftOut(conversation, isLocal) {
     if (conversation.isPrivate === "Y") return "private"
     if (conversation.startServiceName && conversation.startServiceName !== NATIVE) return "harness"
-    if (conversation.localOnly === "Y" && !isLocal) return "local"
+    if (!isLocal && keepsLocal(conversation)) return "local"
     if (conversation.chatRoomId) {
         const room = ec.entity.find("moqui.chat.ChatRoom").condition({chatRoomId: conversation.chatRoomId}).selectFields("chatRoomId,encrypted").disableAuthz().one()
         if (room?.encrypted === "Y") return "encrypted"
