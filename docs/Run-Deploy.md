@@ -1938,9 +1938,13 @@ as at `unseal`. `rekey` keeps the root key and the recovery shares;
 `rotate-root` makes a new root key and, under it, a new key for the keyring's rows and one for the stored secrets,
 seals the bootstrap secrets again, and switches `seal.json` in one rename (a crash before it leaves the old root in
 use); it keeps the recovery shares. The server then writes those rows under the new keys and moves the ones it has, each
-in a transaction of its own; `seal.json` keeps the keys before beside the new ones until ten minutes after the last row
-is moved, so a stop at any point leaves a seal and a database that open, and the next start goes on. With no server
-running the next start does all of it. The keyring's own keys stay the same until `rotate`: after a process compromise
+in a transaction of its own; `seal.json` keeps the keys before beside the new ones for ten minutes after the server
+began to write under the new ones, and until it finds no row left to move and every live member of a cluster writes
+under them too, so a stop at any point leaves a seal and a database that open, and the next start goes on. With no
+server running the next start does all of it. The recovery bundle from before opens no row that was moved: export the
+new one at once (`export-seal`), as until then `seal.json` is the only copy of the keys. Every member of a cluster runs
+a build that knows these keys before a `rotate-root`: an earlier one takes a `seal.json` that holds the keys before for
+a changed file and refuses it. The keyring's own keys stay the same until `rotate`: after a process compromise
 run `rotate-root` first, then `rotate all --emergency`, whose new keys nothing the old root key opened can open. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
@@ -1949,7 +1953,7 @@ key, and no recovery shares. Started as production, the server does not open it:
 a production instance", and `moqui operator rekey --method passphrase` (or another method, or `init --method M`, which
 over the dev seal is the same rekey) makes its production seal, with nothing to enter but the new method's input: a new
 root key with new keys under it as `rotate-root` makes them, the bootstrap secrets moved onto it, and the recovery
-shares made and printed once. It needs no server: with none running it works on the files. The keyring's own keys and
+shares made and printed once; a bundle from before opens the database no longer, so export the new one at once. It needs no server: with none running it works on the files. The keyring's own keys and
 the stored secrets predate it, as whoever read the dev seal's file could have opened them: once the server serves,
 `moqui operator rotate all --emergency` makes new keys (every session ends). `moqui
 load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
@@ -2135,8 +2139,9 @@ later starts answer from the wallet, and the person is asked only when it cannot
 
 **Backup and restore.** A database backup is useless without the matching `seal.json`. Write the recovery bundle at
 init and after each `rekey`, `rotate-root` and bootstrap-secret change, and keep it with the offline backups, apart
-from the shares. A database backup made before a `rotate-root` opens only with a bundle made before it (the
-recovery shares are the same): keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
+from the shares. After a `rotate-root` (or the rekey off the `dev` seal) the earlier bundle no longer opens the
+database, only a backup made before it, which in turn opens with no later bundle (the recovery shares are the same):
+keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`
 for the new host's TPM. The old host's TPM is not needed.
 

@@ -136,8 +136,10 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             if status["status"]["method"] == "dev" {
                 println!("{OFF_DEV}");
+                println!("{NEW_ROOT}");
+            } else {
+                println!("Export the recovery bundle again: moqui operator export-seal <file>");
             }
-            println!("Export the recovery bundle again: moqui operator export-seal <file>");
             Ok(())
         }
         ["rotate-root", options @ ..] => {
@@ -158,7 +160,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             if let Some(warning) = answer["warning"].as_str() {
                 println!("Warning: {warning}");
             }
-            println!("Export the recovery bundle again: moqui operator export-seal <file>");
+            println!("{NEW_ROOT}");
             Ok(())
         }
         ["secret", "put", name, options @ ..] => {
@@ -795,9 +797,15 @@ fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
     scrub(&mut answer);
     if before == "dev" {
         println!("{OFF_DEV}");
+        println!("{NEW_ROOT}");
     }
     Ok(())
 }
+
+/// Said after a new root key: the database's rows move to its keys at once, or at the server's next start.
+const NEW_ROOT: &str = "Export the recovery bundle now: moqui operator export-seal <file>. The bundle from before the \
+                        new root key no longer opens this database (keep it for the backups made before), so until \
+                        then seal.json is the only copy of its keys.";
 
 /// Said after the rekey off the dev seal, whose file held what wraps the data keys.
 const OFF_DEV: &str =
