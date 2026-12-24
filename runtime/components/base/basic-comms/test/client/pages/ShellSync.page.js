@@ -2323,6 +2323,45 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     }
 });
 
+// the tray refreshes its open tab on each push of the counts (m-dynamic-container.shellRefresh)
+test("the Dialer's refresh by the shell reads the recent numbers again and leaves the number, the caller ID, Hide my number and the focus", async () => {
+    const path = "/apps/BasicComms/Calls/Dialer/dialerData";
+    const kept = answers[path];
+    let recentList = [{ number: "+15550001" }];
+    answers[path] = () => ({ phoneActive: true, callerIdList: [{ phoneNumber: "+15550100", description: "Desk" }, { phoneNumber: "+15550200", description: "Shop" }],
+        recentList: clone(recentList), hideCallerId: false });
+    const beside = document.createElement("input");
+    document.body.appendChild(beside);
+    try {
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        const dialer = await until(() => root.$refs.view && root.$refs.view.loaded && root.$refs.view, "the Dialer's data");
+        const field = document.querySelector(".m-shell-view .m-dialer input");
+        field.value = "+1555777";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        dialer.fromNumber = "+15550200";
+        dialer.hideCallerId = true;
+        await settle();
+        // the user goes on in the page beside it
+        beside.focus();
+        recentList = [{ number: "+15550002" }, { number: "+15550001" }];
+        await dialer.shellRefresh();
+        await settle();
+        const chips = Array.from(document.querySelectorAll(".m-shell-view .m-dialer .q-chip")).map((chip) => chip.textContent.trim());
+        assert.deepEqual(chips.map((chip) => chip.replace(/^.*(\+\d+)$/, "$1")), ["+15550002", "+15550001"]);
+        assert.equal(document.querySelector(".m-shell-view .m-dialer input"), field);
+        assert.deepEqual([field.value, dialer.fromNumber, dialer.hideCallerId], ["+1555777", "+15550200", true]);
+        assert.equal(document.activeElement, beside);
+        // refused, it says nothing and keeps what it shows
+        delete answers[path];
+        await dialer.shellRefresh();
+        assert.deepEqual(dialer.data.recentList.map((one) => one.number), ["+15550002", "+15550001"]);
+    } finally {
+        beside.remove();
+        if (kept) answers[path] = kept; else delete answers[path];
+        root.goHome();
+    }
+});
+
 test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link's unsaved chat shows the label it will have; a plain direct chat offers Start an encrypted chat, which links back; Set up this device; My devices in the shell", async () => {
     const crypto = moqui.crypto;
     const keptCrypto = { setupStatus: crypto.setupStatus, roomTrust: crypto.roomTrust, restoreBackup: crypto.restoreBackup, verifyDevice: crypto.verifyDevice,

@@ -167,6 +167,15 @@ module.exports = {
                 this.loadLines();
             }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers alone. What
+        // the user typed and chose stays, and so does the focus. The phone app shows its own Recents, not these.
+        shellRefresh() {
+            if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
+            return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
+                const json = result.json || {};
+                if (!json.errors && Array.isArray(json.recentList)) this.data.recentList = json.recentList;
+            }, () => null);
+        },
         press(key, event) {
             // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click
             // (no pointer, detail 0) after a hold that slid off is a press of its own
