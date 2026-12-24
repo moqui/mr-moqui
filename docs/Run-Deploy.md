@@ -2403,16 +2403,18 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    Since late December 2026 an app whose voice agent names a service for its events (`eventService` of
    `join#AgentLeg`) lists it in `calls/agent@event-services`, or the agent does not join
-   ([Call-Agent](interfaces/Call-Agent.md)). With a paired node's calls on an edge or all-in-one node the service is one
-   of the `delegate` elements of `edge` on both, and both load the seed data again: it grants `_EDGE_` the end of an
-   agent's leg (`EdgeSetupData.xml`).
+   ([Call-Agent](interfaces/Call-Agent.md)). Where an edge or all-in-one node carries a paired node's calls, the service is
+   also a `delegate` element of `edge` in the conf of both nodes, with an `EDGE_DELEGATE` member that grants it to
+   `_EDGE_`. Load the seed data again on both nodes, also with no such app: it grants `_EDGE_` the end of an agent's leg
+   (`EdgeSetupData.xml`).
+
    Hold music and prompt folders that a paired node's conf names (`calls@hold-music-location`,
    `calls/queue@prompt-location`) are set alike in the edge node's, which plays only what its own conf names and the
    paired node's uploads.
 
-   Since late December 2026 the pages where a person changes their own password offer "Also end my keys, app passwords,
-   connected AI clients and mesh radios" ticked: a person who wants to keep them unticks it. A caller of
-   `update#Password` or of REST that leaves `endCredentials` out still ends none.
+   Since late December 2026 the pages where a person changes their own password offer, ticked, to end their login keys,
+   app passwords, connected AI clients and mesh radios too: a person who wants to keep them unticks it. SSH keys and
+   desk phones stay either way. A caller of `update#Password` or of REST that leaves `endCredentials` out still ends none.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

@@ -126,6 +126,19 @@ pub fn sync_delegated(name: &str, parameters: &BTreeMap<String, Value>) -> Resul
     crate::service::sync(name, parameters)
 }
 
+/// [`crate::service::sync`] of a service that an engine calls about an item, inside the [`super::owner::with`] scope of
+/// the item's owner: for a paired node's item only a delegated service, which runs on that node ([`sync_delegated`]), as
+/// its ids are that node's; for the server's own item as any call.
+///
+/// # Errors
+/// The item is a paired node's and the service is not delegated, or its call failed.
+pub fn sync_for_owner(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
+    match super::owner::scoped() {
+        Some(super::owner::Owner::Paired(_)) => sync_delegated(name, parameters),
+        Some(super::owner::Owner::Own) | None => crate::service::sync(name, parameters),
+    }
+}
+
 /// Send a delegated call of `name` to the node of `delegated` and wait for its answer: its result, or its errors added
 /// to this context's messages. The caller's transaction, if any, stays open while it waits (at most the link's answer
 /// timeout, 60 s).
