@@ -606,7 +606,9 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            return `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            if (readOnly || !attr(widget, "default-transition")) return area;
+            return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }
         if (widget.name === "text-find") {
             const ignoreCase = !attr(widget, "ignore-case") || flag(widget, "ignore-case");

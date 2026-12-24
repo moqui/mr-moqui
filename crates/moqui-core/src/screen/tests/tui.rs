@@ -870,6 +870,9 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
                 <field name="city"><default-field>
                     <text-line prefix="${'@'}" disabled="true" default-transition="getCity"><depends-on field="orgId"/></text-line>
                 </default-field></field>
+                <field name="about"><default-field>
+                    <text-area default-transition="getCity" parameter-map="{kind:'about'}"><depends-on field="orgId"/></text-area>
+                </default-field></field>
                 <field name="total"><default-field>
                     <display dynamic-transition="getTotal" parameter-map="{currency:'USD'}"><depends-on field="orgId"/></display>
                 </default-field></field>
@@ -912,6 +915,11 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
     assert!(city.get("defaultParameters").is_none(), "{city}");
     assert_eq!(city["prefix"], json!("@"));
     assert_eq!(city["disabled"], json!(true));
+    let about = &field_named(&doc, "about")["w"];
+    assert_eq!(about["kind"], json!("textArea"));
+    assert!(about["defaultUrl"].as_str().unwrap().ends_with("getCity"), "{about}");
+    assert_eq!(about["dependsOn"], json!({"orgId": "orgId"}));
+    assert_eq!(about["defaultParameters"], json!({"kind": "about"}));
     let total = &field_named(&doc, "total")["w"];
     assert_eq!(total["kind"], json!("display"));
     assert_eq!(total["text"], json!("12"));

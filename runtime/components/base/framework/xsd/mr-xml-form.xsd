@@ -1638,10 +1638,25 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="maxlength" type="xs:positiveInteger" default="512"/>
     </xs:complexType></xs:element>
     <xs:element name="text-area" substitutionGroup="SubFields"><xs:complexType>
+        <xs:sequence>
+            <xs:element minOccurs="0" maxOccurs="unbounded" ref="depends-on">
+                <xs:annotation><xs:documentation>For default-transition: a field whose value the request has, and whose change
+                    asks again.</xs:documentation></xs:annotation>
+            </xs:element>
+        </xs:sequence>
         <xs:attribute name="cols" type="xs:positiveInteger" default="60"/>
         <xs:attribute name="rows" type="xs:positiveInteger" default="3"/>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
+        <xs:attribute name="default-transition" type="xs:string">
+            <xs:annotation><xs:documentation>The transition that answers a text for the area, by the depends-on fields and the
+                parameter-map, such as a template by the type chosen. It is put in when the area is empty or still has the
+                text given before, never over what the user typed. The tui mode asks when a depends-on field changes, the
+                others also as the area is drawn.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="parameter-map" type="xs:string">
+            <xs:annotation><xs:documentation>A Map of parameters for the default-transition.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="read-only" default="false" type="boolean"/>
         <xs:attribute name="editor-type" type="xs:string">
             <xs:annotation><xs:documentation>Use a WYSIWYG editor, can be an expanded string expression (with ${}),

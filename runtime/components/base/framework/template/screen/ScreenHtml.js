@@ -376,10 +376,11 @@
                 if (!readOnly) w("<input" + A({ type: "hidden", name: fnm(n), value: html, form: owner() }) + ">");
                 return;
             }
-            w("<textarea" + A({
+            const byDefault = at(n, "default-transition") ? Object.assign(remote(n, at(n, "default-transition")), { "data-default": true }) : null;
+            w("<textarea" + A(Object.assign({
                 name: fnm(n), id: fid(n), cols: at(n, "cols") || null, rows: at(n, "rows") || "3", "data-wide": at(n, "cols") ? null : true,
                 readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, title: tip(n), form: owner()
-            }) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
+            }, byDefault)) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
         };
 
         const password = (n) => {

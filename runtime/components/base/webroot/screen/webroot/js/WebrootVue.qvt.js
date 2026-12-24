@@ -4559,15 +4559,39 @@
         }
     });
 
+    // The default-transition of a field: asked as the field is drawn (defaultLoadInit) and as a field it depends on changes. The
+    // component's takeDefault(text) says what the answer does; of two answers the one asked for last counts.
+    const defaultValueMixin = {
+        props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+        data() { return { loading: false, defaultAsks: 0 }; },
+        methods: {
+            populateFromUrl() {
+                if (!this.defaultUrl || !this.defaultUrl.length) return;
+                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
+                if (!hasAllParms && !this.dependsOptional) return;
+                const ask = ++this.defaultAsks;
+                this.loading = true;
+                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
+                    if (ask !== this.defaultAsks) return;
+                    this.loading = false;
+                    this.takeDefault(result.text || "");
+                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
+            }
+        },
+        mounted() {
+            if (!this.defaultUrl || !this.defaultUrl.length) return;
+            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
+            if (this.defaultLoadInit) this.populateFromUrl();
+        }
+    };
+
     component("m-text-line", {
         name: "mTextLine",
-        mixins: [fieldMixin, localValueMixin],
-        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, fields: Object, label: String,
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
+        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, label: String,
             tooltip: String, prefix: String, disable: Boolean, mask: String, fillMask: String, reverseFillMask: Boolean, rules: Array, required: Boolean,
-            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" },
-            defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" } },
         emits: ["update:modelValue"],
-        data() { return { loading: false }; },
         template:
             '<q-input dense outlined stack-label hide-bottom-space no-error-icon :label="label || undefined" :prefix="prefix" :model-value="local" @update:model-value="onInput" :type="type"' +
                     ' :for="id" :name="name" :size="size" :maxlength="maxlength" :form="form" :loading="loading" :rules="allRules" :disable="disable" :bg-color="bg"' +
@@ -4583,21 +4607,7 @@
             }
         },
         methods: {
-            populateFromUrl() {
-                if (!this.defaultUrl || !this.defaultUrl.length) return;
-                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
-                if (!hasAllParms && !this.dependsOptional) return;
-                this.loading = true;
-                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
-                    this.loading = false;
-                    if (result.text && result.text.length) this.onInput(result.text);
-                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
-            }
-        },
-        mounted() {
-            if (!this.defaultUrl || !this.defaultUrl.length) return;
-            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
-            if (this.defaultLoadInit) this.populateFromUrl();
+            takeDefault(text) { if (text) this.onInput(text); }
         }
     });
 
@@ -4852,15 +4862,16 @@
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
     // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
-        mixins: [fieldMixin, localValueMixin],
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String },
         emits: ["update:modelValue"],
         data() {
-            return { preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
+            return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
                 ["quote", "link"], ["left", "center", "right", "justify"], ["undo", "redo"], ["viewsource"]] };
         },
         template:
@@ -4894,6 +4905,11 @@
                 .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
         },
         methods: {
+            takeDefault(text) {
+                if (this.local && this.local !== this.givenText) return;
+                this.givenText = text;
+                if ((this.local || "") !== text) this.onInput(text);
+            },
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;

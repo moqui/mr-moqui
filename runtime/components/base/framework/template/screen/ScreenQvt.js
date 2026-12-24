@@ -659,14 +659,18 @@
                 ...requiredAttrs(n, check), mask: mask ? quasarMask(mask) : null, "fill-mask": mask ? "_" : null,
                 "reverse-fill-mask": mask && check.number ? true : null, ":rules": rulesOf(n, check), form: owner(), tooltip: tip(n)
             };
-            if (at(n, "default-transition")) {
-                const remoteInfo = remote(n, at(n, "default-transition"));
-                Object.assign(attrs, {
-                    "default-url": remoteInfo.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
-                    ":depends-on": js_(remoteInfo.dependsOn), ":default-parameters": js_(remoteInfo.params)
-                });
-            }
+            Object.assign(attrs, defaultAttrs(n));
             w("<m-text-line" + A(Object.assign(attrs, bind(name, value))) + "></m-text-line>");
+        };
+
+        // The default-transition of a text line or a text area.
+        const defaultAttrs = (n) => {
+            if (!at(n, "default-transition")) return {};
+            const remoteInfo = remote(n, at(n, "default-transition"));
+            return {
+                "default-url": remoteInfo.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
+                ":depends-on": js_(remoteInfo.dependsOn), ":default-parameters": js_(remoteInfo.params)
+            };
         };
 
         // A scan field (scan-input): m-scan-input posts the text to the scanResolve transition of this screen, which runs the
@@ -702,7 +706,7 @@
                 autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, disable: st.disabled || null, form: owner(), tooltip: tip(n),
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
-            }, bindOnly(name, sri.getFieldValueString(n)))) + "></m-text-area>");
+            }, defaultAttrs(n), (at(n, "default-transition") ? bind : bindOnly)(name, sri.getFieldValueString(n)))) + "></m-text-area>");
         };
 
         const password = (n) => {
