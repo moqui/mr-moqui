@@ -338,6 +338,40 @@ pub fn unit_for(request: &UnitRequest<'_>) -> Result<Option<Arc<Unit>>, Error> {
     Ok(made)
 }
 
+/// What a form is generated as in the unit it stands in: assembled, or the call that assembles it when it renders. `None` for
+/// an element that is no form, or one assembled before.
+fn resolve_form(request: &UnitRequest<'_>, node: &MNode) -> Result<Option<MNode>, Error> {
+    let name = node.name();
+    if (name != "form-single" && name != "form-list") || node.has_attribute("mq-assembled") {
+        return Ok(None);
+    }
+    let form_name = node.attribute("name").unwrap_or_default();
+    if request.def.forms.get(&form_name).is_some_and(|form| form.dynamic)
+        || form::has_db_extensions(&request.def.location, &form_name)
+        || form::extends_db_form(request.def, &form_name)
+    {
+        // Its fields depend on the context or on the user's DbForms, so the call that renders it
+        // assembles it then.
+        let call = MNode::new("render-dynamic-form");
+        call.set_attribute("name", form_name);
+        return Ok(Some(call));
+    }
+    let assembled = form::assemble(request.facade, request.factory, request.def, &form_name)?;
+    let node = assembled.node()?;
+    // The user may have chosen this form-list's columns, or see custom fields of the form: the render
+    // asks, and runs this code only when not.
+    let own_columns = name == "form-list"
+        && (node.attribute_is("select-columns", "true") || node.attribute_is("saved-finds", "true"));
+    if request.mode != super::statics::UNIT_MODE && (own_columns || !assembled.custom_fields.is_empty()) {
+        node.set_attribute("mq-assembled", "true");
+        let wrapper = MNode::new("form-for-user");
+        wrapper.set_attribute("name", form_name);
+        wrapper.append_node(node);
+        return Ok(Some(wrapper));
+    }
+    Ok(Some(node))
+}
+
 /// The unit [`unit_for`] makes, none when the section has nothing to render.
 fn make_unit_for(request: &UnitRequest<'_>, key: &str) -> Result<Option<Arc<Unit>>, Error> {
     Ok(match unit_root(request.def, request.section, request.fail)? {
@@ -351,38 +385,7 @@ fn make_unit_for(request: &UnitRequest<'_>, key: &str) -> Result<Option<Arc<Unit
                     {
                         return super::statics::inline_include(request, node).map(Some);
                     }
-                    if name != "form-single" && name != "form-list" {
-                        return Ok(None);
-                    }
-                    if node.has_attribute("mq-assembled") {
-                        return Ok(None);
-                    }
-                    let form_name = node.attribute("name").unwrap_or_default();
-                    if request.def.forms.get(&form_name).is_some_and(|form| form.dynamic)
-                        || form::has_db_extensions(&request.def.location, &form_name)
-                        || form::extends_db_form(request.def, &form_name)
-                    {
-                        // Its fields depend on the context or on the user's DbForms, so the call that renders it
-                        // assembles it then.
-                        let call = MNode::new("render-dynamic-form");
-                        call.set_attribute("name", form_name);
-                        return Ok(Some(call));
-                    }
-                    let assembled = form::assemble(request.facade, request.factory, request.def, &form_name)?;
-                    let node = assembled.node()?;
-                    // The user may have chosen this form-list's columns, or see custom fields of the form: the render
-                    // asks, and runs this code only when not.
-                    let own_columns = name == "form-list"
-                        && (node.attribute_is("select-columns", "true") || node.attribute_is("saved-finds", "true"));
-                    if request.mode != super::statics::UNIT_MODE && (own_columns || !assembled.custom_fields.is_empty())
-                    {
-                        node.set_attribute("mq-assembled", "true");
-                        let wrapper = MNode::new("form-for-user");
-                        wrapper.set_attribute("name", form_name);
-                        wrapper.append_node(node);
-                        return Ok(Some(wrapper));
-                    }
-                    Ok(Some(node))
+                    resolve_form(request, node)
                 };
                 let body = generate_unit_body(&loaded, &root, Some(&resolve), request.mode).map_err(|err| {
                     Error::new(format!(
@@ -463,8 +466,15 @@ pub fn unit_for_dynamic_form(request: &UnitRequest<'_>, form: &FormInstance) -> 
         let source = mode_source(request.factory, request.macro_location)?;
         let loaded = load_module(&source, request.mode, std::env::var_os(DEBUG_ENV).is_some())?;
         let root = MNode::new("dynamic-form");
-        root.append_node(form.node()?);
-        let body = generate_unit_body(&loaded, &root, None, request.mode).map_err(|err| {
+        let node = form.node()?;
+        node.set_attribute("mq-assembled", "true");
+        root.append_node(node);
+        // the forms of a list's row-selection, which may have custom fields too
+        let resolve = |node: &MNode| match node.attribute("name") {
+            Some(name) if request.def.forms.contains_key(&name) => resolve_form(request, node),
+            _ => Ok(None),
+        };
+        let body = generate_unit_body(&loaded, &root, Some(&resolve), request.mode).map_err(|err| {
             Error::new(format!(
                 "{} dynamic form {}: {}",
                 request.def.location,

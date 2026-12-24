@@ -879,6 +879,45 @@ From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this fo
   To settle with it: a field that only some groups may see, a required field or an option list that differs on the target, several
   source records for one target (an invoice of two orders), and whether a later change of the source follows.
 
+## Answering a work item's notice by mail
+
+From [Order-Task-Screens](Order-Task-Screens.md) (C.4, T12). A person answers the mail of a notice and the answer becomes a comment, with optional
+command lines. It is built and not merged: branch `otc/commands` in mr-moqui, mr-mantle, mr-boss and mr-l10n. The user moved it past 0.1.0 on
+2026-12-24, when its fifth review found another way to pass a person's rights on. Commit commands are merged and do not need it. Its entities
+are new ones (`WorkItemReplyToken`, `WorkItemReply`), so adding them after the release costs no migration.
+
+What five reviews found is mostly one thing: **the address that takes an answer is in the mail, and mail is forwarded.** Whoever gets a copy has the
+address, and a mail's signature proves less than it seems to. It often leaves out the Message-ID, the content type or the recipients, and none covers the
+envelope. So a partner could hand a person's own mail in again, changed, and have it taken as theirs. Rules added against each case opened others.
+
+Left on the branch: that High (require Message-ID, Content-Type and Content-Transfer-Encoding signed as To and Cc are), an answer marked private that is filed from a
+copy, a true answer held without telling its sender, and four small ones. Before going on with it, choose between:
+- closing them as the last review says, with one more full review and real mail through Gmail, Microsoft 365 and Apple Mail;
+- an answer that is a comment only once its author confirms it, by a link to the item's page or while signed in. A mail then proves nothing by itself, and
+  most of the rules go;
+- answers taken only straight from the sender's own server (SPF of their domain), and none that came through a forwarder.
+
+## Small points left by the order and task work
+
+From [Order-Task-Screens](Order-Task-Screens.md), found in its reviews in December 2026. None is new with that work unless it says so.
+
+- **Specs with the organization filters on.** Specs run with authorization off, so they do not show what the filters hide; run once with them on, they
+  showed six faults. A mode of the test kit (`moqui test --filters`) would sign in the users of a component as its data has them. All of mr-mantle takes
+  about 18 minutes so, with two workers.
+- **Saved finds.** Any `FormListFind` opens by its ID, whoever owns it, so who knows or guesses the ID reads its parameters.
+- **Money taken at a gateway by hand** (new). BOSS cannot settle an amount that the gateway does not tell, nor that of a cancelled payment; Marble's Edit
+  Payment can. A payment shared by several sellers' orders with such an amount has no spec.
+- **Sister companies.** An order of ours on a sister's stock in her warehouse is not changed or cancelled (`update#AssetFromDetail` finds the asset under
+  the user's filters); `captureGroup` looks up as the user; Marble's order queues sum issues under the filters; `merge#OrderItems` refuses a sister's
+  product. A kit that a sister sells to us is packed by someone who works for her.
+- **Kits.** A kit of our own uses parts reserved in another warehouse than the one it is packed in. A sister's does not.
+- **Work item import** (new). A file's assignee, reporter and labels are added to those the item has, every row needs a title, and a new label with a
+  comma in its name is split.
+- **Views.** `AssetIssuanceOriginFacilityAndOwnerDetail` gives an issuance once for each party that the owner owns; nothing uses it.
+- **Encrypted fields** of a record that is passed whole to a template or theme are opened there (`snapshot_json`, `json_of`), and
+  `AgentToolCall.inverseJson` is stored in clear.
+- **The order page after a cancel** shows a released authorization until it is reloaded, as the release runs after the commit.
+
 ## One day for everyone on an order
 
 From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each

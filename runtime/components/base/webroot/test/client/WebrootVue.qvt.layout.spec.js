@@ -142,3 +142,21 @@ feature("a dialog's header drags it by touch and pen as by mouse, but not from i
         assert.deepEqual(page.evaluate(() => dragBy(document.querySelector('.m-dialog-drag'), 'touch', -100, 0)), before)
     },
 })
+
+feature("a container with the look of a box is a dark panel in dark mode, as a box is", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
+            <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body class="body--dark">
+            <div id="box" class="q-card q-card--dark q-dark m-container-box"></div>
+            <div id="plain" class="q-card m-container-box m-box-warning">No ship-to address</div></body></html>`)
+        const look = id => page.evaluate(id => {
+            const {backgroundColor, color} = getComputedStyle(document.getElementById(id))
+            return backgroundColor + " " + color
+        }, id)
+        page.waitFor(() => getComputedStyle(document.getElementById("box")).backgroundColor !== "rgba(0, 0, 0, 0)")
+        assert.equal(look("plain"), look("box"))
+        page.evaluate(() => { document.body.className = "body--light"; return true })
+        assert.ok(look("plain") !== look("box"), "in light mode it stays light")
+    },
+})

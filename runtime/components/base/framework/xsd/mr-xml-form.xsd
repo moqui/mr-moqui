@@ -683,6 +683,17 @@ along with this software (see the LICENSE.md file). If not, see
             or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
             share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>An expression: with a false one this
+            render of the form has none of them.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="required-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render marks as required, beside those defined so: a comma list of keys or names, expanded. The mark is a * in the
+            title; whether a save lacks one is for its service to say, as another choice in the form may ask for other
+            fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="read-only-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render shows as text to a user who may change them: a comma list as in required-fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="type-field" type="name-field"><xs:annotation><xs:documentation>In a form-single, the input that holds
+            the record's type, when it is not named as the entity's field: it shows and hides the fields for some types of
+            record.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">
