@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
         apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
         gateway would refuse is never tried. 401 without a user. -->
-    <transition name="clientConfig" read-only="true" begin-transaction="false">
+    <transition name="clientConfig" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
@@ -167,7 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
         get#DevicePackages: the user's own downloads by that device's key; empty when they cannot be read, the devices
         listed all the same), and one signed out (revoke#UserDeviceKey). The services act on the current user's own keys
         and rows only, so they run without authorization, as the shell's own services do. 401 without a user. -->
-    <transition name="clientDevices" read-only="true" begin-transaction="false">
+    <transition name="clientDevices" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else {

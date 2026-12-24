@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" require-authentication="false" history="false">
 
-    <transition name="redeem">
+    <transition name="redeem" method="post">
         <parameter name="code"/>
         <actions>
             <service-call name="org.moqui.admin.DeviceServices.redeem#Device" in-map="{code:code}" out-map="redeemOut"/>
