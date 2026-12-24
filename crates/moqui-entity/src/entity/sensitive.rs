@@ -19,6 +19,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_db::model::GenericUse;
 use moqui_lib::object::Value;
 
 /// `UserAccount` fields that are password material. Left out of REST JSON and not taken on generic entity writes.
@@ -632,12 +633,10 @@ impl GenericAccess {
 /// [`GenericAccess`] of `entity_name`.
 #[must_use]
 pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -> GenericAccess {
-    let full_name =
-        definition_of(facade, entity_name).map_or_else(|| entity_name.to_string(), |entity| entity.full_name);
     let read = !is_restricted_entity_or_view(facade, entity_name);
     GenericAccess {
         read,
-        write: read && !is_generic_write_refused(entity_name) && !is_generic_write_refused(&full_name),
+        write: read && !is_write_refused(facade, entity_name),
         secret: secret_fields(facade, entity_name),
         encrypted: encrypted_fields(facade, entity_name),
     }
@@ -648,7 +647,10 @@ fn restricted_definition(
     entity: &moqui_db::model::EntityDefinition,
     depth: u32,
 ) -> bool {
-    if is_restricted_generic_entity(&entity.full_name) || is_restricted_generic_entity(&entity.entity_name) {
+    if is_restricted_generic_entity(&entity.full_name)
+        || is_restricted_generic_entity(&entity.entity_name)
+        || entity.generic_access == Some(GenericUse::Closed)
+    {
         return true;
     }
     if !entity.is_view {
@@ -662,6 +664,40 @@ fn restricted_definition(
             || definition_of(facade, &member.entity_name)
                 .is_some_and(|definition| restricted_definition(facade, &definition, depth + 1))
     })
+}
+
+/// Whether no generic write takes the entity: by its name ([`is_generic_write_refused`]), or by its definition's
+/// `generic-access` ([`GenericUse`]). Every generic way to write asks this one, by whatever name it was given.
+#[must_use]
+pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_generic_write_refused(entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(is_generic_write_refused(&entity.full_name)
+                    || entity.generic_access.unwrap_or_default() != GenericUse::Any)
+            })
+            .unwrap_or(false)
+}
+
+/// Whether the definition of the entity, or of a member of a view, closes it to generic reads (`generic-access`
+/// `none`). [`is_restricted_entity_or_view`] asks this and the names.
+#[must_use]
+pub fn is_closed_by_definition(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    fn closed(facade: &crate::entity::EntityFacade, name: &str, depth: u32) -> bool {
+        let read = facade.with_entity(name, |entity, _, _| {
+            let members: Vec<String> = entity
+                .member_entities
+                .iter()
+                .map(|member| member.entity_name.clone())
+                .collect();
+            Ok((entity.generic_access == Some(GenericUse::Closed), members))
+        });
+        read.is_ok_and(|(said, members)| {
+            said || (!members.is_empty()
+                && (depth > MAX_VIEW_DEPTH || members.iter().any(|member| closed(facade, member, depth + 1))))
+        })
+    }
+    closed(facade, entity_name, 0)
 }
 
 /// [`is_restricted_generic_entity`], and a view any of whose members (through views of views) is restricted: a view

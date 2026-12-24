@@ -259,6 +259,12 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
   (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
   record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
+- **An entity whose row lets someone in says so.** Where a row signs someone in, grants something or has something done
+  as a user (a link's or an invitation's token hash, a one-use code, a member of a shared thing, an approval, a
+  `runAsUserId`), its definition has `generic-access="read"`: the generic tools read it and only its services write it.
+  `none` keeps its reads from them too, for a session, a PIN or a key. The entity lint refuses a credential field in an
+  entity that says neither; `any` says that it was looked at and lets nobody in. A record of such an entity is not
+  written nested in another's: its service writes it.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a

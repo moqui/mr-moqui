@@ -480,7 +480,7 @@ pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record:
         refuse_restricted(facade, &record, options)?;
     }
     if super::check::checking() {
-        return super::check::check_record(facade, &record, options.restrict_sensitive_entities);
+        return super::check::check_record(facade, &record, options);
     }
     // Inside an outer transaction a failed record marks it rollback-only and gives back its join, so the
     // owner's rollback still ends the frame.
@@ -492,10 +492,11 @@ pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record:
 }
 
 /// Refuses the record when it or any nested record, by relationship name, short alias, or entity name, resolves to
-/// a restricted entity ([`is_restricted_entity`]). Checked before anything of the tree is written.
+/// a restricted entity ([`is_restricted_entity`]) or sets a password field. Checked before anything of the tree is
+/// written; what depends on a record's key is asked as it is written ([`refuse_account_identity`]).
 fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptions) -> Result<(), Error> {
     let full_name = canonical_name(facade, &record.entity).unwrap_or_else(|_| record.entity.clone());
-    if is_restricted_entity(&full_name) {
+    if is_restricted_entity(facade, &full_name) {
         return Err(Error::new(format!(
             "Entity {full_name} is not allowed in this data load"
         )));
@@ -511,8 +512,8 @@ fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptio
         )));
     }
     // the password fields are not taken on a generic write: a load would set any user's password hash
-    // (plans/archive/Security-Review-Low.md SEC-DAT-08, through put#EntitySyncData)
-    if options.refuse_password_fields
+    // (plans/archive/Security-Review-Low.md SEC-DAT-08, through put#EntitySyncData). A check does not compare them
+    if !super::check::comparing()
         && crate::entity::sensitive::is_user_account_entity(&full_name)
         && crate::entity::sensitive::USER_ACCOUNT_SECRET_FIELDS
             .iter()
@@ -527,38 +528,38 @@ fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptio
             "The password fields of {full_name} are not allowed in this data load"
         )));
     }
-    if options.refuse_account_identity && crate::entity::sensitive::is_user_account_entity(&full_name) {
-        if let Some(field) = changed_account_identity(facade, &full_name, record)? {
-            return Err(Error::new(format!(
-                "The {field} of an existing {full_name} is not allowed in this data load"
-            )));
-        }
-    }
     for child in &record.children {
         refuse_restricted(facade, child, options)?;
     }
     Ok(())
 }
 
-/// The first identity field a `UserAccount` record sets to a value other than the stored one, when the account it names
-/// is there; None for a new account, or one the record does not name.
-fn changed_account_identity(
+/// What the refusal of a changed identity field says between the field and the entity, for a caller that adds to it.
+pub const OF_AN_EXISTING: &str = "of an existing";
+
+/// Refuses a `UserAccount` record that sets an identity field to a value other than the stored one, when the account it
+/// names is there. `fields` are the record's as it is written, its key filled from the records it is in and from the
+/// load's defaults: one that still names no account is a new one.
+pub(super) fn refuse_account_identity(
     facade: &EntityFacade,
+    options: &LoadOptions,
     full_name: &str,
-    record: &Record,
-) -> Result<Option<&'static str>, Error> {
+    fields: &FieldMap,
+) -> Result<(), Error> {
+    if !options.restrict_sensitive_entities
+        || options.take_account_identity
+        || !crate::entity::sensitive::is_user_account_entity(full_name)
+    {
+        return Ok(());
+    }
     let set: Vec<&'static str> = crate::entity::sensitive::USER_ACCOUNT_IDENTITY_FIELDS
         .iter()
         .copied()
-        .filter(|field| record.fields.contains_key(*field))
+        .filter(|field| fields.contains_key(*field))
         .collect();
-    let user_id = record
-        .fields
-        .get("userId")
-        .map(moqui_lib::object::to_plain_string)
-        .unwrap_or_default();
+    let user_id = fields.get("userId").map(to_plain_string).unwrap_or_default();
     if set.is_empty() || user_id.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let stored = facade
         .find(full_name)?
@@ -567,18 +568,25 @@ fn changed_account_identity(
         .disable_authz()
         .one()?;
     let Some(stored) = stored else {
-        return Ok(None);
+        return Ok(());
     };
-    let text = |value: Option<&Value>| value.map(moqui_lib::object::to_plain_string).unwrap_or_default();
-    Ok(set
+    let text = |value: Option<&Value>| value.map(to_plain_string).unwrap_or_default();
+    match set
         .into_iter()
-        .find(|field| text(record.fields.get(*field)) != text(stored.get(field))))
+        .find(|field| text(fields.get(*field)) != text(stored.get(field)))
+    {
+        Some(field) => Err(Error::new(format!(
+            "The {field} {OF_AN_EXISTING} {full_name} is not allowed in this data load"
+        ))),
+        None => Ok(()),
+    }
 }
 
-/// `WebUtilities.isGenericWriteRefused` of an entity name, or of the noun of a `verb#noun` service name: a load writes.
-pub fn is_restricted_entity(entity_name: &str) -> bool {
+/// Whether no generic write takes the entity of this name, or of the noun of a `verb#noun` service name
+/// ([`crate::entity::sensitive::is_write_refused`]): a load writes.
+pub fn is_restricted_entity(facade: &EntityFacade, entity_name: &str) -> bool {
     let noun = entity_name.rsplit('#').next().unwrap_or(entity_name);
-    crate::entity::sensitive::is_generic_write_refused(noun)
+    crate::entity::sensitive::is_write_refused(facade, noun)
 }
 
 fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ancestor: &FieldMap) -> Result<u64, Error> {
@@ -600,6 +608,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
     let exists = !partial && options.only_create && row_exists(facade, &shape, &fields)?;
     let mut total = 0_u64;
     if !partial && !exists {
+        refuse_account_identity(facade, options, &shape.full_name, &fields)?;
         // The record a write that fails names: the data may hold many of the entity (TOOL-UI-005).
         let label = record_label(&shape, &fields);
         let written = if options.only_create {
@@ -652,7 +661,7 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
         refuse_restricted(facade, &record, options)?;
     }
     if super::check::checking() {
-        return super::check::check_record(facade, &record, options.restrict_sensitive_entities);
+        return super::check::check_record(facade, &record, options);
     }
     let Record { entity, mut fields, .. } = record;
     let entity = entity.as_str();
@@ -660,6 +669,7 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
     facade
         .transactions_for(entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
+            refuse_account_identity(facade, options, &shape_of(facade, entity)?.full_name, &fields)?;
             if options.only_create {
                 if !row_exists(facade, &*shape_of(facade, entity)?, &fields)? {
                     value_from(facade, entity, &fields)?.create(facade)?;

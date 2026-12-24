@@ -75,7 +75,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Git repositories for git:// resource locations (crates/moqui-git, docs/data/Revision-Management.md).
         No Java counterpart. The repositoryId is the first segment of a location: git://<repositoryId>/<path>. -->
     <!-- hemp: framework:data-statement/Repository#d4wxy -->
-    <entity entity-name="GitRepository" package="moqui.resource" use="nontransactional" short-alias="gitRepositories">
+    <entity entity-name="GitRepository" package="moqui.resource" use="nontransactional" short-alias="gitRepositories"
+            generic-access="read">
         <field name="repositoryId" type="id" is-pk="true"/>
         <field name="repositoryPath" type="text-medium"><description>The path git URLs carry (moqui/mr-moqui):
             /git/[repositoryPath].git, SSH [repositoryPath].git and, on a public-site host, the page URL. Unique; one to
@@ -324,7 +325,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_STATUS_COMMIT"><index-field name="repositoryId"/><index-field name="commitId"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Repository#drewq -->
-    <entity entity-name="GitWebhook" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitWebhook" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>An outside URL called on a repository's events (push, tag, merge_request) with a JSON body signed
             by HMAC-SHA256 of the secret (X-Hub-Signature-256): each delivery a SystemMessage of type GitWebhook,
             retried by retry#GitWebhookDeliveries, its attempts the delivery log.</description>
@@ -361,7 +362,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitWebhook"/>
     </entity>
     <!-- hemp: framework:data-statement/Repository#d4wxy -->
-    <entity entity-name="GitRepositoryMirror" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitRepositoryMirror" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A push mirror of a repository (store#GitRepositoryMirror, docs/interfaces/Git-Hosting.md Push
             mirrors): another server the refs its patterns cover are pushed to, each forced to the local value, after
             each change and from a queue with back-off (nextAttemptDate, run#GitRepositoryMirrors). One push of a mirror
@@ -414,7 +416,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/Repository#djrrq -->
-    <entity entity-name="GitBranchRule" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitBranchRule" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A protected branch (or tag) of a repository, enforced by the git server before a pushed ref moves and
             by the ref and merge services: a pattern that starts with refs/ is matched against the full ref name, any
             other against a branch's name, * any run of characters. Writes through git:// by users with the update
@@ -685,7 +687,8 @@ along with this software (see the LICENSE.md file). If not, see
         docs/data/Revision-Management.md, "Drives". -->
 
     <!-- hemp: framework:data-statement/Drive#dqyvr -->
-    <entity entity-name="ResourceDrive" package="moqui.resource" use="nontransactional" short-alias="resourceDrives">
+    <entity entity-name="ResourceDrive" package="moqui.resource" use="nontransactional" short-alias="resourceDrives"
+            generic-access="read">
         <description>A root location with an owner, members and a quota. The storage is the root's scheme: a personal or
             folder drive on the database tree (dbresource://, under the resource-facade@drive-root setting, dbresource://drive
             by default), a version-controlled drive or a mirror on git://repositoryId/ over the GitRepository of its kind
@@ -764,7 +767,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/Drive#d49cz -->
-    <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional">
+    <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional" generic-access="read">
         <description>Who may open a drive besides its owner: a user or a user group, with RdpView, RdpEdit or RdpManage,
             from fromDate until thruDate.</description>
         <field name="resourceDriveMemberId" type="id" is-pk="true"/>
@@ -798,7 +801,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
     </entity>
     <!-- hemp: framework:data-statement/Drive#dp275 -->
-    <entity entity-name="ResourceShare" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="ResourceShare" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A file or folder of a drive shared with a user, a user group, a party, or by link. A link's token is
             random and kept only as its hash (linkTokenHash); its password only as passwordHash. A share is current until
             its expireDate, revokedDate, or (for an incoming share) declinedDate.</description>
@@ -1150,7 +1153,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.resource.DbResource resourceId="WIKI_SPACE_ROOT" parentResourceId="" filename="WikiSpace" isFile="N"/>
         </seed-data>
     </entity>
-    <entity entity-name="WikiSpaceUser" package="moqui.resource.wiki" use="nontransactional">
+    <entity entity-name="WikiSpaceUser" package="moqui.resource.wiki" use="nontransactional" generic-access="read">
         <field name="wikiSpaceId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="receiveNotifications" type="text-indicator"/>

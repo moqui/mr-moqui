@@ -229,7 +229,7 @@ pub fn rest(
     } else if sensitive::is_user_account_entity(&full_name)
         // the restricted entities, and those only their own services write (the entity audit log, Monitor's recovery
         // and ingest rows); a secret-config entity by ADMIN only
-        || (sensitive::is_generic_write_refused(&full_name)
+        || (sensitive::is_write_refused(facade, &full_name)
             && !(sensitive::is_secret_config_entity(&full_name) && (crate::hooks::get().in_group)("ADMIN")?))
     {
         return Err(kinded(

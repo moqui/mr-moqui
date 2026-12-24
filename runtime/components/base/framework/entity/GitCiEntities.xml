@@ -105,7 +105,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciCancelled" toStatusId="GciQueued" transitionName="Run Again"/>
         </seed-data>
     </entity>
-    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never">
+    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A pipeline of a repository's default branch that runs on schedule, kept by the engine whenever
             that branch moves, so the schedule job reads no file.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
@@ -115,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastCheckDate" type="date-time"><description>It runs when its cron came due after this</description></field>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dt2w2 -->
-    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>One job of a pipeline run, run once in a container or on a registered runner. Its commit status
             has the context ci/pipeline/job.</description>
         <field name="gitJobRunId" type="id" is-pk="true"/>
@@ -237,7 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.GitJobRun"/>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d3sga -->
-    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A secret a job may ask for (a secret element in ci.xml), of a repository or of an owner the
             application names (a group, an account). Given only to a job of a trusted run: for the protected scope on
             a protected branch or tag (one a branch rule keeps to a push group or to merge requests), for tags on a
@@ -271,7 +272,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitCiSecret"/>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
-    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A place a repository deploys to, which scopes secrets. For deployments (plans/Dogfood.md §8.6,
             docs/interfaces/Pipelines.md "Deployments"): the managed instances' environment, or the target instance not
             managed here and the vault that holds the token it issued; the pipeline that must pass for a commit, and
@@ -319,7 +321,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
-    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>Where jobs run: containers started on an InstanceHost through its host type's run services, or
             the registered runners of the pool. A job's pool attribute names poolName.</description>
         <field name="runnerPoolId" type="id" is-pk="true"/>
@@ -356,7 +358,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_POOL_NAME"><index-field name="poolName"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
-    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A registered runner: a long-lived machine that asks its pool for jobs.</description>
         <field name="runnerId" type="id" is-pk="true"/>
         <field name="runnerPoolId" type="id"/>
@@ -395,7 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_USAGE_OWNER"><index-field name="ownerId"/><index-field name="periodKey"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
-    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A commit asked to be deployed to an environment (plans/Dogfood.md §8.6, docs/interfaces/Pipelines.md
             "Deployments"): the environment's pipeline runs for it with the deploy event; once that passed, an approver
             approves when the environment requires it; then the deploy step posts an attestation of the passed run,

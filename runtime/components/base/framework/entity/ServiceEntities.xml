@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
         <relationship type="one" related="moqui.service.job.ServiceJobRun"/>
     </entity>
-    <entity entity-name="ServiceOutbox" package="moqui.service.job" use="transactional" cache="never">
+    <entity entity-name="ServiceOutbox" package="moqui.service.job" use="transactional" cache="never" generic-access="read">
         <description>The tx-commit service ECA rules of a call, written in the transaction that commits, so they run
             after it even when the process stops first (plans/archive/High-Level-Review.md HL-025). The run after the commit
             deletes the row in its own transaction, so its effects and the delete commit together; a row still here

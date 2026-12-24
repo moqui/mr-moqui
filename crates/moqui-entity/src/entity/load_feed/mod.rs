@@ -57,7 +57,7 @@ pub use feed::register_feed_insert;
 pub(crate) use feed::{feed_reads_rows, feed_wants_old, note_creates, note_touch};
 pub use loader::{
     convert_entity_fields, is_restricted_entity, load_entity_data, load_entity_text, load_entity_xml_text,
-    location_in_components, seed_load_running,
+    location_in_components, seed_load_running, OF_AN_EXISTING,
 };
 pub use locations::{component_data_locations, data_directory_locations, data_types_of};
 pub use rows::{data_rows, DataRow};
@@ -90,16 +90,14 @@ pub struct LoadOptions {
     pub timeout: Option<std::time::Duration>,
     /// Java `restrictSensitiveEntities`: refuse every record, root or nested, whose entity is a
     /// restricted entity ([`is_restricted_entity`]). Here service elements are refused too, a hardening beyond the Java, which ran
-    /// them and checked only root and CSV entity names.
+    /// them and checked only root and CSV entity names. So is a `UserAccount` record that sets a password field
+    /// (plans/archive/Security-Review-Low.md SEC-DAT-08), and one that changes an identity field (its username, email
+    /// address, external id, disabled flag and the rest) of an account that is there, which only the account services
+    /// change (plans/archive/Security-Review.md SEC-TLS-81); a record of a new account may set them.
     pub restrict_sensitive_entities: bool,
-    /// With `restrict_sensitive_entities`, also refuse a `UserAccount` record that sets a password field: a sync
-    /// partner's load (`put#EntitySyncData`, plans/archive/Security-Review-Low.md SEC-DAT-08).
-    pub refuse_password_fields: bool,
-    /// With `restrict_sensitive_entities`, also refuse a `UserAccount` record that changes an identity field (its
-    /// username, email address, external id, disabled flag and the rest) of an account that is there: Tools' Data Load,
-    /// whose holder would set another account's email address and take it over by a password reset
-    /// (plans/archive/Security-Review.md SEC-TLS-81). A record of a new account may set them.
-    pub refuse_account_identity: bool,
+    /// With `restrict_sensitive_entities`, take a changed identity field of an account that is there after all: a
+    /// replica that follows the accounts of its source.
+    pub take_account_identity: bool,
     /// With `restrict_sensitive_entities`, also refuse every entity of these packages: a sync partner's load refuses
     /// `moqui.service.job`, whose jobs run with authorization off (SEC-DAT-08).
     pub refused_packages: Vec<String>,

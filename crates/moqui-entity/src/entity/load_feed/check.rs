@@ -28,7 +28,9 @@ use indexmap::IndexMap;
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, compare_obj, to_plain_string, Value};
 
-use super::loader::{convert_fields, inherit_pk_fields, load_entity_data, load_entity_xml_text, Record};
+use super::loader::{
+    convert_fields, inherit_pk_fields, load_entity_data, load_entity_xml_text, refuse_account_identity, Record,
+};
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 use crate::entity::sensitive;
@@ -218,13 +220,17 @@ pub fn check_entity_record(facade: &EntityFacade, entity: &str, fields: FieldMap
             fields,
             children: Vec::new(),
         },
-        true,
+        &LoadOptions {
+            restrict_sensitive_entities: true,
+            ..LoadOptions::default()
+        },
     )
 }
 
 /// Check one record read from the data and its nested records. Returns how many records it read, as a store
-/// returns how many it wrote. `restrict` is the load's `restrictSensitiveEntities`: see [`check_tree`].
-pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: bool) -> Result<u64, Error> {
+/// returns how many it wrote. A list refuses the account changes the load would ([`refuse_account_identity`]); a check
+/// compares them, as [`check_tree`] says.
+pub(super) fn check_record(facade: &EntityFacade, record: &Record, options: &LoadOptions) -> Result<u64, Error> {
     let (info, list, location) = CHECKING.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -233,7 +239,7 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
     });
     if list {
         let mut values = Vec::new();
-        let records = list_tree(facade, record, &BTreeMap::new(), &mut values)?;
+        let records = list_tree(facade, options, record, &BTreeMap::new(), &mut values)?;
         CHECKING.with(|slot| {
             if let Some(state) = slot.borrow_mut().as_mut() {
                 state.result.values.extend(values);
@@ -243,7 +249,7 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
     }
     let mut found = Findings {
         info,
-        restrict,
+        restrict: options.restrict_sensitive_entities,
         location,
         ..Findings::default()
     };
@@ -257,6 +263,11 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
         }
     });
     Ok(records)
+}
+
+/// Whether the check that runs on this thread compares its records with the stored ones: not a list, nor a load.
+pub(super) fn comparing() -> bool {
+    CHECKING.with(|slot| slot.borrow().as_ref().is_some_and(|state| !state.list))
 }
 
 /// A service element is not called by a check or a list, as Java's.
@@ -284,6 +295,7 @@ pub(super) fn skip_service(service: &DataFileService) {
 /// `addValuesFromPlainMapRecursive`: each nested record gets the keys of the records it is in, as a load passes them.
 fn list_tree(
     facade: &EntityFacade,
+    options: &LoadOptions,
     record: &Record,
     ancestor: &FieldMap,
     values: &mut Vec<EntityValue>,
@@ -291,6 +303,7 @@ fn list_tree(
     let mut fields = record.fields.clone();
     inherit_pk_fields(facade, &record.entity, ancestor, &mut fields)?;
     convert_fields(facade, &record.entity, &mut fields)?;
+    refuse_account_identity(facade, options, &record.entity, &fields)?;
     let pk_names = facade.with_entity(&record.entity, |entity, _, _| {
         Ok(entity
             .pk_field_names()
@@ -310,7 +323,7 @@ fn list_tree(
     let shared = shared_keys(pk, ancestor);
     let mut records = 1_u64;
     for child in &record.children {
-        records = records.saturating_add(list_tree(facade, child, &shared, values)?);
+        records = records.saturating_add(list_tree(facade, options, child, &shared, values)?);
     }
     Ok(records)
 }

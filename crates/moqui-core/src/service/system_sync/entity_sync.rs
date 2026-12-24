@@ -31,7 +31,8 @@ use super::{
     add_error, add_message, call_service, has_error, integer_of, map_text, millis_of, now_millis, pairs, param_text,
     stamp, take_errors, text_of, GET_DATA, INCLUDE_LIST, INTERNAL_RUN, PUT_DATA, RUN_SYNC,
 };
-use crate::entity::load_feed::{load_entity_xml_text, LoadOptions};
+use crate::context::ExecutionContext;
+use crate::entity::load_feed::{load_entity_xml_text, LoadOptions, OF_AN_EXISTING};
 use crate::entity::{Condition, EntityFacade};
 
 pub(super) fn register(
@@ -252,20 +253,32 @@ pub(super) fn put_data(
     let timeout = integer_of(parameters.get("timeout"))
         .and_then(|seconds| u64::try_from(seconds).ok())
         .map(std::time::Duration::from_secs);
+    let follows_accounts =
+        ExecutionContext::with_current(|ec| ec.factory().conf_setting("entity-facade", "sync-account-identity"))
+            .is_some_and(|setting| setting == "true");
     let options = LoadOptions {
         dummy_fks: flag(parameters.get("dummyFks")),
         // `useTryInsert` is not read: a store is one upsert wherever that fits.
         timeout,
-        // A sync partner is not an admin: the loader refuses identity-admin and secret-config records, root or
-        // nested, and service elements.
+        // A sync partner is not an admin: the loader refuses the records no generic write takes, root or nested,
+        // service elements, and a UserAccount record that sets a password hash or changes who an account is
         restrict_sensitive_entities: true,
-        // ... and a UserAccount record that sets a password hash
-        refuse_password_fields: true,
+        // ... unless this server is set to follow its source's accounts
+        take_account_identity: follows_accounts,
         // ... and a service job, which runs with authorization off
         refused_packages: vec!["moqui.service.job".to_string()],
         ..LoadOptions::default()
     };
-    let loaded = load_entity_xml_text(facade, PUT_DATA, &text, &options)?;
+    let loaded = load_entity_xml_text(facade, PUT_DATA, &text, &options).map_err(|err| {
+        if err.to_string().contains(OF_AN_EXISTING) {
+            LibError::new(
+                "This server does not take changed accounts from a sync (entity-facade@sync-account-identity)",
+            )
+            .with_source(err)
+        } else {
+            err
+        }
+    })?;
     let stored = i64::try_from(loaded.records).unwrap_or(i64::MAX);
     Ok(BTreeMap::from([("recordsStored".to_string(), Value::I64(stored))]))
 }

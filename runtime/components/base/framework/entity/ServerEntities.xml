@@ -83,7 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="visitorId" type="id" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional">
+    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional"
+            generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="visitId" type="id"/>
@@ -678,7 +679,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostConfigValue" type="text-medium"/>
         <relationship type="one" related="moqui.server.instance.AppInstance"/>
     </entity>
-    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>One recovery share of a managed instance's share set (plans/archive/Vault-Instances.md §4.5, M6): which
             holder it was sealed to, its delivery, and the holder's confirmation (their signature, which the instance
             checks). The share itself is never here: the delivery holds it sealed to the holder.</description>
@@ -700,7 +702,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.VaultDelivery"/>
         <index name="INST_RSHARE_DELIVERY"><index-field name="vaultDeliveryId"/></index>
     </entity>
-    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A recovery holder's share sealed to the key a sealed managed instance made for one unseal
             (plans/archive/Vault-Instances.md §4.5, M6): ciphertext that only that unseal opens, relayed to the instance and
             removed when it takes it, unseals or its link ends.</description>

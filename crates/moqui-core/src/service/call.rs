@@ -2056,7 +2056,7 @@ pub fn generic_entity_refusal(
     let full_name = facade
         .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
         .unwrap_or_else(|_| entity_name.to_string());
-    let refused = (sensitive::is_generic_write_refused(&full_name) || sensitive::is_generic_write_refused(entity_name))
+    let refused = sensitive::is_write_refused(facade, entity_name)
         && !(sensitive::is_secret_config_entity(&full_name) && crate::user::is_in_group("ADMIN")?);
     if refused || sensitive::account_owned_email_server(facade, &full_name, parameters)? {
         return Ok(Some(format!(

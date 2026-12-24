@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
-    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>An actor in a room, now (leftDate empty) or before: a local user (userId, the actor's own, kept here for
             the reads by user) or an external actor of a bridge (userId empty; C1). A member reads up to lastReadEventSeq; the events
             after it are unread. notificationLevelEnumId says what counts and notifies: every message (CnlAll), mentions
@@ -547,7 +547,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/ChatRoomRecord#dfr4c -->
-    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A room's invite link, /join/&lt;token&gt; (plans/archive/Comms-Messaging.md §18.3 phase 17,
             org.moqui.chat.ChatInviteServices): a private room's moderators make them, any member of a public room. The token
             is found by its hash (tokenHash); its text is kept encrypted, so the room's moderators can copy it and show its QR
@@ -774,7 +774,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/ChatBridgeRecord#dcawf -->
-    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A connector account or federated network: one row each. typeEnumId is the network; adapterName picks the
             ChatBridgeAdapter registered through moqui_core::extension that serves it (empty: the network's code; an SMS
             bridge's names its provider's adapter: sms for Telnyx; an RCS bridge, CbtRcs, rcs-twilio or rcs-sinch; a GroupMe bridge,

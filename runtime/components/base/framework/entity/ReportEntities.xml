@@ -114,7 +114,7 @@
         the legacy ScreenScheduled, which keeps the timing, output and the paused switch its runner reads for every
         schedule. A screen schedule with no row here is a plain one (a saved list's delivery). -->
     <!-- hemp: framework:data-statement/Report#d15e7 -->
-    <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never">
+    <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never" generic-access="read">
         <description>The report facts of a ScreenScheduled that delivers a report definition (crates/moqui-report:
             schedule.rs, delivery.rs).</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>

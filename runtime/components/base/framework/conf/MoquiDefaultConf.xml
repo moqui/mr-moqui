@@ -2104,7 +2104,10 @@
             crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128"
             crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME"
             crypt-read-plain="false" crypt-read-java="false"
-            disable-fk-create="false">
+            disable-fk-create="false" sync-account-identity="false">
+        <!-- sync-account-identity: true lets an entity sync change the username, email address, disabled flag and the
+            other identity fields of an account that is here, for a replica that follows its source's accounts; off, a
+            sync with such a change is refused -->
         <!-- crypt-read-plain: true reads the stored text of an encrypted field that is not ciphertext as its value
             (logged), for a migration of values stored before their field was encrypted; off, such text is
             _DECRYPT_FAILED_ (SEC-DAT-10) -->

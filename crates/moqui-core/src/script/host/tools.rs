@@ -2059,10 +2059,9 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .ok()
             .map(std::time::Duration::from_secs),
         restrict_sensitive_entities: flag("restrictSensitiveEntities"),
-        // Tools' Data Load sets protectUserAccounts: a load from a request does not set an account's password, nor change
-        // an existing account's identity fields (SEC-TLS-81)
-        refuse_password_fields: flag("protectUserAccounts"),
-        refuse_account_identity: flag("protectUserAccounts"),
+        // a restricted load leaves the identity fields of an existing account as they are (SEC-TLS-81), unless the
+        // script says protectUserAccounts(false)
+        take_account_identity: matches!(options.get("protectUserAccounts"), Some(Value::Bool(false))),
         refused_packages: Vec::new(),
         csv_entity_name: Some(text("csvEntityName")).filter(|name| !name.is_empty()),
         csv_field_names: list("csvFieldNames"),
@@ -3662,7 +3661,11 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let count = match mode.as_str() {
         "text" | "userText" => {
             use crate::entity::document::{documents_json, user_documents_json};
-            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let of = if mode == "text" {
+                documents_json
+            } else {
+                user_documents_json
+            };
             let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count

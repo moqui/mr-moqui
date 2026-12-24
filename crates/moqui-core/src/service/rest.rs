@@ -960,7 +960,9 @@ fn run_entity(
         "list" | "one" | "count"
             if sensitive::is_identity_admin_entity(&full_name)
                 // the Tools database entities: their own services only (DatabaseConnection's password among them)
-                || sensitive::is_audit_entity(&full_name) =>
+                || sensitive::is_audit_entity(&full_name)
+                // and what its own definition closes to generic access, a view over it included
+                || sensitive::is_closed_by_definition(&facade, name) =>
         {
             return refused("available")
         }
