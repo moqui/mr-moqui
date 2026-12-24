@@ -135,7 +135,7 @@ database's locale, and a find by a prefix uses their index. Text fields sort as 
 | `./moq run` | Start the server on the dev conf. |
 | `./moq test <component> [--spec S] [--feature F]` | Server specs on a fresh database ([Testing](../Build-Test.md#component-specs)). |
 | `./moq test-client <component> --serve -- --spec S` | Client specs against a started server ([JS-Test-Client](JS-Test-Client.md)). |
-| `./moq test-apps` | The regression suite of every app component, before a commit ([The two suites](../Build-Test.md#the-two-suites)). |
+| `./moq test-apps` | The regression suite of every app component, once at the end of a batch or work session ([The full run](../Build-Test.md#the-full-run)). |
 | `./moq accept <component> [--spec S]` | The acceptance suite (`test/acceptance/`), only when asked or when you add or change an acceptance test. |
 | `target/release/moqui lint --screens [report-file]` | Screen expression lint. The argument is the report's **output** file, not a screen to check: passing a screen path overwrites that screen. |
 | `moqui lint [service-file]`, `moqui lint --groovy <dir>` | Service expression lint; leftover Groovy. |
@@ -813,12 +813,14 @@ loads reads alone: put what writes in a transition, not in the actions of a scre
 ## 7. Tests
 
 There are two suites ([The two suites](../Build-Test.md#the-two-suites), the
-[testing skill](../../.agents/skills/testing/SKILL.md)): the **regression suite** (`test/`), small rule tests run while
-working and before every commit, and the **acceptance suite** (`test/acceptance/`), complete scenarios run on a schedule,
-before a release or when asked. Say which suite a new test goes in, and why. Regression tests check rules, not pages:
-write one for a business rule you add or change (its result and its refusals) and for a bug you fix. What to run before
-a commit, by what changed, is the [pre-commit skill](../../.agents/skills/pre-commit/SKILL.md): `./moq test-apps` for
-application work, and the Rust checks as well when the change reaches a crate.
+[testing skill](../../.agents/skills/testing/SKILL.md)): the **regression suite** (`test/`), small rule tests, of which
+the specs of what you touched run while working and before a commit, and the **acceptance suite** (`test/acceptance/`),
+complete scenarios run on a schedule, before a release or when asked. Say which suite a new test goes in, and why.
+Regression tests check rules, not pages: write one for a business rule you add or change (its result and its refusals)
+and for a bug you fix. What to run before a commit, by what changed, is the
+[pre-commit skill](../../.agents/skills/pre-commit/SKILL.md). The whole regression suite, `./moq test-apps`, with the Rust
+checks when a change reached a crate, is [the full run](../Build-Test.md#the-full-run): once at the end of a batch or
+work session, for all of its commits.
 
 ### Server specs (`test/*.spec.js`)
 
@@ -850,8 +852,9 @@ application work, and the Rust checks as well when the change reaches a crate.
 - A spec line that begins with `(` or `[` continues the line before it (no semicolons): compute the value in `when`
   and compare it in `then`.
 - A Mantle spec creates its own data and does not depend on BOSS.
-- Run the specs of the screens and services you touched while working (`./moq test <component> --spec ...`), and
-  `./moq test-apps` before a commit. Run an acceptance test only when the user asks, or when you add or change one.
+- Run the specs of the screens and services you touched while working and before a commit (`./moq test <component> --spec
+  ...`), and `./moq test-apps` once, in the full run at the end of a batch or work session. Run an acceptance test only
+  when the user asks, or when you add or change one.
 - **Keep a spec fast.** A regression spec runs in well under a second as a rule; one over 15 seconds fails the run,
   and a component over 1.5 times its budget (`test/budget`) fails it too
   ([The regression budget](../Build-Test.md#the-regression-budget)). Cut duplicates or move the scenario to
@@ -910,8 +913,8 @@ application work, and the Rust checks as well when the change reaches a crate.
 - Screens that differ by record kind share a template; each screen declares only the parameters it reads.
 - Mantle's services used or extended, not rebuilt beside them; service implementations in inline XML Actions, script
   modules only for complex logic; no caller-name guards, no self-guarding EECAs, nothing for tests in production files.
-- The phase's regression tests for the rules it added pass, `./moq test-apps` passes within budget, and `moqui lint
-  --screens` has no new idiom sites. The plan's "usable when" scenarios are acceptance tests to write, named in the
+- The phase's regression tests for the rules it added pass, with the specs of what it touched, and `moqui lint
+  --screens` has no new idiom sites. `./moq test-apps` and the budgets are the full run's, after the plan's last phase. The plan's "usable when" scenarios are acceptance tests to write, named in the
   plan; running them is not part of done.
 - A mechanical pass over the changed files:
   - `isInGroup(` in a service or script;

@@ -210,7 +210,7 @@ Reference guides for built features are in [`docs/`](docs/), by tier and area wi
 [`docs/README.md`](docs/README.md). The two most people start with:
 
 - [Build and Test](docs/Build-Test.md): building from source, the build packages and their features, the `./moq`
-  tasks, the Rust tests and component specs, and the checks to run before a commit and before a release
+  tasks, the Rust tests and component specs, and the checks to run before a commit, at the end of a work session and before a release
   ([Validation](docs/Build-Test.md#validation)).
 - [Run and Deploy](docs/Run-Deploy.md): the runtime directory and conf, HTTPS certificates and ports, production
   archives, clusters, and PASS and team topologies; Podman and systemd are in [`podman/README.md`](podman/README.md).

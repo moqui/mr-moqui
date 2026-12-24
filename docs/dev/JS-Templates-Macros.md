@@ -502,5 +502,5 @@ feature("a dialog button shows its label", { expect() {
 ```
 
 Such a spec reads the module from the component's files, so it runs a changed module without a build; a screen
-render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`, and
-`./moq test-framework` before a commit ([Build-Test](../Build-Test.md#the-two-suites)).
+render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`; `./moq test-framework` is
+for [the full run](../Build-Test.md#the-full-run).
