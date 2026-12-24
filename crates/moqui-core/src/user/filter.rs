@@ -17,8 +17,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use moqui_db::model::{AliasExpr, EntityDefinition, MemberEntity, Relationship};
-use moqui_db::sql::{Condition, FieldRef};
+use moqui_db::model::{EntityDefinition, EntityModel, MemberEntity, Relationship};
+use moqui_db::sql::{aggregates_in_query, Condition, FieldRef};
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::authz::{
@@ -63,13 +63,13 @@ impl Target<'_> {
     fn with<T>(
         &self,
         facade: &EntityFacade,
-        body: impl FnOnce(&EntityDefinition) -> Result<T, moqui_lib::error::Error>,
+        body: impl FnOnce(&EntityDefinition, &EntityModel) -> Result<T, moqui_lib::error::Error>,
     ) -> Result<T, Error> {
         match self {
             Self::Named(name) => facade
-                .with_entity(name, |entity, _, _| body(entity))
+                .with_entity(name, |entity, _, model| body(entity, model))
                 .map_err(Error::from),
-            Self::Defined(entity) => body(entity).map_err(Error::from),
+            Self::Defined(entity) => facade.with_model(|model| body(entity, model)).map_err(Error::from),
         }
     }
 }
@@ -271,9 +271,9 @@ fn admitted_by_write_maps(entity_name: &str, outside: &[&(String, Condition)], r
 
 fn write_map_condition(facade: &EntityFacade, entity_name: &str, filter: &Filter) -> Result<Option<Condition>, Error> {
     let map = crate::script::eval_map(&filter.write_map)?;
-    let condition = Target::Named(entity_name).with(facade, |entity| {
+    let condition = Target::Named(entity_name).with(facade, |entity, model| {
         map_conditions(
-            entity,
+            (entity, model),
             &filter.entity_name,
             Relation::Direct,
             &map,
@@ -344,7 +344,7 @@ fn filter_conditions(target: &Target<'_>) -> Result<Vec<(String, Condition)>, Er
     let filtered = filtered_entities(&filters);
     if of_member && target.name().starts_with(DOCUMENT_PREFIX) {
         let scoped = scoped_entities(&filters);
-        if let Some(name) = target.with(&facade, |view| unheld_member(&facade, view, &scoped))? {
+        if let Some(name) = target.with(&facade, |view, _| unheld_member(&facade, view, &scoped))? {
             return Err(Error::new(format!(
                 "no filter holds the records of {name} to the user's organizations"
             )));
@@ -402,7 +402,7 @@ pub(crate) fn document_unheld_entity(id: &str) -> Result<Option<String>, Error> 
         return Ok(None);
     }
     let scoped = scoped_entities(&filters);
-    target.with(&facade, |view| unheld_member(&facade, view, &scoped))
+    target.with(&facade, |view, _| unheld_member(&facade, view, &scoped))
 }
 
 /// The member of a data document's view whose records no filter by organization (`scoped`) holds. A member is held by a
@@ -605,7 +605,7 @@ fn applicable_filters(facade: &EntityFacade, target: &Target<'_>) -> Result<Appl
             if set.filters.is_empty() {
                 continue;
             }
-            let found = target.with(facade, |entity| Ok(set.on(entity)))?;
+            let found = target.with(facade, |entity, _| Ok(set.on(entity)))?;
             applicable.filters.extend(found.into_iter().map(|at| {
                 let filter = Arc::clone(&set.filters[at]);
                 AppliedFilter {
@@ -808,9 +808,9 @@ fn one_filter(
         maps.insert(expression.clone(), map);
     }
     let map = &maps[expression];
-    target.with(facade, |entity| {
+    target.with(facade, |entity, model| {
         conditions_for(
-            entity,
+            (entity, model),
             &filter.entity_name,
             map,
             (filter.join_or, &filter.comparison),
@@ -849,7 +849,7 @@ fn filtered_through(entity: &EntityDefinition, member: &MemberEntity, filtered: 
 }
 
 fn conditions_for(
-    entity: &EntityDefinition,
+    (entity, model): (&EntityDefinition, &EntityModel),
     filter_entity: &str,
     map: &BTreeMap<String, Value>,
     (join_or, comparison): (bool, &str),
@@ -872,7 +872,7 @@ fn conditions_for(
         return Ok(None);
     }
     if relation == Relation::Member && entity.full_name.starts_with(DOCUMENT_PREFIX) {
-        return document_conditions(entity, filter_entity, map, (join_or, comparison));
+        return document_conditions((entity, model), filter_entity, map, (join_or, comparison));
     }
     // A view with several members of the filter's entity (two parties of an invoice): each member is held to the
     // whole map on its own and the members' conditions are ANDed, so `(a null or a = me) and (b null or b = me)`. Each
@@ -895,7 +895,7 @@ fn conditions_for(
             }
             if fields
                 .iter()
-                .any(|field| !member_aliases(entity, filter_entity, field, Some(alias)).is_empty())
+                .any(|field| !member_aliases((entity, model), filter_entity, field, Some(alias)).is_empty())
             {
                 members.push(alias);
             }
@@ -907,7 +907,7 @@ fn conditions_for(
             let mut parts = Vec::new();
             for member in members {
                 if let Some(condition) = map_conditions(
-                    entity,
+                    (entity, model),
                     filter_entity,
                     Relation::OneMember(member),
                     map,
@@ -921,7 +921,7 @@ fn conditions_for(
         }
     }
     map_conditions(
-        entity,
+        (entity, model),
         filter_entity,
         relation,
         map,
@@ -937,7 +937,7 @@ const DOCUMENT_PREFIX: &str = "DataDocument.";
 /// whether the document has the fields or not (and not by an alias, which may be an aggregate). A record that has none of an
 /// optional member's records stays.
 fn document_conditions(
-    entity: &EntityDefinition,
+    (entity, model): (&EntityDefinition, &EntityModel),
     filter_entity: &str,
     map: &BTreeMap<String, Value>,
     how: (bool, &str),
@@ -948,7 +948,15 @@ fn document_conditions(
             continue;
         }
         let alias = member.entity_alias.as_str();
-        let Some(held) = map_conditions(entity, filter_entity, Relation::Columns(alias), map, how, false)? else {
+        let Some(held) = map_conditions(
+            (entity, model),
+            filter_entity,
+            Relation::Columns(alias),
+            map,
+            how,
+            false,
+        )?
+        else {
             continue;
         };
         parts.push(match member.key_map.first().filter(|_| member.join_optional) {
@@ -987,7 +995,7 @@ fn map_fields(map: &BTreeMap<String, Value>, fields: &mut BTreeSet<String>) {
 /// The condition of one filter map, as Java's `makeCondition(Map)`: `_comp` is the comparison for this map's fields,
 /// `_join` (`or` or `and`) joins them, and `_list` holds more maps, each its own condition in that join.
 fn map_conditions(
-    entity: &EntityDefinition,
+    (entity, model): (&EntityDefinition, &EntityModel),
     filter_entity: &str,
     relation: Relation<'_>,
     map: &BTreeMap<String, Value>,
@@ -1012,9 +1020,14 @@ fn map_conditions(
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
-            if let Some(condition) =
-                map_conditions(entity, filter_entity, relation, &inner, (false, ""), allow_missing)?
-            {
+            if let Some(condition) = map_conditions(
+                (entity, model),
+                filter_entity,
+                relation,
+                &inner,
+                (false, ""),
+                allow_missing,
+            )? {
                 parts.push(condition);
             }
         }
@@ -1025,15 +1038,15 @@ fn map_conditions(
         }
         let names: Vec<FieldRef> = match relation {
             Relation::Direct => vec![FieldRef::new(field.as_str())],
-            Relation::Member => member_aliases(entity, filter_entity, field, None),
-            Relation::OneMember(member) => member_aliases(entity, filter_entity, field, Some(member)),
+            Relation::Member => member_aliases((entity, model), filter_entity, field, None),
+            Relation::OneMember(member) => member_aliases((entity, model), filter_entity, field, Some(member)),
             Relation::Columns(member) => vec![FieldRef::aliased(member, field.as_str())],
             Relation::None => Vec::new(),
         };
         // a field this member has no alias for, where another member has one, is that member's
         if names.is_empty()
             && matches!(relation, Relation::OneMember(_))
-            && !member_aliases(entity, filter_entity, field, None).is_empty()
+            && !member_aliases((entity, model), filter_entity, field, None).is_empty()
         {
             continue;
         }
@@ -1102,13 +1115,18 @@ fn comparison_enum(operator: &str) -> Result<String, moqui_lib::error::Error> {
 }
 
 /// View aliases that read `field` of the member entity `member_name`, of the one member with entity alias `only` when
-/// it is given. `aliases` already holds what each `alias-all` expands to. An alias that is computed from the field (a
-/// `function` as a count of the records, an expression) is not the field and takes no condition of its own; a member with
-/// only such aliases of it is held by its own column, so an aggregate is of the records the filter lets through.
-fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<FieldRef> {
+/// it is given. `aliases` already holds what each `alias-all` expands to. An aggregate of the query, such as a count of the
+/// records, takes no condition ([`aggregates_in_query`]); a member with only such aliases of the field is held by its own
+/// column, so the aggregate is of the records the filter lets through.
+fn member_aliases(
+    (entity, model): (&EntityDefinition, &EntityModel),
+    member_name: &str,
+    field: &str,
+    only: Option<&str>,
+) -> Vec<FieldRef> {
     let mut names = Vec::new();
-    let mut plain: BTreeSet<&str> = BTreeSet::new();
-    let mut computed: BTreeSet<&str> = BTreeSet::new();
+    let mut compared: BTreeSet<&str> = BTreeSet::new();
+    let mut aggregated: BTreeSet<&str> = BTreeSet::new();
     for alias in &entity.aliases {
         let Some(entity_alias) = alias.entity_alias.as_deref() else {
             continue;
@@ -1122,16 +1140,16 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
         if member.entity_name != member_name || alias.field_name() != field {
             continue;
         }
-        if alias.function.is_none() && alias.expr == AliasExpr::Column {
-            plain.insert(entity_alias);
-            names.push(FieldRef::new(alias.name.as_str()));
+        if aggregates_in_query(entity, model, alias) {
+            aggregated.insert(entity_alias);
         } else {
-            computed.insert(entity_alias);
+            compared.insert(entity_alias);
+            names.push(FieldRef::new(alias.name.as_str()));
         }
     }
     names.extend(
-        computed
-            .difference(&plain)
+        aggregated
+            .difference(&compared)
             .map(|member| FieldRef::aliased(*member, field)),
     );
     names
