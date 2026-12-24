@@ -414,7 +414,7 @@ pub(crate) fn open_page(app: &AppHandle, url: &Url) {
 /// show the main window.
 fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
     if let Some(state) = app.try_state::<ClientState>() {
-        *moqui_lib::sync::lock(&state.open_pending) = Some(path);
+        state.keep_open(path);
     }
     if poke {
         if let Some(window) = app.get_webview("main") {
@@ -647,7 +647,7 @@ pub(crate) fn open_remote(app: &AppHandle, path: &str) -> Result<(), String> {
     // since an app window last opened, which this one clears once (bridge.js)
     let cleared = app
         .try_state::<ClientState>()
-        .map(|state| std::mem::take(&mut moqui_lib::sync::lock(&state.cleared).app))
+        .map(|state| state.take_cleared_for_app())
         .unwrap_or_default();
     let script = app_window_script(&account.id, &cleared)?;
     let title = if account.server_name.is_empty() {

@@ -246,25 +246,25 @@ pub struct ClientState {
     pub shell: Arc<dyn ShellHost>,
     pub files: Box<dyn ShellFiles>,
     /// What the shell tells the user when it next loads an account (a sign-in that kept the account personal).
-    pub notice: Mutex<HashMap<String, String>>,
+    notice: Mutex<HashMap<String, String>>,
     /// Accounts whose data the pages keep (scoped browser storage, the crypto store) is to be cleared: by the shell when
     /// it next loads, and by the next page of the server.
-    pub cleared: Mutex<Cleared>,
+    cleared: Mutex<Cleared>,
     /// A check that the current account's key still signs in is under way.
     pub checking: AtomicBool,
     /// An SSO sign-in waiting for the browser to come back, with the device mode chosen for it.
-    pub sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
+    sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
     /// A comms screen to show in the shell (a link of the OS or a notification), until the shell of a signed-in account
     /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after. A sign-in keeps
     /// it only for the account that was current when it came, signed out: another account's sign-in drops it.
-    pub open_pending: Mutex<Option<String>>,
+    open_pending: Mutex<Option<String>>,
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.
-    pub load_token: Mutex<Option<String>>,
+    load_token: Mutex<Option<String>>,
     /// Which pages (by webview label) may call the vault, each with its top-level document's path: those whose document
     /// is a vault screen's and that loaded no other screen or frame since but that document's own ([`vault::note_request`]);
     /// `None` for a page that may not.
-    pub vault_pages: Mutex<HashMap<String, Option<String>>>,
+    vault_pages: Mutex<HashMap<String, Option<String>>>,
     /// The app's dialog of the vault's device memory ([`ShellHost::confirm_vault_memory`]): one at a time, and none
     /// for a while after the person declines.
     pub vault_asking: Arc<vault::MemoryAsking>,
@@ -291,6 +291,16 @@ impl ClientState {
             vault_pages: Mutex::new(HashMap::new()),
             vault_asking: Arc::new(vault::MemoryAsking::default()),
         }
+    }
+
+    /// Keep `path` for the shell of a signed-in account to show when it takes it (`client_take_open`).
+    pub fn keep_open(&self, path: String) {
+        *moqui_lib::sync::lock(&self.open_pending) = Some(path);
+    }
+
+    /// The accounts whose data a page of the server is to clear, told once.
+    pub fn take_cleared_for_app(&self) -> Vec<String> {
+        std::mem::take(&mut moqui_lib::sync::lock(&self.cleared).app)
     }
 
     /// The account and key of the account a page shows ([`ClientHost::page_account`]).

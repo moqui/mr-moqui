@@ -29,6 +29,8 @@ mod authors;
 mod cmd;
 mod known_issues;
 mod licenses;
+#[cfg(test)]
+mod lock_fields_tests;
 mod notices;
 mod report;
 mod repos;
