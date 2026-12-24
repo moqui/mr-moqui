@@ -20,8 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="serviceDetail" method="get">
         <default-response url="../ServiceDetail"/>
     </transition>
-    <!-- any method: the two forms post it and each service of the list links to it -->
-    <transition name="serviceRun" method="any">
+    <transition name="serviceRun" method="get">
         <default-response url="../ServiceRun"/>
     </transition>
 
