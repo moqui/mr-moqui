@@ -362,7 +362,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 1 | Framework | merged 2026-12-23 |
 | 2 | Framework | merged 2026-12-23 |
 | 3 | Orders | merged 2026-12-23 |
-| 4 | Orders | the page built for Customer Service, Sales and Commerce; reviewed three times; being merged with 13 and the security work, then a last review with 18 |
+| 4 | Orders | the page built for Customer Service, Sales and Commerce; merged with 13 and the security work; in its last review, with 18 |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
@@ -374,7 +374,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | the first part built and in review, the rest being built |
 | 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
-| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part built and reviewed, its last fixes being made; the owner a changed account is given to needs the permission too (O16), built |
+| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
 | 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | built with Un-approve (O15); merges with 4 |
 
