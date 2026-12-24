@@ -418,6 +418,10 @@ pub(crate) async fn listen(
         refuse_on_site_host,
     ));
     let app = app.fallback(dispatch_screen);
+    // the members of a cluster share the session cookie key, so with one ratio they keep the same traces
+    if let Ok(key) = moqui_core::user::derived_cookie_key("moqui trace sampling v1") {
+        moqui_core::telemetry::share_sampling_key(&key);
+    }
     // Every request owns its SERVER span across the asynchronous response.
     let request_telemetry = RequestTelemetry {
         telemetry: moqui_core::telemetry::for_factory(&factory),

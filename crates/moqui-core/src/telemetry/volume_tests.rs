@@ -155,12 +155,10 @@ fn kept_spans_bring_their_parents_and_the_rest_are_counted() {
 
 #[test]
 fn root_sampling_is_decided_from_the_trace_id() {
-    let low = "00000000000000000000000000000001";
-    let high = "ffffffffffffffff0000000000000001";
-    assert!(trace_sampled(low, 0.01));
-    assert!(!trace_sampled(high, 0.01));
-    assert!(trace_sampled(high, 1.0));
-    assert!(!trace_sampled(low, 0.0));
+    let id = "0123456789abcdef0123456789abcdef";
+    assert!(trace_sampled(id, 1.0));
+    assert!(!trace_sampled(id, 0.0));
+    assert_eq!(trace_sampled(id, 0.5), trace_sampled(id, 0.5), "one answer for a trace");
     assert!(trace_sampled("not hex", 0.01), "an id that does not read is kept");
     let kept = (0..10_000u64)
         .filter(|n| {
@@ -171,6 +169,16 @@ fn root_sampling_is_decided_from_the_trace_id() {
         })
         .count();
     assert!((50..150).contains(&kept), "about 1 in 100: {kept}");
+}
+
+#[test]
+fn joined_roots_of_a_minute_are_bounded_and_the_next_minute_has_its_own() {
+    let mut roots = JoinedRoots::default();
+    let start = Instant::now();
+    let stored = |roots: &mut JoinedRoots, at: Instant| (0..500).filter(|_| roots.take(at)).count();
+    assert_eq!(stored(&mut roots, start), 120);
+    assert_eq!(stored(&mut roots, start + Duration::from_secs(59)), 0);
+    assert_eq!(stored(&mut roots, start + Duration::from_secs(60)), 120);
 }
 
 #[test]

@@ -1715,6 +1715,7 @@ fn random_hex(bytes: usize) -> String {
 }
 
 pub use crate::entity::exec::redact_sql;
+pub use volume::share_sampling_key;
 
 /// Conservative masking for credential assignments in messages and URL query strings.
 fn credential_pattern() -> &'static regex::Regex {
@@ -1973,6 +1974,7 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
     let mut traces = HashMap::<String, (Instant, tail::TraceBuffer<Document>)>::new();
     let mut decisions = Recent::default();
     let mut full_traces = volume::FullTraces::default();
+    let mut joined_roots = volume::JoinedRoots::default();
     let mut counted_errors = Recent::default();
     let mut next_command = None;
     let mut last_sweep = Instant::now();
@@ -2065,9 +2067,11 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                             } else {
                                 live.root_sample_ratio
                             };
-                            // a request that joins a caller's trace links that trace across services
+                            // a request that joins a caller's trace links that trace across services; a request of
+                            // nobody signed in counts toward a bound, as its caller names the trace
                             let joined = string_field(&document, "kind") == "SERVER"
-                                && !string_field(&document, "parent_span_id").is_empty();
+                                && !string_field(&document, "parent_span_id").is_empty()
+                                && (!string_field(&document, "user.id").is_empty() || joined_roots.take(now));
                             let stored = sampled
                                 || failed
                                 || (keep && full)
