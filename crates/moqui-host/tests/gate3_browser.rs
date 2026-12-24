@@ -52,7 +52,8 @@ const FETCH_SPY: &str = r#"(() => {
         const body = init && init.body;
         const sent = body && typeof body.entries === "function" ? Array.from(body.entries()).map(([key, value]) => key + "=" + value)
             : typeof body === "string" ? body.split("&").map((pair) => { try { return decodeURIComponent(pair.replace(/\+/g, " ")); } catch (err) { return pair; } }) : [];
-        response.clone().text().then((body) => window.__gate.fetches.push({ url, method, status: response.status, body, sent }));
+        // an aborted request has no body to note
+        response.clone().text().then((body) => window.__gate.fetches.push({ url, method, status: response.status, body, sent }), () => {});
         return response;
     });
     return true;
@@ -4618,6 +4619,8 @@ fn the_workspace_edits_and_saves_a_site_file_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // upstream components are locked, for the extensions this makes instead
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -5260,6 +5263,8 @@ fn the_entity_modeler_extends_an_upstream_entity_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // upstream components are locked, for the extensions this makes instead
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -5529,6 +5534,8 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // upstream components are locked, for the extensions this makes instead
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -6143,6 +6150,8 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // upstream components are locked, for the extensions this makes instead
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],

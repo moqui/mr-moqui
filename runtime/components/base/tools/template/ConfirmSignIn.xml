@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <widgets>
-        <section name="ConfirmSignIn" condition="sri.getRenderMode() === 'tui'"><actions>
+        <!-- sri is the server's: a screen the browser draws (server-static) has none, and is no terminal -->
+        <section name="ConfirmSignIn" condition="sri?.getRenderMode() === 'tui'"><actions>
             <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="signInCheck"/>
         </actions><widgets>
             <section name="ConfirmSignInAsked" condition="!signInCheck.recent"><widgets>
