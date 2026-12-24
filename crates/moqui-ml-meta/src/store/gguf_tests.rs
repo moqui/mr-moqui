@@ -76,11 +76,13 @@ fn gguf(entries: &[(&str, V<'_>)]) -> Vec<u8> {
 #[test]
 fn a_chat_models_working_memory_comes_from_its_metadata() {
     let dir = Scratch::new("gguf");
+    let template = "{% for message in messages %}".repeat(200);
     let path = dir.write(
         "tiny.gguf",
         &gguf(&[
             ("general.architecture", V::Str("qwen3")),
             ("tokenizer.ggml.tokens", V::Strs(&["a", "b", "<|im_end|>"])),
+            ("tokenizer.chat_template", V::Str(&template)),
             ("qwen3.block_count", V::U32(1)),
             ("qwen3.attention.head_count", V::U32(4)),
             ("qwen3.attention.head_count_kv", V::U32(2)),

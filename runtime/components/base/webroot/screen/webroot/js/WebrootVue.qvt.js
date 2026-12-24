@@ -4841,12 +4841,10 @@
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;
-                Promise.all([
-                    moqui.loadScript("/libs/marked/marked.umd.min.js", null, () => !!root.marked),
-                    moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
-                ]).then(() => {
-                    const html = root.marked.parse(this.local || "");
-                    this.previewHtml = root.DOMPurify.sanitize(html);
+                // as m-markdown shows the saved text
+                loadMarkdown().then(() => {
+                    const md = moqui.markdown;
+                    this.previewHtml = md.sanitize(root.DOMPurify, md.render(root.marked, this.local, { mermaid: false }).html);
                 }, (err) => console.error(err));
             }
         }
@@ -9338,13 +9336,15 @@
             out.external = out.kind === "external";
             return out;
         },
-        // {html, outline}: the markdown with heading ids and resolved links, tables in their containers; not cleaned yet (sanitize)
+        // {html, outline, linkClasses}: the markdown with heading ids and resolved links, tables in their containers; not cleaned
+        // yet (sanitize, which keeps linkClasses, what the resolver gave its links)
         render(marked, text, options) {
             const md = moqui.markdown;
             const opts = options || {};
             const prefix = opts.headingPrefix === undefined || opts.headingPrefix === null ? "md-" : String(opts.headingPrefix);
             const used = new Set();
             const outline = [];
+            const linkClasses = [];
             const instance = new marked.Marked({ gfm: true });
             instance.use({
                 renderer: {
@@ -9362,7 +9362,10 @@
                         const link = md.resolve(token.href, opts, { text: mdDecode(inner) });
                         let attrs = ' href="' + mdAttr(link.href) + '"';
                         if (token.title || link.title) attrs += ' title="' + mdAttr(link.title || token.title) + '"';
-                        if (link.className) attrs += ' class="' + mdAttr(link.className) + '"';
+                        if (link.className) {
+                            attrs += ' class="' + mdAttr(link.className) + '"';
+                            linkClasses.push(...String(link.className).split(/\s+/));
+                        }
                         if (link.kind === "external") attrs += ' target="_blank" rel="noopener noreferrer"';
                         else if (link.kind === "anchor") attrs += ' data-md-anchor="' + mdAttr(prefix + md.slug(decodeURIComponent(link.href.slice(1)))) + '"';
                         else if (link.kind === "path") attrs += " data-md-link";
@@ -9393,12 +9396,30 @@
                 html = instance.parser(tokens).replace(/<table>/g, '<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">')
                     .replace(/<\/table>/g, "</table></div>");
             } catch (err) { console.warn("m-markdown: the text did not render", err); html = "<pre>" + mdAttr(text) + "</pre>"; }
-            return { html, outline };
+            return { html, outline, linkClasses };
         },
-        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel, heading ids and the data
-        // attributes of the links stay
-        sanitize(purify, html) {
-            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
+        // the classes the renderer writes; a code block's language and highlighting names stay too
+        ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
+        // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
+        // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
+        // a #part link finds it and it is never an id of the page.
+        sanitize(purify, html, options) {
+            const opts = options || {};
+            const prefix = opts.headingPrefix || "md-";
+            const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
+            const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            Array.from(fragment.querySelectorAll("[class], [id]")).forEach((el) => {
+                const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
+                if (classes.length) el.setAttribute("class", classes.join(" "));
+                else el.removeAttribute("class");
+                const id = el.getAttribute("id");
+                if (id && !id.startsWith(prefix)) el.setAttribute("id", prefix + moqui.markdown.slug(id));
+            });
+            const box = root.document.createElement("div");
+            box.appendChild(fragment);
+            return box.innerHTML;
         }
     };
 
@@ -9449,7 +9470,7 @@
                     const md = moqui.markdown;
                     const out = md.render(root.marked, text, { basePath: this.basePath, resolveLink: this.resolveLink, headingPrefix: this.headingPrefix, stripTitle: this.stripTitle, wikiLinks: this.wikiLinks, mermaid: this.mermaid });
                     this.failed = false;
-                    this.html = md.sanitize(root.DOMPurify, out.html);
+                    this.html = md.sanitize(root.DOMPurify, out.html, { headingPrefix: this.headingPrefix, linkClasses: out.linkClasses });
                     this.$emit("outline", out.outline);
                     this.$nextTick(() => {
                         this.drawDiagrams(text);

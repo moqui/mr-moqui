@@ -200,11 +200,11 @@ fn open_master() -> io::Result<OwnedFd> {
     Ok(master)
 }
 
-/// The command line of a helper mode of this binary, `term-exec` or `term-hold`: `terminal_exec_helper` (a JSON list;
+/// The command line of a helper mode of this binary, `term-exec` or `term-hold`: the process property
+/// `terminal_exec_helper` that a test binary sets, never the environment or `runtime/.env` (a JSON list;
 /// the mode is told by the environment, [`EXEC_ENV`] or `MOQUI_TERM_HOLD`), else this binary and the mode.
 pub(crate) fn helper(mode: &str) -> io::Result<(String, Vec<String>)> {
-    let configured = moqui_lib::env::get_prop_or_env(HELPER_PROPERTY);
-    if !configured.is_empty() {
+    if let Some(configured) = moqui_lib::env::get_property(HELPER_PROPERTY) {
         let list: Vec<String> = serde_json::from_str(&configured)
             .map_err(|err| io::Error::other(format!("{HELPER_PROPERTY} is not a JSON list: {err}")))?;
         if let Some((program, args)) = list.split_first() {

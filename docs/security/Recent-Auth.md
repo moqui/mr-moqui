@@ -3,7 +3,7 @@
 Some actions need the user to have signed in a moment ago, not just to hold a signed-in session: resetting their chat
 identity, starting or deleting a key backup (or its keys, or giving it another public key), removing a device that
 holds encryption keys, issuing single use codes, adding or ending a second factor, making an SSH key, an access token
-or an app password, and changing the account's own email address (where a password reset is mailed) or its provider
+or an app password, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is mailed) or its provider
 link (`externalUserId`). An administrator's actions on another account need it too: setting its password, issuing its
 codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. A
 stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
@@ -51,20 +51,24 @@ The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_mil
 | --- | --- |
 | `check#RecentAuth` | `recent` within `maxAgeSeconds` (300 by default), `authAgeSeconds`, and how the user confirms who they are: `method` `password` (with `secondFactor`) or `sso` (an account without a password: `authFlowId`, `authFlowList`). With `required`, not recent is an error |
 | `reauthenticate#User` | The signed-in user's password, then the code of their second factor. A wrong password or code counts as a failed login. A checked password waits five minutes for its code, which may then come alone. The user and the session stay; the session gets a new id and keeps its token, so open pages go on ([below](#the-sessions-id)) |
-| `send#ReauthCode` | A code to the user's own email or SMS factor, once the password was checked; one each half minute in a session |
+| `send#ReauthCode` | A code to the user's own email or SMS factor, once the password was checked; with a wait between two in a session |
 | `require#RecentAuth` | Refuses unless the user signed in within the last five minutes: the error "Confirm it is you: sign in again to do this", `reasonCode` `reauthRequired`, and the response header `X-Moqui-Reauth: required`. A caller with authorization disabled (a job, a setup service) passes. It guards the caller's own credentials and factors, and an administrator's actions on another account |
 
 A service that guards an action calls `check#RecentAuth` or `require#RecentAuth` and refuses when it is not recent.
+Both only answer about the caller's session, so a call of either needs no grant (`authenticate="anonymous-all"`), also
+from a service an app's own request calls.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
 on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress`, or as an account
-administrator the `externalUserId` or `externalAuthFlowId` (a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
-and `create#UserAppPassword`.
+administrator the `externalUserId` or `externalAuthFlowId` (a cleared value counts); `user_keys.rs` calls
+`require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken` and `create#UserAppPassword`;
+`MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code (`/qapps/meshLinkCode`) is
+checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
 account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes, adding
 or ending its factors, changing its email address or provider link (`update#UserAccount`), revoking its keys, tokens,
-app passwords, SSH keys, phones and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another
+app passwords, SSH keys, phones, mesh radios, links and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another
 account's sessions), and Login as (Tools `UserAccountDetail.xml` and mr-boss Admin's `UserDetail.xml` `loginAs`, which
 log in only when it is recent). Ending the user's own other sessions is not guarded. `reset#Password` is not either:
 anyone may ask it, and it only mails the account's own address. A caller with authorization disabled (a job, a setup
@@ -89,8 +93,8 @@ An SSO-only account (no password) confirms one of two ways:
 
 - **A code to its verified address.** When the account's `emailAddress` has a `VerifiedAddress` row (the provider verified
   it under a verified-email link rule, or the registration's mail link did), `check#RecentAuth` answers `emailCode`, and
-  `confirm()` offers it: `/ReAuth/sendEmailCode` (`send#ReauthEmailCode`, one a half minute in a session, and at most
-  `login@reauth-email-codes-per-hour` (5) to the address in an hour, whoever asks) mails a single-use code good for ten
+  `confirm()` offers it: `/ReAuth/sendEmailCode` (`send#ReauthEmailCode`, with a wait between two in a session, and at most
+  `login@reauth-email-codes-per-hour` to the address in an hour, whoever asks) mails a single-use code good for ten
   minutes, and `/ReAuth/password` takes it as `{code}` alone (`reauthenticate#User`). A wrong code counts as a failed
   login.
   This does not depend on the provider.
@@ -133,7 +137,7 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   `auth_time` is not; a re-authentication sends `prompt=login` and `max_age=0` and counts only with a new `auth_time`.
 - `./moq test framework --spec RecentAuth,ChatKeys,ChatKeyBackup`: each guarded action refused with the same parameters
   after an internal login or an account switch and allowed after `reauthenticate#User` or a password login; the second
-  factor's code, a wrong one counted; a code sent only after the password, not twice in half a minute; the age.
+  factor's code, a wrong one counted; a code sent only after the password, not twice at once; the age.
 - `./moq test framework --spec CredentialGuards,AdminSessions`: a stale administrator refused another account's codes,
   password, email and credential revoke, each allowed after `reauthenticate#User`; the owner's own features unchanged.
 

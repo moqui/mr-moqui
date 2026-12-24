@@ -478,9 +478,9 @@ the edge node is not a member of the local node's cluster:
   control for the edge node's instance id goes over the link (`Link.Signal` up, `LocalLink.Signal` down, one ordered
   stream each way per link) instead of the cluster's sender: `moqui_core::edge::signal`, the seam in
   `cluster::send_to`. As the cluster's direct send it is one try from a bounded queue (1,024), `overloaded` when full.
-- **The edge node's services.** Its media events (`note#MediaEvent`) and its captions' reads, writes and transcription
-  (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`, `transcribe#CaptionAudio`, the audio chunk as
-  base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
+- **The edge node's services.** Its media events (`note#MediaEvent`), the end of a voice agent's leg (`leave#AgentLeg`)
+  and its captions' reads, writes and transcription (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`,
+  `transcribe#CaptionAudio`, the audio chunk as base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
   queued ([Call-Recording](Call-Recording.md)). With the link down they fail at once as "local node offline", and
   the media goes on.
 - **TURN** runs on the edge node; the local node signs its credentials with its pairing's secret, which the edge node

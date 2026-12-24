@@ -22,7 +22,7 @@ or more of these:
 | `imap` 3.0.0-alpha.15 | Early, Input | Reading mailboxes of outside servers | A size and a time limit on an answer ([External systems](External-Systems.md)) |
 | `mail-parser`, `html5ever`, `ammonia` | Input | Mail from anyone, and HTML before it is shown | HTML is cleaned by `ammonia` |
 | `image`, `zip`, `calamine`, IronCalc (Fork), `tar`, `flate2` | Input | Uploaded pictures, archives and spreadsheets | Limits on size ([Files](Attack-Surface-Files.md)) |
-| `gix` | Input | Packs that a git client pushes | `git-server@max-object-size` (536870912) and `git-server@max-delta-depth` (4095) |
+| `gix` | Input | Packs that a git client pushes | `git-server@max-object-size` and `git-server@max-delta-depth` |
 | `yrs` | Fork, Input | Updates of documents edited together | The fork bounds the depth and the memory of an update |
 | `hyper`, `axum`, `tonic`, `rustls` | Input | Every web request | Limits on headers, bodies and time |
 | `russh`, `russh-sftp`, and the `ssh-key` 0.7.0-rc.12 that `russh` takes | Input, Early (`ssh-key`) | The SSH server, and the SSH and SFTP clients | - |

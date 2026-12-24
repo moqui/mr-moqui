@@ -254,7 +254,8 @@ Service Run). Silence leaves it for the web.
 
 **The app's command MAC.** An mr-moqui app's address gets a command key at linking, over IP (`create#CommandKey`: 32
 random bytes, answered once, kept encrypted on the address, with a strong sign-in in the last hour; the desktop app calls
-it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. Each command line from that
+it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. The key ends with the
+device whose app made it (its sign-out, or the device revoked), and admin is then off for the address until turned on again. Each command line from that
 address, the `unlock` and a confirmation number included, then ends with ` ~<counter>.<mac>`: the counter in decimal,
 greater than the last accepted; the MAC the first 8 bytes of HMAC-SHA256 under the key over `moqui-mesh-cmd`, a zero
 byte, the counter as 4 bytes big-endian and the text before the suffix, in unpadded base64url (11 characters). It is
@@ -293,8 +294,9 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
   whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
-- What a command read is shown in the room only: the node's answers are sent with `send#Message`'s `privateText`, so the
-  room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
+- What a command read is shown in the room, and goes to a network or radio the room is mapped to as its other messages
+  do: run a command whose answer should stay here in a room that has no such link. The node's answers are sent
+  with `send#Message`'s `privateText`, so the room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
   preview or links list.
 
 ## Audit

@@ -254,6 +254,8 @@ pub struct InProcess {
     /// for a web sign-in ([`moqui_core::web::take_auth_failure`]): the SSH dialog counts it toward web protection's ban
     /// (plans/archive/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
     invalid_login: Arc<std::sync::atomic::AtomicBool>,
+    /// The standing of the password the last login proved ([`HostLink::take_password_standing`]).
+    standing: Arc<Mutex<Option<moqui_core::user::PasswordStanding>>>,
     /// The sign-in attempt the last code was sent for ([`moqui_core::user::send_login_code`]), until a login ends it.
     code_attempt: Arc<Mutex<Option<String>>>,
     /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
@@ -409,6 +411,7 @@ impl HostLink {
             attributes: Arc::new(Mutex::new(BTreeMap::new())),
             listener: crate::term::Origin::default(),
             invalid_login: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            standing: Arc::new(Mutex::new(None)),
             code_attempt: Arc::new(Mutex::new(None)),
             withheld: Arc::new(Mutex::new(None)),
         })
@@ -425,6 +428,11 @@ impl HostLink {
         self.transport
             .invalid_login
             .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// What the last login's password stood on, for a transport that asks again while its connection is open; taken once.
+    pub(crate) fn take_password_standing(&self) -> Option<moqui_core::user::PasswordStanding> {
+        lock(&self.transport.standing).take()
     }
 
     /// The link with its calls marked as come over `listener` (`SSH`), which each call's context says
@@ -642,10 +650,13 @@ impl Transport for InProcess {
         let (name, secret, code) = (username.to_string(), password.to_string(), code.to_string());
         let invalid = Arc::clone(&self.invalid_login);
         let attempt = lock(&self.code_attempt).clone();
+        let kept = Arc::clone(&self.standing);
         let answer = self.on_pool_anonymous(move || {
+            let standing = moqui_core::user::PasswordStanding::of(&name)?;
             let answer = moqui_core::user::login_with_code(&name, &secret, &code, attempt.as_deref());
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(answer.is_err() && refused, std::sync::atomic::Ordering::Release);
+            *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
             answer
         })?;
         match answer {

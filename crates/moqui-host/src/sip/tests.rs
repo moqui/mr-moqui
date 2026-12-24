@@ -466,3 +466,20 @@ fn a_jingle_session_is_its_peers_whatever_device_answers() {
     assert!(signal.is_of("s1", "+15557770003@Cheogram.com/sip-7", &Via::Federation));
     assert!(!signal.is_of("s2", "+15557770003@cheogram.com/sip-7", &Via::Federation));
 }
+
+/// The number of a dial, by a trunk or by Jingle, as the engine places it: in E.164, an emergency number as dialed on
+/// the emergency path, and a kind of number the deployment calls.
+#[test]
+fn a_dial_is_placed_to_its_number_by_the_policy() {
+    let mut policy = DialPolicy::default();
+    let target = |number: &str, emergency: bool, policy: &DialPolicy| {
+        dial_target(&serde_json::json!({ "toNumber": number }), emergency, policy)
+    };
+    assert_eq!(target("(202) 555-0123", false, &policy), Ok("+12025550123".to_string()));
+    assert_eq!(target("911", true, &policy), Ok("911".to_string()));
+    policy.international_enabled = true;
+    assert_eq!(
+        target("+44 20 7946 0123", false, &policy),
+        Ok("+442079460123".to_string())
+    );
+}

@@ -50,6 +50,7 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "publicKey",
     "requirePasswordChange",
     "hasLoggedOut",
+    "accessEndedDate",
     "disabledDateTime",
     "successiveFailedLogins",
     "terminateDate",

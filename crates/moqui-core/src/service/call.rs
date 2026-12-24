@@ -2379,9 +2379,15 @@ fn run_entity(
         }
     }
     let mut status_out = BTreeMap::new();
+    let posted = call.from_request && !call.trusted_load;
     match verb {
         "update" => {
-            check_status(facade, noun, &record, pk_names, parameters, &mut status_out)?;
+            // A row the user does not find has no status to check the new one against. The finds of the entity and the
+            // update may be authorized by different records, so the update alone need not refuse it; the answer is the
+            // same whether the row is not there or is hidden from the user.
+            if check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)? == Some(false) {
+                return Err(LibError::new(facade.missing_update(noun, record.fields())));
+            }
             record.update(facade)?
         }
         "create" => {
@@ -2397,7 +2403,7 @@ fn run_entity(
             {
                 // Java's store checks status with one uncached read. A missing row is created
                 // directly; other stores choose create/update through EntityValue.refresh.
-                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out)? {
+                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)? == Some(true) {
                     record.create_or_update(facade)?;
                 } else {
                     record.create(facade)?;

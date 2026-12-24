@@ -119,6 +119,7 @@ Nothing binds a cookie to hardware, so "tied to one browser" means this, and no 
 - The end date (`expireDate`, 365 days by default, at most 730): then it is registered again.
 - A display account that is disabled, loses what a device needs or gains what a device may not have: its devices are
   refused until that is put right (not stopped for good).
+- Ending the display account's access ends its devices with it ([Credentials, Ending access](Credentials.md#ending-access)).
 
 ## Evidence
 

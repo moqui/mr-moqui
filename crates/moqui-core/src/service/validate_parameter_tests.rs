@@ -52,18 +52,18 @@ fn nested_parameters_are_cleaned_and_checked() {
         .collect(),
     );
     let mut failed = Vec::new();
-    let Value::Map(out) = nested(&parent, input.clone(), "address", &mut failed, true) else {
+    let Value::Map(out) = nested(&parent, input.clone(), "address", &mut failed, true, None) else {
         panic!("a map");
     };
     assert!(failed.is_empty(), "{failed:?}");
     assert_eq!(out.get("zip"), Some(&Value::I32(12345)));
     assert!(!out.contains_key("extra"));
-    let Value::Map(kept) = nested(&parent, input, "address", &mut failed, false) else {
+    let Value::Map(kept) = nested(&parent, input, "address", &mut failed, false, None) else {
         panic!("a map");
     };
     assert!(kept.contains_key("extra"));
     let missing = Value::Map([("city".to_string(), Value::string("Town"))].into_iter().collect());
-    nested(&parent, missing, "address", &mut failed, true);
+    nested(&parent, missing, "address", &mut failed, true, None);
     assert_eq!(
         failed,
         [("address.zip".to_string(), "Field cannot be empty".to_string())]

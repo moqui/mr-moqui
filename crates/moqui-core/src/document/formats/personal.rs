@@ -81,8 +81,16 @@ fn one(raw: &[u8], ordinal: usize, selected: Option<&str>, index: &mut usize, do
         let date = message.date().map(|date| date.to_rfc3339()).unwrap_or_default();
         let mut text = format!("From: {from}\nTo: {to}\nDate: {date}\nSubject: {subject}\n");
         if message.text_body().next().is_none() {
+            // the HTML of a mail is held to as much as a text file's is before it is read
+            let mut room = super::super::MAX_CHARS;
             for i in 0..message.html_body().len() {
-                if let Some(html) = message.body_html(i) {
+                doc.check()?;
+                if let Some(mut html) = message.body_html(i) {
+                    if let Some((end, _)) = html.char_indices().nth(room) {
+                        doc.warn("Text reached the extraction limit. The last record may be incomplete.");
+                        html.to_mut().truncate(end);
+                    }
+                    room -= html.chars().count();
                     for block in crate::screen::html_text::html_text(&html).blocks {
                         text.push('\n');
                         text.push_str(&block.text);

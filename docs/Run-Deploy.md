@@ -49,6 +49,13 @@ Open `https://localhost:8443` and log in as `john.doe` with the password `moqui`
 - **The first build** downloads the embedded Postgres archive once (`scripts/pg-payload.sh strip`).
 - **The dev conf** (`runtime/conf/MoquiDevConf.xml`) loads every data type into an empty database on the first start,
   so a plain `./moq run` gets the same data. `./moq load` is for loading again later.
+- **On this machine only.** The dev conf serves HTTPS on `127.0.0.1`, as it does SSH: the demo data's users have known
+  passwords, and Dev AIDE runs code as the server. The Android emulator and a phone over USB reach it with
+  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, or a dev
+  server in a container whose port is published, set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0`
+  (every address, or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
+  users' passwords or disable them first: the server warns at each start while a dev instance is reachable from other
+  machines.
 - **To update**, `./moq git-pull` pulls every repository, and `./moq run` builds before it starts.
 
 ### Run one production server
@@ -145,8 +152,8 @@ EOF
 ```
 
 `MOQUI_RUNTIME` makes `/opt/moqui` the runtime though it has no `components/` yet, and `MOQUI_CONF` picks the
-production conf built in (the binary alone otherwise runs the dev conf). The first start unpacks Postgres, and
-OpenSearch when it is used, into `/opt/moqui/install/`, and reads every other file from the binary. With
+production conf built in (the binary alone otherwise runs the dev conf, on this machine only). The first start unpacks
+Postgres, and OpenSearch when it is used, into `/opt/moqui/install/`, and reads every other file from the binary. With
 `embedded.sha256` there it checks the binary against it first and does not start when a part differs; where settings
 come from the environment, set `MOQUI_EMBEDDED_SHA256_RUNTIME` and the others instead (`moqui embedded checksum --env`
 prints them). Put an edited conf or a changed file on disk and it is used in place of the built-in one.
@@ -404,7 +411,9 @@ a changed conf file without a restart where what reads the setting allows it (Sy
 or SIGHUP, and the file watcher on a dev instance), and lists the rest as waiting for a restart
 ([Component-Deploy](tools/Component-Deploy.md)). Conf merges add components but never remove one. To leave a component out, keep it out of `runtime/components/addon`. The example dev
 component is the exception: `example_disabled=true` leaves it out. The demo dev component is off until
-`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)).
+`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)). The commands that only read a
+project (`moqui check`, `refs`, `lsp`, `lint`, `types`, `autodoc`) take these two from the environment alone, not from
+`runtime/.env`.
 
 ### Settings and the environment
 
@@ -523,6 +532,10 @@ runs. What changed from the defaults before:
   count toward web protection's `login` rate limit and `auth-failure` ban by client address, and a banned address is
   refused at SSH's accept, unless `web-protection@enabled` is written `false`; unlike the web's per-client checks these
   do not wait for `trusted-proxies`, and a trusted proxy's address is never limited or banned.
+- **A dev instance serves on this machine only**: the dev conf sets `webapp-list/webapp[webroot]@http-bind` to `127.0.0.1`. One that a
+  phone, another machine or a container's published port reaches, a shared dev-aide server among them, sets
+  `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` or an address of its own; a dev instance kept local is
+  not announced by DNS-SD (`client-lan@discovery` `dev`).
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
   HTTP is off ([listen ports and URL ports](#listen-ports-and-url-ports)).
 
@@ -808,7 +821,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `entity-facade@sync-account-identity` | `false` | Whether an entity sync may change who an account here is (its username, email address, external id, end date, disabled flag and the rest), for a replica that follows its source's accounts: whoever controls the source then decides who signs in here. Off, an account here keeps its own (the log names it) and the rest of the sync is stored; a new account is taken either way, and a password never is |
 | `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
-| `webapp-list/webapp[webroot]@http-bind` | empty: every address | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine |
+| `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
 | `webapp-list/webapp[webroot]@http-port` | empty: 8080 | The HTTP port in generated URLs |
 | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port` | `false`, `8080` | The HTTP listener: on while the switch is true, on its port, which no longer follows `http-port`; turn it on behind a proxy that speaks plain HTTP. A numeric `-p` sets the port and `http-port` and turns it on; `-p off` turns it off |
 | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port` | `true`, `8443` | The HTTPS listener (`--https-port N` sets the port and turns it on, `--https-port off` turns it off) |
@@ -819,9 +832,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@allow-origins` | empty (`localhost,127.0.0.1` in the dev conf) | Other origins allowed for CORS; `*` allows any origin without credentials |
 | `webapp-list/webapp[webroot]@trusted-proxies` | empty | Address ranges of the proxies in front ([proxies](#behind-a-proxy-or-load-balancer)) |
 | `webapp-list/webapp[webroot]@client-ip-header` | empty | The header those proxies put the client address in |
-| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too |
+| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too. Monitors only: never the address of a proxy or a container bridge, which all of its clients come from |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Read when HTTPS starts |
-| `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
+| `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance whose web listeners other machines reach (`http-bind` not loopback), `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (an app keeps up to eight pins) or share one |
 | `service-facade@scheduled-job-check-time` | `60` | Seconds between job checks; `0` runs no scheduled jobs |
 | `terminal@command-line`, `terminal@host-sessions` | `dev` | The browser terminal's `moqui>` command line, and programs on the server's operating system: `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log ([Terminal](ui/Terminal.md#conf)) |
@@ -868,6 +881,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/agent@url`, `calls/agent@token`, `calls/agent@token-file` | empty | The agent bridge of voice agents in calls ([Call-Agent](interfaces/Call-Agent.md)): `local:` for the built-in speech worker (options as a query, `local:?hear=barge`), or an external worker's `ws://` URL and its bearer token (a secret) or a file with it |
 | `calls/agent@local-legs` | `1` | The most voice agent legs on the built-in speech worker (`local:`) one node runs at once; a further one is refused `busy` ([Call-Agent](interfaces/Call-Agent.md#the-built-in-worker)) |
 | `calls/agent@services` | empty | A comma list of the services an agent user's `moqui.call.agentService` preference may name; empty asks no agent to join a call ([Call-Agent](interfaces/Call-Agent.md)) |
+| `calls/agent@event-services` | empty | A comma list of the services an app's agent may name for its events (`join#AgentLeg` `eventService`), besides those of `calls/agent@services`; another is refused ([Call-Agent](interfaces/Call-Agent.md)) |
 | `calls/presenter@enabled` | `false` | Whether a call's host may add Assist as a presenter ([Assist, Presenter](ai/Assist.md#presenter-in-a-call)) |
 | `calls/presenter@worker-urls`, `calls/presenter@token`, `calls/presenter@token-file` | empty | The browser workers this node dials (`ws://` URLs, comma separated) and their bearer token (a secret) or a file with it; empty starts a child worker on this machine, for development |
 | `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at, also for Assist's [screenshots](ai/Assist.md#screenshots) with the presenter off (empty: this server's own port on `localhost`, HTTPS unless that listener is off; set it behind a proxy that ends TLS); the sessions a child worker runs at once |
@@ -884,6 +898,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `chat@sim-send-wait-hours` | `72` | A text sent from another device into a synced SIM room that the phone has not sent in this many hours fails (`phoneUnreachable`), and the user may send it again ([SIM](interfaces/SIM.md#out)) |
 | `chat@jmp-self-service` | `true` | Whether users connect the texts of their own JMP number in Settings, Chat ([SMS, JMP](interfaces/SMS.md#jmp)); `false` leaves it to an administrator |
 | `chat@jmp-client-node-max` | `50` | The JMP numbers whose JID is on another server (`sms-jmp-client`) one node signs in to at once ([SMS, JMP](interfaces/SMS.md#jmp)) |
+| `chat@jmp-sip-hosts` | `auth.bandwidth.com` | The host names, comma separated, that a SIP account answered over a JID on another server (`sms-jmp-client`) may be at, one of them or a name under it, to become the number's trunk ([SIP, JMP](interfaces/SIP.md#jmp-not-yet-verified)); a voice administrator adds a trunk at any other host |
 | `chat/mesh@tcp-public-hosts` | `false` | Whether a mesh radio's TCP host may be any address; `false` keeps it to loopback and private addresses, as a TCP companion radio has no authentication and anyone on its network can use it ([Chat-Mesh](interfaces/Chat-Mesh.md#radios)) |
 | `chat/mesh@admin-commands` | `off` | Commands from a bridged sender, a registered mesh address ([Chat-Commands, Admin over a mesh](tools/Chat-Commands.md#admin-over-a-mesh)): `off` none, `registered` the registered commands only, `admin` also the command line's commands and `assist` inside an unlocked admin session (said in the log at start); any other value is `off`, logged as an error |
 | `chat/mesh@admin-session-minutes`, `chat/mesh@confirm-seconds` | `10`, `60` | How long an admin session a registered address unlocked lasts, and how long a changing command over a mesh waits for its confirmation number |
@@ -938,7 +953,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
-| `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
+| `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()` that has not asked for the private network with `allowInternal()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
 | `resource-facade@script-recheck` | `false` | `true` has a production server check its script files' modified times as a development one does, so a deploy of script files only needs no restart |
@@ -952,6 +967,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `ml@download` | `ask` | How catalog models arrive: `ask` (an administrator runs `moqui models fetch <id>`), `auto` (fetched in the background at first use; calls answer `notDownloaded` until done) or `never` (air-gapped: copy the files in) |
 | `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes`, `ml@parked-mb` | `0`, `4`, `0`, `120`, `8192` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked), how long a model with no caller stays loaded, and the RAM in MiB a Qwen4 model may park conversations in when neither its catalog entry nor its Set up page sets one ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)) |
 | `media@enabled`, `media@helper-command` | `true`, `moqui-gpl-helper` | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)): video and audio probed, thumbnailed and transcoded by `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg ([optional services](#optional-services)). Read at each job. The program is found as `chat/mesh@helper-command`'s is: beside the server's own executable, else on the `PATH`; any other value is used as it is (a program alone). With `enabled` on and no helper answering, the readiness check `media.helper` names it under Needs attention; without the `media` build feature (Lite), without a helper, or with `enabled` false, `org.moqui.media.MediaServices` answers `notAvailable` |
+| `media@require-sandbox` | `false` | `true` converts nothing unless the kernel holds the helper: Landlock to its own directory, seccomp from new sockets (Linux on a 64-bit machine, a kernel from 5.13 on with Landlock enabled). The readiness check `media.helper` then says what is missing. Off, it is a warning in the helper's log ([Media-Helper](interfaces/Media-Helper.md)). For a server that converts files of people it does not know, turn it on; on macOS and Windows that means no media processing |
 | `media@workers`, `media@threads`, `media@queue` | `2`, `0`, `32` | The helpers (each a long-running process, one job at a time), the threads a job may use (0: FFmpeg's own count), and the jobs that may wait for a helper (past it a job is refused `busy`) |
 | `media@job-timeout-seconds`, `media@memory-limit-mb`, `media@max-input-mb` | `1800`, `4096`, `4096` | A job's time limit (also its longest wait in the queue; a job with no progress for a minute is stuck), a helper's memory limit (set on itself where the system enforces one, Linux; elsewhere the server reads its resident memory and ends it past the limit), and the most a source may be (every source is copied into `runtime/tmp/media/<job>` first, the one directory the helper may reach). Past a limit, or on a crash, the helper is ended, its job failed, and it starts again |
 | `media@hwaccel`, `media@web-format` | `none`, `webm` | The hardware video the helper may use (`none`, `auto`, or a comma list of `vaapi`, `cuda`, `videotoolbox`), and what `web-video` and `web-audio` are made as: `webm` (VP9 and Opus, MP3 for audio; royalty-free, what the shipped helper makes) or `mp4` (H.264 and AAC, M4A), taken only from a helper built with them |
@@ -1166,7 +1182,7 @@ What each rule refuses, and which second factor a sign-in asks for, is in
 
 ### Session limits
 
-How long a sign-in lasts and how many an account may have at once. The first three are attributes of
+How long a sign-in lasts and how many an account may have at once. All but the last are attributes of
 `webapp-list/webapp[webroot]/session-config` (in the environment `moqui_conf__webapp_list__webapp__WEBROOT__session_config__...`);
 a change of the conf file holds from the next reload, for the sessions that are open too.
 
@@ -1175,11 +1191,13 @@ a change of the conf file holds from the next reload, for the sessions that are 
 | `session-config@timeout` | 60 | Minutes with no request (and nothing typed in a terminal) after which a session ends; 0 never |
 | `session-config@absolute-hours` | empty: none | Hours after its sign-in at which a session ends however much it is used; a fraction is allowed |
 | `session-config@max-per-user` | empty: none | The most browser sessions one account may have; a sign-in over it ends those used longest ago |
+| `session-config@max` | 10000 | The most sessions in memory, and 16 KiB for each of them the most they hold together; past either, those used longest ago stay in their rows alone until they are used again. 0: no cap |
 | `user-facade/login-key@device-expire-hours` | 2160 | How long an installed app stays signed in with no use; the app renews it before it runs out |
 
 At a limit the session ends on every server of the cluster: the next request is answered as one of nobody, so a page goes to the
 sign-in page and comes back after it, an open socket or stream closes at its next check, and what a form held and had not sent is
-lost. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
+lost. Its browser gets no notifications while closed until the next sign-in there, where one that ended for want of use still
+does. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
 that ended for want of use is not told apart from an old cookie.
 
 **What the absolute limit counts from**: the sign-in itself (a password with its second factor, an identity provider, a key). A
@@ -1447,6 +1465,9 @@ screen does not edit this seed job's schedule.
   together with `pg_combinebackup`: the full, then each incremental in order up to the one restored (each names its
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
+  A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
+  one, run `revoke#AllAccess` before the server is opened, with a `kindList` without `jobs` and `agents` when there was no
+  incident ([Incident-Response](security/Incident-Response.md#during-an-incident)), and disable again the accounts closed since.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
@@ -1507,7 +1528,7 @@ ports, `moqui operator listener`). A firewall in front opens 8443, and 2222 to w
 | Port | Listener | Default | Properties |
 |---|---|---|---|
 | 8080 | HTTP | Off (`http-listen-enabled` false); on, every address. For a proxy or load balancer that speaks plain HTTP to the server | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port`, `webapp-list/webapp[webroot]@http-bind` |
-| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On, every address: dev makes its own certificate, any other instance a self-signed one until a certificate is installed or set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
+| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On, every address (on 127.0.0.1 in the dev conf): dev makes its own certificate, any other instance a self-signed one until a certificate is installed or set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
 | 4317 | Dedicated gRPC | Off (`grpc-listen-enabled` false): the gRPC services answer on the HTTPS port; on, opened while a gRPC service is enabled | Webroot `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind` |
 | 8444 | Cluster: TLS with the cluster certificate, client certificate required; gRPC on HTTP/2, or HTTP/1.1 | `auto`: open only while another member with the same session key and cluster certificate is live in the member table, every address | `cluster-member@listen` (`auto`, `on`, `off`), `cluster-member@https-port`, `cluster-member@bind-address`, `cluster-member@protocol` |
 | 2222 (`ssh-server@port`) | SSH: SFTP, git, admin shell, the apps (`ssh -p 2222 john.doe@localhost` in dev) | On, every address, `ssh-server@access` `open`; on 127.0.0.1 in the dev conf; off on the desktop node, and on 127.0.0.1 once turned on | `ssh-server@enabled`, `ssh-server@port`, `ssh-server@host`, `ssh-server@access` |
@@ -1529,9 +1550,11 @@ for SASL EXTERNAL; without one they fall back to dialback, which `s2s-require-va
 `/health` answers `{"ready":true}` to loopback and to the addresses in `webapp-list/webapp[webroot]@status-ips`, and 404 to everyone else.
 Through a reverse proxy whose client-ip header is believed, the client it names must be in `webapp-list/webapp[webroot]@status-ips` too:
 list a monitor that probes through the proxy, or have it probe the port directly.
-While no `client-ip-header` is set, a request a proxy on this machine passed on (one with an `X-Forwarded-For`,
-`Forwarded` or like header) is answered 404: set the header, and list the monitor, for `/health` or `/metrics` through
-that proxy. `/status` is answered by the same rule.
+While no believed `client-ip-header` names its client, a request a proxy passed on (one with an `X-Forwarded-For`,
+`Forwarded` or like header) is answered 404, wherever the proxy is: set the header, and list the monitor, for `/health` or
+`/metrics` through that proxy. Never list the address of a proxy, or of a container network's bridge: every client behind
+it has that address, and a proxy or a port mapping that adds no header does not show that it passed a request on.
+`/status` is answered by the same rule.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
 ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each
@@ -1790,8 +1813,8 @@ wrapped, and nothing usable alone ([where secrets live](#where-secrets-live)).
 
 **The operator socket** is root's: where it is and who may use it come from nothing the server's user can write (not
 the conf, `runtime/.env` or the environment), so a child of the server can neither replace it nor read what an operator
-enters there. Root and the socket's group run every command; the server's own user, and so every child and job of the
-server, runs only `status`. Reach it at the console, or through the host's own sshd running `moqui operator`.
+enters there. Root and the socket's group run every command. The server's own user, and so every child and job of the
+server, may do no more than `status`, and the socket's file mode keeps it from connecting at all. Reach it at the console, or through the host's own sshd running `moqui operator`.
 
 - **Under systemd**, `systemd/moqui-operator.socket` makes `/run/moqui-operator/moqui.sock` (the directory root's, mode
   0755; the socket root's, group `moqui-operator`, mode 0660) and hands it to the service. `systemd/moqui.sysusers`
@@ -1813,6 +1836,8 @@ the listeners) act on a running server and say that they need one. When a server
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
+Work on the files opens that runtime: the seal's method, and the command or the address it uses, are those its
+`seal.json` and conf name. Do it only in a runtime you trust, not in a copy that somebody else gave you.
 
 **At a terminal**, a `moqui` whose standard input and error are a terminal asks there for what the seal needs instead
 of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,
@@ -1864,7 +1889,7 @@ removing their `UserPreferenceKey` enumeration rows.
 
 | Method | Unattended reboot | For |
 |---|---|---|
-| `tpm` | Yes: `systemd-creds` with the TPM2, bound to its PCRs (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path) | A home or office server; the default for BOSS |
+| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path); it protects the key on a copied disk; against someone who holds the whole host, use Secure Boot and a firmware password too, or another method | A home or office server; the default for BOSS |
 | `passphrase` | No: Argon2id at m=256 MiB, t=3; a production instance refuses less | A laptop, or the highest care |
 | `shamir` | No: `seal@threshold` of `seal@shares` operators each enter a share | Separation of duties |
 | `kms` | Yes: a cloud KMS key wraps the root key, and unwraps it at each start (below) | A cloud host; the default for an edge node in the cloud |
@@ -2044,7 +2069,7 @@ operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a vers
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
 next use, and a radio's kept key within a minute) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
 key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
-an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
+an emergency of `session` (or of `all`) also ends every session and the SSH connections signed in by a password, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
 later rotations: `seal.json` keeps each signing purpose's floor.
@@ -2215,13 +2240,32 @@ all types there adds `confirmDemoData=true`. Development and test instances load
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
    without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
-   without which every find of a user with entity filters fails). New seed data is not
+   and `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, without either of which every find of a user with entity
+   filters fails). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
    A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
    Dev Assist's `dev-explore` and `dev-review` find nothing.
+
+   Since December 2026 a write outside the entity filters of the user's grant is refused. Load the filters that say what a
+   user may create, which the upgrade notes of mr-mantle and mr-marble name, before the start. A person who may not write a
+   record sees `User ... is not authorized for AT_ENTITY [the record's entity] action create` (or `update`), or that the value
+   does not exist. The log has a warning that starts `Write outside the entity filters, refused:` and names the record, the
+   filter, what it asks, what the record has, and the user. If work that should go on is stopped, set this in the
+   deployment's `MoquiConf.xml` and restart; such a write then goes on, with the same warning:
+
+   ```xml
+   <artifact-execution-facade>
+       <artifact-execution type="AT_ENTITY" write-filters="log"/>
+   </artifact-execution-facade>
+   ```
+
+   In the environment it is `moqui_conf__artifact_execution_facade__artifact_execution__AT_ENTITY__write_filters=log`. The
+   default is `refuse`; `off` does not check writes. No data changes with the setting. An entity filter of the installation's
+   own that lists records by their ids needs a `writeMap` saying what a user may create, or each new record is refused
+   ([Practices-App-Dev](dev/Practices-App-Dev.md), Entity filters hold writes too).
 
    The framework's `GIT_REPOSITORY_ADMIN` and `WIKI_ANY_HTML` (Big-Reviews1 2.2) are such seed rows: on a database made
    before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
@@ -2249,6 +2293,14 @@ all types there adds `confirmDemoData=true`. Development and test instances load
    `attachment_record_id` to `record_entity_name` and `record_id` before starting the new framework.
    Verify that each identifier fits 40 characters and resolves to its registered parent before narrowing it.
    Keep the existing `attachment_row_json` for specialized restores.
+
+   Since late December 2026 a sign-in provider's default group is given only by the sign-in that makes an account or first
+   links it, never again because the account has no group: one whose memberships were ended signs in with no groups, and so
+   does one that lost its last mapped role. Where everybody of a provider should keep a group, map a role to it, or add
+   the memberships by hand ([Sign-In-Pathways](security/Sign-In-Pathways.md#which-groups-a-sign-in-at-a-provider-gives)).
+
+   Also since then `media@require-sandbox` (`false`) refuses media conversion where the kernel does not hold the media
+   helper; the default goes on with a warning, as before. The setting needs a `moqui-gpl-helper` of the same release.
 
    The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
    database made before them. On Postgres:
@@ -2386,6 +2438,21 @@ all types there adds `confirmDemoData=true`. Development and test instances load
 
    `EvrPending` is kept, not deleted, since event registrations may refer to it; with Mantle, loading its seed data
    again gives the row its own description back.
+
+   Since late December 2026 an app whose voice agent names a service for its events (`eventService` of
+   `join#AgentLeg`) lists it in `calls/agent@event-services`, or the agent does not join
+   ([Call-Agent](interfaces/Call-Agent.md)). Where an edge or all-in-one node carries a paired node's calls, the service is
+   also a `delegate` element of `edge` in the conf of both nodes, with an `EDGE_DELEGATE` member that grants it to
+   `_EDGE_`. Load the seed data again on both nodes, also with no such app: it grants `_EDGE_` the end of an agent's leg
+   (`EdgeSetupData.xml`).
+
+   Hold music and prompt folders that a paired node's conf names (`calls@hold-music-location`,
+   `calls/queue@prompt-location`) are set alike in the edge node's, which plays only what its own conf names and the
+   paired node's uploads.
+
+   Since late December 2026 the pages where a person changes their own password offer, ticked, to end their login keys,
+   app passwords, connected AI clients and mesh radios too: a person who wants to keep them unticks it. SSH keys and
+   desk phones stay either way. A caller of `update#Password` or of REST that leaves `endCredentials` out still ends none.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
@@ -3136,8 +3203,8 @@ team's model keys. Developers who do not run a server, often business users who 
 ```
 
 The group server runs production purpose because it holds the team's real data. A dev instance loads Dev AIDE, which
-gives its users code execution as the server's OS user, and the dev conf turns off the tarpits and allows every
-origin.
+gives its users code execution as the server's OS user, and the dev conf turns off the tarpits. It serves HTTPS and SSH
+on `127.0.0.1` alone, and allows other origins of this machine only.
 
 The group server runs `conf/dev-group/MoquiGroupConf.xml`; the dev instances and the shared dev-aide server keep the
 dev conf, with a few properties in their `.env`. Those names and the commands are in
@@ -3203,8 +3270,8 @@ dev conf, with a few properties in their `.env`. Those names and the commands ar
    contributor agreement's warning and Sign). Checking out a merge request runs its code here (the file watcher
    reloads it): read it first. Merging stays on the server's page. For a pre-commit hook or a coding agent in a
    terminal, `moqui check --agreement` asks the server the same (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`).
-4. **Binding.** Set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1`. Dev AIDE gives its users code execution, so a laptop's server should
-   not be reachable from the network.
+4. **Binding.** Leave `webapp-list/webapp[webroot]@http-bind` as the dev conf has it, `127.0.0.1`. Dev AIDE gives its users code
+   execution, so a laptop's server should not be reachable from the network.
 
 The same by hand, as before Connect: a `myaddons.xml` repository (`<repository name="team"><location type="git"
 url="https://team.example.com/git/${name}.git"/></repository>`), the default LLM endpoint's three lines in `runtime/.env` (`moqui_conf__llm_facade__endpoint__DEFAULT__url`,
@@ -3215,9 +3282,10 @@ url="https://team.example.com/git/${name}.git"/></repository>`), the default LLM
 
 1. Run a dev instance (`./moq run`, or `MOQUI_CONF=conf/MoquiDevConf.xml`) with the components the users extend, and
    set `moqui_conf__dev_aide__shared=true`.
-2. Give it a certificate, leave `webapp-list/webapp[webroot]@http-bind` empty, and leave plain HTTP off (as the dev conf does). Set `webapp-list/webapp[webroot]@allow-origins` to the
-   server's own origin, such as `https://dev.example.com`, in place of the dev conf's `*`. An empty value would not
-   replace it.
+2. Give it a certificate, open it with `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (or the address its users reach; the dev
+   conf keeps it on `127.0.0.1`, and an empty value would not replace that), and leave plain HTTP off (as the dev conf
+   does). Set `webapp-list/webapp[webroot]@allow-origins` to the server's own origin, such as `https://dev.example.com`, in place of the
+   dev conf's `localhost,127.0.0.1`. Disable the demo data's users or change their passwords before you open it.
 3. Put its users in `DEV_AIDE_EXTENDERS`, who may write site components and publish them, or `DEV_AIDE_USERS`, who may
    do everything.
 4. Network git (fetch, pull, push, clone) is off on a shared server until an admin turns it on in Dev AIDE › Settings,

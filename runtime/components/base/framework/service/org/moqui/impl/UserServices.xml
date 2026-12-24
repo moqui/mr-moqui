@@ -83,7 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <auto-parameters entity-name="moqui.security.UserAccount" include="nonpk"><exclude field-name="currentPassword"/>
                 <exclude field-name="resetPassword"/><exclude field-name="passwordSalt"/><exclude field-name="passwordHashType"/>
-                <exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/><exclude field-name="hasLoggedOut"/>
+                <exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/>
+                <exclude field-name="hasLoggedOut"/><exclude field-name="accessEndedDate"/>
                 <exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/>
             </auto-parameters>
             <parameter name="deferIdentityLink" type="Boolean" default="false"><description>Public registration defers application identity provisioning until verified membership.</description></parameter>
@@ -126,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
             <auto-parameters entity-name="moqui.security.UserAccount" include="nonpk">
                 <exclude field-name="currentPassword"/><exclude field-name="resetPassword"/><exclude field-name="passwordSalt"/>
                 <exclude field-name="passwordHashType"/><exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/>
-                <exclude field-name="hasLoggedOut"/><exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/></auto-parameters>
+                <exclude field-name="hasLoggedOut"/><exclude field-name="accessEndedDate"/><exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/></auto-parameters>
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
@@ -216,9 +217,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="code"><description>Second factor authentication, required if second factor required for user (via group or authc factors configured)</description></parameter>
             <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
-                (device keys, access tokens, connected MCP clients) and app passwords, but for the device key the change is
-                made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
-                password makes the change and when an administrator sets another account's password.</description></parameter>
+                (device keys, access tokens, connected MCP clients), app passwords and linked mesh radios, but for the device
+                key the change is made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
+                password makes the change and when an administrator sets another account's password. The pages where a user
+                changes their own password offer it ticked; a caller that leaves it out ends none.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="username"/>
@@ -345,7 +347,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="endedCount" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js')
                             .endKeysOnPasswordChange(userId, adminPath ? 'Password set by an administrator' :
                                 proof === 'resetPassword' ? 'Password changed with a reset password' : 'Asked for with a password change')"/>
-                    <if condition="endedCount"><message public="true" type="success">Keys, app passwords and connected AI clients ended: ${endedCount}</message></if>
+                    <if condition="endedCount"><message public="true" type="success">Keys, app passwords, connected AI clients and mesh radios ended: ${endedCount}</message></if>
                 </if>
                 <message public="true" type="success">Password updated for user ${userAccount.get('username')}</message></if>
         </actions>

@@ -596,7 +596,7 @@ impl EntityDbMeta<'_> {
             let counts = match if batch.locks {
                 batch.tx.with_reserve_closed_after(check)
             } else {
-                batch.tx.with_reserve(check)
+                batch.tx.with_own_reserve(check)
             } {
                 Ok(counts) => counts?,
                 Err(err) => {
