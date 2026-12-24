@@ -1049,7 +1049,7 @@ pub(crate) fn note(
     let submitted = factory.request_pool().try_submit(owner, move || {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         moqui_core::edge::owner::with(room_owner, || {
-            moqui_core::service::sync(service, &parameters).map(|_| ())
+            moqui_core::edge::delegate::sync_for_owner(service, &parameters).map(|_| ())
         })
     });
     if let Err(err) = submitted {

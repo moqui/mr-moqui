@@ -76,6 +76,35 @@ feature('a run of a private conversation is not read, saved or scored',{
   call(S+'score#LiveRuns',{});return{readable,saved,scored,scores:list('moqui.agent.AgentScore',{agentRunId:id}).length}},
  then({readable,saved,scored,scores}){readable===false;saved.error.includes('is private');scored.error.includes('is private');scores==0},
 })
+// a conversation that keeps to local models (docs/ai/Assist.md, Keeping data on site), by its own mark or its agent's setting
+feature('an item saved from a run that keeps to local models keeps to them, a changed one too',{
+ when(){asAdmin();call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_LOCAL',agentName:'Eval local agent',surfaces:'job',localOnly:'Y'})
+  const saved=(suffix,agentId,localOnly)=>{const conversationId='EVAL_T_'+suffix;call('create#moqui.agent.AgentConversation',{conversationId,agentId,userId:ec.user.userId,localOnly})
+   const id=call('create#moqui.agent.AgentRun',{agentId,conversationId,userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-04T00:00:00Z',resultJson:JSON.stringify({text:'Kept'})}).agentRunId
+   const m=call('create#moqui.agent.AgentMessage',{conversationId,messageSeq:1,agentRunId:id,role:'user',createdDate:ec.user.nowTimestamp})
+   call('create#moqui.agent.AgentMessagePart',{agentMessageId:m.agentMessageId,partSeq:1,partKindEnumId:'AgpkText',textValue:'Kept here'})
+   return call(S+'save#RunAsDatasetItem',{runId:id,datasetId:'EVAL_T_LDS'}).itemId}
+  call('create#moqui.agent.AgentDataset',{agentDatasetId:'EVAL_T_LDS',datasetName:'Eval local test',versionNum:0,createdDate:ec.user.nowTimestamp})
+  const marks=[saved('OPEN','EVAL_T_AGENT',null),saved('HELD','EVAL_T_AGENT','Y'),saved('SET','EVAL_T_LOCAL',null)],changed=call(S+'update#DatasetItem',{itemId:marks[2],groundTruth:'Kept'}).itemId
+  const keeps=(conversationId)=>call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId}).keepsLocal
+  return{marks:[...marks,changed].map(itemId=>one('moqui.agent.AgentDatasetItem',{itemId}).localOnly??'N').join(''),keeps:['EVAL_T_OPEN','EVAL_T_HELD','EVAL_T_SET'].map(keeps)}},
+ then({marks,keeps}){marks=='NYYY';keeps.join()=='false,true,true'},
+})
+// the evals' own scorers take what keeps to local models; another service, as a target or a scorer, is not given it, and
+// the row says why while the other items go on
+feature('an experiment on a service leaves out the items that keep to local models, with the reason in their rows',{
+ when(){asAdmin();const add=(agentDatasetId,inputText,localOnly)=>call('create#moqui.agent.AgentDatasetItem',{agentDatasetId,inputText,groundTruth:'x',localOnly,fromVersion:0,createdDate:ec.user.nowTimestamp}).itemId
+  call('create#moqui.agent.AgentDataset',{agentDatasetId:'EVAL_T_SDS',datasetName:'Eval service test',versionNum:0,createdDate:ec.user.nowTimestamp})
+  call('create#moqui.agent.AgentScorer',{scorerId:'EVAL_T_NOOP',scorerName:'A service of another kind',scorerTypeEnumId:'AgstService',serviceName:'org.moqui.impl.BasicServices.noop'})
+  for(const scorerId of ['EXACT_MATCH','EVAL_T_NOOP'])call('create#moqui.agent.AgentScorerAttach',{scorerId,agentDatasetId:'EVAL_T_SDS',fromDate:'2000-01-01T00:00:00Z'})
+  const open=add('EVAL_T_SDS','open',null),held=add('EVAL_T_SDS','held','Y')
+  const run=(serviceName)=>{const {experimentId}=call(S+'start#Experiment',{datasetId:'EVAL_T_SDS',serviceName,trials:1}),of=(n,itemId)=>list(n,{experimentId,itemId})
+   return{open:of('moqui.agent.AgentExperimentResult',open)[0],held:of('moqui.agent.AgentExperimentResult',held)[0],heldScores:of('moqui.agent.AgentScore',held)}}
+  return{own:run(S+'score#ExactMatch'),other:run('org.moqui.impl.BasicServices.noop')}},
+ then({own,other}){own.open.statusId=='AerScored';own.held.statusId=='AerScored'
+  own.heldScores.find(s=>s.scorerId==='EXACT_MATCH').errorText==null;own.heldScores.find(s=>s.scorerId==='EVAL_T_NOOP').errorText.includes('keeps to local models')
+  other.open.statusId=='AerScored';other.held.statusId=='AerFailed';other.held.errorText.includes('keeps to local models');other.heldScores.length==0},
+})
 // SEC-AI-83: Evals › Runs (its html render) lists another user's run without its content, the viewer's own with it
 feature("Runs lists the content and scores of the viewer's own runs only",{
  when(){asAdmin()

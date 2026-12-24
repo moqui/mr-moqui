@@ -37,6 +37,10 @@ pub enum Commit {
 /// `UPDATE entity_name SET fields, lastUpdatedStamp WHERE condition`, committed as `commit` says: how many rows
 /// changed. `lastUpdatedStamp` is the caller's transaction's start time for [`Commit::Caller`], as an entity update in
 /// that transaction stamps it, else now.
+///
+/// In a sim the rows are the sim's own, whatever `commit` says: they are found by the condition and updated as entity
+/// rows are. A row the sim leaves on the database ([`crate::entity::direct::keep`]: a lease, an agent's run) is updated
+/// there.
 pub fn update_where(
     entity: &EntityFacade,
     entity_name: &str,
@@ -47,6 +51,17 @@ pub fn update_where(
     // a lease or a lock of this server's own work is no change of anyone's data
     if entity_name != super::lock::ENTITY {
         crate::entity::fence::check_write(entity_name, "update")?;
+    }
+    let kept = if entity.sim_active() {
+        let full_name = entity.with_entity(entity_name, |definition, _, _| Ok(definition.full_name.clone()))?;
+        crate::entity::direct::keep(&full_name)
+    } else {
+        None
+    };
+    if entity.sim_active() && kept.is_none() {
+        let fields = fields.iter().map(|(name, value)| ((*name).to_string(), value.clone()));
+        let found = entity.find(entity_name)?.condition(condition.clone()).use_cache(false);
+        return Ok(u64::try_from(found.update_all(fields)?).unwrap_or(0));
     }
     let (statement, tx, stamped) = entity.with_group(entity_name, |definition, dialect, _, tx| {
         let stamped = definition.has_field("lastUpdatedStamp");

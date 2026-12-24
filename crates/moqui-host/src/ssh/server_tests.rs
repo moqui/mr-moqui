@@ -213,7 +213,7 @@ fn a_dialog_that_logs_in_trades_its_dialog_place_for_its_user_s_share() {
     first.give_back_dialog_user();
     assert!(moqui_lib::sync::lock(&counts.by_user).is_empty());
     first.take_dialog_user("ann").unwrap();
-    first.dialog_logged_in("ann");
+    first.dialog_logged_in();
     assert_eq!(counts.dialogs.held(), 0, "the dialog place came back at login");
     let second = Slot::preauth(&counts, at(2)).unwrap();
     second.log_in(Who::Dialog).unwrap();
@@ -282,7 +282,7 @@ async fn a_dialog_with_no_apps_or_no_login_is_closed_in_time() {
     // logged in: never
     let logged_in = dialog();
     logged_in.dialog_started.store(true, Ordering::Release);
-    logged_in.dialog_logged_in("ann");
+    logged_in.dialog_logged_in();
     assert!(!ends(&logged_in, Duration::from_millis(300), waits).await);
 }
 
@@ -356,14 +356,51 @@ async fn a_dialog_ends_when_the_access_mode_leaves_open() {
     let (off, seen) = tokio::sync::watch::channel(false);
     let at_dialog = slot(true);
     let signed_in = slot(true);
-    signed_in.dialog_logged_in("ann");
-    // from then on it is rechecked by its user, as a password login is; at the dialog there is none
-    assert_eq!(signed_in.signed_in(), Some(("ann".to_string(), Credential::Password)));
-    assert_eq!(at_dialog.signed_in(), None);
+    signed_in.dialog_logged_in();
     let by_key = slot(false);
     assert!(!ends(&at_dialog, seen.clone()).await, "open");
     off.send_replace(true);
     assert!(ends(&at_dialog, seen.clone()).await);
     assert!(!ends(&signed_in, seen.clone()).await);
     assert!(!ends(&by_key, seen.clone()).await);
+}
+
+/// A login in the dialog is kept with its user and the standing of the password it was made with, which the connection is
+/// rechecked by, as a login by password is; at the dialog there is none.
+#[cfg(feature = "tui")]
+#[test]
+fn a_login_in_the_dialog_is_rechecked_by_its_user_and_password() {
+    use crate::term::DialogLogin as _;
+
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    for (name, value) in [
+        ("userId", "ann"),
+        ("username", "ann"),
+        ("currentPassword", "stored-hash"),
+    ] {
+        account.set(name, moqui_lib::object::Value::string(value));
+    }
+    account.create(&facade).unwrap();
+    let standing = moqui_core::user::PasswordStanding::of("ann").unwrap().unwrap();
+
+    let counts = Arc::new(Counts::new(8, 0, 0));
+    let client = std::net::IpAddr::from([198, 51, 100, 9]);
+    let slot = Arc::new(Slot::preauth(&counts, client).unwrap());
+    slot.dialog.store(true, Ordering::SeqCst);
+    assert_eq!(slot.signed_in(), None);
+    let login = super::SlotLogin {
+        slot: Arc::downgrade(&slot),
+        client,
+        factory: Arc::downgrade(context.factory()),
+    };
+    login.done("ann", standing.clone());
+    assert_eq!(
+        slot.signed_in(),
+        Some(("ann".to_string(), Credential::Password(standing)))
+    );
+    assert!(!slot.at_dialog());
 }

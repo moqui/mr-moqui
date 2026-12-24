@@ -1,8 +1,8 @@
 # Attack surface of mr-moqui
 
-This is a map of the HTTP routes, screens, REST, WebSockets, and the other listeners in this repository. It is for operators, security researchers, and review of this repository. It records what can be reached. It is not a vulnerability report, and it is not a WAF. Proof of the controls lives in [Proof-Tests.md](Proof-Tests.md).
+This is a map of the HTTP routes, screens, REST, WebSockets, and the other listeners in this repository. It is for operators, security researchers, and review of this repository. It records what can be reached. It is not a vulnerability report, and it is not a WAF. Proof of the controls lives in [Proof-Tests.md](Proof-Tests.md). Every way to sign in is in [Sign-In-Pathways.md](Sign-In-Pathways.md), and the life of each credential in [Credentials.md](Credentials.md).
 
-The map is in several files, one for each area: the [table below](#the-files). The framework's files come first. Application components (mr-boss, mr-pass, and the Mantle services they reach) have their own two files; an application's surface is recorded there, never in a framework file.
+The map is in several files, one for each area: the [table below](#the-files). The framework's files come first. Application components (mr-boss, mr-marble, mr-pass, and the Mantle services they reach) have their own files; an application's surface is recorded there, never in a framework file.
 
 To report an issue that should stay private until it is fixed, write to [moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com). The policy is in [SECURITY.md](../../SECURITY.md). Before 0.1.0 findings are recorded openly, in [Security-Review](../../plans/archive/Security-Review.md).
 
@@ -28,11 +28,14 @@ To report an issue that should stay private until it is fixed, write to [moqui-b
 | [Attack-Surface-Scripts.md](Attack-Surface-Scripts.md) | Scripts, templates and parsers | What a server script can reach, who can author code that runs, rendering and escaping, parsers of untrusted input |
 | [Attack-Surface-Dev.md](Attack-Surface-Dev.md) | Development tools | What loads the dev components, Dev AIDE, the `aide` REST, the demo lock-down, test-only hooks |
 | [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md) | Staff applications | mr-boss and the Mantle services it reaches |
+| [Attack-Surface-Apps-Marble.md](../../runtime/components/addon/mr-marble/docs/security/Attack-Surface-Apps-Marble.md) | Marble ERP | mr-marble: its groups and row filters, each area's screens, and the Mantle services and rules behind them |
 | [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md) | Public applications | mr-pass: how its pages reach the authority, public accounts, sites and members |
 | [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md) | PASS commerce and portals | Shop, Billing, Supplier, Support, PASS Sales and PASS Marketing, and the Mantle services behind them |
 | [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md) | PASS Forum and Smithy | The Forum and public git hosting, and the Mantle services behind them |
 
 ## How to read this
+
+Where a limit on tries, requests, connections or sizes protects a sign-in or a service, the map says that there is one, what it protects, what it can disrupt and the setting that changes it. The defaults and how to choose a value are in the settings reference ([Run-Deploy](../Run-Deploy.md)) and in the comments of the conf (`MoquiDefaultConf.xml`, a component's `MoquiConf.xml`). A limit that is a constant of the code is named by the constant or its file.
 
 A request goes from the client, through a reverse proxy or TLS, to hyper and axum in `crates/moqui-host/src/http.rs`, then screen dispatch, artifact authorization, and on to the database, search, mail, and jobs.
 
@@ -42,7 +45,7 @@ This server terminates TLS itself with rustls (`crates/moqui-host/src/tls.rs`) w
 
 The default conf opens two listeners and nothing else: HTTPS on 8443 and SSH on 2222, both on every address, SSH with `ssh-server@access` `open` (plans/archive/Runtime-Config.md §3.9). Plain HTTP (8080), the dedicated gRPC port (4317), SMTP, XMPP, SIP, call media, TURN and the edge tunnel ports are off, and the cluster port (8444) opens only while another member is live. `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
 
-`./moq run` merges `runtime/conf/MoquiDevConf.xml` on top of that file. The dev file sets `instance@purpose` to `dev`, `webapp-list/webapp[webroot]@allow-origins` to `localhost,127.0.0.1` (this machine on any port), and `ssh-server@host` to `127.0.0.1` (SSH on 2222 on this machine only), and it sets `tarpit-enabled` false for screens, screen transitions, and services. It does not declare an H2 console. The tables below stay on the default conf unless a row says otherwise.
+`./moq run` merges `runtime/conf/MoquiDevConf.xml` on top of that file. The dev file sets `instance@purpose` to `dev`, `webapp-list/webapp[webroot]@allow-origins` to `localhost,127.0.0.1` (this machine on any port), and `webapp-list/webapp[webroot]@http-bind` and `ssh-server@host` to `127.0.0.1` (HTTPS on 8443 and SSH on 2222 on this machine only: its demo users have known passwords, and Dev AIDE runs code as the server). Opened to other machines by `http-bind`, a dev instance logs a warning at each start (`warn_reachable_dev_instance`, `crates/moqui-host/src/lib.rs`). The dev file also sets `tarpit-enabled` false for screens, screen transitions, and services. It does not declare an H2 console. The tables below stay on the default conf unless a row says otherwise.
 
 ## Heavy lock-down
 

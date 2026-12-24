@@ -629,10 +629,31 @@ impl Engine {
 
     /// A dial through the number's JMP bridge (`jingle`): proposed to `jingleTo` (`<outside>@<gateway>`) from
     /// `jingleFrom` (the number's JID), or on bridge `jingleBridge`'s client session, the leg's media offered at once.
-    /// The media's address is asked for off the engine's loop, and the call goes on in [`Engine::jingle_dialed`].
+    /// Those are this server's own, so only its own calls dial this way: a paired node's numbers call by its trunks. The
+    /// call and the number are checked as a trunk dial's are, and no emergency call goes this way. The media's address is
+    /// asked for off the engine's loop, and the call goes on in [`Engine::jingle_dialed`].
     pub(super) fn dial_jingle(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
+        if super::owners::owner_of(&room) != Owner::Own {
+            tracing::warn!("Jingle call {leg} refused: a paired node's call has no JMP number here");
+            self.note_leg(
+                &room,
+                &leg,
+                "failed",
+                Some(403),
+                "the number's JMP account is not on this node",
+            );
+            return;
+        }
+        if self.dial_is_over(&room, &leg) {
+            return;
+        }
+        if let Err(why) = super::dial_target(body, false, &self.policy) {
+            tracing::warn!("Jingle call {leg} refused: {why}");
+            self.note_leg(&room, &leg, "failed", Some(403), why);
+            return;
+        }
         let peer = text(body, "jingleTo");
         let bridge = text(body, "jingleBridge");
         let via = if bridge.is_empty() {
@@ -681,8 +702,8 @@ impl Engine {
         self.routing.end_dial(&leg);
         let room = text(&body, "callSessionId");
         let peer = text(&body, "jingleTo");
-        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
-            self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine stopped");
+        // asked again, as the engine may stop or the call be given up while the address was asked for
+        if self.dial_is_over(&room, &leg) {
             return;
         }
         let started = (|| {

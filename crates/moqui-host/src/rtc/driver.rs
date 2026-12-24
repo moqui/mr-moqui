@@ -527,6 +527,7 @@ impl Driver<'_> {
                 self.notices.room_closed(&room);
                 self.connected.remove(&room);
                 self.stages.remove(&room);
+                self.presenter_guests.remove(&room);
                 self.follows.remove(&room);
                 self.ink.remove(&room);
                 self.origins.remove(&room);
@@ -560,8 +561,7 @@ impl Driver<'_> {
                 } else {
                     self.presenter_guests.remove(&room);
                 }
-                let browser = self.stages.get(&room).is_some_and(|f| f["stage"]["kind"] == "browser");
-                self.sfu.set_members_screen_only(&room, browser && !guests);
+                self.present_stage(&room);
             }
             Command::RoomNotice {
                 room,
@@ -822,10 +822,9 @@ impl Driver<'_> {
             self.sfu.set_guest_video_recipient(&key, frame["boundGuest"] == true);
             // a newer stage of the join goes to the whole room, this leg with it
             let sent = frame.get("boundStage").is_some_and(|stage| self.stage(room, stage));
+            // Joining can create or replace the SFU room after the stage and its grant arrived.
+            self.present_stage(room);
             if let Some(stage) = self.stages.get(room) {
-                // Joining can create or replace the SFU room after the grant arrived.
-                self.sfu
-                    .set_presentation(room, screen_leg(stage), stage["stage"]["kind"] == "follow");
                 if !sent {
                     self.to_leg(&key, generation, stage.clone());
                 }
@@ -910,6 +909,18 @@ impl Driver<'_> {
         }
     }
 
+    /// The kept stage of `room` on its SFU room: whose screen is presented, and who gets it. The Assist presenter's
+    /// video reaches guests only when its host let them watch (plans/archive/Assist-Presenter.md §2.10).
+    fn present_stage(&mut self, room: &str) {
+        let Some(frame) = self.stages.get(room) else {
+            return;
+        };
+        let kind = &frame["stage"]["kind"];
+        self.sfu.set_presentation(room, screen_leg(frame), *kind == "follow");
+        let members_only = *kind == "browser" && !self.presenter_guests.contains(room);
+        self.sfu.set_members_screen_only(room, members_only);
+    }
+
     /// A stage of the call services: kept and sent to the room's legs when it is newer than the one here (true).
     fn stage(&mut self, room: &str, frame: &Json) -> bool {
         let Some(revision) = frame["revision"].as_u64().filter(|n| *n > 0) else {
@@ -939,13 +950,8 @@ impl Driver<'_> {
         {
             self.follows.remove(room);
         }
-        self.sfu
-            .set_presentation(room, screen_leg(frame), frame["stage"]["kind"] == "follow");
-        // the Assist presenter's video reaches guests only when its host let them watch
-        // (plans/archive/Assist-Presenter.md §2.10)
-        let members_only = frame["stage"]["kind"] == "browser" && !self.presenter_guests.contains(room);
-        self.sfu.set_members_screen_only(room, members_only);
         self.stages.insert(room.to_string(), frame.clone());
+        self.present_stage(room);
         // The service sends to each participating media node after commit.
         self.to_room(room, None, frame.clone());
         true

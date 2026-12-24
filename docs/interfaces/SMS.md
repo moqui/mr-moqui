@@ -600,8 +600,9 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   Account): `JmpServices.list#Commands` and `run#Command` ask the gateway over federation from the number's address,
   for the bridge's owner while the number is routed to them (or a ChatBridgeAdmin), and a command starts only after a
   [recent sign-in](../security/Recent-Auth.md); a SIP account in a completed command's result becomes the number's
-  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server asks on its account's
-  session, on the node holding it (`notConnected` while none is signed in).
+  own JMP trunk, or the person is told to ask an administrator ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose
+  JID is on another server asks on its account's session, on the node holding it (`notConnected` while none is signed
+  in), and its SIP account's host must be one of `chat@jmp-sip-hosts`.
 - **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
   moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
   bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,

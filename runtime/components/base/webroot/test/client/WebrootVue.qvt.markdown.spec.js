@@ -48,7 +48,7 @@ feature("code editor names reach the editable content, restored buffers and the 
 })
 
 browser.runInPage({
-    scripts: ["/js/MoquiLib.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    scripts: ["/js/MoquiLib.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/libs/dompurify/purify.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.markdown.page.js",
 })
 

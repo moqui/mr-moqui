@@ -607,7 +607,11 @@ fn queue_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("eventSeq".to_string(), Value::I64(seq)),
         ("commandLinePlace".to_string(), Value::Bool(place)),
     ]);
-    crate::service::call::register_on_end(&format!("{SERVICES}.handle#NodeLine"), &handler, true)?;
+    crate::service::call::register_on_end(
+        &format!("{SERVICES}.handle#NodeLine"),
+        &handler,
+        crate::service::OnEnd::Commit,
+    )?;
     Ok(BTreeMap::new())
 }
 

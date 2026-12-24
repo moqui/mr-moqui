@@ -37,7 +37,8 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::provider::fake::{self, Step};
 use moqui_llm::screen::{
-    self, ApprovalGrant, BrowserForm, BrowserState, OpenSpec, ScreenCommand, ScreenError, ScreenSessions,
+    self, ApprovalGrant, BrowserForm, BrowserState, OpenSpec, PendingWrite, PostedOrigin, ScreenCommand, ScreenError,
+    ScreenSessions,
 };
 use serde_json::json;
 
@@ -320,6 +321,12 @@ fn held_and_approved(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Scre
         ("Before", "After")
     );
     assert_eq!(
+        record_of(&write),
+        Some(("AGT_SCREEN", PostedOrigin::Hidden)),
+        "{:?}",
+        write.posted
+    );
+    assert_eq!(
         saved.state.values["EditEnumType"]["description"], "After",
         "the edit is kept"
     );
@@ -384,6 +391,12 @@ fn held_and_approved(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Scre
     assert!(sessions.find(OWNER, "AGS_C1").is_none());
 }
 
+/// The record a held write names besides its changes, with where that comes from.
+fn record_of(write: &PendingWrite) -> Option<(&str, PostedOrigin)> {
+    let record = write.posted.iter().find(|posted| posted.field == "enumTypeId")?;
+    Some((record.value.as_str(), record.origin))
+}
+
 /// The session is gone (reaped, another node): the approved write runs on a link of its own.
 fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn ScreenSessions) {
     let id = sessions.open(&spec("AGS_C4", false)).unwrap();
@@ -392,6 +405,7 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
             &id,
             OWNER,
             &ScreenCommand {
+                go: Some(format!("{PATH}/Edit?enumTypeId=AGT_SCREEN")),
                 set: vec![("Description".to_string(), "Fresh".to_string())],
                 press: Some("Save".to_string()),
                 ..command()
@@ -399,6 +413,12 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
         )
         .unwrap();
     let write = saved.held.unwrap_or_else(|| panic!("held: {}", saved.text));
+    assert_eq!(
+        record_of(&write),
+        Some(("AGT_SCREEN", PostedOrigin::Address)),
+        "{:?}",
+        write.posted
+    );
     sessions.close(&id);
     assert!(sessions.find(OWNER, "AGS_C4").is_none());
     let grant = ApprovalGrant {

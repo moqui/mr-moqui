@@ -253,8 +253,8 @@ impl ScreenLink for GatedLink {
             Ok(()) => {
                 gate.logged_in.store(true, Ordering::Release);
                 gate.logins.fetch_add(1, Ordering::AcqRel);
-                if let Some(done) = &gate.done {
-                    done.done(username);
+                if let (Some(done), Some(standing)) = (&gate.done, self.link.take_password_standing()) {
+                    done.done(username, standing);
                 }
                 tracing::info!("{}: {username} logged in", gate.label);
                 let log = may_read_log_now(&gate.factory, username);

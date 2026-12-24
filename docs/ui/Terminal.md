@@ -256,7 +256,7 @@ exception to "what is shown is never recorded", so it is visible and bounded:
   owner cannot stop) or `off`. A recorded session shows REC on its pane, its window's title and its row.
 - The holder writes a held session's recording, so a restart of the server loses nothing of it; the server writes one
   in process. At `recording-max-mb` (256) a recording stops. Files are kept under
-  `runtime/terminal/recordings/<username>/`, `0600` in a `0700` directory, as the server's OS user.
+  `runtime/terminal/recordings/<user id>/`, `0600` in a `0700` directory, as the server's OS user.
 - **Recordings** (the Terminal's header) lists yours: Play (xterm.js at the recording's times, with play, pause,
   speed and seek) and Download (`.cast`, which asciinema plays too). Nobody else plays them; System › Terminal Sessions
   lists every user's and deletes them. They expire after `recording-days` (30).

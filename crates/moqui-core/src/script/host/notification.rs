@@ -211,7 +211,7 @@ fn message(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn title(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let title = text_of(call, 0);
     changed(call, |message| {
-        message.title(title);
+        message.title_template(title);
     })
 }
 

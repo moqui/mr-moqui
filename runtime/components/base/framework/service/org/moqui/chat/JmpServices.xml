@@ -135,7 +135,8 @@ along with this software (see the LICENSE.md file). If not, see
             value, or a list of values). Its answer: status (executing, completed, canceled), sessionId, actionList, noteList
             [{type, text}], the form's title, instructionList and fieldList [{var, kind, label, description, required,
             optionList [{label, value}], valueList, value}]. A completed command whose result names a SIP account (a username,
-            a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId. The bridge's
+            a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId, or
+            trunkRefused true when it was not taken (a voice administrator may add the trunk). The bridge's
             owner's while the number is routed to them (or a ChatBridgeAdmin's), and starting a command needs a sign-in in
             the last five minutes (reauthRequired); reasonCode notMine, notJmp, federationOff, notConnected, noAnswer, or the command's
             refusal.</description>
@@ -155,6 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="instructionList" type="List"/>
             <parameter name="fieldList" type="List"/>
             <parameter name="voiceTrunkId"/>
+            <parameter name="trunkRefused" type="Boolean"/>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
@@ -162,7 +164,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="apply" noun="SipAccount" allow-remote="false">
         <description>Internal (run#Command): a JMP SIP account a command's result names (username, password, server as
             host:port) as the trunk of the number of JMP bridge chatBridgeId: its JMP trunk made or changed (profile JMP, UDP,
-            plain RTP, registering, not emergency-capable), and the number's voiceTrunkId set to it. Out: voiceTrunkId.</description>
+            plain RTP, registering, not emergency-capable), and the number's voiceTrunkId set to it. The trunk is the number's
+            own (VoiceTrunk.ownPhoneNumber): it carries that number alone, at public addresses. Refused (reasonCode) when the
+            number is no longer the bridge's owner's (notMine), goes by another provider's trunk (otherTrunk), or, over a JID on
+            another server, the account's host is not one of chat@jmp-sip-hosts (badServer). Out: voiceTrunkId.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="username" required="true"/>

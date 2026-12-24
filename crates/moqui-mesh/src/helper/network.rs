@@ -366,9 +366,18 @@ impl State {
         self.nodes.insert(contact.address.clone(), (contact, count));
     }
 
+    /// A node has one key: what `address` was known by before is forgotten when `key` is reported or heard there, so
+    /// nothing for the holder of the earlier key goes to it.
+    fn one_key(&mut self, key: &str, address: &str) {
+        self.addresses.retain(|known, at| {
+            known == key || !matches!(at, KeyAddress::Pkc(at) | KeyAddress::Listed(at) if at == address)
+        });
+    }
+
     /// A key the node list puts on `address`: unless a `pkc` message put it somewhere, and refused when the list puts
     /// it on another node too.
     fn list_key(&mut self, key: &str, address: &str) {
+        self.one_key(key, address);
         let next = match self.addresses.get(key) {
             Some(KeyAddress::Pkc(_) | KeyAddress::Ambiguous) => return,
             Some(KeyAddress::Listed(known)) if known != address => KeyAddress::Ambiguous,
@@ -380,6 +389,7 @@ impl State {
 
     /// A key a `pkc` message came with, from `address`: it wins.
     fn pkc_key(&mut self, key: &str, address: &str) {
+        self.one_key(key, address);
         self.cap_addresses();
         self.addresses
             .insert(key.to_string(), KeyAddress::Pkc(address.to_string()));
@@ -1090,6 +1100,7 @@ impl MeshNetwork for HelperNetwork {
             to: address,
             text: text.to_string(),
             want_ack: true,
+            public_key: (to.0.len() == 32).then(|| to.to_hex()),
         }))?;
         match self
             .shared

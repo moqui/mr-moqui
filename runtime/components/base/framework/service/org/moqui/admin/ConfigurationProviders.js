@@ -867,7 +867,7 @@ function testIdentityProvider(p) {
     const defaultGroup = flow.defaultUserGroupId ? groups.get(flow.defaultUserGroupId) : null
     if (defaultGroup && !grantPreview.some(row => row.given))
         grantPreview.push({
-            roleName: "(no mapped role)",
+            roleName: "(no mapped role, first sign-in)",
             userGroupId: flow.defaultUserGroupId,
             groupName: defaultGroup.description,
             given: defaultGroup.allowed,

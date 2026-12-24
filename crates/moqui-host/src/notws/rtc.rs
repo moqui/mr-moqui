@@ -1042,14 +1042,14 @@ fn deliver_signal(message: &TopicMessage) {
                 }
                 Some("agentMessage") => {
                     if let Some(message) = body.get("message").filter(|m| m.is_object()) {
-                        if let Err(code) = crate::rtc::agent::send(&text("callLegId"), message) {
+                        if let Err(code) = crate::rtc::agent::send(&room, &text("callLegId"), message) {
                             tracing::debug!("call agent message for {} not sent: {code}", text("callLegId"));
                         }
                     }
                     return;
                 }
                 Some("stopAgent") => {
-                    crate::rtc::agent::stop(&text("callLegId"));
+                    crate::rtc::agent::stop(&room, &text("callLegId"));
                     return;
                 }
                 Some("recording") => {

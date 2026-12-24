@@ -100,6 +100,8 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
     when() {
         const before = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl}
+        const PIN = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        const pinned = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: PIN})))
         const out = as(users.operator, () => ({
             dir: attempt(setParameter(JOB, "backupDir", "static")),
             mirror: attempt(setParameter(JOB, "systemMessageRemoteId", "SPEC_TAKER")),
@@ -111,6 +113,10 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
                 row.setFields({sendPath: "../../srv/www/static"}, true, null, null)
                 row.update()
             }),
+            // the host key that ties the mirror to its server is neither changed nor cleared
+            pin: attempt(updateRemote({sshHostKeyHash: PIN.replace("AAAA", "BBBB")})),
+            unpinned: attempt(updateRemote({sshHostKeyHash: null})),
+            inside: attempt(updateRemote({allowPrivateNetwork: "Y"})),
             renamed: attempt(updateRemote({description: "Embedded database backup mirror (spec)"})),
             other: attempt(setParameter(OTHER_JOB, "daysToKeep", "30")),
             byName: attempt(() => {
@@ -119,6 +125,9 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
                 if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
             })
         }))
+        out.pinned = pinned
+        out.kept = one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sshHostKeyHash === PIN
+        out.cleared = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: null})))
         out.afterOperator = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl,
             dir: one(PARAMETER, {jobName: JOB, parameterName: "backupDir"})}
@@ -137,6 +146,12 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.remoteType.includes("ADMIN_BACKUP_DOWNLOAD")
         out.sendPath.includes("ADMIN_BACKUP_DOWNLOAD")
         out.byName.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.pin.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.unpinned.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.inside.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.pinned == ""
+        out.kept
+        out.cleared == ""
         out.renamed == ""
         out.other == ""
         out.afterOperator.mirror == out.before.mirror

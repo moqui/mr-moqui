@@ -27,9 +27,9 @@ use moqui_db::dialect::Dialect;
 use moqui_db::sql::{
     add_column, create_fk_index, create_foreign_key, create_index, create_table, drop_fts_index, field_sql_type,
     foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_index_name, fts_index_sql, fts_old_index_name,
-    index_is_unique, is_mysql, is_sqlite, legacy_name, online_create_index, online_drop_index, online_foreign_key,
-    physical_column_name, physical_name, quote_ident, vector_add_sql, vector_dialect, vector_drop_sql,
-    vector_index_sql, vector_type_query,
+    index_applies, index_is_unique, is_key_index_name, is_mysql, is_sqlite, legacy_name, online_create_index,
+    online_drop_index, online_foreign_key, physical_column_name, physical_name, quote_ident, vector_add_sql,
+    vector_dialect, vector_drop_sql, vector_index_sql, vector_type_query,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -37,6 +37,7 @@ use moqui_lib::sync::{lock, read, write};
 
 use super::exec::{already_exists, execute_conn, execute_script, query_conn, query_tx};
 use super::facade::EntityFacade;
+use super::json_index::drop_if_invalid;
 use crate::driver::DbConnection;
 use crate::transaction::TransactionManager;
 
@@ -553,16 +554,21 @@ impl EntityDbMeta<'_> {
         let default_group = self.facade.inner.default_group.clone();
         let mut batches: HashMap<String, Batch> = HashMap::new();
         for name in concrete {
-            let (group, tx) = self.facade.with_group(&name, |entity, _, _, tx| {
+            let (group, tx, locks) = self.facade.with_group(&name, |entity, dialect, _, tx| {
                 Ok((
                     entity.group.clone().unwrap_or_else(|| default_group.clone()),
                     tx.clone(),
+                    startup && is_postgres(dialect),
                 ))
             })?;
             match batches.entry(group) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => entry.get_mut().names.push(name),
                 std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(Batch { tx, names: vec![name] });
+                    slot.insert(Batch {
+                        tx,
+                        names: vec![name],
+                        locks,
+                    });
                 }
             }
         }
@@ -583,11 +589,15 @@ impl EntityDbMeta<'_> {
             }
             let names = batch.names;
             let group_started = std::time::Instant::now();
+            let check = |conn: &mut dyn DbConnection| {
+                Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing, startup))
+            };
             // The outer error is the connection; the inner one is the legacy-name check, which stops the run.
-            let counts = match batch
-                .tx
-                .with_reserve(|conn| Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing, startup)))
-            {
+            let counts = match if batch.locks {
+                batch.tx.with_reserve_closed_after(check)
+            } else {
+                batch.tx.with_own_reserve(check)
+            } {
                 Ok(counts) => counts?,
                 Err(err) => {
                     tracing::error!(error = %err, "Could not check tables for group {group}, no connection");
@@ -663,6 +673,8 @@ impl Counts {
 struct Batch {
     tx: TransactionManager,
     names: Vec<String>,
+    /// The check takes session locks ([`STARTUP_LOCK`]), so its connection is closed after it.
+    locks: bool,
 }
 
 struct Probe {
@@ -845,8 +857,15 @@ impl Online {
         );
         for row in &invalid {
             if let [table, index] = row.as_slice() {
-                tracing::warn!("Index {index} of table {table} is invalid, from a build that failed; dropping it");
-                run_online(conn, &[online_drop_index(dialect, true, table, index)], index);
+                let drop = |conn: &mut dyn DbConnection| {
+                    tracing::warn!("Index {index} of table {table} is invalid, from a build that failed; dropping it");
+                    run_online(conn, &[online_drop_index(dialect, true, table, index)], index);
+                };
+                if is_key_index_name(index) {
+                    drop_if_invalid(conn, table, index, drop);
+                } else {
+                    drop(conn);
+                }
             }
         }
         let first = |rows: Vec<Vec<String>>| {
@@ -1191,7 +1210,7 @@ fn ensure_indexes(
             return Ok(statements);
         }
         for index in &entity.indexes {
-            if existing.contains(&index.name.to_ascii_lowercase()) {
+            if existing.contains(&index.name.to_ascii_lowercase()) || !index_applies(index, dialect) {
                 continue;
             }
             if index.fields.is_empty() {

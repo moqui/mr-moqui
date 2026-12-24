@@ -48,7 +48,8 @@
 //! and applies the settings above in place ([`super::intake`]); each new connection, login and channel reads them.
 //! Sessions still at the sign-in dialog end when the dialog is no longer offered. Signed-in sessions stay, but one
 //! signed in by a password opens no new channel once the access mode no longer takes passwords, and one whose key or
-//! app password was ended, or whose account was closed, opens none and is ended within [`CREDENTIAL_CHECK`].
+//! app password was ended, whose account password was changed (by password or in the dialog; the same when the account
+//! was signed out everywhere), or whose account was closed, opens none and is ended within [`CREDENTIAL_CHECK`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -299,8 +300,8 @@ struct Slot {
     dialog_started: AtomicBool,
     /// The dialog logged in ([`DialogLogin::done`](crate::term::DialogLogin::done)).
     dialog_done: AtomicBool,
-    /// The user logged in by key, password or the sign-in dialog, and what they logged in with, which the connection is
-    /// rechecked by; none at the dialog.
+    /// The user logged in, by key or password or in the dialog, and what they logged in with, which the connection is
+    /// rechecked by.
     signed_in: std::sync::Mutex<Option<(String, Credential)>>,
 }
 
@@ -396,12 +397,12 @@ impl Slot {
         self.session.load(Ordering::Acquire)
     }
 
-    /// The user signed in, and with what.
+    /// Who logged in and with what; none before, and for the cluster's connection.
     fn signed_in(&self) -> Option<(String, Credential)> {
         moqui_lib::sync::lock(&self.signed_in).clone()
     }
 
-    fn set_signed_in(&self, username: &str, credential: Credential) {
+    fn note_sign_in(&self, username: &str, credential: Credential) {
         *moqui_lib::sync::lock(&self.signed_in) = Some((username.to_string(), credential));
     }
 
@@ -446,9 +447,10 @@ impl crate::term::DialogLogin for SlotLogin {
         }
     }
 
-    fn done(&self, username: &str) {
+    fn done(&self, username: &str, standing: moqui_core::user::PasswordStanding) {
         if let Some(slot) = self.slot.upgrade() {
-            slot.dialog_logged_in(username);
+            slot.note_sign_in(username, Credential::Password(standing));
+            slot.dialog_logged_in();
         }
     }
 
@@ -480,10 +482,8 @@ impl Slot {
         self.release_user(user.as_deref());
     }
 
-    /// A dialog logged `username` in, by their password: its place among the dialogs goes back, and the connection is
-    /// rechecked as one that logged in by password is.
-    fn dialog_logged_in(&self, username: &str) {
-        self.set_signed_in(username, Credential::Password);
+    /// A dialog logged in: its place among the dialogs goes back.
+    fn dialog_logged_in(&self) {
         self.dialog_done.store(true, Ordering::Release);
         moqui_lib::sync::lock(&self.shares).dialog = None;
     }
@@ -548,7 +548,8 @@ async fn dialog_closed(slot: &Slot, mut dialog_off: watch::Receiver<bool>) {
 }
 
 /// Resolves when what the connection logged in with has ended, or its account was closed, asked each
-/// [`CREDENTIAL_CHECK`]; never for one with no user or the cluster's. A pool that is busy or a read that fails is not an
+/// [`CREDENTIAL_CHECK`], for a login in the dialog as for one by key or password; never for one with no user or the
+/// cluster's. A pool that is busy or a read that fails is not an
 /// end.
 async fn credential_ended(slot: &Slot, factory: &std::sync::Weak<ExecutionContextFactory>) {
     loop {
@@ -769,21 +770,22 @@ struct Permissions {
 enum Credential {
     /// The SHA-256 fingerprint of the `UserSshKey`.
     Key(String),
-    /// The account password, which was checked once.
-    Password,
+    /// The account password, by what it was when it was checked.
+    Password(moqui_core::user::PasswordStanding),
     /// The stored hash of the app password ([`Connection::by_app_password`]).
     AppPassword(String),
 }
 
 /// Whether `credential` still logs `username` in: the key is an active one of the account, the app password is not
-/// revoked and the device key it was made for, if any, has not ended. An account password is not asked again.
+/// revoked and the device key it was made for, if any, has not ended, the account password was not changed nor the
+/// account signed out everywhere since ([`moqui_core::user::PasswordStanding::holds`]).
 fn credential_live(
     factory: &ExecutionContextFactory,
     username: &str,
     credential: &Credential,
 ) -> Result<bool, CoreError> {
     let hash = match credential {
-        Credential::Password => return Ok(true),
+        Credential::Password(standing) => return standing.holds(username),
         Credential::Key(fingerprint) => return key_belongs_to(factory, fingerprint, username),
         Credential::AppPassword(hash) => hash,
     };
@@ -824,7 +826,9 @@ fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Perm
             moqui_core::user::login_app_password(username, secret, "ssh")
         })
         .is_ok();
+    let mut standing = None;
     if !by_app_password {
+        standing = moqui_core::user::PasswordStanding::of(username)?;
         // a failed app password try notes a refusal of its own: the account password decides whether one is counted
         let _ = moqui_core::web::take_auth_failure();
         moqui_core::user::with_client_ip(client_ip, || moqui_core::user::login_user(username, secret))?;
@@ -845,7 +849,7 @@ fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Perm
         let key = moqui_core::user::app_password_key(secret);
         Credential::AppPassword(moqui_core::user::hash_login_key(&key)?)
     } else {
-        Credential::Password
+        Credential::Password(standing.ok_or_else(|| CoreError::new("the account has no password"))?)
     };
     Ok((ssh_permissions()?, credential))
 }
@@ -985,10 +989,10 @@ impl Connection {
     }
 
     /// Read the user's SSH permissions again ([`permissions_of`]) before a channel is opened or a request on it
-    /// answered: false, with none kept, when the account may no longer sign in, the key or app password it logged in
-    /// with has ended, or the read fails; a login by app password keeps no permission either way, nor does one through
-    /// the sign-in dialog, whose connection has `apps` only. A connection with no user, or the cluster's, has none to
-    /// read.
+    /// answered: false, with none kept, when the account may no longer sign in, what it logged in with (a key, a
+    /// password or an app password) has ended, or the read fails; a login by app password or in the dialog, whose
+    /// connection has `apps` only, keeps no permission either way. A connection with no user, or the cluster's, has none
+    /// to read.
     async fn refresh_permissions(&mut self) -> bool {
         let Some((username, credential)) = self.slot.signed_in() else {
             return true;
@@ -1011,8 +1015,9 @@ impl Connection {
             shell: false,
             git: false,
         };
-        let whole = self.username.is_some() && !self.by_app_password;
-        let Permissions { sftp, shell, git } = read.filter(|_| whole).unwrap_or(none);
+        let Permissions { sftp, shell, git } = read
+            .filter(|_| !self.by_app_password && self.username.is_some())
+            .unwrap_or(none);
         self.can_sftp = sftp;
         self.can_shell = shell;
         self.can_git = git;
@@ -1051,7 +1056,7 @@ impl Connection {
         self.username = Some(username.to_string());
         self.logged_in_at = Some(std::time::Instant::now());
         self.by_password = !matches!(credential, Credential::Key(_));
-        self.slot.set_signed_in(username, credential);
+        self.slot.note_sign_in(username, credential);
         self.by_app_password = by_app_password;
         self.can_sftp = sftp;
         self.can_shell = shell;

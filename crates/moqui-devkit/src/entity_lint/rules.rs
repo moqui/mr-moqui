@@ -49,7 +49,7 @@ fn field_rules(report: &mut Report, entity: &EntityDefinition, field: &FieldDefi
             _ => {}
         }
     }
-    if name.ends_with("Json") && ty != "text-very-long" {
+    if name.ends_with("Json") && !matches!(ty, "text-very-long" | "json") {
         reject("bounded-json");
     }
     if name.ends_with("Ids") && matches!(ty, "text-medium" | "text-short") {

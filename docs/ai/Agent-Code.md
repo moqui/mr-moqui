@@ -14,7 +14,7 @@ crate [crates/moqui-code](../../crates/moqui-code), and the socket in `crates/mo
 The `/agentws` endpoint of the webroot webapp is the one switch of Agent Code: while it is on, the socket and the
 descriptor are mounted; while it is off, they are 404 and every `org.moqui.code` service a client can call refuses
 ("Agent Code is off on this instance"), so the REST resources and MCP tools built on those services are off too
-(`moqui_code::switched_on`). A change waits for a restart.
+(`moqui_code::switched_on`). It is read at each request, so a change holds as soon as the conf has it.
 
 ```xml
 <webapp name="webroot">
@@ -60,7 +60,10 @@ A client changes state only through a command: `org.moqui.code.CommandServices.d
 The thread commands of P0: `thread.create`, `archive`, `unarchive`, `delete`, `settle`, `unsettle`, `snooze`,
 `unsnooze`, `auto-settle.set`, `pin`, `unpin`, `pin.reorder`, `active.reorder`, `tag.set`, `visit`, `mark-unread`,
 `notify.set`, `metadata.update`, `runtime-mode.set`, `interaction-mode.set` and `model-selection.set` (each is
-`thread.<name>`).
+`thread.<name>`). They act on Agent Code threads only: a conversation of Assist or of a room is `not_found`.
+
+A thread's `modelSelection.options` are at most 4,000 characters of JSON, the names of a model, an effort and a branch 255
+characters, and a user gives it at most 100 tags; more is `invalid_command`.
 
 Work that must not run in the transaction (a title from a model, later a git push) is an effect: a row the effect worker
 runs after the commit. The worker runs each minute (`run_AgentCodeEffects_frequent`) and when a command commits. A
@@ -89,7 +92,8 @@ Methods: `server.getConfig`, `server.getDescriptor`, `orchestration.dispatchComm
 
 `orchestration.subscribeShell` sends a snapshot item (`{"kind":"snapshot"}`) and then a `{"kind":"change"}` item for each
 change. With `afterSequence` it sends only the changes after that number. A commit on this node sends its changes at
-once; another node's arrive with the next ping (25 seconds at most).
+once; another node's arrive with the next ping (25 seconds at most). A backlog comes in passes of about 5,000 changes or 4 MiB,
+the next one at the next commit or ping.
 
 Limits: a frame is at most 1 MiB, a socket holds at most 64 streams, and a socket silent for 60 seconds is closed. The
 server sends a ping each 25 seconds. A user holds at most 16 sockets on a node (the next upgrade is 429), and sends at
