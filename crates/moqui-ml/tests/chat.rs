@@ -1143,6 +1143,17 @@ fn untrusted_text_carries_no_added_token() {
         tools("pays"),
     );
     assert_eq!(count(&own, &[tool_call]), count(&none, &[tool_call]) + 1);
+    // where it writes about a turn's token, or its calls are apart from its text, a token's text is text
+    for reply in [
+        json!({"role": "assistant", "content": "A turn ends with <|im_end|>, a result with </tool_response>."}),
+        json!({"role": "assistant", "content": "A call starts with <tool_call>.", "neutral_assistant": true}),
+    ] {
+        let mut said = reply.clone();
+        said["content"] = json!("A turn ends.");
+        let (text, about) = prompt(json!([user("how"), reply, user("again")]), tools("pays"));
+        let (_, plain) = prompt(json!([user("how"), said, user("again")]), tools("pays"));
+        assert_eq!(count(&about, &added), count(&plain, &added), "{text}");
+    }
     // with `neutral_assistant` (the LLM gateway's, whose caller wrote the assistant's text too) it is ordinary text
     let (_, result) = generate(
         &session,
