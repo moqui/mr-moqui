@@ -96,7 +96,7 @@ fn current_username_is_none_until_a_user_is_set() {
     set_visit("100000", "visitor-1");
     add_flash_message("saved-flash");
     save_parameter("q", "1");
-    set_error_parameter("password", "required");
+    set_error_parameter("orderId", "required");
     push_screen_history("Login");
     assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
     assert_eq!(current_user_id().unwrap().as_deref(), Some("U1"));
@@ -107,7 +107,7 @@ fn current_username_is_none_until_a_user_is_set() {
     assert_eq!(flash_messages().unwrap(), vec!["saved-flash".to_string()]);
     assert_eq!(saved_parameters().unwrap().get("q").map(String::as_str), Some("1"));
     assert_eq!(
-        error_parameters().unwrap().get("password").map(String::as_str),
+        error_parameters().unwrap().get("orderId").map(String::as_str),
         Some("required")
     );
     assert_eq!(screen_history().unwrap(), vec!["Login".to_string()]);
@@ -2384,6 +2384,108 @@ fn cookieless_requests_keep_the_table_within_its_cap() {
     }
     assert_eq!(count_entity(&facade, VISITOR), 0);
     assert_eq!(count_entity(&facade, VISIT), 0);
+}
+
+/// The cap counts what the sessions hold too: the ones used longest ago leave the memory, and come back from their rows.
+#[test]
+fn sessions_that_hold_much_keep_the_table_within_the_bytes_of_its_cap() {
+    let (_lock, ctx, _facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    lock_sessions(&factory).max_live = Some(40);
+    let text = "x".repeat(100_000);
+    let mut cookies = Vec::new();
+    for n in 0..8 {
+        let guard = bind(&factory, None, None, false).unwrap();
+        set_user("ada", "ada");
+        save_parameters([("note".to_string(), Value::string(&text))]);
+        cookies.push((guard.session_cookie_header().unwrap(), guard.session_id()));
+        drop(guard);
+        // Sessions made in the same millisecond tie, so each is made older than the next.
+        let id = &cookies.last().unwrap().1;
+        lock_sessions(&factory).sessions.get_mut(id).unwrap().last_access -= 60_000 - n;
+    }
+    drop(bind(&factory, None, None, false).unwrap());
+    let table = lock_sessions(&factory);
+    let bytes: usize = table.sessions.values().map(held).sum();
+    assert!(bytes <= 40 * SESSION_BYTES, "{bytes}");
+    assert!(table.sessions.contains_key(&cookies.last().unwrap().1));
+    drop(table);
+    let guard = bind(&factory, Some(cookie_value(&cookies[0].0)), None, false).unwrap();
+    assert_eq!(guard.session_id(), cookies[0].1);
+    assert_eq!(saved_parameters().unwrap()["note"], text);
+}
+
+/// What a session keeps of a request: what a form or a page needs again, within a size, and no secret.
+#[test]
+fn a_session_keeps_of_a_request_what_a_later_one_needs() {
+    let (_lock, ctx, _facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let _guard = bind(&factory, None, None, false).unwrap();
+    let parameters = |text: usize| {
+        BTreeMap::from([
+            ("description".to_string(), Value::string("y".repeat(text))),
+            (
+                "statusIds".to_string(),
+                Value::List(vec![Value::string("A"), Value::string("B")]),
+            ),
+            ("sql".to_string(), Value::string("select 1")),
+            ("newPassword".to_string(), Value::string("not kept")),
+            ("code".to_string(), Value::string("123456")),
+            ("_requestBodyText".to_string(), Value::string("{}")),
+            (
+                "person".to_string(),
+                Value::Map(std::iter::once(("pin".to_string(), Value::string("1234"))).collect()),
+            ),
+        ])
+    };
+    let names = |kept: BTreeMap<String, String>| kept.into_keys().collect::<Vec<_>>();
+    // nobody signed in
+    set_error_parameters(parameters(100_000));
+    assert_eq!(names(error_parameters().unwrap()), ["sql", "statusIds"]);
+    set_error_parameters(parameters(10_000));
+    assert_eq!(error_parameters().unwrap()["description"].len(), 10_000);
+    // a user's long text is there again after a mistake elsewhere in the form
+    set_user("ada", "ada");
+    set_error_parameters(parameters(100_000));
+    assert_eq!(names(error_parameters().unwrap()), ["description", "sql", "statusIds"]);
+    assert_eq!(error_parameters().unwrap()["description"].len(), 100_000);
+
+    // the page to come back to goes in a URL
+    let last = || {
+        with_session(|session| {
+            let of = |name: &str| session.attributes.get(name).cloned().unwrap_or_default();
+            (of(LAST_PATH), of(LAST_PARAMETERS))
+        })
+    };
+    let query = |note: usize| {
+        [
+            ("orderId", "100".to_string()),
+            ("note", "z".repeat(note)),
+            ("login_key", "not kept".to_string()),
+        ]
+        .map(|(name, value)| (name.to_string(), Value::string(value)))
+    };
+    save_screen_last("/apps/Order", query(4));
+    assert_eq!(
+        last(),
+        (
+            serde_json::json!("/apps/Order"),
+            serde_json::json!({ "orderId": "100", "note": "zzzz" })
+        )
+    );
+    save_screen_last("/apps/Order", query(10_000));
+    assert_eq!(last(), (serde_json::json!("/apps/Order"), serde_json::json!({})));
+
+    // messages for the next page: long ones cut, and as many as there is room for
+    let message = |n: usize| ("m".repeat(n), "info".to_string());
+    add_flash(&[message(20)], &["wrong".to_string()], &[]);
+    let long: Vec<_> = (0..20).map(|_| message(100_000)).collect();
+    add_flash(&long, &[], &[]);
+    assert_eq!(flash_messages().unwrap()[0].len(), 20);
+    let all: usize = flash_messages().unwrap().iter().map(String::len).sum();
+    assert!((8_000..=64 << 10).contains(&all), "{all}");
 }
 
 #[test]

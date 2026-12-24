@@ -1160,7 +1160,7 @@ What each rule refuses, and which second factor a sign-in asks for, is in
 
 ### Session limits
 
-How long a sign-in lasts and how many an account may have at once. The first three are attributes of
+How long a sign-in lasts and how many an account may have at once. All but the last are attributes of
 `webapp-list/webapp[webroot]/session-config` (in the environment `moqui_conf__webapp_list__webapp__WEBROOT__session_config__...`);
 a change of the conf file holds from the next reload, for the sessions that are open too.
 
@@ -1169,6 +1169,7 @@ a change of the conf file holds from the next reload, for the sessions that are 
 | `session-config@timeout` | 60 | Minutes with no request (and nothing typed in a terminal) after which a session ends; 0 never |
 | `session-config@absolute-hours` | empty: none | Hours after its sign-in at which a session ends however much it is used; a fraction is allowed |
 | `session-config@max-per-user` | empty: none | The most browser sessions one account may have; a sign-in over it ends those used longest ago |
+| `session-config@max` | 10000 | The most sessions in memory, and 16 KiB for each of them the most they hold together; past either, those used longest ago stay in their rows alone until they are used again. 0: no cap |
 | `user-facade/login-key@device-expire-hours` | 2160 | How long an installed app stays signed in with no use; the app renews it before it runs out |
 
 At a limit the session ends on every server of the cluster: the next request is answered as one of nobody, so a page goes to the

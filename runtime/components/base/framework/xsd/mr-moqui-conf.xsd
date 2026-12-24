@@ -770,8 +770,9 @@ along with this software (see the LICENSE.md file). If not, see
                         eventual writes a changed session after the response; guarantee writes it before. No Java
                         counterpart.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max" type="non-neg-int-expandable" default="10000"><xs:annotation><xs:documentation>
-                        Most web sessions kept in memory. Over it, the sessions used longest ago are written and dropped,
-                        and reload from HttpSession when they come back. 0 keeps every session. No Java counterpart.
+                        Most web sessions kept in memory, and at 16 KiB each the most they hold together. Over either, the
+                        sessions used longest ago are written and dropped, and reload from HttpSession when they come
+                        back. 0 keeps every session. No Java counterpart.
                     </xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="cookie-key" type="xs:string"><xs:annotation><xs:documentation>The HMAC key of the session cookie, 32 random bytes in base64: at CHANGEME generated at the first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key), and the same on every member of a cluster. A secret, read at boot.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>

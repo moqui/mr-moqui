@@ -40,6 +40,7 @@ use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use super::authz::AuthzCheck;
+use super::kept;
 use super::login::now_millis;
 use super::withhold::Withheld;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
@@ -195,6 +196,9 @@ const LAST_PARAMETERS: &str = "moqui.screen.last.parameters";
 const MAX_FLUSH_ATTEMPTS: usize = 5;
 /// Live sessions a factory keeps when `session-config` `max` is unset.
 pub(crate) const DEFAULT_MAX_LIVE: usize = 10_000;
+/// The bytes of attributes that each session of `session-config` `max` stands for: together the sessions in memory hold
+/// no more than `max` of these, 160 MiB at the default, whatever a few of them hold.
+const SESSION_BYTES: usize = 16 << 10;
 const VISITOR_MAX_AGE: u64 = 31_536_000;
 /// The attribute of a session with a new id ([`renew_id`]) until the first request with it: the id before, which that
 /// request ends.
@@ -271,6 +275,8 @@ pub struct SessionTable {
     last_purge: i64,
     /// Most live sessions kept, from `session-config` `max`. `None` keeps every session.
     max_live: Option<usize>,
+    /// The bytes added to sessions since [`evict_over_cap`] last counted what they hold.
+    grown: usize,
     /// Ids a flush or a row delete is working on. One at a time per id.
     flushing: BTreeSet<String>,
     /// Signalled when an id leaves `flushing`.
@@ -292,6 +298,7 @@ impl SessionTable {
             sessions: BTreeMap::new(),
             last_purge: 0,
             max_live,
+            grown: 0,
             flushing: BTreeSet::new(),
             flushed: Arc::new(Condvar::new()),
             expired: Vec::new(),
@@ -405,6 +412,32 @@ impl SessionTable {
             _ => Some((known.to.clone(), follows, again)),
         }
     }
+}
+
+impl SessionTable {
+    fn put(&mut self, id: String, live: LiveSession) {
+        self.grown += held(&live);
+        self.sessions.insert(id, live);
+    }
+}
+
+/// The bytes a session's attributes take in memory, about: twice, as a session holds what its row has beside them.
+fn held(live: &LiveSession) -> usize {
+    2 * live
+        .attributes
+        .iter()
+        .map(|(name, value)| name.len() + json_bytes(value))
+        .sum::<usize>()
+}
+
+fn json_bytes(value: &Json) -> usize {
+    std::mem::size_of::<Json>()
+        + match value {
+            Json::String(text) => text.len(),
+            Json::Array(items) => items.iter().map(json_bytes).sum(),
+            Json::Object(map) => map.iter().map(|(name, value)| name.len() + json_bytes(value)).sum(),
+            Json::Null | Json::Bool(_) | Json::Number(_) => 0,
+        }
 }
 
 /// A session id as [`RENEWED`] and [`Renewed`] keep it: the id itself is what a cookie names.
@@ -1226,7 +1259,7 @@ pub(crate) fn renew_id() -> Result<(), Error> {
             old.dirty_json.insert(super::login::REAUTH_PASSWORD.to_string());
         }
         set_moving(old, &new_id, until);
-        table.sessions.insert(new_id.clone(), born);
+        table.put(new_id.clone(), born);
     }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
@@ -1479,7 +1512,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         born.client_ip = None;
         born.revision = next_revision();
         let visitor_id = born.columns.visitor_id.clone();
-        table.sessions.insert(new_id.clone(), born);
+        table.put(new_id.clone(), born);
         visitor_id
     };
     {
@@ -2387,40 +2420,61 @@ pub fn set_time_zone(time_zone: Option<&str>) {
 
 #[cfg(test)]
 pub fn add_flash_message(message: &str) {
-    add_flash_message_typed(message, "info");
+    add_flash(&[(message.to_string(), "info".to_string())], &[], &[]);
 }
 
-/// A message the next page shows, with its type as Java's `MessageInfo`.
-pub fn add_flash_message_typed(message: &str, kind: &str) {
+/// What the next page shows: `messages`, each with its type as Java's `MessageInfo`, `errors`, kept apart from them, and
+/// the validation errors, each beside its field. As many as the session has room for ([`kept::Messages`]).
+pub fn add_flash(messages: &[(String, String)], errors: &[String], validation: &[BTreeMap<String, String>]) {
     with_session(|session| {
-        session.flash.push(message.to_string());
-        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
-        types.resize(session.flash.len() - 1, "info".to_string());
-        types.push(if kind.is_empty() { "info" } else { kind }.to_string());
-        let encoded = json_string_list(&session.flash);
-        put_json(session, MESSAGE_PUBLIC, encoded);
-        put_json(session, MESSAGE_TYPES, json_string_list(&types));
-    });
-}
-
-/// A validation error the next page shows beside its field.
-pub fn add_flash_validation_error(error: &BTreeMap<String, String>) {
-    with_session(|session| {
-        let mut list = match session.attributes.get(MESSAGE_VALIDATION) {
+        let mut fields = match session.attributes.get(MESSAGE_VALIDATION) {
             Some(Json::Array(items)) => items.clone(),
             _ => Vec::new(),
         };
-        list.push(json_string_map(error));
-        put_json(session, MESSAGE_VALIDATION, Json::Array(list));
-    });
-}
-
-/// An error message the next page shows, kept apart from the messages.
-pub fn add_flash_error(message: &str) {
-    with_session(|session| {
-        session.flash_errors.push(message.to_string());
-        let encoded = json_string_list(&session.flash_errors);
-        put_json(session, MESSAGE_ERROR, encoded);
+        let of_fields = fields
+            .iter()
+            .filter_map(Json::as_object)
+            .flat_map(serde_json::Map::values);
+        let mut room = kept::Messages::beside(
+            session
+                .flash
+                .iter()
+                .chain(&session.flash_errors)
+                .map(String::as_str)
+                .chain(of_fields.filter_map(Json::as_str)),
+        );
+        // the errors first: they say why nothing was done
+        for error in errors {
+            session.flash_errors.extend(room.take(error));
+        }
+        for error in validation {
+            let kept: Option<BTreeMap<String, String>> = error
+                .iter()
+                .map(|(name, text)| Some((name.clone(), room.take(text)?)))
+                .collect();
+            fields.extend(kept.as_ref().map(json_string_map));
+        }
+        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
+        types.resize(session.flash.len(), "info".to_string());
+        for (message, kind) in messages {
+            if let Some(message) = room.take(message) {
+                session.flash.push(message);
+                types.push(if kind.is_empty() { "info" } else { kind }.to_string());
+            }
+        }
+        drop(room);
+        if !messages.is_empty() {
+            let encoded = json_string_list(&session.flash);
+            put_json(session, MESSAGE_PUBLIC, encoded);
+            put_json(session, MESSAGE_TYPES, json_string_list(&types));
+        }
+        if !errors.is_empty() {
+            let encoded = json_string_list(&session.flash_errors);
+            put_json(session, MESSAGE_ERROR, encoded);
+        }
+        if !validation.is_empty() {
+            put_json(session, MESSAGE_VALIDATION, Json::Array(fields));
+        }
     });
 }
 
@@ -2480,23 +2534,54 @@ pub fn take_saved_for_page() -> SavedForPage {
     })
 }
 
+#[cfg(test)]
 pub fn save_parameter(name: &str, value: &str) {
+    save_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// Parameters a response saves for the next request, those a session keeps ([`kept::parameters`]).
+pub fn save_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.saved.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.saved, parameters, room, "the parameters of a response");
+        if kept.is_empty() {
+            return;
+        }
+        session.saved.extend(kept);
         let encoded = json_string_map(&session.saved);
         put_json(session, SAVED, encoded);
     });
 }
 
+#[cfg(test)]
 pub fn set_error_parameter(name: &str, value: &str) {
+    set_error_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// The parameters of a failed submit, for the form to show again, those a session keeps ([`kept::parameters`]).
+pub fn set_error_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.errors.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.errors, parameters, room, "the inputs of a failed form");
+        if kept.is_empty() {
+            return;
+        }
+        session.errors.extend(kept);
         let encoded = json_string_map(&session.errors);
         put_json(session, ERROR_PARAMETERS, encoded);
     });
 }
 
 pub fn push_screen_history(screen: &str) {
+    // one too long for a URL to come back to is kept without its query, or not at all
+    let screen = if screen.len() > kept::PAGE {
+        screen.split('?').next().unwrap_or("")
+    } else {
+        screen
+    };
+    if screen.len() > kept::PAGE {
+        return;
+    }
     with_session(|session| {
         // Newest first, without repeats, and no more than 40.
         session.screen_history.retain(|existing| existing != screen);
@@ -2533,11 +2618,25 @@ pub fn take_error_parameters() -> BTreeMap<String, String> {
 }
 
 /// `WebFacade.saveScreenLastInfo`: the path and parameters a `screen-last` response goes back to, such as the page a user
-/// asked for before signing in.
-pub fn save_screen_last(path: &str, parameters: &BTreeMap<String, String>) {
+/// asked for before signing in. They go back in a URL, so parameters past the length of one are left out, and a path past
+/// it is not kept.
+pub fn save_screen_last(path: &str, parameters: impl IntoIterator<Item = (String, Value)>) {
+    if !kept::page_fits(path, &BTreeMap::new()) {
+        tracing::info!("Not kept as the page to come back to, too long: {}", cut(path, 200));
+        return;
+    }
+    let room = kept::Room::of(false);
+    let mut kept = kept::parameters(&BTreeMap::new(), parameters, room, "the page to come back to");
+    if !kept::page_fits(path, &kept) {
+        tracing::info!(
+            "The page to come back to is kept without its parameters, too long: {}",
+            cut(path, 200)
+        );
+        kept.clear();
+    }
     with_session(|session| {
         put_json(session, LAST_PATH, Json::String(path.to_string()));
-        put_json(session, LAST_PARAMETERS, json_string_map(parameters));
+        put_json(session, LAST_PARAMETERS, json_string_map(&kept));
     });
 }
 
@@ -3050,7 +3149,7 @@ fn resolve_id(
         revision: next_revision(),
         client_ip: None,
     };
-    lock_sessions(factory).sessions.insert(id.clone(), live);
+    lock_sessions(factory).put(id.clone(), live);
     Ok(Resolved::Made { id, replaced })
 }
 
@@ -3390,38 +3489,51 @@ pub fn note_use(factory: &ExecutionContextFactory, id: &str) {
     touch_session(factory, id);
 }
 
-/// Keep the table within `session-config` `max`: drop the sessions used longest ago, down to nine
+/// Keep the table within `session-config` `max`, in number and in the bytes that many stand for ([`SESSION_BYTES`],
+/// counted when a tenth of them was added since the last count): drop the sessions used longest ago, down to nine
 /// tenths of the cap. A dropped session reloads from its row, so a dirty one is written first and
 /// dropped on the next pass. A failed write leaves the table over the cap until a later request.
 fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
-    for _ in 0..2 {
+    for pass in 0..2 {
         let dirty = {
             let mut table = lock_sessions(factory);
             let Some(max) = table.max_live else {
                 return;
             };
-            if table.sessions.len() <= max {
+            let max_bytes = max.saturating_mul(SESSION_BYTES);
+            if pass == 0 && table.sessions.len() <= max && table.grown <= max_bytes / 10 {
                 return;
             }
-            let excess = table.sessions.len() - (max - max / 10);
-            let mut oldest: Vec<(i64, String)> = table
+            table.grown = 0;
+            let mut oldest: Vec<(i64, String, usize)> = table
                 .sessions
                 .iter()
-                .filter(|(id, _)| id.as_str() != keep)
-                .map(|(id, live)| (live.last_access, id.clone()))
+                .map(|(id, live)| (live.last_access, id.clone(), held(live)))
                 .collect();
+            let mut excess = match table.sessions.len() {
+                count if count > max || pass > 0 => count.saturating_sub(max - max / 10),
+                _ => 0,
+            };
+            let all: usize = oldest.iter().map(|(_, _, bytes)| bytes).sum();
+            let mut excess_bytes = all.saturating_sub(max_bytes - max_bytes / 10);
+            if excess_bytes > 0 {
+                tracing::info!("The sessions in memory hold {all} bytes, past what session-config max stands for");
+            }
             oldest.sort_unstable();
             let mut dirty = Vec::new();
-            let mut removed = 0;
-            for (_, id) in oldest {
-                if removed + dirty.len() >= excess {
+            for (_, id, bytes) in oldest {
+                if excess == 0 && excess_bytes == 0 {
                     break;
                 }
+                if id == keep {
+                    continue;
+                }
+                excess = excess.saturating_sub(1);
+                excess_bytes = excess_bytes.saturating_sub(bytes);
                 if table.sessions.get(&id).is_some_and(needs_flush) {
                     dirty.push(id);
                 } else {
                     table.sessions.remove(&id);
-                    removed += 1;
                 }
             }
             dirty
@@ -3579,7 +3691,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
     if table.sessions.get(id).is_some_and(|existing| !existing.retired) {
         return Ok(());
     }
-    table.sessions.insert(id.to_string(), live);
+    table.put(id.to_string(), live);
     table.note_renewed_before(id);
     Ok(())
 }
@@ -4075,12 +4187,14 @@ fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
     if let Some(live) = table.sessions.get_mut(id) {
         if !live.retired {
             apply_thread(live, view);
+            let written = view.dirty_json.iter().filter_map(|name| view.attributes.get(name));
+            table.grown += 2 * written.map(json_bytes).sum::<usize>();
         }
     } else if view_dirty(view) {
         let mut live = live_from_thread(view);
         live.dirty_columns = all_columns();
         live.dirty_json = live.attributes.keys().cloned().collect();
-        table.sessions.insert(id.to_string(), live);
+        table.put(id.to_string(), live);
     }
 }
 
@@ -4519,7 +4633,7 @@ fn stage_rotated(
     born.invalidated = false;
     born.retired = false;
     born.revision = next_revision();
-    table.sessions.insert(new_id.to_string(), born);
+    table.put(new_id.to_string(), born);
     Ok(own)
 }
 
