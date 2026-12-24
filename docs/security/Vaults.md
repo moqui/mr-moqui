@@ -398,7 +398,8 @@ What each wrap carries and who signs it:
   however high it goes.
 - **Key checks**: a `VaultKeyCheck` row is signed by the checker over the checked key's id, both its public keys (or
   the lease key) and the time. A check covers one key; nothing is wrapped to a personal key, and no chain is anchored
-  in one, before a check signed by the user's own key covers it.
+  in one, before a check signed by the user's own key covers it. A check of the lease key serves to approve a lease
+  alone: that key is the server's, which signs no member list, so it anchors no chain.
 - **Items**: an item key by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
   deposit key, which is accepted only for the current key version and only with a manager's signature of that version
   on it. A rotation (§3.9, Remove) rewraps every item key, wraps to each remaining member and makes a new deposit key;
