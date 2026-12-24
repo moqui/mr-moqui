@@ -35,6 +35,7 @@ const ENTITIES: &str = r#"<entities>
         <field name="orderId" type="id" is-pk="true"/>
         <field name="groupId" type="id"/>
         <field name="ownerId" type="id"/>
+        <field name="extra" type="json"/>
     </entity>
     <entity entity-name="Part" package="t" no-update-stamp="true">
         <field name="partId" type="id" is-pk="true"/>
@@ -65,6 +66,14 @@ const ENTITIES: &str = r#"<entities>
             <key-map field-name="orderId"/></member-entity>
         <alias entity-alias="O" name="orderId"/>
         <alias entity-alias="P" name="quantity" function="sum"/>
+    </view-entity>
+    <view-entity entity-name="OrderAndPart" package="t">
+        <member-entity entity-alias="O" entity-name="t.Order"/>
+        <member-entity entity-alias="P" entity-name="t.Part" join-from-alias="O" sub-select="true">
+            <key-map field-name="orderId"/></member-entity>
+        <alias entity-alias="O" name="orderId"/>
+        <alias entity-alias="P" name="partId"/>
+        <alias entity-alias="P" name="partOrderId" field="orderId"/>
     </view-entity>
 </entities>"#;
 
@@ -136,6 +145,25 @@ fn a_row_is_held_by_the_record_it_names() {
     assert!(sql.starts_with("DELETE FROM ") && sql.ends_with(exists), "{sql}");
 }
 
+/// A key of a json field of the record is one of its own columns, whatever the row's table has.
+#[test]
+fn a_record_is_held_by_a_key_of_its_json_field() {
+    let (model, postgres) = load();
+    let held = record(
+        &model,
+        "t.Order",
+        "orderId",
+        Condition::equals("extra.owner", Value::string("ME")),
+    );
+    let view = model.entity("t.NoteAndPart").unwrap();
+    let values = PlainValues { now: Value::Null };
+    let held = Condition::of_member("P", held);
+    let page = LimitOffset::default();
+    let statement = select_view(view, &model, &postgres, &values, Some(&held), &[], page).unwrap();
+    let sql = text(&statement);
+    assert!(sql.contains("held_1.extra") && !sql.contains("p.extra"), "{sql}");
+}
+
 /// A chain: each record is named by the one before it, with an alias of its own.
 #[test]
 fn a_chain_of_records_is_one_condition_in_another() {
@@ -181,6 +209,39 @@ fn a_member_is_held_where_it_is_read() {
     let sql = view_text(&model, &postgres, "t.OrderQuantity", &held);
     let inside = sql.find("EXISTS").unwrap();
     assert!(inside < sql.find(" ON ").unwrap(), "{sql}");
+}
+
+/// A condition of several keys is in the statement once: inside a sub-select that has all of them, else outside.
+#[test]
+fn a_condition_of_two_keys_moves_into_a_sub_select_whole_or_stays() {
+    let (model, postgres) = load();
+    let noted = |order: &str| -> Condition {
+        let keys = vec![
+            (FieldRef::new(order), "orderId".to_string()),
+            (FieldRef::new("partId"), "partId".to_string()),
+        ];
+        Exists::new(
+            Arc::clone(&model),
+            "t.Note",
+            keys,
+            Condition::equals("noteId", Value::string("ME")),
+        )
+        .into()
+    };
+    let place = |condition: &Condition| {
+        let sql = view_text(&model, &postgres, "t.OrderAndPart", condition);
+        assert_eq!(sql.matches("EXISTS").count(), 1, "{sql}");
+        let (joined, _) = sql.split_once(" ON ").unwrap();
+        if joined.contains("EXISTS") {
+            "inside"
+        } else {
+            "outside"
+        }
+    };
+    assert_eq!(place(&noted("partOrderId")), "inside");
+    assert_eq!(place(&noted("orderId")), "outside");
+    let either = Condition::Or(vec![noted("orderId"), Condition::IsNull(FieldRef::new("partId"))]);
+    assert_eq!(place(&either), "outside");
 }
 
 #[test]

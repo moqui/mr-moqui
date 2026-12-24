@@ -768,76 +768,51 @@ impl<'a> Renderer<'a> {
         member.sub_select.is_on().then_some((member, member_field))
     }
 
-    /// The where condition without the parts that move into sub-selects. An `or` stays whole
-    /// unless every part moves, as Java `ListCondition.filter` does.
+    /// The sub-select member all of a condition's fields are read from, so the condition moves into its sub-select as a
+    /// whole; none when it reads another member too, or no field.
+    fn moves_into(&self, condition: &Condition) -> Option<&'a MemberEntity> {
+        let mut into: Option<&MemberEntity> = None;
+        let mut whole = true;
+        condition.visit_fields(&mut |field| match (self.sub_select_member(field), into) {
+            (Some((found, _)), Some(member)) => whole &= found.entity_alias == member.entity_alias,
+            (Some((found, _)), None) => into = Some(found),
+            (None, _) => whole = false,
+        });
+        into.filter(|_| whole)
+    }
+
+    /// The where condition without the parts that move into sub-selects ([`Self::moves_into`]): each part of an `and` for
+    /// itself, and any other condition whole, as Java `ListCondition.filter` does.
     fn outer_part(&self, condition: &Condition) -> Option<Condition> {
-        match condition {
-            Condition::And(list) => {
-                let kept: Vec<Condition> = list.iter().filter_map(|child| self.outer_part(child)).collect();
-                match kept.len() {
-                    0 => None,
-                    1 => kept.into_iter().next(),
-                    _ => Some(Condition::And(kept)),
-                }
-            }
-            Condition::Or(list) => list
-                .iter()
-                .any(|child| self.outer_part(child).is_some())
-                .then(|| condition.clone()),
-            Condition::Not(inner) => self.outer_part(inner).map(|_| condition.clone()),
-            Condition::IgnoreCase(inner) => self.outer_part(inner).map(|_| condition.clone()),
-            Condition::CompareFields(left, _, right) => {
-                match (self.sub_select_member(left), self.sub_select_member(right)) {
-                    (Some((a, _)), Some((b, _))) if a.entity_alias == b.entity_alias => None,
-                    _ => Some(condition.clone()),
-                }
-            }
-            leaf => {
-                let mut moved = false;
-                leaf.visit_fields(&mut |field| moved = self.sub_select_member(field).is_some());
-                (!moved).then(|| leaf.clone())
-            }
-        }
+        self.part(condition, &|part| self.moves_into(part).is_none().then(|| part.clone()))
     }
 
     /// The parts of the where condition that apply inside `member`'s sub-select, with fields
     /// renamed to the member's own field names.
     fn inner_part(&self, condition: &Condition, member: &MemberEntity) -> Option<Condition> {
-        let on_member = |field: &FieldRef| {
-            self.sub_select_member(field)
-                .is_some_and(|(found, _)| found.entity_alias == member.entity_alias)
+        self.part(condition, &|part| {
+            self.moves_into(part)
+                .filter(|into| into.entity_alias == member.entity_alias)?;
+            Some(
+                part.clone()
+                    .map_fields(&mut |field| match self.sub_select_member(&field) {
+                        Some((_, member_field)) => FieldRef::new(member_field),
+                        None => field,
+                    }),
+            )
+        })
+    }
+
+    /// What `take` keeps of a condition, or of each part of an `and`.
+    fn part(&self, condition: &Condition, take: &dyn Fn(&Condition) -> Option<Condition>) -> Option<Condition> {
+        let Condition::And(list) = condition else {
+            return take(condition);
         };
-        let rename = |condition: Condition| {
-            condition.map_fields(&mut |field| match self.sub_select_member(&field) {
-                Some((_, member_field)) => FieldRef::new(member_field),
-                None => field,
-            })
-        };
-        match condition {
-            Condition::And(list) => {
-                let kept: Vec<Condition> = list.iter().filter_map(|child| self.inner_part(child, member)).collect();
-                match kept.len() {
-                    0 => None,
-                    1 => kept.into_iter().next(),
-                    _ => Some(Condition::And(kept)),
-                }
-            }
-            Condition::Or(list) => list
-                .iter()
-                .all(|child| self.inner_part(child, member).is_some())
-                .then(|| rename(condition.clone())),
-            other => {
-                let mut all = true;
-                let mut any = false;
-                other.visit_fields(&mut |field| {
-                    if on_member(field) {
-                        any = true;
-                    } else {
-                        all = false;
-                    }
-                });
-                (any && all).then(|| rename(other.clone()))
-            }
+        let kept: Vec<Condition> = list.iter().filter_map(|child| self.part(child, take)).collect();
+        match kept.len() {
+            0 => None,
+            1 => kept.into_iter().next(),
+            _ => Some(Condition::And(kept)),
         }
     }
 
