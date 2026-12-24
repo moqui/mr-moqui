@@ -260,7 +260,7 @@ module.exports = {
         call(name, params, method) {
             const sql = this.source && this.source.type === 'sql';
             const verb = method || (sql ? 'POST' : 'GET');
-            return moqui.request(this.url(name), { method: verb, params }).then((result) => {
+            return moqui.request(this.url(name), { method: verb, params, reauth: true }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 return json;
@@ -437,7 +437,10 @@ module.exports = {
             const link = document.createElement('a');
             link.href = this.url('calcExport') + '?roomId=' + encodeURIComponent(this.calc.room.roomId);
             link.download = (this.calc.room.title || 'Workbook') + '.xlsx';
-            document.body.appendChild(link); link.click(); link.remove();
+            // a download shows no refusal: the recent sign-in it needs is asked for first
+            const send = () => { document.body.appendChild(link); link.click(); link.remove(); };
+            if (moqui.reauth) moqui.reauth.ensure().then(send, (err) => { if (err && err.errors) moqui.notifyMessages(null, err.errors); });
+            else send();
         },
         calcSave() {
             if (!this.calc.room) return;
@@ -971,7 +974,7 @@ module.exports = {
         etlUrl(name) { return this.$root.basePath + '/' + this.$root.currentPathList.slice(0, -2).concat(['Etl', name]).join('/'); },
         etlScreen(name, search) { this.$root.setUrl(this.$root.linkBasePath + '/' + this.$root.currentPathList.slice(0, -2).concat(['Etl', name]).join('/') + '?' + search); },
         etlCall(name, params, method) {
-            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params || {} }).then((result) => {
+            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params || {}, reauth: true }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 if (!result.ok) { moqui.handleAjaxError(result); return null; }

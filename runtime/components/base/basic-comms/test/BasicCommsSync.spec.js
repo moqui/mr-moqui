@@ -731,6 +731,47 @@ feature("with a malware scanner set, an upload is complete only once its joined 
     }
 })
 
+// v5.0.0-14.2.8 and v5.0.0-5.2.5 (docs/security/proofs/): a mail's attachments come in chunks, and a chunk is no picture and no
+// archive, so the joined file is held to the settings. What each takes off or refuses is proved in moqui-core's arrival_tests.rs.
+feature("a file sent in chunks is held to the deployer's rules once it is whole", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const block = (name, data) => `\0\0\0${String.fromCharCode(data.length)}${name}${data}crc.`
+        const picture = extra => "\x89PNG\r\n\x1a\n" + block("IHDR", "\0\0\0\x01\0\0\0\x01\x08\0\0\0\0") + extra + block("IDAT", "pixel") + block("IEND", "")
+        // a tar of one entry of a kind: "0" a file, "2" a symbolic link
+        const tar = kind => {
+            const head = sum => `b${"\0".repeat(99)}0000644\0${"0000000\0".repeat(2)}${"0".repeat(11)}\0${"0".repeat(11)}\0${sum}${kind}` +
+                `${kind === "2" ? "/etc/passwd" : ""}`.padEnd(100, "\0") + "ustar\x0000".padEnd(255, "\0")
+            const sum = Array.from(head(" ".repeat(8))).reduce((total, char) => total + char.charCodeAt(0), 0)
+            return head(sum.toString(8).padStart(6, "0") + "\0 ") + "\0".repeat(1024)
+        }
+        const send = (uploadId, text) => {
+            const parts = [text.slice(0, 20), text.slice(20)]
+            const out = parts.map((part, i) => attempt(SYNC + "upload#Chunk", {uploadId, offset: i * 20, total: text.length,
+                fileName: "x.bin", chunk: uploadedFile("x.bin", part, "application/octet-stream", true)})).pop()
+            const status = attempt(SYNC + "get#UploadStatus", {uploadId})
+            const taken = status.complete ? attempt(SYNC + "take#Upload", {uploadId}) : {}
+            return {errors: out.errors, found: status.found, complete: status.complete, size: taken.fileSize}
+        }
+        const all = at => ({photo: send("sync-photo-" + at, picture(block("tEXt", "Author\0Pat"))), link: send("sync-link-" + at, tar("2")),
+            file: send("sync-file-" + at, tar("0"))})
+        return withConf("client-sync@upload-min-chunk-bytes", "4", () => ({
+            plain: picture("").length,
+            off: all("off"),
+            on: withConf("resource-facade/uploads@remove-image-metadata", "true", () =>
+                withConf("resource-facade/uploads@refuse-archive-links", "true", () => all("on")))
+        }))
+    },
+    then({plain, off, on}) {
+        off.photo.complete && off.photo.size > plain
+        off.link.complete && off.file.complete
+        on.photo.complete && on.photo.size == plain
+        on.link.errors.includes("it holds links to other files")
+        on.link.found == false
+        on.file.complete && on.file.size == off.file.size
+    }
+})
+
 feature("chat edits and reactions by clientRef happen once; a file in chunks goes to a room", {
     when() {
         ec.user.internalLoginUser(OWNER)

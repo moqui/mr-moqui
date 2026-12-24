@@ -176,6 +176,39 @@
             if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
         });
     };
+    // A link to another site, with webapp@leave-notice on: the browser follows it only once the user, told where it goes, says so.
+    // Another site is any other origin than this page's or the server's own host.
+    qvt.outsideHost = (href, location) => {
+        let url = null;
+        try { url = new URL(href, location.href); } catch (err) { return ""; }
+        const own = (moqui.config && moqui.config.appHost) || "";
+        return /^https?:$/.test(url.protocol) && url.origin !== location.origin && url.hostname !== own ? url.host : "";
+    };
+    let leaveAsking = false;
+    qvt.onOutsideClick = (event) => {
+        if (!moqui.config || !moqui.config.leaveNotice || event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
+        const from = event.target && event.target.closest ? event.target : event.target && event.target.parentElement;
+        const link = from && from.closest ? from.closest("a[href], area[href]") : null;
+        const href = link ? link.getAttribute("href") : "";
+        const host = href ? qvt.outsideHost(href, root.location) : "";
+        // Assist asks itself for a link that carries data, and shows all of its address
+        if (!host || (link.classList && link.classList.contains("m-assist-external-data"))) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (leaveAsking) return;
+        const own = !link.getAttribute("target") || link.getAttribute("target") === "_self";
+        const here = own && event.type === "click" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+        const url = new URL(href, root.location.href).href;
+        const go = () => { if (here) root.location.assign(url); else root.open(url, "_blank", "noopener,noreferrer"); };
+        const labels = moqui.config.labels || {};
+        const note = String(labels.leaveNote || "This link goes to {host}, another site with its own rules for your data.").replace("{host}", () => host);
+        const vm = moqui.webrootVue;
+        if (!vm || !vm.$q || !vm.$q.dialog) { if (root.confirm(note)) go(); return; }
+        leaveAsking = true;
+        vm.$q.dialog({ title: labels.leaveTitle || "Leave this site?", message: note, persistent: true, class: "m-leave-notice",
+            ok: { label: labels.leaveOpen || "Leave", color: "primary", unelevated: true, noCaps: true }, cancel: { label: labels.leaveStay || "Stay", flat: true, noCaps: true } })
+            .onOk(go).onDismiss(() => { leaveAsking = false; });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -10965,6 +10998,8 @@
                 doc.addEventListener("toggle", again, true);
                 doc.addEventListener("load", again, true);
                 doc.addEventListener("click", (event) => this.onFrameClick(event));
+                doc.addEventListener("click", qvt.onOutsideClick, true);
+                doc.addEventListener("auxclick", qvt.onOutsideClick, true);
                 if (this.timers) this.timers.forEach((timer) => root.clearTimeout(timer));
                 this.timers = [100, 400, 1500].map((delay) => root.setTimeout(again, delay));
                 this.$emit("loaded", { height: this.height, blocked: this.blocked });
@@ -14059,6 +14094,8 @@
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
         doc.addEventListener("click", qvt.onRecentAuthClick, true);
+        doc.addEventListener("click", qvt.onOutsideClick, true);
+        doc.addEventListener("auxclick", qvt.onOutsideClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

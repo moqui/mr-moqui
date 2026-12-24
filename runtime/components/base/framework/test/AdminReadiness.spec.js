@@ -498,7 +498,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
             presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
             localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
             media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper"),
-            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan")
+            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan"),
+            keyAges: provider("org.moqui.admin.OperationServices.check#KeyAges", "admin.keyAges")
         }
     },
     then({
@@ -516,7 +517,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         presenter,
         localModels,
         media,
-        malwareScan
+        malwareScan,
+        keyAges
     }) {
         overview == 403
         instanceSetup == 403
@@ -533,6 +535,32 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         localModels == 403
         media == 403
         malwareScan == 403
+        keyAges == 403
+    }
+})
+
+// v5.0.0-13.1.4 (docs/security/proofs/V13-Configuration.md): what warns of a key past its age. That one past it is named is
+// `a_kept_secret_is_past_its_age_by_its_class` (service/key_age_tests.rs); the keys of a test runtime are of today.
+feature("the age of the server's keys is a check, ready while none is past it, and the daily rotation is off as shipped", {
+    when() {
+        const check = days =>
+            withConf("seal@key-rotation-days", days, () =>
+                call("org.moqui.admin.OperationServices.check#KeyAges", {providerKey: "admin.keyAges"})
+            ).checks[0]
+        return {
+            year: check("365"),
+            none: check("0"),
+            setting: ec.factory.getConfValue("seal@rotate-due-keys"),
+            job: call("org.moqui.admin.OperationServices.rotate#DueKeys"),
+            refused: as(users.reader, () => invoke("org.moqui.admin.OperationServices.rotate#DueKeys"))
+        }
+    },
+    then({year, none, setting, job, refused}) {
+        year.state == "ready" && year.checkKey == "admin.keyAges"
+        none.state == "ready" && none.message.startsWith("No age is set")
+        setting == "false"
+        job.rotatedList.length == 0 && job.failedList.length == 0
+        refused.error.length > 0
     }
 })
 
@@ -582,6 +610,40 @@ feature("telemetry readiness summarizes each configured exporter without publish
         assert.equal(telemetryCheck({local: "ready", remote: "waiting"}).state, "unavailable")
         assert.equal(telemetryCheck({local: "ready", remote: "ready"}).state, "ready")
     },
+})
+
+feature("the mails of the account notices are checked: a From address and a relay, unless the notices are off", {
+    when() {
+        const set = fields => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        }
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.accountNoticeMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        const off = withConf("user-facade/account-notices@enabled", "false", state)
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_NOTICE_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_NOTICE_RELAY"})
+        const whole = state()
+        set({fromAddress: ""})
+        return {loaded, off, whole, noFrom: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.accountNoticeMail")}
+    },
+    then({loaded, off, whole, noFrom, registered}) {
+        loaded == "ACCOUNT_NOTICE_MAIL"
+        off == "ready"
+        whole == "ready"
+        noFrom == "ACCOUNT_NOTICE_MAIL"
+        registered == true
+    },
+    cleanup() {
+        const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+        template.setAll({fromAddress: "", emailServerId: "SYSTEM"})
+        template.update()
+    }
 })
 
 feature("the mails of a second factor's recovery are checked: a From address and a relay for each, and an address for the Cancel link", {

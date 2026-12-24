@@ -25,9 +25,11 @@
 //!
 //! - `require#RecentAuth`: the same rule as a refusal, for the services that make or end a credential or a sign-in
 //!   factor of the caller's own account, and for an administrator's action on another account (its password, codes,
-//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]), and for the import
-//!   of a data snapshot, which is also asked of whoever starts its job ([`check_job_start`]) or writes the job
-//!   ([`assert_job_change`]).
+//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]), for the import and the
+//!   export of a data snapshot and a database backup, which are also asked of whoever starts their job
+//!   ([`check_job_start`]) or writes the job ([`assert_job_change`]), and for a data export, a component deploy, a conf edit
+//!   and a grant of access ([`assert_recent_auth`]).
+//! - The SQL Runner and the command line ask when they are opened, not at each run ([`require_opened_tool`]).
 //!
 //! The ChatKeys services refuse a cross-signing reset, a new or deleted key backup and a device revoke without it
 //! (`reauthRequired`); the browser's piece is `js/WebrootReAuth.js` over the `/ReAuth` transitions, and a form refused for
@@ -72,12 +74,119 @@ pub(in crate::service) fn register(
 /// as does a job run whose starter was asked ([`check_job_start`]).
 /// False when refused: the error asking the user to confirm who they are is added and the response carries
 /// [`REAUTH_HEADER`].
-pub(crate) fn require_recent_auth() -> bool {
+#[must_use = "false is a refusal"]
+pub fn require_recent_auth() -> bool {
     let confirmed = recently_confirmed(authz_off());
     if !confirmed {
         add_error(localized(REAUTH_TEXT));
     }
     confirmed
+}
+
+/// [`require_recent_auth`] for a rule of an entity's write, which stops the write (`Security.eecas.xml`). What is
+/// [`Answered`] for passes.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub(crate) fn assert_recent_auth() -> Result<(), LibError> {
+    if recently_confirmed(authz_off() || ANSWERED.with(std::cell::Cell::get)) {
+        return Ok(());
+    }
+    Err(refusal())
+}
+
+/// The same rule for work that disabled authorization for itself, of a person it knows to ask ([`asks_a_person`], asked
+/// before that).
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub fn assert_person_confirmed() -> Result<(), LibError> {
+    if recently_confirmed(false) {
+        return Ok(());
+    }
+    Err(refusal())
+}
+
+fn refusal() -> LibError {
+    crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into()
+}
+
+/// A tool a person opens and then works in: the recent sign-in is asked for when it is opened, not at each run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenedTool {
+    /// The SQL Runner, and whatever else runs a person's SQL (`moqui_tools::sql_service::may_run_sql`).
+    SqlRunner,
+    /// What runs code on the server: the command line, whose `js` does (Moqui Java's Groovy shell), a program of the
+    /// server's machine in the Terminal (a host session, a thread terminal), and code a mapping holds.
+    Shell,
+}
+
+impl OpenedTool {
+    fn stamp(self) -> &'static str {
+        match self {
+            Self::SqlRunner => crate::user::OPENED_SQL,
+            Self::Shell => crate::user::OPENED_SHELL,
+        }
+    }
+
+    /// Whether the session's user opened it after a recent sign-in and has used it in the last hour, which this use
+    /// makes longer. Never by a login that is no person's sign-in: the session holds it as it holds the sign-in's time.
+    #[must_use]
+    pub fn is_open(self) -> bool {
+        crate::user::tool_opened(self.stamp())
+    }
+
+    /// Whether a run would ask nothing now: it is open, or the sign-in is recent. For a page that shows a form for the sign-in;
+    /// it opens nothing.
+    #[must_use]
+    pub fn needs_no_sign_in(self) -> bool {
+        self.is_answered() || is_confirmed()
+    }
+
+    /// Whether a run asks nobody: the caller answers for it, the person has the tool open, or its SQL is [`SavedSql`].
+    fn is_answered(self) -> bool {
+        authz_off() || (self == Self::SqlRunner && SAVED_SQL.with(std::cell::Cell::get)) || self.is_open()
+    }
+
+    /// The caller asked for the recent sign-in: the tool is open for the session's user.
+    pub fn open(self) {
+        crate::user::note_tool_opened(self.stamp());
+    }
+}
+
+/// The rule of a run in a tool, from its page or by any other call: the session opened it ([`OpenedTool::is_open`]), or
+/// its sign-in is recent, which opens it. A caller that disabled authorization passes, as at [`require_recent_auth`], and
+/// a refusal is that one's.
+#[must_use = "false is a refusal"]
+pub fn require_opened_tool(tool: OpenedTool) -> bool {
+    let opened = assert_opened_tool(tool).is_ok();
+    if !opened {
+        add_error(localized(REAUTH_TEXT));
+    }
+    opened
+}
+
+/// [`require_opened_tool`] with its refusal returned, for work that ends there.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub fn assert_opened_tool(tool: OpenedTool) -> Result<(), LibError> {
+    if tool.is_answered() {
+        return Ok(());
+    }
+    assert_person_confirmed()?;
+    tool.open();
+    Ok(())
+}
+
+/// Whether the caller is one these rules ask, for a service that turns authorization on or off for its own run before it
+/// knows what it is asked for.
+#[must_use]
+pub fn asks_a_person() -> bool {
+    !authz_off()
 }
 
 /// Whether the caller disabled authorization. A command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing
@@ -96,18 +205,69 @@ fn recently_confirmed(answered: bool) -> bool {
     if answered || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
-    crate::web::set_header(REAUTH_HEADER, Some("required"));
+    ask_for_sign_in();
     false
+}
+
+/// Says in the answer that a recent sign-in would do ([`REAUTH_HEADER`]): for a refusal of a rule that takes more than the
+/// session's sign-in (a terminal's, which takes a ticket too).
+pub fn ask_for_sign_in() {
+    crate::web::set_header(REAUTH_HEADER, Some("required"));
+}
+
+/// Whether the caller has a recent sign-in, for a call it waits for on another thread.
+pub(super) fn is_confirmed() -> bool {
+    START_CONFIRMED.with(std::cell::Cell::get) || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000)
 }
 
 thread_local! {
     /// The job run on this thread was started by a person who was asked and had a recent sign-in ([`check_job_start`]).
     static START_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Nobody is to be asked for what is written on this thread ([`Answered`]).
+    static ANSWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The SQL read on this thread is a saved document's ([`SavedSql`]).
+    static SAVED_SQL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A job run's answer from its start, for the service it runs: a worker has no session to have signed in. Also the restore
-/// of a snapshot, which asked before it began, for the jobs among its records ([`assert_job_change`]). Puts back the one
-/// before when dropped (an inline run is on its starter's thread).
+/// While this is held, the SQL read on this thread asks nobody ([`OpenedTool::SqlRunner`]): it is a saved document's, which was
+/// asked about when it was saved, read in a sign-in the server makes as its owner or a recipient (a schedule's run). The
+/// permission to run SQL is that user's own and is checked as ever. Puts back the one before when dropped.
+pub struct SavedSql(bool);
+
+impl SavedSql {
+    #[must_use = "the answer ends when it is dropped"]
+    pub fn enter() -> Self {
+        Self(SAVED_SQL.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for SavedSql {
+    fn drop(&mut self) {
+        SAVED_SQL.with(|slot| slot.set(self.0));
+    }
+}
+
+/// While this is held [`assert_recent_auth`] asks nobody: a rule gives what is written, not the person whose request it is
+/// part of (an account's groups at a hire, or at the invitation a person accepts), or that person was asked as the work
+/// began. Puts back the one before when dropped.
+pub struct Answered(bool);
+
+impl Answered {
+    #[must_use = "the answer ends when it is dropped"]
+    pub fn enter() -> Self {
+        Self(ANSWERED.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for Answered {
+    fn drop(&mut self) {
+        ANSWERED.with(|slot| slot.set(self.0));
+    }
+}
+
+/// A job run's answer from its start, for the service it runs, or a call's from the caller who waits for it: a worker has
+/// no session to have signed in. Also the restore of a snapshot, which asked before it began, for the jobs among its
+/// records ([`assert_job_change`]). Puts back the one before when dropped (an inline run is on its starter's thread).
 pub(crate) struct StartConfirmed(bool);
 
 impl StartConfirmed {
@@ -124,22 +284,46 @@ impl Drop for StartConfirmed {
 
 /// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
 /// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
-/// entity, by itself and between dropping the foreign keys and making them. Another job whose service calls one of these
-/// is refused there when a person started it.
+/// entity, by itself and between dropping the foreign keys and making them; its export and a database backup, which take
+/// every record. A component names its own in the conf (`user-facade` `authz` `recent-auth-job`). Another job whose service
+/// calls one of these is refused there when a person started it.
 const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
     ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
     (
         "moqui.tools.DatabaseLoadServices.run#LoadWrap",
         Some(("loadKind", "snapshot")),
     ),
+    ("org.moqui.impl.EntityServices.export#EntityDataSnapshot", None),
+    (super::backup::SERVICE_NAME, None),
 ];
 
-/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`].
+/// Whether `service`, by its whole name, is one a component names in the conf.
+fn is_asked_by_conf(service: &str) -> bool {
+    ExecutionContext::with_current(|ec| ec.factory().authz_names("recent-auth-job"))
+        .unwrap_or_default()
+        .iter()
+        .any(|name| super::call::whole_name(name) == service)
+}
+
+/// The names of the conf's `recent-auth-job` elements that are no service's: a job of the one that was meant asks nobody.
+/// The start of the server logs each.
+#[must_use]
+pub fn undefined_recent_auth_jobs() -> Vec<String> {
+    ExecutionContext::with_current(|ec| ec.factory().authz_names("recent-auth-job"))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| !super::call::is_service_defined(name, None))
+        .collect()
+}
+
+/// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`] or of a
+/// component's ([`is_asked_by_conf`]).
 fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {
     let service = super::call::whole_name(service);
-    ASKED_AT_JOB_START.iter().any(|(name, only)| {
-        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
-    })
+    is_asked_by_conf(&service)
+        || ASKED_AT_JOB_START.iter().any(|(name, only)| {
+            *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter).trim() == value)
+        })
 }
 
 /// Whether the job `job_name` runs a service of [`ASKED_AT_JOB_START`], as it is stored or as a write leaves it: with
@@ -171,7 +355,7 @@ pub(crate) fn job_asks(
         .into_iter()
         .filter(|service| {
             let service = super::call::whole_name(service);
-            ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
+            is_asked_by_conf(&service) || ASKED_AT_JOB_START.iter().any(|(name, _)| *name == service)
         })
         .collect();
     if services.is_empty() {
@@ -198,8 +382,8 @@ pub(crate) fn job_asks(
         .any(|service| asked_at_start(service, &before) || asked_at_start(service, &after)))
 }
 
-/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `SnapshotImportJob*`, whatever screen,
-/// tool or service writes it): a person who makes, changes or removes one that imports a snapshot is asked for the recent
+/// The rule of a write of a job or of one of its parameters (`Security.eecas.xml` `RecentAuthJob*`, whatever screen, tool or
+/// service writes it): a person who makes, changes or removes one of [`ASKED_AT_JOB_START`] is asked for the recent
 /// sign-in its start asks for ([`check_job_start`]), as the schedule then runs it with nobody to ask. Authorization off
 /// does not answer for a signed-in person, as at the start; with nobody signed in (a seed or install load, the server's own
 /// writes) nobody is asked. The arguments are [`job_asks`]'s.
@@ -219,7 +403,7 @@ pub(crate) fn assert_job_change(
     {
         return Ok(());
     }
-    Err(crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into())
+    Err(refusal())
 }
 
 /// Ask the person who starts a job of `service` (however its row writes the name) with `parameters` for the recent sign-in

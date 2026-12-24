@@ -39,12 +39,16 @@ const AT_ENTITY: &str = "AT_ENTITY";
 const MEMBERSHIP: &str = "moqui.security.UserGroupMember";
 
 /// Bumped when authorization tables change, to refresh membership, tarpit and filter caches.
-/// The authorization-check list itself follows Java's current-user lifetime.
 static AUTHZ_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Moved with [`AUTHZ_GENERATION`] when the memberships themselves may have changed: the checks kept across the write
-/// then need the new dates ([`note_written_boundaries`]).
+/// are then of other groups, or need the new dates ([`note_written_memberships`]).
 static MEMBERSHIP_WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Moved with [`AUTHZ_GENERATION`] when the rows of the checks themselves may have changed (`ArtifactAuthz` and the
+/// members of an artifact group): a user's kept checks are then read again, in work already under way too (ASVS 8.3.2),
+/// where Java keeps them until the user's login ends.
+static CHECK_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// The entity facade's entity-changed notice calls this: for a write here, a cluster peer's invalidation, and a
 /// whole-cache clear (`None`, every entity). Only the authorization tables, the entity filter tables among them, change
@@ -55,16 +59,17 @@ static MEMBERSHIP_WRITES: AtomicU64 = AtomicU64::new(0);
 /// rollback then undid, and must not keep them.
 pub(crate) fn note_entity_write(entity_name: Option<&str>) {
     let Some(entity_name) = entity_name else {
+        bump_checks();
         bump_memberships();
         return;
     };
     if !is_authz_entity(entity_name) {
         return;
     }
-    let bump_generation = if entity_name == MEMBERSHIP {
-        bump_memberships
-    } else {
-        bump_generation
+    let bump_generation = match entity_name {
+        MEMBERSHIP => bump_memberships,
+        "moqui.security.ArtifactAuthz" | "moqui.security.ArtifactGroupMember" => bump_checks,
+        _ => bump_generation,
     };
     bump_generation();
     let tx = ExecutionContext::with_current(|ec| ec.factory().entity())
@@ -93,11 +98,18 @@ pub(crate) fn is_authz_entity(entity_name: &str) -> bool {
             | "moqui.security.ArtifactAuthzFilter"
             | "moqui.security.EntityFilterSet"
             | "moqui.security.EntityFilter"
+            // the groups' address lists (`login.rs` `GroupLists`)
+            | "moqui.security.UserGroup"
     )
 }
 
 fn bump_memberships() {
     MEMBERSHIP_WRITES.fetch_add(1, Ordering::SeqCst);
+    bump_generation();
+}
+
+fn bump_checks() {
+    CHECK_WRITES.fetch_add(1, Ordering::SeqCst);
     bump_generation();
 }
 
@@ -1089,31 +1101,37 @@ pub(super) fn generation() -> u64 {
     AUTHZ_GENERATION.load(Ordering::SeqCst)
 }
 
-/// Refresh generation-bound caches, retaining Java's current-user authorization-check list. A write leaves that list
-/// as it was; a membership that started or ended by its own dates does not ([`AuthzCache::pass_boundary`]).
+/// Refresh generation-bound caches. The user's checks are read again only after a write to their own rows
+/// ([`CHECK_WRITES`]), after one to the memberships that changes the user's groups ([`note_written_memberships`]), or once a
+/// membership started or ended by its own dates ([`AuthzCache::pass_boundary`]); any other write leaves them.
 fn with_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
+    // the checks' count first: a write that moves both between the two reads leaves the generation to move once more
+    let check_writes = CHECK_WRITES.load(Ordering::SeqCst);
     let now = generation();
     with_session(|session| {
         let cache = &mut session.authz;
         cache.pass_boundary();
         if cache.generation != now {
-            // Java retains the current UserInfo's authorization list across entity writes.
-            // Login/logout reset it with the rest of the user's state.
             cache.generation = now;
             cache.groups = None;
             cache.tarpit.clear();
+        }
+        if cache.check_writes != check_writes {
+            cache.check_writes = check_writes;
+            cache.checks = None;
+            cache.unnarrowed = None;
         }
         body(cache)
     })
 }
 
-/// What a write to an authorization table does to a kept read.
+/// Which writes to the authorization tables drop a kept read. One a write overlapped is returned but not kept.
 #[derive(Clone, Copy, PartialEq)]
 enum Across {
-    /// The read is dropped, and one the write overlapped is returned but not kept.
+    /// Any of them.
     Write,
-    /// The read stays for the user's login, as Java's authorization list does.
-    Login,
+    /// One to the rows of the checks themselves ([`CHECK_WRITES`]).
+    CheckWrite,
 }
 
 /// How often a read is made again when a membership started or ended while it ran. Each one is a boundary of the user's
@@ -1121,7 +1139,7 @@ enum Across {
 const BOUNDARY_READS: usize = 3;
 
 /// What `read` finds in the session's cache, or else what `load` returns, kept by `store` unless something moved since
-/// the load began: for [`Across::Write`] the generation, and for both a membership that started or ended. Such a load
+/// the load began: what `across` names, and a membership that started or ended. Such a load
 /// read the memberships of before, and its boundary is already passed, so kept it would never be dropped. It is made
 /// again, and not kept if that goes on.
 fn cached<T: Clone>(
@@ -1132,14 +1150,18 @@ fn cached<T: Clone>(
 ) -> Result<T, Error> {
     let mut tries = 1;
     loop {
-        let (generation, passed, found) = with_cache(|cache| (cache.generation, cache.boundaries_passed, read(cache)));
+        let moved = |cache: &AuthzCache| match across {
+            Across::Write => cache.generation,
+            Across::CheckWrite => cache.check_writes,
+        };
+        let (written, passed, found) = with_cache(|cache| (moved(cache), cache.boundaries_passed, read(cache)));
         if let Some(found) = found {
             return Ok(found);
         }
         let value = load()?;
         let current = with_cache(|cache| {
             let current = cache.boundaries_passed == passed;
-            if current && (across == Across::Login || cache.generation == generation) {
+            if current && moved(cache) == written {
                 store(cache, value.clone());
             }
             current
@@ -1151,11 +1173,13 @@ fn cached<T: Clone>(
     }
 }
 
-/// Note the dates of the memberships again when one was written since they were last read and the user's checks are
-/// kept across that write: a start or end it set for later takes effect then, though the write itself leaves the checks
-/// as they were. A date already passed at this check counts as the write's own change, since the row does not say
-/// whether it was set for later. A failed read is logged and made again at the next check, which would have made none before the write.
-fn note_written_boundaries(facade: &EntityFacade) {
+/// Read the memberships again when one was written since they were last read and the user's checks are kept: when the
+/// user's groups are not those the checks were read for any more, the checks go, so a membership ended or given takes
+/// effect in work already under way (ASVS 8.3.2); a start or end the write set for later takes effect then. The groups
+/// are compared whoever read them: a service's, screen's or REST call's own look at them (its tarpit) comes before its
+/// check, and leaves nothing to read here. A write of another user's membership costs one read and leaves the checks. A
+/// failed read is logged and made again at the next check, which would have made none before the write.
+fn note_written_memberships(facade: &EntityFacade) {
     let stale = with_cache(|cache| {
         let kept = cache.checks.is_some() || cache.unnarrowed.is_some();
         let writes = MEMBERSHIP_WRITES.load(Ordering::SeqCst);
@@ -1163,9 +1187,24 @@ fn note_written_boundaries(facade: &EntityFacade) {
     });
     if stale {
         if let Err(err) = load_user_groups(facade) {
-            tracing::warn!(error = %err, "could not read the dates of the user's group memberships");
+            tracing::warn!(error = %err, "could not read the user's group memberships again");
         }
     }
+    with_session(|session| {
+        let cache = &mut session.authz;
+        let (Some(checked), Some(read)) = (&cache.checked_groups, &cache.groups_read) else {
+            return;
+        };
+        if Arc::ptr_eq(checked, read) {
+            return;
+        }
+        if checked != read {
+            cache.checks = None;
+            cache.unnarrowed = None;
+        }
+        // compared once for each read
+        cache.checked_groups = Some(Arc::clone(read));
+    });
 }
 
 /// The current user's groups, `ALL_USERS` included, as `ec.user.userGroupIdSet`.
@@ -1219,11 +1258,13 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
     }
     // Noted even when the groups are not kept (a write overlapped the read), since checks read for them may be. An
     // earlier one noted before stays: checks kept across a write were read under it.
+    let groups = Arc::new(groups);
     with_session(|session| {
         session.authz.note_boundaries(dates);
         session.authz.memberships_read = Some(writes);
+        session.authz.groups_read = Some(Arc::clone(&groups));
     });
-    Ok(Arc::new(groups))
+    Ok(groups)
 }
 
 /// The user's checks as every decision reads them: narrowed by what the user turned off for agents, when a run set it
@@ -1231,9 +1272,9 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
 /// group and keeps every deny, so it never widens what the user may do. A withheld group's record with an
 /// authorization service is kept, since the service may answer deny; [`decide`] counts it only as a deny.
 fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    note_written_boundaries(facade);
+    note_written_memberships(facade);
     cached(
-        Across::Login,
+        Across::CheckWrite,
         |cache| cache.checks.clone(),
         || {
             // The user's full checks are kept beside the narrowed ones: lifting the narrowing for a while
@@ -1269,18 +1310,20 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
 
 /// The user's checks without the narrowing: what a refusal is compared with to name what the user turned off.
 fn unnarrowed_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    note_written_boundaries(facade);
+    note_written_memberships(facade);
     cached(
-        Across::Login,
+        Across::CheckWrite,
         |cache| cache.unnarrowed.clone(),
         || load_user_checks(facade),
         |cache, checks| cache.unnarrowed = Some(checks),
     )
 }
 
-/// One `ArtifactAuthzCheckView` read per group, as Java's `getArtifactAuthzCheckList`.
+/// One `ArtifactAuthzCheckView` read per group, as Java's `getArtifactAuthzCheckList`. The groups are noted with the
+/// checks ([`note_written_memberships`]).
 fn load_user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
     let groups = user_groups(facade)?;
+    with_session(|session| session.authz.checked_groups = Some(Arc::clone(&groups)));
     let ordered: Vec<&String> = groups.iter().collect();
     load_group_checks(facade, ordered)
 }

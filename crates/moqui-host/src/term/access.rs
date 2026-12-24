@@ -15,10 +15,12 @@
 //! Who may open a command or host session, and from where (plans/archive/Terminal-Fancy.md §8). They are for a dev
 //! instance (`instance@purpose` dev) and a user with the kind's permission: `SSH_SHELL` for the command line,
 //! `TERMINAL_HOST` for a program on the server's operating system (D6). From the server's own machine (a loopback peer,
-//! no forwarding header, the server's own loopback origin; or the Desktop app's node in process) nothing more is asked.
-//! From anywhere else `terminal` `remote` must be on, the request secure, and the user's sign-in recent (D7). Both are
-//! asked when a session is opened and when one is attached. A command or host session takes only the server's own
-//! origin, whatever `allow-origins` says. A refusal tells nothing of why but a sign-in that is not recent.
+//! no forwarding header, the server's own loopback origin; or the Desktop app's node in process) nothing more is asked
+//! of the place. From anywhere else `terminal` `remote` must be on, the request secure, and the user's sign-in recent
+//! (D7). Both are asked when a session is opened and when one is attached. A command line, a host session and a thread
+//! terminal also ask a browser for a sign-in in the last five minutes when they are opened, on this machine too
+//! ([`check_opened`]). They take only the server's own origin, whatever `allow-origins` says. A refusal tells nothing of
+//! why but a sign-in that is not recent.
 
 use std::net::IpAddr;
 
@@ -34,6 +36,8 @@ pub(crate) const COMMAND_PERMISSION: &str = "SSH_SHELL";
 /// The permission of host sessions.
 pub(crate) const HOST_PERMISSION: &str = "TERMINAL_HOST";
 const REMOTE_REAUTH_MINUTES: usize = 60;
+/// How recent the sign-in is that opens a command line, a host session or a thread terminal, as `require#RecentAuth`'s.
+const OPENING_MILLIS: i64 = 5 * 60_000;
 
 /// Where a request came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,6 +340,44 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
     Ok(())
 }
 
+/// Whether `username` may go on with an open session of `kind`, asked at each [`crate::recheck`]: the kind is still switched on, and the user still holds
+/// its permission and an open account (ASVS 8.3.2). For a request worker, with nobody signed in.
+///
+/// # Errors
+///
+/// Returns a storage error, which a caller does not take for a change.
+pub(crate) fn still_open_to(
+    factory: &ExecutionContextFactory,
+    kind: Kind,
+    username: &str,
+) -> Result<bool, moqui_core::context::Error> {
+    let _authz =
+        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+    let facade = factory
+        .entity()
+        .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?;
+    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
+        return Ok(false);
+    };
+    let user_id = account
+        .get("userId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    if moqui_core::user::user_account_closed(&user_id)? {
+        return Ok(false);
+    }
+    // a permission that could not be read is an error of this check, not one the user lacks
+    let failed = std::cell::Cell::new(None);
+    let permitted = |permission: &str| {
+        moqui_core::user::user_has_permission(&user_id, permission).unwrap_or_else(|err| {
+            failed.set(Some(err));
+            false
+        })
+    };
+    let open = open_to(Switches::of(factory), kind, &permitted).is_ok();
+    failed.take().map_or(Ok(open), Err)
+}
+
 /// May a chat command run one of the command line's commands (plans/archive/Chat-Mesh.md §4.5)? The prompt's own gates
 /// for the user: a build with the dev tools, `terminal@command-line` on, and `SSH_SHELL`. [`check`]'s place and origin
 /// rules are asked of the request the message was sent in, when it is sent (`command::chat`'s `place`), since the line
@@ -376,6 +418,24 @@ pub(crate) fn check(
             Ok(())
         }
     }
+}
+
+/// The rule of what runs code on the server (the command line's `js`, Moqui Java's Groovy shell; a host session's or a
+/// thread terminal's program), after [`check`]: the web session that opens one, attaches to it, types into it or sends it
+/// a line by chat has opened one after a recent sign-in, or its sign-in is recent, which opens them
+/// (docs/security/Recent-Auth.md). They stay open while one is used, so a person at work is not asked again. An SSH
+/// connection's own sign-in opened its command line and what that runs, and the Desktop app's node in process is its
+/// user's own program: neither is asked. `recent` is [`check`]'s.
+pub(crate) fn check_opened(kind: Kind, facts: &Facts, recent: &dyn Fn(i64) -> bool) -> Result<(), Refusal> {
+    let shell = moqui_core::service::OpenedTool::Shell;
+    if kind == Kind::Apps || facts.ssh || facts.via == RequestVia::InProcess || shell.is_open() {
+        return Ok(());
+    }
+    if !recent(OPENING_MILLIS) {
+        return Err(Refusal::ReauthRequired);
+    }
+    shell.open();
+    Ok(())
 }
 
 #[cfg(test)]

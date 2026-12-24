@@ -183,7 +183,7 @@ const HOST_CONFIG_ENTITY_KEYS: &[&str] = &[
 /// service jobs, their parameters and their users, which the job runner calls with authorization off as the service a row
 /// names, so a generic write would schedule any service, with any parameters, as any of its users (SEC-TLS-85). System ›
 /// Operations, ETL's Schedule and the services that keep their own jobs write them through their own calls. And the grid
-/// views and saved queries, which may hold SQL another user runs (SEC-TLS-100), and the deployed components, whose
+/// views, saved queries and report definitions, which may hold SQL another user runs (SEC-TLS-100), and the deployed components, whose
 /// location a removal moves aside (SEC-TLS-104).
 const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "entityauditlog",
@@ -259,6 +259,9 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     // generic write would plant SQL in a shared or another user's row (SEC-TLS-100)
     "gridview",
     "savedquery",
+    // a workbook's sheets may hold SQL too, which a schedule or a reader runs later: store#ReportDefinition asks who saves it
+    // for the right to run SQL and a recent sign-in
+    "reportdefinition",
     // a deployed component's location is the directory remove#Component moves aside and a deploy stages beside; only
     // the deploy services write it and its attestation and history (SEC-TLS-104)
     "deployedcomponent",
@@ -1068,6 +1071,7 @@ mod tests {
             // SEC-TLS-100: SQL planted in a shared or another user's view or query; SEC-TLS-104: a component's directory
             "moqui.database.GridView",
             "moqui.database.SavedQuery",
+            "moqui.report.ReportDefinition",
             "moqui.server.DeployedComponent",
             "moqui.server.DeployedComponentAttestation",
             "moqui.server.DeployedComponentHistory",

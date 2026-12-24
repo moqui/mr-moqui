@@ -343,9 +343,10 @@ function push(share, userIds, message) {
 function namesOf(userIds) {
     const names = {}
     if (!userIds.length) return names
+    const {zoneOf} = ec.resource.script("component://framework/service/org/moqui/impl/AccountFields.js")
     const accounts = find(ACCOUNT).condition("userId", "in", userIds).selectField("userId,userFullName,username,timeZone").list()
     for (const row of accounts)
-        names[row.userId] = {name: row.userFullName || row.username || row.userId, timeZone: row.timeZone || null}
+        names[row.userId] = {name: row.userFullName || row.username || row.userId, timeZone: zoneOf(row)}
     return names
 }
 

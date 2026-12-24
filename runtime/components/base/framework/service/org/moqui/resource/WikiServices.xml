@@ -1489,13 +1489,12 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 // one the malware scan refuses, when the server has a scanner, stays a link; once the scanner does not answer,
                 // so do those after it
-                const scans = found.length && ec.factory.getConfValue('resource-facade/malware-scan@address')
-                const scanned = scans ? Array.from(ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({
-                    fileList: found.map(({filename, bytes}) => ({content: bytes, fileName: filename})), place: 'an image of a page kept in the wiki'
-                }).call()?.resultList || []) : []
-                found.forEach(({written, filename, bytes}, index) => {
-                    if (scans && (!scanned[index] || scanned[index].message)) return
-                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
+                const given = found.map(({filename, bytes}) => ({content: bytes, fileName: filename}))
+                const answers = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
+                        .answers(given, 'an image of a page kept in the wiki')
+                found.forEach(({written, filename}, index) => {
+                    if (answers[index].message) return
+                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes: given[index].content})
                     markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
                 })
             ]]></script>

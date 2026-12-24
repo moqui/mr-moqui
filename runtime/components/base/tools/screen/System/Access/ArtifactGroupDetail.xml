@@ -78,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="delete#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <entity-find-one entity-name="moqui.security.ArtifactGroup" value-field="artifactGroup"/>
@@ -90,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
             <econdition field-name="artifactGroupId"/><order-by field-name="userGroupId"/></entity-find>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <!-- hemp: tools:outline/AccessGroups#enlwc -->
         <form-single name="ArtifactGroupForm" map="artifactGroup" transition="updateArtifactGroup">
             <field name="artifactGroupId"><default-field><display/></default-field></field>
@@ -102,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-toolbar>
                 <container-dialog id="AddMemberDialog" button-text="Add Any Artifact/Pattern">
                     <!-- hemp: tools:outline/AccessGroups#enlwc -->
-                    <form-single name="CreateArtifactGroupMember" transition="createArtifactGroupMember">
+                    <form-single name="CreateArtifactGroupMember" transition="createArtifactGroupMember" recent-auth="true">
                         <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                         <field name="artifactTypeEnumId"><default-field title="Artifact Type">
                             <drop-down>
@@ -130,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar>
             <box-body>
                 <!-- hemp: tools:outline/AccessGroups#enlwc -->
-                <form-list name="ArtifactGroupMemberList" list="memberList" transition="updateArtifactGroupMember">
+                <form-list name="ArtifactGroupMemberList" list="memberList" transition="updateArtifactGroupMember" recent-auth="true">
                     <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                     <field name="artifactTypeEnumId"><default-field title="Artifact Type">
                         <display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
@@ -156,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-toolbar>
                 <container-dialog id="AddAuthzDialog" button-text="Add Authorization">
                     <!-- hemp: tools:outline/AccessGroups#enlwc -->
-                    <form-single name="CreateArtifactAuthz" transition="createArtifactAuthz">
+                    <form-single name="CreateArtifactAuthz" transition="createArtifactAuthz" recent-auth="true">
                         <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="User Group">
                             <drop-down>
@@ -191,7 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar>
             <box-body>
                 <!-- hemp: tools:outline/AccessGroups#enlwc -->
-                <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz">
+                <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz" recent-auth="true">
                     <row-actions>
                         <entity-find entity-name="moqui.security.ArtifactAuthzFilterAndSet" list="entityFilterSetList">
                             <econdition field-name="artifactAuthzId"/></entity-find>

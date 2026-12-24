@@ -460,7 +460,9 @@ is the page.
   site extension and seed data file, a `.qvue` screen's XML) that its tab saves with it.
 - **Save** writes the file, reloads what it defines, checks it, and reports what it reloaded and its problems. A file
   changed on disk since it was opened opens Compare: keep mine, or take the disk's. Unsaved text is kept in the browser
-  (IndexedDB) by root and path and offered back when the file is opened again.
+  (IndexedDB) by root and path and offered back when the file is opened again. Conf (a file of `runtime/conf`, a
+  `MoquiConf.xml`) asks for a [recent sign-in](../security/Recent-Auth.md) first, as System › Conf does; an agent's change
+  set with conf in it asks who approves it.
 - **Go to file** (Mod+P), **Go to artifact** (Mod+Shift+O) and **Search in files** (Mod+Shift+F). In the editor F12 or
   Mod+click goes to a definition and Shift+F12 lists the references.
 - **Search in files** takes text or a regular expression (the Rust `regex` dialect, over each file's whole text, so

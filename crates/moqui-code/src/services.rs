@@ -128,7 +128,7 @@ fn get_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 /// `SettingsServices.update#Settings`: a `patch` map of names to values; `Null` restores a default. Server settings
-/// and policies need `AgentCodeAdmin`.
+/// and policies need `AgentCodeAdmin` and a recent sign-in, as every setting of the instance does (the user's own do not).
 fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let kind = text(parameters, "kind").unwrap_or_else(|| "client".into());
     let permission = if kind == "client" {
@@ -144,6 +144,10 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("patch is a map of setting names to values");
         return Ok(BTreeMap::new());
     };
+    // here and not only by the entity's rule: a default is restored with authorization off
+    if matches!(kind.as_str(), "server" | "policy") && !moqui_core::service::require_recent_auth() {
+        return Ok(BTreeMap::new());
+    }
     let written = match kind.as_str() {
         "client" => settings::set_client(patch),
         "server" | "policy" => crate::support::in_tx(facade, settings::PREFERENCE, || {

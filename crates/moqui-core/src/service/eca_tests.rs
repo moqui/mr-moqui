@@ -432,6 +432,87 @@ fn the_security_checks_run_on_each_engine() {
     }
 }
 
+/// The schedule runs a job with nobody signed in and asks nothing, of an operation that asks a person too, so a person is
+/// asked as they point a job at a service or give it a parameter (`Security.eecas.xml` `RecentAuthJob*`). Refused, it runs
+/// what it ran. (Each way of writing one: the tools component's `SnapshotJobChange.spec.js`.)
+#[test]
+fn the_schedule_does_what_a_person_was_asked_about() {
+    const JOB: &str = "moqui.service.job.ServiceJob";
+    const SETTING: &str = "moqui.server.InstancePreference";
+    let (facade, context, _runtime) = boot_security();
+    let _entered = context.enter();
+    let _web = crate::web::install(std::collections::BTreeMap::new());
+    {
+        let _authz = context.disable_authz();
+        seed_entity_allow(&facade);
+        seed_user(&facade, "plain", "Secret-12");
+        create_row(
+            &facade,
+            "moqui.server.InstanceSetting",
+            &[("settingKey", "spec.job"), ("title", "Spec")],
+        );
+        let noop = [
+            ("jobName", "NIGHTLY"),
+            ("serviceName", "org.moqui.impl.BasicServices.noop"),
+            ("cronExpression", "* * * * * *"),
+            ("paused", "N"),
+        ];
+        create_row(&facade, JOB, &noop);
+    }
+    // the job made one that writes a setting, by a person who signed in that many minutes ago: whether each write was taken
+    let point_at_a_setting = |minutes: i64| {
+        // not by the password, whose own time is later and would stay
+        crate::user::session::reset_session();
+        crate::user::internal_login_user("plain").expect("login");
+        crate::user::note_recent_auth_at("U1", crate::user::now_millis() - minutes * 60_000);
+        let mut job = facade.make_value(JOB).unwrap();
+        job.set("jobName", Value::string("NIGHTLY"));
+        job.set("serviceName", Value::string(format!("create#{SETTING}")));
+        let mut written = vec![job.update(&facade).is_ok()];
+        for (name, value) in [("settingKey", "spec.job"), ("preferenceValue", "by the job")] {
+            let mut parameter = facade.make_value("moqui.service.job.ServiceJobParameter").unwrap();
+            parameter.set("jobName", Value::string("NIGHTLY"));
+            parameter.set("parameterName", Value::string(name));
+            parameter.set("parameterValue", Value::string(value));
+            written.push(parameter.create(&facade).is_ok());
+        }
+        context.message().clear();
+        written
+    };
+    assert_eq!(point_at_a_setting(6), [false; 3]);
+    assert_eq!(point_at_a_setting(1), [true; 3]);
+    crate::user::logout().unwrap();
+    let _authz = context.disable_authz();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let pass = context.factory().service_pools().tick();
+        let found = facade
+            .find(SETTING)
+            .unwrap()
+            .use_cache(false)
+            .eq("settingKey", Value::string("spec.job"))
+            .one()
+            .unwrap();
+        if let Some(row) = found {
+            assert_eq!(text(&row, "preferenceValue"), "by the job");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the schedule did not run the job as it was changed: {pass:?}, {:?}",
+            facade
+                .find("moqui.service.job.ServiceJobRun")
+                .unwrap()
+                .list()
+                .unwrap()
+                .iter()
+                .map(|run| text(run, "errors"))
+                .collect::<Vec<_>>()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn a_group_and_a_permission_a_conf_adds_by_element_are_guarded_beside_the_defaults() {
     let (facade, context, _runtime) = boot_security_with_conf(Some(

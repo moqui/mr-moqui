@@ -201,7 +201,7 @@ along with this software (see the LICENSE.md file). If not, see
 module.exports = {
     data() {
         return {
-            db: '', databases: [], backend: '', canRun: true, canAdmin: false, codeReady: false, sqlText: '', schema: null, tableEntities: {},
+            db: '', databases: [], backend: '', canRun: true, opened: false, canAdmin: false, codeReady: false, sqlText: '', schema: null, tableEntities: {},
             limit: 500, allowChanges: false, eachOnOwn: false, insertTable: '', parameterValues: {}, running: false, fetching: false, runId: '', results: [], tab: 0,
             selectionText: '', cursor: 0, confirmOpen: false, confirm: {}, typedName: '', pending: null, planOpen: false, plan: {},
             historyOpen: false, history: [], savedQueries: [], saveOpen: false, saveDescription: '', saveShared: false, savedQueryId: null
@@ -235,7 +235,7 @@ module.exports = {
         siblingUrl(name) { return this.$root.linkBasePath + '/' + this.$root.currentPathList.slice(0, -1).concat([name]).join('/'); },
         // a transition's JSON, its errors shown; resolves to null when it failed
         call(name, method, params) {
-            return moqui.request(this.url(name), { method: method || 'GET', params: Object.assign({ db: this.db }, params || {}) }).then((result) => {
+            return moqui.request(this.url(name), { method: method || 'GET', reauth: true, params: Object.assign({ db: this.db }, params || {}) }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 return json;
@@ -246,6 +246,9 @@ module.exports = {
                 if (!info) return;
                 this.db = info.db; this.databases = info.databases || []; this.backend = info.backend || '';
                 this.canRun = info.canRun !== false; this.canAdmin = !!info.canAdmin;
+                // the runner is opened once, as the page is: a sign-in that is not recent is asked for here, not at a run
+                // (docs/security/Recent-Auth.md); a run asks when this was cancelled
+                if (this.canRun && !this.opened) this.call('open', 'POST').then((out) => { this.opened = !!(out && out.opened); });
                 this.loadCatalog();
                 this.openFromParameters();
             });

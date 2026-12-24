@@ -170,10 +170,10 @@ the user services call.
 | `logoutLocal()` | Ends this context's login only (Java's `logoutLocal`), writing nothing to the account: the end of a job's `internalLoginUser`, so the person's own sessions go on; true unless it failed |
 | `getLoginKey(expireHours)` | A new login key (an API key) of the signed-in user; an error with nobody signed in |
 | `passwordRules` | The password policy of the conf: `{minLength, minDigits, minOthers}` |
-| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, sentCodeMinutes, sentCodesPerHour, phoneCodes}` |
+| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, adminResetOnly, sentCodeMinutes, sentCodesPerHour, phoneCodes}` |
 | `hashPassword(password)` | A new argon2 password hash |
 | `passwordsMatch(plain, stored, hashType, salt, base64)` | Whether the plain text matches a stored hash, argon2 or a legacy digest; an empty stored hash never matches |
-| `checkOldPassword(userId, oldPassword)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, `ipAllowed`, one check at a time): `password` when it is the current password, `resetPassword` when it is a reset password in date, else null. A null or unknown user, a locked or terminated account, an address not allowed and a wrong password are all null and take as long; a wrong one counts as a failed login |
+| `checkOldPassword(userId, oldPassword, givenName?)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, `ipAllowed`, one check at a time): `password` when it is the current password, `resetPassword` when it is a reset password in date, else null. A null or unknown user, a locked or terminated account, an address not allowed and a wrong password are all null and take as long; a wrong one counts as a failed login. `givenName` is what the caller named the user by, for one with no account: its guesses wait for each other as an account's do |
 | `preAuthenticated(step)` | The user this web session may take the step for by what it proved in the last ten minutes, while the account's password is the same and its access was not ended: `{userId, username, proof}`, else null. `enrol` (thirty minutes) is the first code of the factor a recovery sets up. `signIn` is the code that finishes a sign-in (`proof` `signIn`: its password was checked); `passwordChange` the code that stands in for the old password (`signIn`, `password` or `resetPassword`). The session attributes `moquiPreAuthcUsername` and `moquiAuthcFactorRequired` only name the user and say what a form shows |
 | `keepPasswordProof(userId, proof)` | Keep in the session what `checkOldPassword` answered, for the code `update#Password` asks for next |
 | `checkCountedCode(userId, code)` | A second factor's code that stands in for a login (`validate#UserAuthcFactorCode` with `countFailure`), behind the same gate: the id of the factor it verified (`compare#UserAuthcFactorCode`), else null. A null or unknown user and a terminated account are null; a still disabled account is counted and its code not checked; no more of the user's codes are compared at once than the failures the account has left, and one past them is counted and not compared; a wrong code counts as a failed login. Each refusal is noted for the web protection |
@@ -273,7 +273,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | `parseDateTime(text, format)` | `parseTimestamp` |
 | `parseDate(text, format)`, `parseTime(text, format)` | A date or a time, or null |
 | `parseNumber(text, format)` | A `Decimal`, or null |
-| `getAvailableTimeZones()` | The time zone names |
+| `getAvailableTimeZones()` | The time zone names the server knows, sorted: those of the machine's zone files, and the old names of its zones (`US/Central`) where the machine has them in a package of their own |
 | `getAvailableLocales()` | A fixed list of common locales, each `{locale, name}` with an English name |
 
 ## `ec.resource`
@@ -364,6 +364,7 @@ Change sets, version notes and change logs are described in
 | `getChildChanges(location)` | The same for each entry of a directory, with `name` |
 | `getChangeLog(location, limit)` | The versions under a location, newest first (100): `{versionName, previousVersionName, versionDate, userId, note, paths}` |
 | `getTreeSize(location, maxMillis)` | The bytes under a location. More than a million files and directories throw, so a quota is never judged by part of a tree; with `maxMillis` (a page that shows the size) that is null, as is a tree not counted in that time |
+| `getTreeFileCount(location)` | How many files are under a location; more than a million files and directories throw, as in `getTreeSize` |
 | `getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: `{kind, id, size, tag}` with `kind` `git-lfs` (an LFS object's oid; a map archive in git must be one), `git-object`, `content-blob` or `digest` (a small `dbresource://` file's SHA-256), and `tag` the strong tag the content is sent with (`sha256-...`, `git-...`); null for a file on disk or nothing there |
 | `restoreVersion(location, versionName, note)` | Writes a version back as the newest; the new version's name |
 | `getVersionBytes(location, versionName)` | The bytes of a version, or null |
@@ -910,6 +911,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `fromDate(date)`, `thruDate(date)` | Only the records last updated in the range |
 | `isoDateTime(flag)` | Timestamps as ISO-8601 text |
 | `tableColumnNames(flag)` | Table and column names in place of entity and field names |
+| `formulaGuard(flag)` | A CSV for a person to open in a spreadsheet: a text like a formula gets a leading apostrophe. Off, as a file to load back must be |
 | `file(filename)` | Writes one file; the number of records |
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |

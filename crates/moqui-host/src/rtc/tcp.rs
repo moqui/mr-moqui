@@ -292,7 +292,7 @@ fn read_frames(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -316,6 +316,23 @@ mod tests {
         let frame = frames.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(frame.data, [22, 2]);
         frame.done(true);
+        stop.store(true, Ordering::Release);
+        accept.join().unwrap();
+    }
+
+    /// One whose datagrams no leg takes is closed once that time is over, so it holds no place (ASVS 15.4.4).
+    #[test]
+    fn a_connection_no_leg_takes_is_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let within = Duration::from_millis(300);
+        let (accept, frames) = start_within(listener, Streams::default(), Arc::clone(&stop), within).unwrap();
+        let mut stranger = TcpStream::connect(addr).unwrap();
+        stranger.write_all(&[0, 2, 22, 1]).unwrap();
+        frames.recv_timeout(Duration::from_secs(5)).unwrap().done(false);
+        stranger.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(stranger.read(&mut [0]).unwrap(), 0, "closed by the server");
         stop.store(true, Ordering::Release);
         accept.join().unwrap();
     }

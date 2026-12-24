@@ -510,6 +510,7 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
         "it reads another database with the credentials its settings name",
     ),
     ("old-writers", "it runs the prior release's binary it is given"),
+    ("one-build", "it runs the command it is given"),
     (
         "test-limits",
         "it may serve test users with known passwords on this machine's own network address",
@@ -517,6 +518,7 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
 ];
 pub(super) const MOQ_TASKS: &[&str] = &[
     "build",
+    "reuse-build",
     "run",
     "run-production",
     "load",

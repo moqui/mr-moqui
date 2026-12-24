@@ -43,9 +43,10 @@ function makeUser(userId, group) {
         }
     })
 }
-// A service call as `userId`: its result and its errors.
-function as(userId, name, parameters) {
+// A service call as `userId`, signed in a minute ago (or that many): its result and its errors.
+function as(userId, name, parameters, minutes = 1) {
     ec.user.internalLoginUser(userId.toLowerCase())
+    signedInAgo(minutes)
     try {
         const result = ec.service.sync().name(name).parameters(parameters).call() || {}
         return {result, errors: ec.message.errorsString}
@@ -150,6 +151,10 @@ feature("a client setting is checked against the schema, and a server setting ne
 feature("a server setting and a policy are instance preference rows, and a stored value the schema does not take is passed over", {
     when() {
         const pref = settingKey => sys(() => ec.entity.find(PREFERENCE).condition("settingKey", settingKey).useCache(false).one())
+        // the instance's settings ask for a recent sign-in, a default restored too; the user's own do not
+        const asked = [["server", "automaticGitFetchInterval"], ["policy", "limits.maxRuntimeMode"]].map(([kind, name]) =>
+            as(ADMIN, SET + "update#Settings", {kind, patch: {[name]: null}}, 6))
+        const own = as(ADMIN, SET + "update#Settings", {kind: "client", patch: {boringSidebarEnabled: true}}, 6)
         const stored = as(ADMIN, SET + "update#Settings", {kind: "server", patch: {automaticGitFetchInterval: 60}})
         const policy = as(ADMIN, SET + "update#Settings", {kind: "policy", patch: {"limits.maxRuntimeMode": "read-only"}})
         const fetchRow = pref(FETCH_KEY)?.getMap()
@@ -162,9 +167,11 @@ feature("a server setting and a policy are instance preference rows, and a store
         const notJson = as(ADMIN, generic, {settingKey: FETCH_KEY, value: "sixty", expectedRevision: "", reason: "spec"})
         const wrongType = as(ADMIN, generic, {settingKey: FETCH_KEY, value: '"wide"', expectedRevision: "", reason: "spec"})
         const passedOver = as(OWNER, SET + "get#Settings", {kind: "server"})
-        return {stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}
+        return {asked, own, stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}
     },
-    then({stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}) {
+    then({asked, own, stored, policy, fetchRow, policyRow, read, cleared, gone, notJson, wrongType, passedOver}) {
+        asked.every(found => found.errors.includes("Confirm it is you"))
+        own.errors == ""
         stored.errors == ""
         policy.errors == ""
         fetchRow.preferenceValue == "60"

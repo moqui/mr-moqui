@@ -11,6 +11,7 @@ const FACTOR = "PWGATE_SPEC_FACTOR"
 const RESET = "PWGATE_SPEC_RESET"
 const ENDS = "PWGATE_SPEC_ENDS"
 const KEYS = "PWGATE_SPEC_KEYS"
+const ONCE = "PWGATE_SPEC_ONCE"
 const PASSWORD = "Lagoon-quartz-9!"
 const NEW_PASSWORD = "Lagoon-quartz-10!"
 const USER = "org.moqui.impl.UserServices."
@@ -64,6 +65,7 @@ spec({
         makeUser(RESET, {requirePasswordChange: "Y"})
         makeUser(ENDS)
         makeUser(KEYS)
+        makeUser(ONCE, {resetPassword: ec.user.hashPassword("Mailed-reset-2"), resetPasswordSetDate: ec.user.nowTimestamp})
         // a second factor in date, so a right old password with no code is answered "Authentication code required"
         sys(() => ec.service.sync().name("create#moqui.security.UserAuthcFactor").parameters({factorId: "PWGATE_SPEC_TOTP",
             userId: FACTOR, factorTypeEnumId: "UafTotp", factorOption: ec.user.totpSecret(), fromDate: ec.user.nowTimestamp}).call())
@@ -191,5 +193,28 @@ feature("a password change ends the account's keys, app passwords and mesh radio
         !asked.ended.ssh
         reset.out.updateSuccessful == true
         reset.ended.key && reset.ended.app && reset.ended.radio && !reset.ended.ssh
+    }
+})
+
+// ASVS 15.4.2: the proof is checked and the password written under the account's row lock. Without it both changes stand,
+// the later one over the owner's, as whoever read the mail over their shoulder would want.
+feature("one mailed reset password makes one change, also when it is used twice at once", {
+    when() {
+        const said = parallel(2, (n, args) => {
+            ec.user.logoutUser()
+            const newPassword = "Harbor-cedar-" + n + "7!"
+            const out = ec.service.sync().name(args.service).parameters({username: args.username, oldPassword: "Mailed-reset-2",
+                newPassword, newPasswordVerify: newPassword}).call() || {}
+            const text = [...ec.message.messages, ...ec.message.errors].join(" | ")
+            ec.message.clearAll()
+            return {newPassword, updated: out.updateSuccessful == true, text}
+        }, {service: USER + "update#Password", username: username(ONCE)})
+        return {said, after: account(ONCE)}
+    },
+    then({said, after}) {
+        said.filter((one) => one.updated).length == 1
+        said.find((one) => !one.updated).text == REFUSED
+        ec.user.passwordsMatch(said.find((one) => one.updated).newPassword, after.currentPassword, "argon2", "", false)
+        after.resetPassword == null
     }
 })

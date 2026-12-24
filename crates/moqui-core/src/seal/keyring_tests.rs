@@ -336,6 +336,35 @@ fn rotate_reports_a_rewrap_only_when_one_started() {
     assert!(!rotate(&keeper, &facade, VAULT_MACHINE, false).unwrap().rewrap_started);
 }
 
+/// A rotation that stopped once its version was written leaves the version before it active: finishing it leaves that one
+/// decrypting only and starts the rewrap, once.
+#[test]
+fn a_rotation_that_stopped_is_finished() {
+    set_rewrap_starter(Arc::new(|_: &EntityFacade, purpose: &str| Ok(purpose == FIELD)));
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    facade.field_keys().unwrap();
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None, "one version");
+    let first = || {
+        let rows = field_rows(&facade);
+        let row = rows.iter().find(|row| text(row, "secretKeyringId") == "field.1");
+        row.expect("field.1").clone()
+    };
+    let before = first();
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None, "a rotation that ended");
+    // as it was when the new version had been written and nothing more
+    first().delete(&facade).unwrap();
+    before.clone().create(&facade).unwrap();
+    assert_eq!(text(&first(), "stateCode"), ACTIVE);
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), Some(true));
+    assert_eq!(text(&first(), "stateCode"), DECRYPT_ONLY);
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None);
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+}
+
 /// A row a writer of the database adds that does not open moves nothing: the active key stays, seal.json keeps its
 /// generation, and once the row goes the server still opens (plans/archive/Sealed-Secrets.md §3.2).
 #[test]

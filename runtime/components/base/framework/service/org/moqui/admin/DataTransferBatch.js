@@ -678,10 +678,13 @@ function failItem(p) {
 }
 // One row through apply#TransferItem, apart from the others; its result, never thrown.
 function runItem(target, transferId, itemSeqId, extra) {
-    const asked = lib.callRegistered(
-        S + "apply#TransferItem",
-        Object.assign({targetId: target.targetId, operationKey: transferId, itemSeqId}, extra)
-    )
+    const call = () =>
+        lib.callRegistered(
+            S + "apply#TransferItem",
+            Object.assign({targetId: target.targetId, operationKey: transferId, itemSeqId}, extra)
+        )
+    // askedOnce put the question for every row: the last of a long file is not refused for its first's answer being old
+    const asked = target.recentAuth === "Y" ? UserSecurityChecks.recentAuthAnswered(call) : call()
     if (!asked.failure) return Object.assign({itemSeqId}, asked.out)
     const reason = lineText(asked.failure, 250)
     ec.logger.error("Transfer " + transferId + " row " + itemSeqId + " was not applied: " + reason)
@@ -689,6 +692,11 @@ function runItem(target, transferId, itemSeqId, extra) {
     if (marked.failure)
         ec.logger.error("Transfer " + transferId + " row " + itemSeqId + " result was not kept: " + marked.failure)
     return {itemSeqId, applied: false, reasonCode: "FAILED", reason}
+}
+// The import of a target whose rows give access (its registration's recentAuth): the importer confirms who they are once, before
+// the first row (docs/security/Recent-Auth.md)
+function askedOnce(target) {
+    if (target.recentAuth === "Y") UserSecurityChecks.assertRecentAuth()
 }
 function selectedIds(value) {
     if (value == null || value === "") return null
@@ -735,6 +743,7 @@ function apply(target, p) {
         item => item.result === "valid" && (!selected || selected.has(Number(item.itemSeqId)))
     )
     if (work.length) {
+        askedOnce(target)
         const marked = lib.callRegistered("update#" + BATCH, {transferBatchId: batch.row.transferBatchId, statusId: "TbsApplying"})
         if (marked.failure) ec.logger.error("Transfer " + batch.row.transferBatchId + " status was not kept: " + marked.failure)
     }
@@ -777,6 +786,7 @@ function retry(target, p) {
         : items.filter(item => item.result === "failed").map(item => Number(item.itemSeqId))
     if (!chosen.length) return refused("NONE_FAILED", ec.l10n.localize("No failed row to retry"))
     if (chosen.length > maxRetry) throw new Error("At most " + maxRetry + " rows at a time")
+    askedOnce(target)
     const key = lib.operationKey({operationKey: p.retryKey})
     const run = () => {
         const resultList = chosen.map(itemSeqId => {

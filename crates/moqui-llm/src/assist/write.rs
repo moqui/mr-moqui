@@ -43,6 +43,11 @@ pub(super) fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerEr
     match error {
         DecideError::NotFound => DrawerError::not_found(what, id),
         DecideError::Refused(text) => DrawerError::conflict(text),
+        // the terminal pane asks for the password itself (`deciderTicket`), a page by the answer's header
+        DecideError::SignIn(text) if approval::key_login_hash().is_some() || in_terminal() => {
+            DrawerError::new(403, "decider_ticket", text)
+        }
+        DecideError::SignIn(text) => DrawerError::new(403, "reauth_required", text),
         DecideError::Failed(text) => DrawerError {
             status: 500,
             code: "failed",
@@ -50,6 +55,14 @@ pub(super) fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerEr
             retry_after: None,
         },
     }
+}
+
+/// Whether the call is the terminal pane's, in a session of its own (the Terminal app, SSH, the console).
+fn in_terminal() -> bool {
+    matches!(
+        moqui_core::screen::interactive_request(),
+        Some(moqui_core::screen::InteractiveRequest::Terminal)
+    )
 }
 
 /// The deciding user of a drawer call: the browser session with its token, the terminal, or a client signed in by its
@@ -71,15 +84,17 @@ pub(super) fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
 
 /// `POST deciderTicket`: a client signed in by its key (the terminal pane over `moqui tui --server`) confirms who the
 /// user is, with the password and then the code of their second factor as a recent sign-in does (a wrong one counts as
-/// a failed login), for a ticket its decisions carry for ten minutes (AS18, [`approval::ticket`]). A browser session
-/// decides as it is and gets 400. `{"ticket", "expiresIn"}`, or `{"codeNeeded": true, "codeText"}` while the code is
-/// still to come.
+/// a failed login), for a ticket its decisions carry for ten minutes (AS18, [`approval::ticket`]). A terminal with a
+/// session of its own confirms here too, when an approval asks for a recent sign-in, which its session keeps. A browser
+/// session confirms on its page and gets 400. `{"ticket", "expiresIn"}`, `{"confirmed": true}` for a session's own, or
+/// `{"codeNeeded": true, "codeText"}` while the code is still to come.
 pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
-    let Some(key_hash) = approval::key_login_hash() else {
+    let key_hash = approval::key_login_hash();
+    if key_hash.is_none() && !in_terminal() {
         return Err(DrawerError::invalid(
-            "only a client signed in by its key confirms here; a browser session decides as it is",
+            "only a terminal or a client signed in by its key confirms here; a browser session decides as it is",
         ));
-    };
+    }
     if ExecutionContext::with_current(|ec| ec.agent_origin().is_some()).unwrap_or(true) {
         return Err(DrawerError::refused("an agent may not confirm for its user"));
     }
@@ -87,6 +102,9 @@ pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
     let code = params.text("code").unwrap_or_default();
     match moqui_core::user::reauthenticate(&password, code.trim()) {
         Ok(moqui_core::user::CodeLogin::LoggedIn) => {
+            let Some(key_hash) = key_hash else {
+                return Ok(json!({"confirmed": true}));
+            };
             let ticket = approval::ticket::issue(&caller.user_id, &key_hash)
                 .map_err(|error| DrawerError::new(500, "failed", error))?;
             Ok(json!({"ticket": ticket, "expiresIn": approval::ticket::LIFE.as_secs()}))

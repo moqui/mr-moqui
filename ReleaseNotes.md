@@ -31,6 +31,46 @@ What this release includes is recorded in these files, starting with the README'
 - [AUTHORS.md](AUTHORS.md) and [LICENSE.md](LICENSE.md): the contributors' signatures, and CC0 1.0 with a Grant of
   Patent License
 
+### Security as shipped
+
+What a deployer or a user meets first. The whole list for a deployment is the
+[production checklist](docs/Run-Deploy.md#production-checklist).
+
+On by default:
+
+- **Passwords.** A new password has 8 characters or more and is refused when it is common or breached, or has a name of the
+  person, the server or the organization in it; no digit or symbol is asked for
+  ([passwords and sign-in codes](docs/Run-Deploy.md#passwords-and-sign-in-codes)). A sent code is good for 10 minutes, in the
+  sign-in that asked for it. A lost second factor is replaced by an administrator who verified the person, or for a store's
+  customer after a wait ([Factor-Recovery](docs/security/Factor-Recovery.md)).
+- **Account notices.** The owner of an account is told, in the application and by mail, of a lock, a right password with no code
+  after it, a sign-in after failed attempts or from a new device, a new password, address, factor or key, and a password, key or
+  printed codes that end soon. The mails need a From address on the email template `ACCOUNT_NOTICE`
+  ([Account-Notices](docs/security/Account-Notices.md)).
+- **Confirm it is you.** What gives access, takes a copy of much data, runs code or SQL (every terminal on the server too),
+  changes a setting, the conf or what a job runs, or, with mr-mantle, moves money (payment runs, payroll, bank accounts) asks
+  for a sign-in of the last five minutes. So does approving an agent's change of the conf or its use of a terminal. No API key counts as one;
+  schedules are not asked ([Recent-Auth](docs/security/Recent-Auth.md)).
+- **Browsers.** Over https they use https for every host below the server's, and pages run scripts of this server only: see
+  "Response headers" in the checklist before you put the server under a name that has other sites below it.
+- **Signing out** removes the drafts and unsent messages kept in the browser, and asks first when there are some. Chat keys stay,
+  but on a shared device.
+- **The embedded database** is used by a role that is no superuser
+  ([the database's role](docs/Run-Deploy.md#the-databases-role)).
+- **Requests.** Each address takes only the HTTP method it is made for, a form's action only a POST; another is answered 405. A
+  password in an address's query signs nobody in. Every login key says what it opens, and one that says nothing opens nothing.
+
+Off until you set it: a [malware scanner](docs/Run-Deploy.md#malware-scan), a second factor for everyone, the most hours a
+session lasts ([session limits](docs/Run-Deploy.md#session-limits)), limits on each client, a list of the hosts the server may
+call, and limits on a user's files. The [certifier's guide](docs/security/proofs/Certifier-Guide.md#the-settings-a-deployment-makes)
+names the setting for each requirement of OWASP ASVS that one decides.
+
+From a Moqui Java database, encrypted fields are read only while `entity-facade@crypt-read-java` is on, for the migration, and
+login keys are made again ([Moqui-Java-Migration](docs/dev/Moqui-Java-Migration.md)).
+
+MR Moqui is a volunteer open source project. The times in [SECURITY.md](SECURITY.md) for reports and updates are goals, not
+commitments.
+
 ### Earlier Releases
 
 MR Moqui continues Moqui Java, [moqui-framework](https://github.com/moqui/moqui-framework) and

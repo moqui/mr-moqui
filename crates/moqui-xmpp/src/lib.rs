@@ -115,6 +115,10 @@ impl Config {
     }
 }
 
+/// The failed sign-ins by source address, which the servers of one node share ([`Server::sharing_guard`]).
+#[derive(Clone)]
+pub struct SignInGuard(Arc<Mutex<SourceGuard>>);
+
 /// What every session of the server shares.
 pub struct Server {
     /// The settings each session takes as it starts and keeps ([`Server::config`]), which [`Server::apply`] replaces.
@@ -124,7 +128,7 @@ pub struct Server {
     /// Failed sign-ins per source address (moqui-lib's guard, as the SIP engine counts failed digests). An account is
     /// never locked by them. The host shares one with each server it starts ([`Server::sharing_guard`]), so a source
     /// blocked before a new start stays blocked.
-    pub guard: Arc<Mutex<SourceGuard>>,
+    guard: SignInGuard,
     /// Stanzas to other servers (push notifications to app servers).
     pub outbound: Box<dyn Outbound>,
     /// Turns true when its sessions are to end ([`Server::stop_sessions`]).
@@ -146,11 +150,7 @@ impl Server {
 
     /// A server whose failed sign-ins are counted in `guard`, which an earlier server of the same node counted in too
     /// (plans/archive/Runtime-Config.md RC8: a new start for another domain or port blocks the sources the last one blocked).
-    pub fn sharing_guard(
-        config: Config,
-        backend: Arc<dyn backend::Backend>,
-        guard: Arc<Mutex<SourceGuard>>,
-    ) -> Arc<Server> {
+    pub fn sharing_guard(config: Config, backend: Arc<dyn backend::Backend>, guard: SignInGuard) -> Arc<Server> {
         Server::built(config, backend, Box::new(NoFederation), guard)
     }
 
@@ -160,21 +160,21 @@ impl Server {
         config: Config,
         backend: Arc<dyn backend::Backend>,
         outbound: Box<dyn Outbound>,
-        guard: Arc<Mutex<SourceGuard>>,
+        guard: SignInGuard,
     ) -> Arc<Server> {
         Server::built(config, backend, outbound, guard)
     }
 
     /// A guard of failed sign-ins with the server's policy, for [`Server::sharing_guard`].
-    pub fn new_guard() -> Arc<Mutex<SourceGuard>> {
-        Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default())))
+    pub fn new_guard() -> SignInGuard {
+        SignInGuard(Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default()))))
     }
 
     fn built(
         config: Config,
         backend: Arc<dyn backend::Backend>,
         outbound: Box<dyn Outbound>,
-        guard: Arc<Mutex<SourceGuard>>,
+        guard: SignInGuard,
     ) -> Arc<Server> {
         let registry = registry::Registry::with_limits(config.routed_rate, config.routed_burst);
         Arc::new(Server {

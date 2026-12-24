@@ -606,6 +606,12 @@ pub(super) fn offer(
         },
         document: None,
         kept,
+        // conf is the person's to approve after a recent sign-in, as their own write of it is
+        sign_in: if writes_conf(context, &prepared) {
+            approval::SignIn::Recent
+        } else {
+            approval::SignIn::None
+        },
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => Came::Pause(pause),
@@ -619,6 +625,15 @@ pub(super) fn offer(
         }
         Requested::Refused(why) => Came::Refused(why),
         Requested::Denied(why) => Came::Denied(why),
+    })
+}
+
+/// Whether a file of the change set is conf that this server runs with ([`Context::is_conf`]), written or deleted.
+fn writes_conf(context: &Context, prepared: &[Prepared<'_>]) -> bool {
+    prepared.iter().any(|file| {
+        context
+            .resolve(file.named.root, &file.named.relative)
+            .is_ok_and(|resolved| context.is_conf(file.named.root, &resolved))
     })
 }
 
@@ -715,6 +730,14 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
             said: MOVED_ON.to_string(),
             named: stale.join("; "),
         };
+    }
+    // the user's edits of the arguments may name a file that the card did not
+    let asked = approval::sign_in_of(approval_id) == approval::SignIn::Recent;
+    if by == By::User && !asked && writes_conf(&context, &prepared) {
+        const WHY: &str =
+            "It writes the server's conf, which its card did not say. Nothing was written: propose it again.";
+        approval::not_run(ctx, approval_id, WHY);
+        return Came::Refused(WHY.to_string());
     }
     if let Err(why) = approval::begin(ctx, approval_id, args) {
         return Came::Told {

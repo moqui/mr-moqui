@@ -256,6 +256,7 @@ fn approving(name: &str, classification: Classification) -> ToolSpec {
                 Property::optional("swap", "boolean", ""),
                 Property::optional("place", "string", ""),
                 Property::optional("marked", "boolean", ""),
+                Property::optional("signIn", "string", ""),
             ]),
             classification,
         )
@@ -282,7 +283,7 @@ pub(crate) const TEST_HANDOFF_SCREEN: &str = "component://test/screen/Test.xml";
 
 pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
     use crate::approval::{
-        self, ActPlace, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, TargetKind,
+        self, ActPlace, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, SignIn, TargetKind,
     };
     let key = key_of(&args);
     let marked = args["marked"] == json!(true);
@@ -322,6 +323,11 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
         },
         always_asks: marked,
         asks: marked.then(|| "it decides security".to_string()),
+        sign_in: match args["signIn"].as_str() {
+            Some("recent") => SignIn::Recent,
+            Some("shell") => SignIn::Shell,
+            _ => SignIn::None,
+        },
         ..ApprovalRequest::default()
     };
     match approval::request(ctx, &request) {

@@ -202,6 +202,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="update#moqui.security.UserGroupMember"/>
         <default-response url="."/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <transition-include name="getUserList" location="component://tools/template/UserChoiceTransitions.xml"/>
 
     <actions>
@@ -237,6 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <!-- what the parts below show of found (get#Group's answer); a section's actions, so a screen of an app's own shares
             them. memberScopeIds, when an app sets it, is the users it names: the others are counted -->
         <section name="GroupPrepare">
@@ -388,7 +390,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 title="Add a member to ${group.description || userGroupId}" condition="canManage">
                             <label type="p" text="The member gets this group's permissions and app gates from the date given. Ending a membership keeps it on record."/>
                             <!-- hemp: tools:outline/AccessGroups#e8rcc -->
-                            <form-single name="AddMember" transition="addMember" map="{userGroupId:userGroupId}">
+                            <form-single name="AddMember" transition="addMember" map="{userGroupId:userGroupId}" recent-auth="true">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                 <field name="memberUserId">
                                     <default-field title="User">
@@ -495,7 +497,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <section name="ApplyAllowed" condition="preview &amp;&amp; preview.allowed &amp;&amp; canManage">
                                         <widgets>
                                             <!-- hemp: tools:outline/AccessGroups#eortg -->
-                                            <form-single name="ApplyGrants" transition="applyGrants" map="applyValues">
+                                            <form-single name="ApplyGrants" transition="applyGrants" map="applyValues" recent-auth="true">
                                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                                 <field name="grantAction"><default-field><hidden/></default-field></field>
                                                 <field name="grantBundleGroupId"><default-field><hidden/></default-field></field>
@@ -641,7 +643,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-toolbar>
                                 <container-dialog id="AddAdHocPermissionDialog" button-text="Apply ad-hoc permission">
                                     <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                    <form-single name="CreateAdHocUserGroupPermission" transition="createUserGroupPermission">
+                                    <form-single name="CreateAdHocUserGroupPermission" transition="createUserGroupPermission" recent-auth="true">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userPermissionId"><default-field title="Permission"><text-line size="30"/></default-field></field>
                                         <field name="fromDate" from="nowStamp"><default-field><date-time/></default-field></field>
@@ -651,7 +653,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                                 <container-dialog id="AddExistingPermissionDialog" button-text="Apply existing permission">
                                     <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                    <form-single name="CreateExistingUserGroupPermission" transition="createUserGroupPermission">
+                                    <form-single name="CreateExistingUserGroupPermission" transition="createUserGroupPermission" recent-auth="true">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userPermissionId">
                                             <default-field title="Permission">
@@ -680,8 +682,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                             </box-toolbar>
                             <box-body>
+                                <!-- here and in the members: a grant with no end can only be ended, which does not ask -->
                                 <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                <form-list name="UserGroupPermissionList" list="ugPermList" transition="updateUserGroupPermission" paginate="false">
+                                <form-list name="UserGroupPermissionList" list="ugPermList" transition="updateUserGroupPermission" paginate="false"
+                                        recent-auth="${thruDate ? 'true' : 'false'}">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.security.UserPermission" value-field="userPermission"/>
                                     </row-actions>
@@ -768,7 +772,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-toolbar>
                                 <container-dialog id="AddGroupMemberDialog" button-text="Add user">
                                     <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                    <form-single name="CreateUserGroupMember" transition="createUserGroupMember">
+                                    <form-single name="CreateUserGroupMember" transition="createUserGroupMember" recent-auth="true">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userId">
                                             <default-field title="User">
@@ -782,7 +786,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </box-toolbar>
                             <box-body>
                                 <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember">
+                                <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember" recent-auth="${thruDate ? 'true' : 'false'}">
                                     <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="userId">
@@ -815,7 +819,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="AddAuthzDialog" button-text="Add authorization">
                             <!-- hemp: tools:outline/AccessGroups#e53xq -->
                             <form-single name="CreateArtifactAuthz" transition="createArtifactAuthz"
-                                    extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#CreateArtifactAuthz">
+                                    extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#CreateArtifactAuthz" recent-auth="true">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                 <field name="artifactGroupId">
                                     <default-field title="Artifact Group">
@@ -833,7 +837,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body>
                         <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                        <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz"
+                        <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz" recent-auth="true"
                                 extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#ArtifactAuthzList">
                             <field name="userGroupId"><default-field><hidden/></default-field></field>
                             <field name="artifactGroupId">

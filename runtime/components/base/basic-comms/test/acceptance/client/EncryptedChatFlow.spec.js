@@ -83,10 +83,10 @@ feature("an encrypted message and an encrypted image go both ways; the server an
                     return window.moqui.chat.sealMessage(roomId, members, "<p>" + secret + "</p>", [file]).then((params) => {
                         params.chatAttachmentIds = file.chatAttachmentId
                         let outboxSeen = ""
-                        const save = window.moqui.chat.saveOutbox
-                        window.moqui.chat.saveOutbox = (list) => { outboxSeen += JSON.stringify(list); return save(list) }
+                        const keep = window.moqui.chat.keepItem
+                        window.moqui.chat.keepItem = (item) => { outboxSeen += JSON.stringify(item); return keep(item) }
                         return window.moqui.chat.send({chatRoomId: roomId, url: "/apps/BasicComms/Chat/send", params, text: "", sealed: true}).then((out) => {
-                            window.moqui.chat.saveOutbox = save
+                            window.moqui.chat.keepItem = keep
                             return {out, stored, outboxSeen}
                         })
                     })

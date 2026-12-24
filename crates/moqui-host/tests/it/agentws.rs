@@ -174,3 +174,43 @@ fn the_agent_code_socket_checks_origin_sign_in_key_scope_permission_and_its_cap(
     assert_eq!(refused(address, &[("Cookie", &john)]), 429);
     drop(more);
 }
+
+/// ASVS 8.3.2: a socket with an open stream, which goes on with no call that would ask for its permission, is closed at
+/// its next check once `AgentCodeUse` is taken from its user. The control: it stays open over several checks before.
+/// Its hello is this server's first, with no descriptor read before it, so it stores the environment's id itself.
+#[test]
+fn an_open_agent_code_socket_ends_with_the_permission_it_was_opened_by() {
+    if !crate::common::own_process() {
+        return;
+    }
+    moqui_host::set_recheck_for_tests(Duration::from_millis(500));
+    let gate = crate::common::start_with_conf_properties("agentws-ended", None, &switch("true"), &[]);
+    let address = gate.server.address();
+    let john = crate::common::sign_in(address, "john.doe", "moqui");
+    gate.server.factory().flush_sessions().unwrap();
+    let mut socket = open(address, &john);
+    let hello = next(&mut socket).unwrap();
+    assert!(
+        hello["hello"]["environmentId"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("env_")),
+        "{hello}"
+    );
+    let subscribe = r#"{"id":1,"m":"orchestration.subscribeShell","s":true,"p":{}}"#;
+    socket.send(Message::Text(subscribe.into())).unwrap();
+    assert_eq!(next(&mut socket).unwrap()["i"]["kind"], "snapshot");
+    std::thread::sleep(Duration::from_secs(2));
+    socket
+        .send(Message::Text(subscribe.replace(":1,", ":2,").into()))
+        .unwrap();
+    while next(&mut socket).expect("open while the permission stands")["id"] != 2 {}
+
+    crate::common::end_grants(gate.server.factory(), "AgentCodeUse");
+    let (code, reason) = loop {
+        if let Err(closed) = next(&mut socket) {
+            break closed;
+        }
+    };
+    assert_eq!(code, 1008);
+    assert!(reason.contains("AgentCodeUse"), "{reason}");
+}

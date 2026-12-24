@@ -70,6 +70,7 @@ mod initial_admin;
 mod inline_tests;
 mod job_lease;
 mod jobs;
+pub mod key_age;
 pub mod keys;
 mod listeners;
 pub mod mail_capture;
@@ -136,6 +137,11 @@ pub use jobs::job_time_zone;
 pub(crate) use jobs::send_job_error_notification;
 pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
+pub use recent_auth::{
+    ask_for_sign_in, asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool,
+    require_recent_auth, undefined_recent_auth_jobs, Answered, OpenedTool, SavedSql,
+};
+pub(crate) use recent_auth::{assert_job_change, assert_recent_auth, job_asks, StartConfirmed};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
@@ -148,7 +154,6 @@ pub(crate) use rest::install;
 #[doc(hidden)]
 pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
-pub(crate) use recent_auth::{assert_job_change, job_asks, StartConfirmed};
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};
@@ -179,4 +184,22 @@ pub(crate) fn parse_json(text: &str) -> Result<moqui_lib::object::Value, crate::
 /// its own, such as a screen transition.
 pub(crate) fn semaphore_entity_name() -> &'static str {
     define::ServiceDef::semaphore_entity()
+}
+
+/// `work` in one of the places the work on pictures has (`resource-facade@image-max-concurrent`), once one is free.
+pub(crate) fn in_image_slot<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "image")]
+    let _slot = images::image_slot();
+    work()
+}
+
+/// A webp with only the chunks that draw it; none when it cannot be read, or in a build with no `image` feature.
+pub(crate) fn webp_without_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    #[cfg(feature = "image")]
+    return images::webp_without_metadata(bytes).ok();
+    #[cfg(not(feature = "image"))]
+    {
+        let _ = bytes;
+        None
+    }
 }

@@ -268,6 +268,14 @@ fn screen_refs(context: &Context, location: &str) -> Result<Vec<Json>, LibError>
     .collect())
 }
 
+/// Ask before `resolved` is moved or removed as a screen, or made by a move, with its directory: neither says that the file is a
+/// screen, so one of them may be conf ([`Context::confirm_conf`]).
+fn confirm_screen(context: &Context, root: &Root, resolved: &crate::confine::Resolved) -> Result<(), LibError> {
+    context.confirm_conf(root, resolved)?;
+    let directory = resolved.relative.strip_suffix(".xml").unwrap_or(&resolved.relative);
+    context.confirm_conf(root, &context.resolve(root, directory)?)
+}
+
 /// `remove#Screen`: a screen's file and its directory of subscreens; with what references it answered first, and
 /// removed when `confirm` (11.1). Audited.
 fn remove_screen(
@@ -298,6 +306,7 @@ fn remove_screen(
             if refs.len() > 5 { ", …" } else { "" }
         )));
     }
+    confirm_screen(&context, root, &resolved)?;
     let directory = resolved.path.with_extension("");
     let before = std::fs::read(&resolved.path)
         .ok()
@@ -344,6 +353,22 @@ fn move_screen(
     let old_location = location_of(root, &from.relative).unwrap_or_default();
     let new_location = location_of(root, &to.relative).unwrap_or_default();
     let refs = screen_refs(&context, &old_location)?;
+    confirm_screen(&context, root, &from)?;
+    confirm_screen(&context, root, &to)?;
+    // a mount in a conf is asked about before anything moves
+    if text(parameters, "updateRefs") == "true" {
+        for entry in &refs {
+            let (Some(root_id), Some(path)) = (entry["rootId"].as_str(), entry["path"].as_str()) else {
+                continue;
+            };
+            let Ok(ref_root) = context.root(root_id) else {
+                continue;
+            };
+            if let Ok(resolved) = context.resolve(ref_root, path) {
+                context.confirm_conf(ref_root, &resolved)?;
+            }
+        }
+    }
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &to.relative)?;
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;

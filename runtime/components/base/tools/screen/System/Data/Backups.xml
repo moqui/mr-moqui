@@ -47,6 +47,8 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+
     <actions>
         <!-- a refusal is shown as its reason (AdminCalls.read; ignore-error would clear it); whether a backup may be asked for
             is answered in out-parameters -->
@@ -102,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="q-pa-sm q-mb-sm m-tonal text-deep-orange rounded-borders">
                     <label text="${coverage.warning}" type="p" style="q-mb-none"/>
                 </container>
+                <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
                 <container-box>
                     <box-header title="Coverage"/>
                     <box-toolbar>
@@ -109,7 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="This backs up the whole instance's database: every organization's data, in one archive, kept on this server with the others. It runs with the instance's own backup settings; nothing is chosen here. It does not include the .env file, the field-encryption key or resource files."/>
                             <label type="p" style="m-muted" text="At most ${found.maxPerDay} a day, and ${found.minMinutes} minutes apart: each backup moves the kept daily archives along."/>
                             <!-- hemp: tools:outline/DataTransfer#epvbv -->
-                            <form-single name="BackupNow" transition="runBackup" map="backupNowValues">
+                            <form-single name="BackupNow" transition="runBackup" map="backupNowValues" recent-auth="true">
                                 <field name="operationKey"><default-field title=""><hidden/></default-field></field>
                                 <field name="reason"><default-field title="Reason" tooltip="Kept in the audit log"><text-line size="60" maxlength="255"/></default-field></field>
                                 <field name="submitButton">

@@ -543,18 +543,20 @@ fn a_clean_build_counts_on_the_landing_card() {
         }
     }
     for transition in ["startCleanBuild", "stopCleanBuild", "cleanBuild"] {
-        let (_, _, answer) = crate::common::exchange(
-            gate.server.address(),
-            &crate::common::http_request(
-                "POST",
-                &format!("/apps/dev/Workspace/{transition}"),
-                &[
-                    ("Authorization", &crate::common::basic("john.doe", "moqui")),
-                    ("Content-Type", "application/x-www-form-urlencoded"),
-                ],
-                &format!("approvalId={}", card.approval_id),
-            ),
-        );
+        // each by the method it declares: the state of a build is a GET, starting and stopping one a POST
+        let authorization = crate::common::basic("john.doe", "moqui");
+        let headers = [
+            ("Authorization", authorization.as_str()),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+        ];
+        let approval = format!("approvalId={}", card.approval_id);
+        let path = format!("/apps/dev/Workspace/{transition}");
+        let request = if transition == "cleanBuild" {
+            crate::common::http_request("GET", &format!("{path}?{approval}"), &headers[..1], "")
+        } else {
+            crate::common::http_request("POST", &path, &headers, &approval)
+        };
+        let (_, _, answer) = crate::common::exchange(gate.server.address(), &request);
         assert!(answer.contains("logged in by a header"), "{transition}: {answer}");
     }
     let facade = factory.entity().unwrap();

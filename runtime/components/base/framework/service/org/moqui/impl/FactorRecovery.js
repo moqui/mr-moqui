@@ -52,6 +52,9 @@ const ENROL_MILLIS = 30 * 60000
 const LATELY_MILLIS = 30 * DAY
 
 const digest = value => ec.user.singleUseCodeHash(String(value))
+const {accountOf, closed, openAt, contacts, sendMail, canMail: templatesCanMail} = ec.resource.script(
+    "component://framework/service/org/moqui/impl/AccountMail.js"
+)
 const identity = () => ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
 const localize = value => ec.l10n.localize(value)
 
@@ -67,14 +70,8 @@ const staffCodeMillis = () => within("staff-code-minutes", 60, 5, 1440) * 60000
 const customerEnabled = () => conf("customer-enabled") !== "false"
 
 // ===== the account =====
-const accountOf = userId => find(ACCOUNT, {userId}).useCache(false).one()
 // held to the end of the transaction, so of two requests for an account at once the second sees the first's
 const lockAccount = userId => find(ACCOUNT, {userId}).forUpdate(true).one()
-const closed = account =>
-    !account ||
-    account.displayAccount === "Y" ||
-    (account.disabled === "Y" && !account.disabledDateTime) ||
-    (!!account.terminateDate && toMillis(account.terminateDate) <= nowMillis())
 // The address and the password the recovery was asked with. The password by its date: its stored hash is also written anew
 // when the cost of the hash changes (user/login.rs rehash_legacy).
 const accountHash = account =>
@@ -82,7 +79,6 @@ const accountHash = account =>
 // Whether a sign-in of the account asks for a second factor: one it has, a code to its mailbox in place of one, or one that it
 // has no way to give. Whoever lost what is asked for is recovered.
 const recoverable = userId => ec.user.signInFactors(userId).required
-const openAt = (row, at) => (toMillis(row.fromDate) ?? -Infinity) <= at && (toMillis(row.thruDate) ?? Infinity) > at
 // The rows of an entity with dates (memberships, grants) that hold now, or with lately that held in the last LATELY_MILLIS or
 // begin later. One that changed in that time counts whatever its dates say, since an end can be dated back, and so does one
 // that was deleted (AccessHistory.js).
@@ -240,48 +236,9 @@ function newCancelToken() {
 
 // ===== mails and notices =====
 const TEMPLATES = ["FACTOR_RECOVERY_LINK", "FACTOR_RECOVERY_NOTICE", "FACTOR_RECOVERY_CODE", "FACTOR_RECOVERY_DONE"]
-// Whether each mail of a recovery can go out: its template names a From address and a mail server that sends. A customer is
-// offered no recovery while one cannot, since it would end at that step.
-const canMail = (templates = TEMPLATES) =>
-    templates.every(emailTemplateId => {
-        const template = one("moqui.basic.email.EmailTemplate", {emailTemplateId})
-        const server = template?.emailServerId ? one("moqui.basic.email.EmailServer", {emailServerId: template.emailServerId}) : null
-        return !!text(template?.fromAddress) && !!text(server?.smtpHost) && server.disabled !== "Y"
-    })
-// The addresses and phones that are shown to be the owner's: the account's address, one the owner verified, a factor that
-// was confirmed. Whoever holds the mailbox alone does not hold the others.
-function contacts(row, at) {
-    const account = accountOf(row.userId)
-    const factors = rows(FACTOR, {userId: row.userId}).filter(factor => openAt(factor, at) && !factor.fromFactorId && factor.needsValidation !== "Y")
-    const of = kind => factors.filter(factor => factor.factorTypeEnumId === kind).map(factor => text(factor.factorOption))
-    const verified = rows("moqui.security.public.VerifiedAddress", {userId: row.userId}).map(found => text(found.emailAddress))
-    const addresses = new Map()
-    for (const address of [text(account?.emailAddress), ...verified, ...of("UafEmail")])
-        if (address && !addresses.has(address.toLowerCase())) addresses.set(address.toLowerCase(), address)
-    return {
-        account,
-        addresses: Array.from(addresses.values()),
-        phones: ec.user.loginRules.phoneCodes ? [...new Set(of("UafSms"))].filter(Boolean) : []
-    }
-}
-function sendMail(emailTemplateId, toAddress, bodyParameters) {
-    const out = ec.service
-        .sync()
-        .name("org.moqui.mail.EmailServices.send#EmailTemplate")
-        // no EmailMessage row: its body would keep the code or the link in clear (SEC-MAIL-65)
-        .parameters({emailTemplateId, toAddresses: toAddress, createEmailMessage: false, bodyParameters})
-        // of its own, so that a mail that fails leaves the caller's transaction as it is
-        .requireNewTransaction(true)
-        .disableAuthz()
-        .call()
-    if (ec.message.hasError()) {
-        const failure = ec.message.getErrorsString()
-        ec.message.clearErrors()
-        throw new Error(failure)
-    }
-    // a relay that did not take it is an outcome, not an error
-    if (out?.deliveryOutcome) throw new Error("the mail was not sent (" + out.deliveryOutcome + (out.notSentReason ? ", " + out.notSentReason : "") + ")")
-}
+// Whether each mail of a recovery can go out. A customer is offered no recovery while one cannot, since it would end at that
+// step.
+const canMail = (templates = TEMPLATES) => templatesCanMail(templates)
 // The token of a link is in a parameter that the logs and the stored visit leave out (context/identity.rs secret_parameter).
 const pageLink = (row, name, token) =>
     row.pageUrl ? row.pageUrl + (row.pageUrl.includes("?") ? "&" : "?") + name + "=" + encodeURIComponent(token) : ""
@@ -295,7 +252,7 @@ const NOTICES = {
 // `needed`, or the caller's step is undone; what fails to another is logged, and the rest go out.
 function notify(row, kind, needed) {
     // the factors a recovery ended were the owner's contacts until then
-    const {account, addresses, phones} = contacts(row, kind === "used" ? toMillis(row.closedDate) - 1 : nowMillis())
+    const {account, addresses, phones} = contacts(row.userId, kind === "used" ? toMillis(row.closedDate) - 1 : nowMillis())
     const cancelUrl = row.cancelToken ? pageLink(row, "cancelToken", row.cancelToken) : ""
     const when = value => (value ? ec.l10n.format(new Date(toMillis(value)), "yyyy-MM-dd HH:mm z") : "")
     const parameters = {

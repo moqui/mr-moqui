@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="activityChoices" location="component://dev-aide/template/HempTransitions.xml"/>
 
     <!-- hemp: dev-aide:outline/TestScenarios#e1wq8 -->
-    <transition name="createScenario">
+    <transition name="createScenario" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempScenario', {component, rootId, story: story || '', title: title || ''})
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateScenario">
+    <transition name="updateScenario" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempScenario', {component, rootId, hash: hash || '', scenario, title: title || '', description: description || ''})
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/TestScenarios#e2s7j -->
-    <transition name="saveSpec">
+    <transition name="saveSpec" method="post">
         <actions><script><![CDATA[
             const saved = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('save#HempScenarioSpec', {component, rootId, hash: hash || '', scenario, spec: spec || ''})
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createStep">
+    <transition name="createStep" method="post">
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the step: what the actor does and what is checked')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/TestScenarios#e6hz4 -->
-    <transition name="updateStep">
+    <transition name="updateStep" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempScenarioStep', {component, rootId, hash: hash || '', scenario, stepId, text: text || ''})
@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveStep">
+    <transition name="moveStep" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempScenarioStep', {component, rootId, hash: hash || '', scenario, stepId, direction})
@@ -88,14 +88,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>

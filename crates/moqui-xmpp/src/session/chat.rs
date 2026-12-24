@@ -733,7 +733,7 @@ impl Session {
         } else if topic.starts_with("chatUser:") && kind == "blocks" {
             // the people the user blocked changed, in chat or another session: the list is read again at its next use
             // (plans/archive/Data-Model-Review.md, fault S9)
-            *moqui_lib::sync::lock(&self.blocked) = None;
+            self.blocked.forget();
         } else if topic.starts_with("chatUser:") && kind == "room" {
             let room = backend::text(message, "chatRoomId");
             let action = backend::text(message, "action");

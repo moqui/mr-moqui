@@ -77,6 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="message" type="Map"><description>The messageJson, parsed</description></parameter>
                 <parameter name="canApprove" type="Boolean"/><parameter name="canRefuse" type="Boolean"/>
                 <parameter name="refuseReasonRequired" type="Boolean"/>
+                <parameter name="approveRecentAuth" type="Boolean"><description>Whether approving it asks for a recent
+                    sign-in</description></parameter>
             </parameter></parameter>
             <parameter name="notificationListCount" type="Integer"/>
             <parameter name="notificationListPageIndex" type="Integer"/>
@@ -184,7 +186,8 @@ along with this software (see the LICENSE.md file). If not, see
                     actorName: actorName(row.actorUserId), appName: row.appName,
                     message: message && typeof message === 'object' && !Array.isArray(message) ? message : null,
                     canApprove: !!topicRow?.approveServiceName, canRefuse: !!topicRow?.refuseServiceName,
-                    refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y'})
+                    refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y',
+                    approveRecentAuth: topicRow?.approveRecentAuth === 'Y'})
             }
             ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentNotices', {noticeList: notificationList})
         ]]></script></actions>
@@ -451,9 +454,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (account.terminateDate && Number(ec.user.nowTimestamp) > Number(account.terminateDate)) return
             // not ec.user.internalLoginUser: that refuses an account whose password must be changed
             if (!ec.user.userId) {
-                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies
-                ec.user.setTimeZone(account.timeZone || null)
-                ec.user.setLocale(account.locale || null)
+                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies, as it
+                // does for one this server does not know
+                ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js').readAs(account)
             }
             // the job is not signed in as this user, so the hour is the preference row, not ec.user.getPreference
             if (!ignoreHour) {

@@ -883,8 +883,8 @@ impl ExecutionContextFactory {
         self.conf().user_facade_attr(child, name)
     }
 
-    /// The `name`s of the `user-facade` `authz` children named `element` (`sealed-permission`, `privileged-group`),
-    /// which components add to the lists of the attributes.
+    /// The `name`s of the `user-facade` `authz` children named `element` (`sealed-permission`, `privileged-group`,
+    /// `recent-auth-job`), which components add to the framework's lists.
     pub fn authz_names(&self, element: &str) -> Vec<String> {
         self.conf().authz_names(element)
     }

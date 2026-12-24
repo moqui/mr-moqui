@@ -757,7 +757,8 @@ along with this software (see the LICENSE.md file). If not, see
             const me = ec.user.userId
             if (String(node).length > 250 || String(itemId).length > 250) { ec.message.addError('The node or item id is too long'); return }
             if (String(payloadXml).length > 262144) { ec.message.addError('The item is too large'); return }
-            // an avatar's image, whatever node it is given under; one that is no base64 no client can show
+            // an avatar's image, whatever node it is given under; one that is no base64 no client can show. It is kept as it came,
+            // metadata too, since its item's id is its digest
             if (String(node).includes('urn:xmpp:avatar:data') || String(payloadXml).includes('urn:xmpp:avatar:data')) {
                 let content
                 try { content = StringUtilities.base64Decode(String(payloadXml).replace(/<[^>]*>|\s+/g, '')) }

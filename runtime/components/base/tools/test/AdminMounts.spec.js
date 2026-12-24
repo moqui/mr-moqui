@@ -49,6 +49,9 @@ const UNGUARDED = {
     "Security/SignInPolicy.xml#reviewRule":
         "carries the change form's values to the review as parameters: no service, nothing written"
 }
+// The terminal's "Confirm it is you" (tools/template/ConfirmSignIn.xml), which any screen takes in: it checks the password of
+// the session's own user and gives them nothing but a recent sign-in.
+const OWN_SIGN_IN = "confirmSignIn"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -382,7 +385,7 @@ feature("every acting transition of an area's screens calls only delegated servi
                     const services = Array.from(body.matchAll(/<service-call\s+name="([^"]+)"/g)).map(match => match[1])
                     if (body.includes(RAW_CONDITION)) raw++
                     else if (services.length > 0 && services.every(service => Object.keys(DELEGATED).some(name => name.endsWith(".") ? service.startsWith(name) : service === name))) delegated++
-                    else if (!Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
+                    else if (name !== OWN_SIGN_IN && !Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
                 }
             }
         return {problems: problems.join(", "), delegated, raw}

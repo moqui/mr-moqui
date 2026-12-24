@@ -674,6 +674,23 @@ pub fn list_from(keeper: &Keeper, facade: Option<&EntityFacade>) -> Result<Vec<L
     Ok(out.into_values().collect())
 }
 
+/// When each [`ENTITY`] row was written (epoch milliseconds), by the secret's name: a put and a generation write it, and
+/// `rotate-root` does not. A bootstrap secret, in `seal.json`, has no date.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub fn ages(facade: &EntityFacade) -> Result<Vec<(String, i64)>, Error> {
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| match row.get("lastUpdatedStamp") {
+            Some(Value::Timestamp(at)) => Some((field(row, "secretName"), at.as_millisecond())),
+            _ => None,
+        })
+        .collect())
+}
+
 /// The secret `name`, made now when the store has none and `conf_value` (the conf's own) leaves it at `CHANGEME`
 /// ([`made`]). Under the keeper's cache lock, and checked against the database itself, so two members starting at once
 /// keep one value: the second's write finds the first's row and takes it.

@@ -224,7 +224,7 @@ module.exports = {
         go(screen, search) { this.$root.setUrl(this.$root.linkBasePath + '/' + this.$root.currentPathList.slice(0, -1).concat([screen]).join('/') + (search ? '?' + search : '')); },
         // a transition's answer, its errors shown; a mapping (which may hold SQL) always goes in a POST body
         call(name, params, method) {
-            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params instanceof FormData ? params : (params || {}) }).then((result) => {
+            return moqui.request(this.etlUrl(name), { method: method || 'POST', reauth: true, params: params instanceof FormData ? params : (params || {}) }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 if (!result.ok) { moqui.handleAjaxError(result); return null; }

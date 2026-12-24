@@ -1375,12 +1375,19 @@ pub(crate) fn rotate_among(
             "the {name} key of generation {generation} was not made; try again"
         )));
     }
-    keeper.note_keyring_generation(name, generation)?;
-    if let Some(floor) = floor {
-        keeper.note_keyring_floor(name, floor)?;
-    }
     let id = key_id(name, generation);
+    // the version is in the database now, so what follows it is done though the seal's file cannot be written
+    let noted = keeper
+        .note_keyring_generation(name, generation)
+        .and_then(|()| floor.map_or(Ok(()), |floor| keeper.note_keyring_floor(name, floor)))
+        .map_err(|err| {
+            Error::new(format!(
+                "{id} was made and seal.json does not name it yet, which the next use of the keyring tries again: {}",
+                err.message()
+            ))
+        });
     if wait {
+        noted?;
         // this member has it; the others are told to read the keyring again, load it and say so
         acknowledge_version(facade, &id, &own_instance_id(facade));
         changed();
@@ -1419,6 +1426,7 @@ pub(crate) fn rotate_among(
             Kind::Signing { .. } => "verify for its lifetime",
         }
     );
+    noted?;
     Ok(Rotated {
         purpose: name.to_string(),
         key_id: id,
@@ -1427,6 +1435,35 @@ pub(crate) fn rotate_among(
         pending: false,
         waiting_for: Vec::new(),
     })
+}
+
+/// Finish a rotation of `name` that stopped once its version was written, as when the server ended: a version before the
+/// newest active one is still active. It is left only decrypting, or verifying as the newest version allows, and what
+/// follows an activation is done ([`activated`]). Returns whether the rewrap started; none when there was nothing to finish.
+///
+/// # Errors
+///
+/// An unknown purpose, sealed, or the keyring cannot be read.
+pub(crate) fn finish(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Option<bool>, Error> {
+    purpose(name)?;
+    let keyring = keeper.keyring()?;
+    let read = read_versions(&keyring.key, facade, name)?;
+    let active = || read.opened.iter().filter(|version| version.is_active());
+    let Some(newest) = active().max_by_key(|version| version.generation) else {
+        return Ok(None);
+    };
+    if active().count() < 2 {
+        return Ok(None);
+    }
+    // the bound the newest was made with: an emergency's is not made longer
+    let until = newest.previous_until;
+    let previous = demote_before(keeper, facade, name, newest.generation, false, until, &read.opened);
+    tracing::warn!(
+        "The rotation of the keyring's {name} key to {} had stopped and is finished: {} no longer active",
+        newest.key_id,
+        previous.join(", ")
+    );
+    Ok(Some(activated(keeper, facade, name, &newest.key_id, false, false)))
 }
 
 /// Leave the versions before `generation` that were active (and after an emergency, a signing key's that still

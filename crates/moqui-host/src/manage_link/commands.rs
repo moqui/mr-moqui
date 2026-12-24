@@ -114,7 +114,7 @@ pub trait Managed: Send + Sync + 'static {
 
 /// The link's state on the instance: what it pinned, where that is kept.
 pub(crate) struct LinkContext {
-    pub state: Mutex<LinkState>,
+    state: Mutex<LinkState>,
     pub file: Option<PathBuf>,
     /// This instance's link key fingerprint, which an approver set is signed over with its id.
     pub link_key: String,

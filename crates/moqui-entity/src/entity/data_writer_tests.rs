@@ -157,6 +157,37 @@ fn a_csv_of_a_view_has_a_column_per_alias() {
     );
 }
 
+/// v5.0.0-1.2.10 (docs/security/proofs/V1-Encoding-and-Sanitization.md): an entity CSV written for a person starts no formula
+/// in a cell, and one written to load back, the default, has the text as it is stored.
+#[test]
+fn a_csv_for_a_person_starts_no_formula_and_one_to_load_back_is_as_stored() {
+    let source = seeded(0);
+    let mut row = source.make_value("moqui.basic.Enumeration").unwrap();
+    row.set("enumId", Value::string("CsvFormula"));
+    row.set("description", Value::string("=1+1"));
+    row.set("optionValue", Value::string("-12.50"));
+    row.create(&source).unwrap();
+    let csv = |guard: bool| {
+        let mut writer = EntityDataWriter::new(&source);
+        writer
+            .entity_name("moqui.basic.Enumeration")
+            .file_type(DataFileType::Csv)
+            .formula_guard(guard)
+            .filter_map(BTreeMap::from([("enumId".to_string(), Value::string("CsvFormula"))]));
+        writer.text().unwrap().0
+    };
+    assert!(
+        csv(true).contains(",'=1+1,") && csv(true).contains("-12.50"),
+        "{}",
+        csv(true)
+    );
+    assert!(
+        csv(false).contains(",=1+1,") && !csv(false).contains('\''),
+        "{}",
+        csv(false)
+    );
+}
+
 #[test]
 fn text_files_and_a_zip_file_hold_every_record() {
     let source = seeded(600);

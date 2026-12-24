@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
 
     <!-- hemp: dev-aide:outline/BoardList#ehqw4 -->
-    <transition name="newBoard">
+    <transition name="newBoard" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').newBoardPath(boardName)
             if (made.error) ec.message.addError(made.error)
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BoardList#e5xk1 -->
-    <transition name="drawSketch">
+    <transition name="drawSketch" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
             const name = String(outline || '')
@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BoardList#e2bnv -->
-    <transition name="storyBoard">
+    <transition name="storyBoard" method="post">
         <actions><script><![CDATA[
             storyPath = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').storyBoardPath(story)
             if (!storyPath) ec.message.addError('Pick the story to open as a board')

@@ -616,6 +616,7 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite, redact_keys: &[
         outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
+        sign_in: approval::SignIn::None,
         plan_allows: None,
         asks: None,
         facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),

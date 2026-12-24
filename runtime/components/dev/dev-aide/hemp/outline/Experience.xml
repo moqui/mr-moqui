@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
                 in More; Activities</interaction>
             <response>the story saved, or the Activities dialog</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Experience.xml#ParagraphRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Experience.xml#saveParagraph:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Experience.xml#saveParagraph:post"/>
             <link type="designs" ref="story/GatherRequirements#a6was"/>
         </element>
         <element id="effa2" kind="form" label="Activities of a paragraph">

@@ -111,6 +111,10 @@ pub fn rate_limited(text: &str) -> String {
 /// What a `failed` error frame says; the detail is logged, not sent.
 pub const FAILED_MESSAGE: &str = "the request failed on the server";
 
+/// What `settings.updateServer` answers without a recent sign-in.
+const REAUTH_MESSAGE: &str =
+    "a server setting is changed after a recent sign-in: call SettingsServices.update#Settings with the user's session";
+
 /// An error frame waiting for its request id.
 type ErrorFrame = Box<dyn Fn(&Value) -> String>;
 
@@ -313,6 +317,10 @@ impl Session {
                         .or_else(|err| if value.is_null() { Ok(()) } else { Err(err) })
                         .map_err(|err| refused(err.0))?;
                 }
+                // a setting of the instance asks for a recent sign-in, which a frame has none of: a request with the user's
+                // session stores it (`SettingsServices.update#Settings`)
+                moqui_core::service::assert_person_confirmed()
+                    .map_err(|_| -> ErrorFrame { Box::new(|id| error_frame(id, "reauth_required", REAUTH_MESSAGE)) })?;
                 crate::support::in_tx(env.facade, settings::PREFERENCE, || {
                     for (name, value) in patch {
                         settings::set_server(env.facade, name, value, &self.user_id)?;

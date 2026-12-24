@@ -100,6 +100,58 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>UserSecurityChecks.assertSealedPermissionGrant(
             eecaOperation === "create" ? entityValue.userPermissionId : originalValue?.userPermissionId)</script></actions>
     </eeca>
+    <!-- who gives access confirms who they are, on every write path (docs/security/Recent-Auth.md; the rules are
+        GrantRecentAuth.js): after the rules above, so a person who may not give it is told that and not asked -->
+    <eeca id="RecentAuthGrantUserGroupMember" entity="moqui.security.UserGroupMember"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("UserGroupMember", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantUserGroupPermission" entity="moqui.security.UserGroupPermission"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("UserGroupPermission", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantArtifactAuthz" entity="moqui.security.ArtifactAuthz"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("ArtifactAuthz", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantArtifactGroupMember" entity="moqui.security.ArtifactGroupMember"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("ArtifactGroupMember", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <!-- a row filter that ends, or lets more through, gives access too -->
+    <eeca id="RecentAuthGrantArtifactAuthzFilter" entity="moqui.security.ArtifactAuthzFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("ArtifactAuthzFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantEntityFilterSet" entity="moqui.security.EntityFilterSet"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("EntityFilterSet", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantEntityFilter" entity="moqui.security.EntityFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("EntityFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <!-- a setting of this instance: who changes one confirms who they are, whatever page, service or tool stores it. A person's
+        own preferences (UserPreference) are no settings, and what the server keeps here for itself it writes with
+        authorization off -->
+    <eeca id="RecentAuthInstancePreference" entity="moqui.server.InstancePreference"
+            on-create="true" on-update="true" on-delete="true" run-before="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning()) UserSecurityChecks.assertRecentAuth()</script></actions>
+    </eeca>
     <!-- the username's canonical form (NFKC, trimmed, case folded; plans/archive/Sealed-Secrets.md §3.6, S7b), which every sign-in
         finds the account by: set on each write of the username, and a name whose form another account has is refused. A
         seed or install load keeps such a name, with no form on any account of it (each then signs in by its exact
@@ -113,6 +165,20 @@ along with this software (see the LICENSE.md file). If not, see
             entityValue.canonicalUsername = UserSecurityChecks.assertUsernameFree(entityValue.username, entityValue.userId)
         else if (entityValue.isFieldGiven('canonicalUsername'))
             UserSecurityChecks.assertCanonicalForm(entityValue.username, entityValue.canonicalUsername)</script></actions>
+    </eeca>
+    <!-- a time zone is stored as its name alone, and one this server does not know is refused, whoever stores it: what is
+        written to the account's user in their zone would fail. A load, an import and another server's sync bring the names
+        they have; readers leave such a one out (AccountFields.js readAs, zoneOf) -->
+    <eeca id="UserAccountTimeZone" entity="moqui.security.UserAccount" on-create="true" on-update="true" run-before="true"
+            get-original-value="true">
+        <actions><script><![CDATA[
+            if (entityValue.isFieldGiven('timeZone')) {
+                const {zoneName, zoneRefusal} = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
+                entityValue.timeZone = zoneName(entityValue.timeZone)
+                const refusal = zoneRefusal(entityValue.timeZone, originalValue?.timeZone)
+                if (refusal && !ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').isLoading()) throw new Error(refusal)
+            }
+        ]]></script></actions>
     </eeca>
     <!-- an account disabled for good (not a lockout after failed logins, which has a disabledDateTime and ends by itself) or
         terminated gets no more pushes in its browsers: its subscriptions go (SEC-COM-92); one that cannot is logged -->
@@ -421,8 +487,9 @@ along with this software (see the LICENSE.md file). If not, see
         mirrors to, and the send path of that type (the mirror's directory or key prefix), are changed only by a holder of
         the sealed ADMIN_BACKUP_DOWNLOAD, whatever screen or tool writes them (System's JobDetail and ConnectionDetail,
         Tools). The rules are BackupDestination.js, on get#BackupDestination's list, which backup#EmbeddedDatabase refuses
-        another destination named in a call by (service/backup.rs). A data load runs with authorization disabled and is not
-        checked. They are checks, so they run when the call already has errors too. -->
+        another destination named in a call by (service/backup.rs). A holder confirms who they are to change it
+        (docs/security/Recent-Auth.md). A data load runs with authorization disabled and is not checked. They are checks,
+        so they run when the call already has errors too. -->
     <!-- Who made a job's user row, whatever wrote it: the user signed in, none for a data load (SEC-TLS-103). An update
         keeps the value the row was made with, whatever the request passed (an entity-auto update takes its parameters). A
         row with none is no consent of its user's: run#EtlMapping refuses to run as them by it. -->
@@ -441,17 +508,27 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/BackupDestination.js')
             .job(eecaOperation, jobName, serviceName, originalValue)</script></actions>
     </eeca>
-    <!-- Who gives a job that imports a data snapshot its schedule, its service or a parameter decides what the schedule then
-        writes with nobody to ask, so they are asked for the recent sign-in the import itself asks for, whatever screen, tool or
-        service writes the rows (docs/security/Recent-Auth.md; service/recent_auth.rs assert_job_change, by the list a job's
-        start asks by). Nobody signed in, as a seed load or the server, is not asked, nor is a write of another job. -->
-    <eeca id="SnapshotImportJob" entity="moqui.service.job.ServiceJob"
+    <!-- The schedule runs a job with nobody to ask, so who makes a job, or changes its service, one of its parameters or whom
+        it runs as, confirms who they are (docs/security/Recent-Auth.md; JobRecentAuth.js), whatever screen, tool or service
+        writes the rows. Of a job that imports or exports a data snapshot, backs up the database or runs a service a
+        component names (recent-auth-job), any write asks, its schedule's too, and one with authorization off
+        (service/recent_auth.rs assert_job_change, by the list a job's start asks by). Nobody signed in, as a seed load or
+        the server, is not asked. -->
+    <eeca id="RecentAuthJob" entity="moqui.service.job.ServiceJob"
             on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)</script></actions>
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, serviceName)
+            if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+                .asks("ServiceJob", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
     </eeca>
-    <eeca id="SnapshotImportJobParameter" entity="moqui.service.job.ServiceJobParameter"
+    <eeca id="RecentAuthJobParameter" entity="moqui.service.job.ServiceJobParameter"
             on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)</script></actions>
+        <actions><script>UserSecurityChecks.assertJobChange(jobName, null, parameterName, eecaOperation == 'delete' ? null : parameterValue)
+            if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+                .asks("ServiceJobParameter", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
+    </eeca>
+    <eeca id="RecentAuthJobUser" entity="moqui.service.job.ServiceJobUser" on-create="true" run-before="true">
+        <actions><script>if (ec.resource.script("component://framework/service/org/moqui/admin/JobRecentAuth.js")
+            .asks("ServiceJobUser", entityValue, eecaOperation)) UserSecurityChecks.assertRecentAuth()</script></actions>
     </eeca>
     <eeca id="BackupDestinationRemote" entity="moqui.service.message.SystemMessageRemote"
             on-create="true" on-update="true" run-before="true" get-original-value="true" run-on-error="true">
@@ -499,22 +576,56 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['cardUrl'], secrets: ['authJson'], origin: true})</script></actions>
     </eeca>
-    <!-- The new-device sign-in notice (mr-boss plan/impl-admin.md P10, design-admin §4 Sessions): a successful sign-in's
-        history row is written by a worker after the sign-in itself (crates/moqui-core/src/user/login.rs save_history, at
-        most one row a minute for a user), with its visit; the notice is decided and stored then, in a transaction of its
-        own, and goes out (socket, email, push) once that commits, an email that cannot be sent being logged. It never fails
-        the row: a failure is logged. A sign-in the server made for itself (madeForEnumId) is no device of the user's. -->
-    <eeca id="UserLoginHistoryNewDevice" entity="moqui.security.UserLoginHistory" on-create="true">
-        <condition><expression>successfulLogin == 'Y' &amp;&amp; !!visitId &amp;&amp; !madeForEnumId</expression></condition>
+    <!-- What an account's owner is told of its sign-ins (docs/security/Account-Notices.md; mr-boss plan/impl-admin.md P10,
+        design-admin §4 Sessions): the history row of an attempt is written by a worker after the attempt was answered
+        (crates/moqui-core/src/user/login.rs save_history, at most one row of a kind a minute for a user), with its visit. A
+        lock, a right password without its second factor and a sign-in after failed attempts are noted
+        (AccountNoticeServices); any other sign-in may be from a new device (notify#NewDeviceSignIn). Each in a transaction
+        of its own, sent once it commits, and a failure is logged and never fails the row. A sign-in the server made for
+        itself (madeForEnumId) is no attempt of anybody's. -->
+    <!-- hemp: framework:process/SignInUser -->
+    <eeca id="UserLoginHistoryNotice" entity="moqui.security.UserLoginHistory" on-create="true">
+        <condition><expression>(successfulLogin == 'Y' || !!resultEnumId) &amp;&amp; !madeForEnumId</expression></condition>
         <actions><script><![CDATA[
-            ec.message.pushErrors()
-            try {
-                ec.service.sync().name('org.moqui.admin.IdentityServices.notify#NewDeviceSignIn')
-                    .parameters({userId: userId, visitId: visitId, fromDate: fromDate}).requireNewTransaction(true).disableAuthz().call()
-                if (ec.message.hasError()) ec.logger.error('New-device notice for ' + userId + ': ' + ec.message.getErrorsString())
-            } catch (err) {
-                ec.logger.error('New-device notice for ' + userId + ': ' + (err && err.message ? err.message : err))
-            } finally { ec.message.clearErrors(); ec.message.popErrors() }
+            const ask = (what, name, parameters) => {
+                ec.message.pushErrors()
+                try {
+                    const out = ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).disableAuthz().call()
+                    if (ec.message.hasError()) ec.logger.error(what + ' for ' + userId + ': ' + ec.message.getErrorsString())
+                    return out || {}
+                } catch (err) {
+                    ec.logger.error(what + ' for ' + userId + ': ' + (err && err.message ? err.message : err))
+                    return {}
+                } finally { ec.message.clearErrors(); ec.message.popErrors() }
+            }
+            const noted = ask('Sign-in notice', 'org.moqui.impl.AccountNoticeServices.note#SignIn',
+                {userId: userId, visitId: visitId, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore,
+                    signedInSession: signedInSession, clientIpAddress: clientIpAddress, clientUserAgent: clientUserAgent}).noted
+            if (!noted && successfulLogin == 'Y' && visitId)
+                ask('New-device notice', 'org.moqui.admin.IdentityServices.notify#NewDeviceSignIn', {userId: userId, visitId: visitId, fromDate: fromDate})
         ]]></script></actions>
+    </eeca>
+    <!-- a changed sign-in detail or a new key, whoever made it: noted and told once the change is committed -->
+    <eeca id="UserAccountNotice" entity="moqui.security.UserAccount" on-update="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js')
+            .accountChanged(entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="UserAuthcFactorNotice" entity="moqui.security.UserAuthcFactor" on-create="true" on-update="true" on-delete="true"
+            get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js')
+            .factorChanged(entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="UserAppPasswordNotice" entity="moqui.security.UserAppPassword" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="UserSshKeyNotice" entity="moqui.security.UserSshKey" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="UserLoginKeyNotice" entity="moqui.security.UserLoginKey" on-create="true">
+        <condition><expression>['git', 'gateway', 'tasks', 'terminal'].includes(scope)</expression></condition>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="AgentMcpOAuthGrantNotice" entity="moqui.agent.AgentMcpOAuthGrant" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
     </eeca>
 </eecas>

@@ -498,7 +498,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
             <xs:annotation><xs:documentation>As a form-single's, for the form of each row: the browser asks the user to confirm
-                it is them before it sends a row. Not for a multi form. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+                it is them before it sends a row, and an expression is of the row. Not for a multi form. On a list with CSV
+                or XLSX buttons it is for these too. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>

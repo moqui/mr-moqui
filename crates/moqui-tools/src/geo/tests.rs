@@ -100,3 +100,19 @@ fn statuses_in_progress() {
         assert!(!in_progress(status), "{status}");
     }
 }
+
+/// The error file's texts are those of the file loaded, and a person opens it in a spreadsheet (v5.0.0-1.2.10).
+#[test]
+fn a_rejected_row_starts_no_formula() {
+    let mut rejected = super::load::Rejections::default();
+    rejected.push(moqui_lib::geo::RowError::new(
+        3,
+        "name",
+        "not a name",
+        "=HYPERLINK(\"https://x\")",
+    ));
+    rejected.push(moqui_lib::geo::RowError::new(4, "name", "not a name", "Paris"));
+    let csv = super::service::error_csv(&rejected).unwrap();
+    assert!(csv.contains("\"'=HYPERLINK("), "{csv}");
+    assert!(csv.contains("4,name,not a name,Paris"), "{csv}");
+}

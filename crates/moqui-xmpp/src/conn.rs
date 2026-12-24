@@ -71,18 +71,18 @@ async fn written<F: Future<Output = bool>>(write: F) -> bool {
 
 /// Whether `ip` is blocked for failed sign-ins.
 pub fn blocked(server: &Server, ip: IpAddr) -> bool {
-    moqui_lib::sync::lock(&server.guard).is_blocked(ip, Instant::now())
+    moqui_lib::sync::lock(&server.guard.0).is_blocked(ip, Instant::now())
 }
 
 /// Count a failed sign-in from `ip`; true when the source is now blocked.
 pub fn note_failure(server: &Server, ip: IpAddr) -> bool {
-    let failure = moqui_lib::sync::lock(&server.guard).failure(ip, Instant::now());
+    let failure = moqui_lib::sync::lock(&server.guard.0).failure(ip, Instant::now());
     now_blocked(ip, failure)
 }
 
 /// Count a sign-in from `ip` that was started and given up unfinished; true when the source is now blocked.
 pub fn note_unfinished(server: &Server, ip: IpAddr) -> bool {
-    let failure = moqui_lib::sync::lock(&server.guard).unfinished(ip, Instant::now());
+    let failure = moqui_lib::sync::lock(&server.guard.0).unfinished(ip, Instant::now());
     now_blocked(ip, failure)
 }
 

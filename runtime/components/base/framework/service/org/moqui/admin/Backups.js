@@ -490,6 +490,9 @@ function findArchives(p) {
 function runBackup(p) {
     lib.signedIn()
     if (!mayRunBackup()) throw new Error(RUN + " is required")
+    // every record in one archive: the person confirms who they are (docs/security/Recent-Auth.md), the schedule has nobody to
+    // ask; start#BackupRun, which this waits for, and the job it starts carry the answer
+    UserSecurityChecks.assertRecentAuth()
     const reason = lib.requiredReason(p)
     return lib.once(lib.operationKey(p), "backup", BACKUP_JOB, () => {
         // requests are taken one after the other: the ledger row is locked until this one commits
@@ -535,6 +538,8 @@ function runBackup(p) {
 function startBackupRun() {
     lib.signedIn()
     if (!mayRunBackup()) throw new Error(RUN + " is required")
+    // as run#Backup, whose answer the call it waits for carries: a call of this one by itself is asked
+    UserSecurityChecks.assertRecentAuth()
     if (ec.transaction.isTransactionInPlace()) throw new Error(ec.l10n.localize("A backup run is started outside a transaction"))
     if (!backupJob()) throw new Error("This instance has no backup job")
     const wasDisabled = ec.artifactExecution.disableAuthz()

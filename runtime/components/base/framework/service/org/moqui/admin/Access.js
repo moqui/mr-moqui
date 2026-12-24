@@ -26,6 +26,7 @@
 // filter set, an apply condition and a filter's expression stay Tools'. The matrix, the scope rules and the review are
 // AccessCapabilities.js, over this module's lib.
 const identity = ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
+const {validIpAllowed} = identity
 const GROUP = "moqui.security.UserGroup"
 const MEMBER = "moqui.security.UserGroupMember"
 const GRANT = "moqui.security.UserGroupPermission"
@@ -562,18 +563,6 @@ function createGroup(p) {
     return {applied: true, userGroupId: groupId, revision: stamp(one(GROUP, {userGroupId: groupId}))}
 }
 
-// The allowed IP patterns as login reads them: comma separated, each an IPv4 address whose parts are a number, * or a range, or
-// an IPv6 address.
-function validIpAllowed(value) {
-    if (!value) return true
-    return value.split(",").every(part => {
-        const pattern = part.trim()
-        if (!pattern) return false
-        if (pattern.includes(":")) return /^[0-9A-Fa-f:.]+$/.test(pattern)
-        const parts = pattern.split(".")
-        return parts.length === 4 && parts.every(item => item === "*" || /^\d{1,3}$/.test(item) || /^\d{1,3}-\d{1,3}$/.test(item))
-    })
-}
 // store#Group: the safe profile of a group (description, purpose of a custom group) and its sign-in policy (factor required,
 // allowed IPs), which keep the administration path.
 function storeGroup(p) {

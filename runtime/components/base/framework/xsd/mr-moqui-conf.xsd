@@ -904,6 +904,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="csp-append" type="xs:string" default=""><xs:annotation><xs:documentation>Directives added to every screen response's Content-Security-Policy, or the whole policy where none is set; empty adds none (the Desktop app's sidecar: upgrade-insecure-requests). report-uri and an https address has browsers report there what the policy refused.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="static-types-append" type="xs:string" default=""><xs:annotation><xs:documentation>File extensions, comma separated (csv,zip), served from beside a screen besides those a page loads: styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm. A file of any other type there, or with no extension, is a 404. A source (xml, sql, properties, a template) is refused even when it is named here.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="show-version" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the account menu shows the version of MR Moqui and the browser and desktop clients are given it. false leaves it out for every user; the System screens show it to those who may open them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="leave-notice" type="boolean" default="false"><xs:annotation><xs:documentation>true asks before a link in the browser client goes to another site: it names the host, and the user goes on or stays. A link that opens this server is never asked about. Not asked for: a sign-in at another provider, which the user chose, an address a script opens by itself, or a page outside the client (/apps, a public page).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http2" type="boolean" default="true"><xs:annotation><xs:documentation>HTTP/2 on the HTTPS listener, chosen by ALPN beside HTTP/1.1: true, or false for HTTP/1.1 only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls12" type="boolean" default="true"><xs:annotation><xs:documentation>TLS 1.2 beside TLS 1.3 on the HTTPS listener (and on TURN's and XMPP's TLS): true, or false for TLS 1.3 only, where every handshake can take the hybrid post-quantum key exchange (X25519MLKEM768), which TLS 1.2 does not have.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="qvt-static-only" type="boolean" default="false"><xs:annotation><xs:documentation>true sends the qvt pages with the Vue build that has no template compiler, for a deployment whose pages are all server-static and whose CSP has no unsafe-eval.</xs:documentation></xs:annotation></xs:attribute>
@@ -1200,6 +1201,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="login-key"/>
                 <xs:element minOccurs="0" ref="login"/>
                 <xs:element minOccurs="0" ref="factor-recovery"/>
+                <xs:element minOccurs="0" ref="account-notices"/>
                 <xs:element minOccurs="0" ref="authz"/>
             </xs:sequence>
         </xs:complexType>
@@ -1223,9 +1225,44 @@ along with this software (see the LICENSE.md file). If not, see
                     none is left</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
+    <xs:element name="account-notices">
+        <xs:annotation><xs:documentation>What an account's owner is told about its sign-in, in the application and by mail
+            (docs/security/Account-Notices.md). No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="enabled" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether suspicious attempts, changed sign-in details and credentials that end
+                    soon are told; the notice of a sign-in from a new device does not depend on it</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-hours" type="xs:positiveInteger" default="24">
+                <xs:annotation><xs:documentation>Hours in which one mail of a kind of suspicious attempt goes to an account; those
+                    after it are counted and told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="failures-before" type="xs:positiveInteger" default="3">
+                <xs:annotation><xs:documentation>How many failed attempts before a sign-in with a password are told
+                    of</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="change-minutes" type="xs:positiveInteger" default="15">
+                <xs:annotation><xs:documentation>Minutes in which one mail of a kind of change goes to an account; those after it
+                    are told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prior-address-days" type="xs:nonNegativeInteger" default="30">
+                <xs:annotation><xs:documentation>Days after a changed email address in which the one before it is told of other
+                    changes too, at most 179; 0 tells it of the change of the address alone</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="address-mails-per-day" type="xs:positiveInteger" default="8">
+                <xs:annotation><xs:documentation>The most mails in a day to one address, but to one its owner verified or proved
+                    as a second factor: over all accounts for one given to an account in the last 30 days, else from the account</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="lock-mails-per-hour" type="xs:nonNegativeInteger" default="500">
+                <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; more
+                    wait for the next hour, told in the application meanwhile; 0 sends none</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="reminder-days" type="xs:string" default="30,7,1">
+                <xs:annotation><xs:documentation>How many days before a password, printed code, access token or SSH key ends its
+                    owner is reminded, comma separated, 1 to 150; empty for never</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="site-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>The service of a component that answers the site of a customer's account: in
+                    userId; out siteName, accountUrl and resetUrl, or nothing for an account of this server's own
+                    applications</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
     <xs:element name="authz">
         <xs:annotation><xs:documentation>Grants that only a holder may make. No Java counterpart. The attributes hold the
-            framework's lists; a component adds to them with privileged-group and sealed-permission elements, which the
+            framework's lists; a component adds to them with privileged-group and sealed-permission elements, and names its
+            services that ask for a recent sign-in and run as a job with recent-auth-job elements, which the
             conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
         </xs:documentation></xs:annotation>
         <xs:complexType>
@@ -1236,6 +1273,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:element>
                 <xs:element name="sealed-permission">
                     <xs:annotation><xs:documentation>A UserPermission added to sealed-permissions.</xs:documentation></xs:annotation>
+                    <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
+                </xs:element>
+                <xs:element name="recent-auth-job">
+                    <xs:annotation><xs:documentation>A service (its full name) that asks a person for a recent sign-in
+                        (UserSecurityChecks.assertRecentAuth) and also runs as a job, whose run has no session to ask: who
+                        starts or changes a job of it is asked instead. The schedule is not asked.</xs:documentation></xs:annotation>
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
                 </xs:element>
             </xs:choice>
@@ -1289,6 +1332,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Require password change after this many weeks (0 means don't ever require change)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-require-change" type="boolean" default="false">
                 <xs:annotation><xs:documentation>Require password change after a password reset email?</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="admin-reset-only" type="boolean" default="false">
+                <xs:annotation><xs:documentation>An administrator chooses no password for another account, a new one
+                    included: they have a reset password mailed to its address, which nobody else sees, and the screens
+                    offer that alone. A user's change of their own password, a registration and the first administrator's
+                    setup are as before</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>
@@ -1478,6 +1526,17 @@ along with this software (see the LICENSE.md file). If not, see
                             <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="refuse"/><xs:enumeration value="allow"/></xs:restriction></xs:simpleType>
                         </xs:attribute>
                         <xs:attribute name="max-scans" type="non-neg-int-expandable" default="8"><xs:annotation><xs:documentation>The files that are with the scanner at a time, at most 128; no more than the scanner's own threads (clamd's MaxThreads). One user or address has at most half of them, and the others wait.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="uploads">
+                    <xs:annotation><xs:documentation>What is asked of each file a person gives the server by a form, DAV or SFTP, as
+                        it arrives, and what a user's own drive may hold (docs/security/Attack-Surface-Files.md). Read at each
+                        file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off, or of over 128 MB, is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
             </xs:sequence>
@@ -2420,6 +2479,12 @@ along with this software (see the LICENSE.md file). If not, see
                 The most bytes of rows one Postgres reply may bring to this server: past it the rest of the reply is read
                 and dropped and the query fails, so a server (or a query) cannot hold this process's memory with one
                 result (SEC-DAT-94). Read when a connection opens. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="csv-formula-guard" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                True: a text that a spreadsheet would run as a formula gets a leading apostrophe in an entity CSV sent to a
+                person or a client (the Tools export downloaded in the browser, the entity REST API's CSV). Off by default,
+                as such a file is a data format: one loaded back holds the apostrophe as text. Snapshots, and exports written
+                to a file on the server, are never changed. The CSV of screens, reports and data grids always has
+                it. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2899,7 +2964,13 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
                 rotation policy of the keyring's keys (plans/archive/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
-                key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
+                key whose active version is older, and System › Operations › Health of the secrets the server keeps too, one
+                period or three by their class (docs/security/Key-Policy.md); 0 warns of none. Read at each view of the
+                screens.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="rotate-due-keys" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Whether
+                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, or that has sealed a
+                quarter of the values one key may, as Rotate on System › Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
+                job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
                 long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md
                 §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each

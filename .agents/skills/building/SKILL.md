@@ -1,13 +1,21 @@
 ---
 name: building
-description: How to build mr-moqui without wasting the build cache or the machine: one toolchain, incremental builds, a target directory per worktree, and the limits for parallel agents. Use before building or working in a worktree.
+description: How to build mr-moqui without wasting the build cache or the machine: one toolchain, incremental builds, a target directory per worktree filled from a warm one, and one build at a time for parallel agents. Use before building or working in a worktree.
 ---
 
 # Building
 
 - Building: use one consistent compiler version to preserve cached artifacts; prefer incremental development builds over optimized release builds for iteration; avoid unnecessary cache clearing.
 - Worktrees: keep build caches separate to avoid cross-worktree lock contention and artifact churn; concurrent builds still compete for CPU and memory, so measure build performance without competing builds.
-- Parallel agents: each worktree build is a cold build of the whole workspace, and sccache cannot share incremental workspace crates across paths. Build Rust only when the change touches `.rs` files; otherwise run specs on an already built `moqui` binary. Cap each build with `-j 4` (or `CARGO_BUILD_JOBS=4`), keep at most two worktrees building at once, run only the specs for the change, and build a release binary once, at the end.
+- A new worktree: before its first build run `./moq reuse-build` there (or `./moq reuse-build <checkout>` to take from
+  one with a newer build). It clones the third-party crates in under a minute, and the build compiles the workspace's
+  own only ([Build-Test, Several checkouts](../../../docs/Build-Test.md#several-checkouts-on-one-machine)).
+- Parallel agents: one Rust build on the machine at a time. Put `./moq one-build` before every command that compiles
+  (`./moq one-build cargo test -p moqui-core --lib -- user::`, `./moq one-build cargo lint`, `./moq one-build ./moq
+  build`): it waits for the build before it, and a test's run holds no lock. When several agents change Rust, have
+  them commit, merge their branches in one warm worktree, and build, lint and test there once. Delete a worktree's
+  `target/` when its work is merged.
+- What still costs: each worktree compiles the whole workspace, and sccache cannot share incremental workspace crates across paths. Build Rust only when the change touches `.rs` files; otherwise run specs on an already built `moqui` binary. Cap each build with `-j 4` (or `CARGO_BUILD_JOBS=4`), run only the specs for the change, and build a release binary once, at the end.
 - A second worktree never shares this one's `target/` (`CARGO_TARGET_DIR`): workspace crates are fingerprinted by their
   path within the workspace, so both trees write the same artifact names, and cargo reports the other tree's binary
   as fresh without rebuilding. Give each worktree its own target directory, or copy a built binary aside before

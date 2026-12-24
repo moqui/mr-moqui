@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="tab"/>
     <parameter name="previewQuery"/>
 
-    <transition name="saveBuffer">
+    <transition name="saveBuffer" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.save(guided.screenContext(rootId, path, page).target)
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="saveMine">
+    <transition name="saveMine" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.save(guided.screenContext(rootId, path, page).target, [{rootId: fileRootId, path: filePath}])
@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="takeDisk">
+    <transition name="takeDisk" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.discard(guided.screenContext(rootId, path, page).target, {rootId: fileRootId, path: filePath})
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="discardBuffer">
+    <transition name="discardBuffer" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.discard(guided.screenContext(rootId, path, page).target)
@@ -67,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Design"/>
     </transition>
     <!-- the service a button calls: the index's services by name, and the name typed when the index has none of it -->
-    <transition name="serviceChoices" read-only="true">
+    <transition name="serviceChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'service', limit: 20}).call() || {}
@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- every intent: its operations for the selected element (GuidedEdit.js screenIntent), staged in the edit file -->
-    <transition name="designEdit">
+    <transition name="designEdit" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const screen = guided.screenContext(rootId, path, page)

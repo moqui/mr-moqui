@@ -57,6 +57,10 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If their account is signed in to from a new device</condition>
         <action>hears of it</action>
     </activity>
+    <activity id="a4vnc" actors="User">
+        <condition>If someone tries to get into their account, or what signs in to it changes or is about to end</condition>
+        <action>hears of it, and what to do if it was not them</action>
+    </activity>
     <activity id="a8udi" actors="ClientProgram">
         <condition>When a user has agreed that another service acts for them</condition>
         <action>works with the rights the user gave it, until they end</action>

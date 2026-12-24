@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="interface"/>
     <parameter name="mapsHash"/>
 
-    <transition name="fieldChoices" read-only="true">
+    <transition name="fieldChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'field', limit: 20}).call() || {}
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: dev-aide:outline/SystemInterfaces#efbih -->
-    <transition name="addMap">
+    <transition name="addMap" method="post">
         <actions><script><![CDATA[
             if (!artifact) ec.message.addError('Pick the entity field the interface field carries')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url=".."/>
         <error-response url=".."/>
     </transition>
-    <transition name="removeMap">
+    <transition name="removeMap" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('remove#HempLink', {component, rootId, hash: mapsHash || '', reference, type: 'maps', artifact})

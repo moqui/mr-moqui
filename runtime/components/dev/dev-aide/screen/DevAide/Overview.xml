@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- the page's data: the counts, the phases and the diagram's groups with their rows and links and the states'
         colours (Hemp.js), and the header's roots and restart -->
-    <transition name="overview" read-only="true"><actions>
+    <transition name="overview" method="get" read-only="true"><actions>
         <service-call name="org.moqui.devaide.WorkspaceServices.get#Overview" out-map="workspace"/>
         <set field="rebuild" from="{}"/>
         <if condition="workspace.restartNeeded">
@@ -50,16 +50,16 @@ along with this software (see the LICENSE.md file). If not, see
                     available: !!rebuild.available, state: rebuild.state || '', exitStatus: rebuild.exitStatus}})
         ]]></script>
     </actions><default-response type="none"/></transition>
-    <transition name="publish"><parameter name="activities"/>
+    <transition name="publish" method="post"><parameter name="activities"/>
         <service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId, activities: activities || ''}" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the activities Publish offers from what changed, for its picker (plans/Dev-HEMP.md H21) -->
-    <transition name="publishActivities" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="{rootId: rootId}" web-send-json-response="true"/>
+    <transition name="publishActivities" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="{rootId: rootId}" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="restart"><service-call name="org.moqui.dev.DevToolsServices.restart#Server" web-send-json-response="true"/>
+    <transition name="restart" method="post"><service-call name="org.moqui.dev.DevToolsServices.restart#Server" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- Rebuild (plans/archive/design-dev-aide.md 6.5): ./moq build in a host session of the Terminal -->
-    <transition name="rebuild"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" web-send-json-response="true"/>
+    <transition name="rebuild" method="post"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" web-send-json-response="true"/>
         <default-response type="none"/></transition>
 
     <widgets>

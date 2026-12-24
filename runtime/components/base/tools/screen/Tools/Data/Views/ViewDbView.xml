@@ -27,7 +27,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="renderMode" value="csv"/>
             <parameter name="pageNoLimit" value="true"/><parameter name="lastStandalone" value="true"/></default-response>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
+    <pre-actions><script>ec.resource.script('component://tools/template/ListExport.js').ask(sri)</script></pre-actions>
     <actions>
         <entity-find-one entity-name="moqui.entity.view.DbViewEntityMember" value-field="masterMember">
             <field-map field-name="dbViewEntityName"/><field-map field-name="entityAlias" value="MASTER"/></entity-find-one>
@@ -40,9 +42,10 @@ along with this software (see the LICENSE.md file). If not, see
         </entity-find>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container>
             <link url="edit" text="${ec.l10n.localize('Edit')} ${dbViewEntityName}"/>
-            <link url="DbView.csv" text="Get as CSV"/>
+            <link url="DbView.csv" text="Get as CSV" recent-auth="true"/>
         </container>
         <label text="Data View for: ${dbViewEntityName}" type="h2"/>
         <container-dialog id="FilterViewDialog" button-text="Filter ${ec.entity.getEntityDefinition(dbViewEntityName).getPrettyName(null, null)}">

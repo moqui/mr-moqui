@@ -1445,6 +1445,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
     }
     use apps::{connect, read_until, send, text};
 
+    moqui_host::set_recheck_for_tests(std::time::Duration::from_millis(500));
     let seed = base64::engine::general_purpose::STANDARD.encode(HOST_SEED);
     let helper = crate::termws::helper_property();
     let gate = crate::common::start_with_conf_properties(
@@ -1460,6 +1461,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         ],
     );
     let address = gate.server.ssh_address().expect("the SSH server listens");
+    let factory = Arc::clone(gate.server.factory());
     moqui_host::edge::block_on(async move {
         let handle = connect(address, "john.doe", "moqui").await.expect("john.doe logs in");
         let mut channel = apps::pty(&handle, 100, 40).await;
@@ -1475,6 +1477,23 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         // raw: the title the prompt sets again is an OSC that text() does not read past
         read_until(&mut channel, &mut after, "moqui> ", true).await.unwrap();
 
+        // a program that runs goes on over several checks, and ends at the next one once its permission is taken away,
+        // with nothing typed (ASVS 8.3.2); the prompt, of another permission, is there again
+        send(&channel, b"sh plain\r").await;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        send(&channel, b"echo y-$((2*4))\r").await;
+        let mut running = Vec::new();
+        read_until(&mut channel, &mut running, "y-8", false).await.unwrap();
+        let grants = Arc::clone(&factory);
+        tokio::task::spawn_blocking(move || crate::common::end_grants(&grants, "TERMINAL_HOST"))
+            .await
+            .unwrap();
+        let mut ended = Vec::new();
+        read_until(&mut channel, &mut ended, "not available here", false)
+            .await
+            .unwrap();
+        read_until(&mut channel, &mut ended, "moqui> ", true).await.unwrap();
+
         let handle = connect(address, "shell.only", "moqui")
             .await
             .expect("shell.only logs in");
@@ -1487,6 +1506,30 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
             .await
             .unwrap();
         assert!(!text(&seen).contains("x-6"));
+
+        // a prompt is asked for its permission again at each command, so an open one is no use once it ended
+        let mut seen = Vec::new();
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "MR-Moqui", true).await.unwrap();
+        let ended = tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            moqui_core::user::internal_login_user("john.doe").unwrap();
+            let _authz = context.disable_authz();
+            let entities = factory.entity().unwrap();
+            let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+            entities
+                .find("moqui.security.UserGroupPermission")
+                .unwrap()
+                .eq("userGroupId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), past)])
+                .unwrap()
+        });
+        assert_eq!(ended.await.unwrap(), 1);
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "not available to you any more", true)
+            .await
+            .unwrap();
     })
     .unwrap();
 }

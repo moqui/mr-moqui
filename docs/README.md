@@ -113,10 +113,13 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Shared-Devices.md](security/Shared-Devices.md) | A browser registered as a device for one route group, with no person signed in |
 | [Sign-In-Pathways.md](security/Sign-In-Pathways.md) | Every way to sign in or be known to the server: what it proves, its second factor, its limit on tries and its switch |
 | [Factor-Recovery.md](security/Factor-Recovery.md) | Replacing a lost second factor: how an administrator verifies the person, how a customer waits, what stops an attacker, and the settings |
+| [Account-Notices.md](security/Account-Notices.md) | What the owner of an account is told about its sign-in: suspicious attempts, changed details, credentials that end soon; to which addresses and how often |
 | [Credentials.md](security/Credentials.md) | The life of every credential: how it is made, shown and stored, how long it lives, who ends it, and which command ends which |
+| [Access-Context.md](security/Access-Context.md) | What an access decision looks at besides the user and the grants (address, limits, sign-in age, place), the threshold and the result of each, and what is not used |
 | [Recent-Auth.md](security/Recent-Auth.md) | Actions that need a sign-in a moment ago: what counts as one, and the check a sensitive action uses |
 | [Incident-Response.md](security/Incident-Response.md) | The runbook for a suspected compromise: what to have ready (who decides, offline copies, alerts outside the server), then contain (`moqui operator seal`, `revoke#AllAccess`), preserve, scope, rotate by what was compromised, recover, notify and learn |
 | [Review-Packet.md](security/Review-Packet.md) | For an outside reviewer of the stored-secret protection: what to read in order (the threat model, the seal, the crypto primitives, field encryption), what to look for, and how to run the tests |
+| [Crypto-Inventory.md](security/Crypto-Inventory.md) | Every file of the repository that uses cryptography, and what for, held to the code by a test |
 | [Key-Policy.md](security/Key-Policy.md) | How each key is made, kept, used, replaced and ended, and the inventory of keys, certificates and algorithms with what each may be used for |
 | [Browser-Features.md](security/Browser-Features.md) | The security features of a browser that the pages rely on, and what happens without each |
 | [Data-Classes.md](security/Data-Classes.md) | The framework's data by how much protection it needs, and what each class gets |

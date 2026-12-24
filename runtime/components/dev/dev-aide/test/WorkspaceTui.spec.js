@@ -403,3 +403,57 @@ feature("Save mine over it writes the text the conflict kept over the disk's", {
         kept == null
     }
 })
+
+feature("a person who writes conf signed in a moment ago, whatever writes it; the terminal takes the password with the save", {
+    when() {
+        const rootId = rootOf().id
+        const conf = "shop/MoquiConf.xml", SCREENS = "org.moqui.devaide.ScreenServices."
+        const tell = (name, params, services = WS) => {
+            const out = ec.service.sync().name(services + name).parameters({rootId, ...params}).call() || {}
+            const told = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            return {out, told}
+        }
+        const save = (text, path = conf) => {
+            const baseHash = ws("get#File", {rootId, path}).hash
+            return tell("save#File", {path, text, baseHash})
+        }
+        fileRef(conf).putText("<moqui-conf/>\n")
+        fileRef("shop/notes.txt").putText("one\n")
+        fileRef("shop/notes.xml").putText("<moqui-conf/>\n")
+        signedInAgo(60)
+        const old = {
+            save: save("<moqui-conf><!-- old --></moqui-conf>\n"),
+            create: tell("create#File", {path: "store/MoquiConf.xml", text: "<moqui-conf/>\n"}),
+            rename: tell("rename#Path", {path: conf, to: "shop/kept.xml"}),
+            remove: tell("delete#Path", {path: "shop"}),
+            // as a screen, which no rule says the file is
+            moveScreen: tell("move#Screen", {path: "shop/notes.xml", to: "store/MoquiConf.xml"}, SCREENS),
+            removeScreen: tell("remove#Screen", {path: conf, confirm: "true"}, SCREENS),
+            replace: tell("replace#Files", {query: "moqui-conf", replacement: "other",
+                files: JSON.stringify([{path: conf, hash: ws("get#File", {rootId, path: conf}).hash, matches: [0]}])})
+        }
+        const kept = diskText(conf)
+        const other = save("two\n", "shop/notes.txt")
+        const asks = [conf, "shop/notes.txt"].map(path => ws("get#File", {rootId, path}).asksRecentAuth)
+        const page = String(devAide().renderMode("tui").render("WorkspaceTui", {rootId, path: conf}, null).output)
+        const typed = devAide().render("WorkspaceTui/saveFile", {rootId, path: conf, baseHash: ws("get#File", {rootId, path: conf}).hash,
+            fileText: "<moqui-conf><!-- typed --></moqui-conf>\n", password: "moqui"}, "post")
+        const afterTyped = diskText(conf)
+        const recent = save("<moqui-conf><!-- recent --></moqui-conf>\n")
+        const afterRecent = diskText(conf)
+        ws("delete#Path", {rootId, path: "shop"})
+        return {old, kept, other, asks, page, typed, afterTyped, recent, afterRecent}
+    },
+    then({old, kept, other, asks, page, typed, afterTyped, recent, afterRecent}) {
+        const unasked = Object.keys(old).filter(name => !old[name].told.includes("sign in again")).join()
+        assert(unasked === "", unasked + " " + JSON.stringify(old))
+        kept == "<moqui-conf/>\n"
+        other.told == ""
+        asks[0] === true && asks[1] === false
+        page.includes("WorkspaceFile.password") && page.includes("ConfirmSignInDialog")
+        typed.errorMessages.length == 0
+        afterTyped.includes("typed")
+        recent.told == "" && afterRecent.includes("recent")
+    }
+})

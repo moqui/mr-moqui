@@ -30,6 +30,13 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the decrypt log is kept seal@secret-access-retention-days: older rows are deleted each night -->
     <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
             serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>
+    <!-- does nothing until seal@rotate-due-keys is on: then each key of the keyring past seal@key-rotation-days, or near
+        the most values one may seal, is rotated, and the administrators are told -->
+    <moqui.service.job.ServiceJob jobName="rotate_DueKeys_daily" description="Rotate the keyring's keys past their age, when turned on"
+            serviceName="org.moqui.admin.OperationServices.rotate#DueKeys" cronExpression="0 10 4 * * ?" paused="N"/>
+    <moqui.security.user.NotificationTopic topic="KeyRotation" inboxEnumId="NinUpdates"
+            description="Keys rotated at their age, or not" typeString="info" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y" linkTemplate="/qapps/system/Security/Keys"/>
     <!-- who signed in, what was refused, who was given access and what was done in the vaults: kept without an end until a
         deployer who has a period to keep to unpauses this and sets the days of each table (0 keeps it all) -->
     <moqui.service.job.ServiceJob jobName="purge_AccessRecords_daily" description="Purge the sign-ins, refused uses, authorization changes and vault events past their days"
@@ -38,6 +45,15 @@ along with this software (see the LICENSE.md file). If not, see
         <parameters parameterName="refusalDays" parameterValue="365"/>
         <parameters parameterName="authorizationDays" parameterValue="1095"/>
         <parameters parameterName="vaultDays" parameterValue="1095"/>
+    </moqui.service.job.ServiceJob>
+    <!-- calls, incidents, runs of syncs and loads, looks at others' conversations, deployments: the same, paused -->
+    <moqui.service.job.ServiceJob jobName="purge_EventRecords_daily" description="Purge the calls, incidents, sync and load runs, looks at conversations and deployments past their days"
+            serviceName="org.moqui.admin.AuditServices.purge#EventRecords" cronExpression="0 20 3 * * ?" paused="Y">
+        <parameters parameterName="callDays" parameterValue="365"/>
+        <parameters parameterName="incidentDays" parameterValue="1095"/>
+        <parameters parameterName="syncDays" parameterValue="365"/>
+        <parameters parameterName="agentAuditDays" parameterValue="1095"/>
+        <parameters parameterName="deployDays" parameterValue="1095"/>
     </moqui.service.job.ServiceJob>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"

@@ -3,4 +3,8 @@
   <moqui.service.job.ServiceJob jobName="public_account_cleanup" description="Remove expired public account challenges and rate buckets" serviceName="org.moqui.public.AccountServices.cleanup#ExpiredChallenges" cronExpression="0 0 * * * ?" paused="N" errorHistoryOnly="Y"/>
   <!-- the notices, codes and ends of the recoveries of a lost second factor; a server that was down catches up -->
   <moqui.service.job.ServiceJob jobName="factor_recoveries" description="Go on with the recoveries of lost second factors: notices, codes, ends" serviceName="org.moqui.impl.FactorRecoveryServices.run#FactorRecoveries" cronExpression="0 0/10 * * * ?" paused="N" errorHistoryOnly="Y"/>
+  <!-- what the owner of an account is told of its sign-in (docs/security/Account-Notices.md): most is sent at once, by a
+    worker; the first job sends what waited and tries failed mails again -->
+  <moqui.service.job.ServiceJob jobName="account_notices" description="Send the notices about accounts' sign-ins that waited, and try failed mails again" serviceName="org.moqui.impl.AccountNoticeServices.run#AccountNotices" cronExpression="0 2/5 * * * ?" paused="N" errorHistoryOnly="Y"/>
+  <moqui.service.job.ServiceJob jobName="account_expiry_reminders" description="Remind people of passwords, keys and codes that end soon" serviceName="org.moqui.impl.AccountNoticeServices.send#ExpiryReminders" cronExpression="0 40 6 * * ?" paused="N" errorHistoryOnly="Y"/>
 </entity-facade-xml>
