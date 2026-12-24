@@ -243,11 +243,11 @@ Who runs each, and what to do besides:
   `org/moqui/admin/GivenLinks.js`.
 - **`moqui operator end-links`** does the same on the server's own machine, with no sign-in: for the operators who
   may use its [operator socket](../Run-Deploy.md#sealed-start), or, with the server stopped, for the user who owns the
-  runtime's files. With no option it ends the sessions, the PASS sign-ins for another person and what was handed out: file, chat and call links, codes,
-  invitations, links to one record, the other links and the tokens of outside agents. `--keys` adds login keys, SSH keys, ingest keys and CI tokens;
+  runtime's files. With no option it ends the sessions, the sign-ins on PASS sites and what was handed out: file, chat and call links, codes,
+  invitations, links to one record, the other links and the tokens of outside agents. `--keys` adds login and device keys, SSH keys, ingest keys and CI tokens;
   `--apps` app passwords and XMPP tokens; `--phones` phones, radios and shared devices; `--agents` and `--jobs` pause
   those. `--dry-run` counts and changes nothing. `--reason` is required and is kept with the run. It prints what it
-  leaves. A kind that fails is named, the others go on, and the command ends with exit status 1.
+  leaves, with the option for each kind that was not asked for. A kind that fails is named, the others go on, and the command ends with exit status 1.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
   alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`. The person's own chat
@@ -263,11 +263,12 @@ Who runs each, and what to do besides:
 All three services ask for a recent sign-in, end each kind by itself, and name a kind that failed in `failedKinds`: run
 them again for it.
 
-The run of the last two, with its counts and reason, is on the audit log and the security event log, with no link or code
-in either.
+The run of the last two is on the audit log with its counts and reason, and on the security event log with its counts,
+with no link or code in either.
 
 **Ended one by one**, by no command above: the account's vault memberships, which a manager of each vault removes,
-voicemail PINs, edge and instance links, machine access to vaults, inbound bridge settings, and every key this server
+voicemail PINs, edge and instance links, machine access to vaults, the secrets with which other systems call this
+server (message remotes, bridges, webhooks, PASS clients), and every key this server
 keeps for another service. Unsubscribe links stay on purpose, since mail that was sent must go on working, and ticket
 codes, whose holders paid for them. An address that is signed and stored nowhere ends by itself within hours, or with a
 rotation of its key.

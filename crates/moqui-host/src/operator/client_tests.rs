@@ -237,7 +237,18 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
             "Not ended by this command:",
         ]
     );
-    assert!(lines.iter().any(|line| line.contains("passwords and second factors")));
+    // the options that were not given, each with its kinds; --jobs was
+    assert_eq!(
+        lines[6..10],
+        [
+            "  not asked for, add --keys: Login and device keys, and MCP grants; SSH keys; Monitor ingest keys; CI runner \
+             and deployment tokens",
+            "  not asked for, add --apps: App passwords; Fast sign-in tokens",
+            "  not asked for, add --phones: Phones; Mesh radios; Shared devices",
+            "  not asked for, add --agents: Agent triggers and runs",
+        ]
+    );
+    assert!(lines[10].contains("passwords, second factors"));
     assert_eq!(
         failed,
         [
@@ -248,5 +259,6 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     let counted = json!({"ok": true, "dryRun": true, "ended": {"revokedCounts": {"sessions": 0}, "failedKinds": []}});
     let (lines, failed) = end_links_lines(&counted);
     assert_eq!(lines[..2], ["Would end (nothing was changed):", "  Sessions: 0"]);
+    assert_eq!(lines[7], "  not asked for, add --jobs: Service jobs");
     assert!(failed.is_empty());
 }

@@ -1081,11 +1081,13 @@ moqui operator <command> [--socket PATH | --files]
                              End what was given out, for every account at once: after a restore, on a copy of a
                              database, or in an incident (docs/security/Credentials.md, Ending access). Sessions,
                              share, call and chat links, links to one record, codes, invitations, published
-                             calendars, request forms and the tokens of outside agents. --keys adds login keys,
-                             SSH keys, ingest keys and CI tokens; --apps app passwords and fast tokens; --phones
-                             phones, mesh radios and shared devices; --agents pauses agents, --jobs every job.
-                             --dry-run counts and changes nothing. The run is on the security log with its counts
-                             and reason; a kind that fails is named, the others go on, and the exit status is 1.
+                             calendars, request forms and the tokens of outside agents. --keys adds login and
+                             device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
+                             tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
+                             --jobs every job. It prints what it leaves, with the option for each kind not
+                             asked for. --dry-run counts and changes nothing. The run is on the audit log with
+                             its counts and reason, and on the security log with its counts; a kind that fails
+                             is named, the others go on, and the exit status is 1.
                              With the server stopped it works on the database itself, with no listener, no job
                              and nothing sent out, and is refused while anything else uses that database: do not
                              start the server before it ends

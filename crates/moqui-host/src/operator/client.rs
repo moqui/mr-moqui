@@ -427,7 +427,7 @@ const ADDED_KINDS: &[(&str, &[&str])] = &[
 /// The kinds as a person reads them.
 const KIND_NAMES: &[(&str, &str)] = &[
     ("sessions", "Sessions"),
-    ("passDelegations", "Passes in the vaults for another person"),
+    ("passDelegations", "Sign-ins on PASS sites"),
     ("shareLinks", "File share links and chat invitations"),
     ("callLinks", "Call links and guests"),
     ("issuedAccess", "Mailed passwords, codes and invitations"),
@@ -437,7 +437,7 @@ const KIND_NAMES: &[(&str, &str)] = &[
         "Location links, published calendars, request forms, forum replies",
     ),
     ("mcpTokens", "Turn tokens and update addresses of outside agents"),
-    ("loginKeys", "Login keys and MCP grants"),
+    ("loginKeys", "Login and device keys, and MCP grants"),
     ("sshKeys", "SSH keys"),
     ("ingestKeys", "Monitor ingest keys"),
     ("ciTokens", "CI runner and deployment tokens"),
@@ -450,11 +450,12 @@ const KIND_NAMES: &[(&str, &str)] = &[
     ("jobs", "Service jobs (paused)"),
 ];
 
-/// What `end-links` leaves as it was, printed after it.
+/// What `end-links` leaves as it was whatever its options, printed after it and after the kinds not asked for.
 const LEFT_AS_IT_WAS: &[&str] = &[
-    "passwords and second factors",
+    "passwords, second factors and voicemail PINs",
     "the keys of outside services kept here: change them at their providers",
-    "the members of a vault, and machine access to one",
+    "secrets shared with other systems, in both directions: message remotes, bridges, webhooks, PASS clients",
+    "the members of a vault, machine access to one, and what a device keeps of an open vault (24 hours at most)",
     "the links of edge nodes, managed instances and cluster members",
     "ticket codes and kiosk badges",
     "unsubscribe links and mail preferences in mail that was sent",
@@ -494,7 +495,8 @@ fn end_links_request(options: &[&str]) -> Result<Value, Error> {
 }
 
 /// The answer of `end-links` as it is printed: a line for each kind with how many ended (or would), the jobs that were
-/// paused, and what stays; and the kinds that failed, or a part of them, as a person reads them.
+/// paused, and what stays, the kinds of the options that were not given first; and the kinds that failed, or a part of
+/// them, as a person reads them.
 fn end_links_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
     let dry_run = answer["dryRun"] == Value::Bool(true);
     let ended = &answer["ended"];
@@ -527,6 +529,18 @@ fn end_links_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
         lines.push(format!("Paused jobs, to resume after: {}", paused.join(", ")));
     }
     lines.push("Not ended by this command:".to_string());
+    // a kind that was asked for has a count or is named as failed
+    for (option, kinds) in ADDED_KINDS {
+        let left: Vec<String> = kinds
+            .iter()
+            .filter(|kind| counts.is_none_or(|counts| !counts.contains_key(**kind)))
+            .filter(|kind| !failed.iter().any(|name| name == *kind))
+            .map(|kind| named(kind).trim_end_matches(" (paused)").to_string())
+            .collect();
+        if !left.is_empty() {
+            lines.push(format!("  not asked for, add {option}: {}", left.join("; ")));
+        }
+    }
     lines.extend(LEFT_AS_IT_WAS.iter().map(|text| format!("  {text}")));
     if !dry_run {
         lines.push("A copy of the database made before this still holds what it ended here.".to_string());

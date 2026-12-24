@@ -1469,8 +1469,11 @@ screen does not edit this seed job's schedule.
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
   A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
-  one, and on a copy made for a test server, run `moqui operator end-links --reason TEXT` before the server is opened
-  ([ending what was given out](#ending-what-was-given-out)), and disable again the accounts closed since.
+  one, before the server is opened, run `moqui operator end-links --keys --apps --phones --reason TEXT` and disable again
+  the accounts closed since. With no option it ends sessions, links, codes and invitations only, and a key, app password
+  or phone that was ended since the backup goes on working. The options cost people new keys, app passwords and phone
+  registrations ([ending what was given out](#ending-what-was-given-out) says which). On a copy made for a test server
+  add `--agents --jobs` too, which pauses both.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
@@ -2032,8 +2035,19 @@ end-links` ends them for every account at once. What it ends by default, what ea
 
 ```sh
 moqui operator end-links --dry-run --reason "restored the backup of Monday"
-moqui operator end-links --keys --apps --reason "restored the backup of Monday"
+moqui operator end-links --keys --apps --phones --reason "restored the backup of Monday"
 ```
+
+After a restore give the three options: the backup brings back every key, app password and device that was ended since it
+was made. Each ends them for everybody, also those that were never revoked, so tell people before:
+
+| Option | Ends | What it costs |
+|---|---|---|
+| none | Sessions, sign-ins on PASS sites, links, codes, invitations | Everybody signs in again in the browser; links that were sent are sent again |
+| `--keys` | Login and device keys with MCP connections, SSH keys, ingest keys, CI tokens | The desktop and mobile apps sign in again, scripts and agents need new keys, SSH and git users add their key again, a monitored server is silent until it has a new ingest key, and CI runners are registered again |
+| `--apps` | App passwords, XMPP sign-in tokens | Mail, calendar, contacts and chat programs need a new app password |
+| `--phones` | SIP phones, mesh radios, shared devices | Desk phones are set up again and ring nobody until then, radios are linked again, and shared screens and kiosks are registered again |
+| `--agents`, `--jobs` | Pauses agents, and every service job | Nothing runs on its own until it is resumed: for a copy or an incident, not for a restored server that goes on working |
 
 - **On a running server** it goes over the operator socket and runs there.
 - **With the server stopped**, as after `moqui load-save`, run it in the runtime's directory as the user who owns
@@ -3427,10 +3441,13 @@ are in its seal, so keep the recovery bundle (`moqui operator export-seal FILE`,
 beside the backups. On a real server, by hand: put the bundle on the second machine's clean runtime (`moqui operator
 init --from FILE`, then `moqui operator unseal --recovery`), with the dumps (and the age identity, for sealed ones),
 stop its server, `moqui load-save runtime/db/embedded <moqui-...dump>` (`--identity <file>` for a sealed one; the
-content dump of the same name beside it is restored too), run `moqui operator end-links --reason "restore drill"`, start
-it, and open the repositories, an issue, the forum and a
-pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
-index the data again on the second instance. Another component's drill names its own specs:
+content dump of the same name beside it is restored too), run
+`moqui operator end-links --keys --apps --phones --agents --jobs --reason "restore drill"`, start it, and open the
+repositories, an issue, the forum and a pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
+index the data again on the second instance. The options cost nobody anything in a drill, as the second instance is a
+copy; after a real restore take the first three, which end the keys, app passwords and phones that work again and make
+people set theirs up anew ([Ending what was given out](#ending-what-was-given-out)). Another component's drill names its
+own specs:
 `scripts/restore-drill.sh <component> <source-spec> <check-spec>`.
 
 **Not built**: code search, and a file system or S3-like store behind the content blobs (F12 and F11 of
