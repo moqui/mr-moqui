@@ -8029,9 +8029,10 @@ const chatComposer = {
             const has = !isEmptyHtml(this.body);
             // an encrypted room's draft stays in this page, never in the browser's storage (C7)
             if (this.room.sealed) { sealedDrafts[this.draftKey] = has ? this.body : null; storage.set(this.draftKey, null); return; }
-            storage.set(this.draftKey, has ? this.body : null);
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            moqui.chat.storeDraft(this.draftKey, has ? this.body : null, storage.set);
+            this.draftChanged();
         },
+        draftChanged() { window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } })); },
         focus() {
             const editor = this.$refs.editor && this.$refs.editor.editor;
             if (editor) editor.commands.focus('end');
@@ -8090,10 +8091,13 @@ const chatComposer = {
             this.nextRcsOnly = null;
             this.sending = true;
             if (!this.threadRoot) this.room.composerSuggests = [];
+            // the stored draft goes once the message is kept or answered: a page closed before that still has the text
+            const release = this.room.sealed || isEmptyHtml(body) ? null : moqui.chat.holdDraft(this.draftKey, body, storage.set);
+            const safe = release && (() => { release(); this.draftChanged(); });
             this.clear();
             this.viewOnce = false;
             this.room.sendMessage({ body: isEmptyHtml(body) ? '' : body, attachmentIds: ids, files: files.filter((file) => file.chatAttachmentId),
-                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }).then(() => {
+                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }, safe).then(() => {
                 this.sending = false;
                 this.$nextTick(() => this.focus());
             }, () => {
@@ -8101,6 +8105,7 @@ const chatComposer = {
                 this.sending = false;
                 this.body = body;
                 this.files = files;
+                if (safe) { safe(); this.saveDraft(); }
             });
         },
         // Send's RCS item: this one message RCS only, or with SMS allowed (plans/archive/Comms-Messaging2.md §1)
@@ -8119,9 +8124,9 @@ const chatComposer = {
         clear() {
             this.body = '';
             this.files = [];
-            storage.set(this.draftKey, null);
+            moqui.chat.storeDraft(this.draftKey, null, storage.set);
             sealedDrafts[this.draftKey] = null;
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            this.draftChanged();
             this.room.typingStop();
         },
         // the network button's choice (Comms-Messaging §11.1): the room opens that way with this draft's text added to its
@@ -8353,10 +8358,11 @@ const chatComposer = {
     mounted() {
         // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
         if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
-        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
+        const stored = () => moqui.chat.ownDraft(this.draftKey, storage.get(this.draftKey));
+        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : stored();
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
-        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = storage.get(this.draftKey); if (later && isEmptyHtml(this.body)) this.body = later; });
+        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = stored(); if (later && isEmptyHtml(this.body)) this.body = later; });
         this.room.registerComposer(this, this.threadRoot);
     },
     beforeUnmount() {
@@ -9976,7 +9982,7 @@ const chatRoom = {
                     // an encrypted room's draft stays in this page (C7); the room's own draft is kept, this one after it
                     const key = draftPrefix() + target;
                     if (sealed) sealedDrafts[key] = moqui.chat.joinDrafts(sealedDrafts[key], text);
-                    else storage.set(key, moqui.chat.joinDrafts(storage.get(key), text));
+                    else moqui.chat.addToDraft(key, text, storage);
                     window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: target } }));
                     const note = moqui.chat.moveNote(this.sealed, sealed, way.network);
                     if (note) moqui.notifyMessages([{ type: 'info', message: note }]);
@@ -10603,7 +10609,8 @@ const chatRoom = {
         // A message goes through the chat store's outbox (moqui.chat.send): kept in the page first, so one sent offline, or
         // one whose answer is lost, goes later and is not sent twice (the server knows its clientRef). Its row is the
         // outbox's until the answer or its push (onSent). Rejects when the outbox cannot keep it; resolves otherwise.
-        sendMessage(message) {
+        // onSafe is called once the message is safe (moqui.chat.send), or answered where there is no outbox
+        sendMessage(message, onSafe) {
             const threadRoot = message.threadRoot ? Number(message.threadRoot) : null;
             const replyTo = threadRoot ? null : (message.replyTo || this.replyTo);
             const params = { body: message.body || '', replyToEventSeq: replyTo ? replyTo.eventSeq : '', threadRootEventSeq: threadRoot || '',
@@ -10646,12 +10653,13 @@ const chatRoom = {
             }
             if (!moqui.chat || !moqui.chat.send) {
                 return this.post('send', Object.assign({ chatRoomId: this.roomId }, params)).then((json) => {
+                    if (onSafe) onSafe();
                     this.onSent({ chatRoomId: this.roomId, threadRootEventSeq: threadRoot, json });
                     return json;
                 }, restore);
             }
             return moqui.chat.send({ chatRoomId: this.roomId, url: this.url('send'), params, text: plainOf(message.body) || t('Files'),
-                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }).then((outcome) => {
+                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }, onSafe).then((outcome) => {
                 if (outcome && outcome.failed && outcome.error) moqui.notifyMessages([{ type: 'warning', message: outcome.error }]);
                 return outcome;
             }, (err) => {
@@ -13266,7 +13274,7 @@ module.exports = {
                     if (text) {
                         const key = draftPrefix() + found.chatRoomId;
                         const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                        storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+                        moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
                         this.readDrafts();
                     }
                     if (files.length) this.sharedNotAttached();
@@ -13303,7 +13311,7 @@ module.exports = {
             if (!roomId) return;
             const key = draftPrefix() + roomId;
             const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+            moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
             this.readDrafts();
             this.share = { open: false, text: '', roomId: null };
             this.replaceRoom(roomId);

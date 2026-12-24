@@ -114,7 +114,7 @@ pub struct XmppSlot {
     sources: Sources,
     /// The failed sign-ins by source, whatever node counted them: each node's server shares it, so a new start (another
     /// domain, port or host, or a bind kept after a new one failed) blocks the sources the last one blocked.
-    guard: Arc<Mutex<moqui_lib::source_guard::SourceGuard>>,
+    guard: moqui_xmpp::SignInGuard,
 }
 
 impl Default for XmppSlot {
@@ -138,7 +138,7 @@ fn new_server(
     let backend: Arc<dyn Backend> = Arc::new(HostBackend {
         factory: Arc::downgrade(factory),
     });
-    let guard = Arc::clone(&factory.extension(|_| XmppSlot::default()).guard);
+    let guard = factory.extension(|_| XmppSlot::default()).guard.clone();
     match outbound {
         Some(outbound) => Server::with_outbound_and_guard(config, backend, outbound, guard),
         None => Server::sharing_guard(config, backend, guard),

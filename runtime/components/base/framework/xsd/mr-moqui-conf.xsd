@@ -1485,10 +1485,10 @@ along with this software (see the LICENSE.md file). If not, see
                         it arrives, and what a user's own drive may hold (docs/security/Attack-Surface-Files.md). Read at each
                         file. No Java counterpart.</xs:documentation></xs:annotation>
                     <xs:complexType>
-                        <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, or that cannot be read. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off, or of over 128 MB, is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
             </xs:sequence>
@@ -2912,8 +2912,8 @@ along with this software (see the LICENSE.md file). If not, see
                 period or three by their class (docs/security/Key-Policy.md); 0 warns of none. Read at each view of the
                 screens.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rotate-due-keys" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Whether
-                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, as Rotate on System ›
-                Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
+                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, or that has sealed a
+                quarter of the values one key may, as Rotate on System › Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
                 job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
                 long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md

@@ -414,6 +414,8 @@ pub static CATALOG: &[Unit] = &[
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
+        // read for each CSV that is given
+        .attrs(&[("csv-formula-guard", Class::Live)])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(

@@ -95,6 +95,9 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                 .max()
                 .unwrap_or(0);
             let near_limit = encryption && busiest >= WRITE_WARNING;
+            // of the version that is still written under: only this one's count is why to rotate
+            let active_near_limit =
+                encryption && active.is_some_and(|row| row["writeCount"].as_u64().unwrap_or(0) >= WRITE_WARNING);
             let mut warnings = Vec::new();
             if overdue {
                 warnings.push(format!(
@@ -142,6 +145,7 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                 "ageDays": age_days,
                 "overdue": overdue,
                 "nearLimit": near_limit,
+                "activeNearLimit": active_near_limit,
                 "warning": warnings.join("; "),
                 "versionList": versions.iter().map(|row| json!({
                     "keyId": row["keyId"],

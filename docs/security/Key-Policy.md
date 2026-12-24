@@ -73,9 +73,10 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 **Rotation.** `moqui operator rotate PURPOSE` or `all`, or Rotate on System › Security › Keys, which needs the sealed
 `KEY_ROTATE` permission and a recent sign-in. A purpose past `seal@key-rotation-days` (365) is warned of there, and so is an
 encryption key at a quarter of the nonce limit. With `seal@rotate-due-keys` on (`false` as shipped) the daily job
-`rotate_DueKeys_daily` rotates each purpose past that age in the same way, on one member of a cluster, where a new version
+`rotate_DueKeys_daily` rotates each purpose past either in the same way, on one member of a cluster, where a new version
 waits until every member has it; each is an audit row and a security event, and the administrators are told
-(`crates/moqui-core/src/service/key_age.rs`). A version it replaces is never destroyed by it.
+(`crates/moqui-core/src/service/key_age.rs`). A rotation that had stopped once its version was written, so that the version before
+was still active, is finished by the next run. A version it replaces is never destroyed by it.
 
 **Emergency.** `moqui operator rotate PURPOSE --emergency`: the versions before stop verifying at once, on every member;
 one of `session` or `all` ends every session and the SSH connections signed in by a password, one of `xmpp-upload` revokes its addresses, and the command lists the
@@ -133,7 +134,7 @@ One period is `seal@key-rotation-days` (365).
 
 | Class | Which | Replace after | What warns, or does it |
 | --- | --- | --- | --- |
-| Keyring | Every purpose above | One period; an encryption key earlier, at a quarter of the nonce limit | System › Security › Keys, the check "Age of keys and secrets" in System › Operations › Health, and `seal@rotate-due-keys`, which does it |
+| Keyring | Every purpose above | One period; an encryption key earlier, at a quarter of the nonce limit | System › Security › Keys, the check "Age of keys and secrets" in System › Operations › Health, and `seal@rotate-due-keys`, which does both once a day and finishes a rotation that had stopped |
 | Signing keys outside it | `cookie-key`, `token-key`, `media-key`, `lfs-token-key`, `upload@secret`, `scram-decoy-key`, `dialback-secret` | One period | The check in Health |
 | Shared with another party | The database's passwords, `turn-server@auth-secret`, `pass@client-secret`, `attestation-secret`; the ones issued elsewhere, or the provider's own end when that is sooner | One period, and when a person who knew it leaves | The check in Health for one in the server's store. The provider for its own |
 | DKIM | `dkim@key` | One period, in its two steps | The check in Health |

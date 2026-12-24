@@ -37,7 +37,7 @@ use moqui_lib::sync::lock;
 
 use super::conditions::{comparison, condition_in, date_range_condition, now_timestamp, timestamp_of};
 use super::{entity_facade, host_texts, method, Call, HostClass, HostError, Method, Path, Ret};
-use crate::entity::{Condition, EntityFacade, EntityFind, EntityList, EntityValue};
+use crate::entity::{Condition, EntityFacade, EntityFind, EntityList, EntityValue, QueryTexts};
 
 /// An entity value a script and the context stack share by reference.
 pub(crate) type EntityCell = Mutex<EntityValue>;
@@ -688,7 +688,7 @@ pub(crate) struct FindState {
     /// `None` only while the find runs: a nested script that reaches the same builder then is refused, not blocked.
     find: Mutex<Option<EntityFind>>,
     /// The SQL the find ran, shared with its clones.
-    query_texts: Arc<Mutex<Vec<String>>>,
+    query_texts: QueryTexts,
     /// The scores of the rows the last `list()` of a nearest find returned, in the rows' order.
     scores: Mutex<Vec<f64>>,
 }
@@ -1286,8 +1286,7 @@ fn count(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `getQueryTextList()`: the SQL the find ran, without its bound values; there after the find was used up.
 fn get_query_text_list(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let state = call.this::<FindState>()?;
-    let texts = lock(&state.query_texts).clone();
-    Ok(Ret::from(texts))
+    Ok(Ret::from(state.query_texts.list()))
 }
 
 /// `getLimit()`: the limit of the find, or null. Does not use the find up.

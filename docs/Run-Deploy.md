@@ -970,9 +970,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `resource-facade/malware-scan@timeout-seconds` | `60` | The longest the scan of one file takes; with no answer by then the file is refused |
 | `resource-facade/malware-scan@max-bytes` | `104857600` | The largest file sent to the scanner (100 MiB), no more than clamd's own `StreamMaxLength` |
 | `resource-facade/malware-scan@over-size` | `refuse` | What becomes of a file over `max-bytes`: `refuse`, or `allow`, which lets it through unscanned and names it in the log |
-| `resource-facade/uploads@refuse-archive-links` | `false` | `true` refuses a zip, tar or gzipped tar that holds a symbolic or hard link, as it arrives by a form, WebDAV or SFTP |
-| `resource-facade/uploads@remove-image-metadata` | `false` | `true` takes the place, device, author and time out of a JPEG, PNG or WebP as it arrives; one it cannot be taken out of is refused, and other kinds of files are kept as they came ([Attack-Surface-Files](security/Attack-Surface-Files.md#what-is-asked-of-a-file-as-it-arrives)) |
-| `resource-facade/uploads@personal-drive-max-bytes`, `personal-drive-max-files` | empty | The most each user's own drive (My files) holds, also when the drive's own limits are higher; empty is the drive's alone |
+| `resource-facade/uploads@refuse-archive-links` | `false` | `true` refuses a zip, tar or gzipped tar that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB, as it arrives by a form, WebDAV, SFTP or PASS, or is given to a service as text or Base64 |
+| `resource-facade/uploads@remove-image-metadata` | `false` | `true` takes the place, device, author and time out of a JPEG, PNG or WebP as it arrives; one it cannot be taken out of, or of over 128 MB, is refused, and other kinds of files are kept as they came ([Attack-Surface-Files](security/Attack-Surface-Files.md#what-is-asked-of-a-file-as-it-arrives)) |
+| `resource-facade/uploads@personal-drive-max-bytes`, `personal-drive-max-files` | empty | The most each user's own drive (My files) holds, also when the drive's own limits are higher; empty is the drive's alone. Whole numbers: with anything else (`10g`) those drives take nothing more, and the log says why |
 | `entity-facade@csv-formula-guard` | `false` | `true` puts a `'` before a cell that a spreadsheet would run as a formula in the CSV of entities' rows that a browser is given (Tools › Data › Export, entity REST); the file then loads back with the mark |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
@@ -2193,7 +2193,7 @@ quarter of the nonce limit), the conf's other generated keys, which are replaced
 elsewhere. Rotate and Emergency there need the sealed `KEY_ROTATE` (seeded on `ADMIN_ADV`) and a recent sign-in, and
 write an audit row with no value. System › Operations › Health warns of the same, and of a secret in the server's own store past
 the time its class has ([Key policy](security/Key-Policy.md#when-each-is-replaced)). With `seal@rotate-due-keys` set to `true`
-(it ships `false`) a daily job rotates each keyring key past its age and tells the administrators. `component-deploy@attestation-secret-previous` takes attestations under the secret
+(it ships `false`) a daily job rotates each keyring key past its age or near the nonce limit and tells the administrators. `component-deploy@attestation-secret-previous` takes attestations under the secret
 before while the source changes to the new one; empty it once the source has. The keys the keyring does not hold yet
 (the TURN secret, the chat store key, the edge link keys, the cluster's TLS pair) are rotated by hand as the key
 inventory in docs/security/Attack-Surface-Data.md says. The DKIM key is rolled under a second selector:

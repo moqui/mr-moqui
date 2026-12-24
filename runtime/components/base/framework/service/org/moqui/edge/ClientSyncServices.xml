@@ -172,12 +172,6 @@ along with this software (see the LICENSE.md file). If not, see
                 total: total, fileName: fileName, contentType: contentType, chunk: chunk, maxBytes: maxBytes}).call()
             if (ec.message.hasError()) return
             uploadId = kept.uploadId; received = kept.received; total = kept.total; accepted = kept.accepted === true; complete = kept.complete === true
-            if (kept.refused) {
-                ec.service.sync().name('org.moqui.edge.ClientSyncServices.remove#ClientUpload')
-                        .parameters({userId: ec.user.userId, uploadId: uploadId}).disableAuthz().call()
-                ec.message.addError(kept.refused)
-                return
-            }
             if (!kept.toScan) return
             const scanned = ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({location: `${kept.toScan.storeLocation}/file`,
                 fileName: kept.toScan.fileName, mimeType: kept.toScan.contentType, place: 'an upload in chunks'}).call()
@@ -189,14 +183,16 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(scanned.message)
                 return
             }
+            // what is to be kept in its place: a picture without its metadata
+            if (scanned.content) ec.resource.getLocationReference(`${kept.toScan.storeLocation}/file`).putBytes(scanned.content)
             ec.entity.makeValue('moqui.basic.client.ClientUpload').setAll(key).set('completedDate', ec.user.nowTimestamp).update()
             complete = true
         ]]></script></actions>
     </service>
     <service verb="keep" noun="UploadChunk" allow-remote="false">
         <description>Internal, for upload#Chunk, which has the rules: keep the chunk, and join the file with the last one. toScan is
-            the upload whose joined file waits for the malware scan, while a scanner is set: it is not complete yet. refused is
-            why the joined file is not taken (resource-facade/uploads), for an upload to be removed.</description>
+            the upload whose joined file waits for MalwareServices.scan#File, while that asks anything of a file: it is not
+            complete yet.</description>
         <in-parameters>
             <parameter name="uploadId" required="true"/>
             <parameter name="offset" type="Long" required="true"/>
@@ -213,7 +209,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="accepted" type="Boolean"/>
             <parameter name="complete" type="Boolean"/>
             <parameter name="toScan" type="Map"/>
-            <parameter name="refused"/>
         </out-parameters>
         <actions><script><![CDATA[
             const UPLOAD = 'moqui.basic.client.ClientUpload'
@@ -221,7 +216,6 @@ along with this software (see the LICENSE.md file). If not, see
             accepted = false
             complete = false
             toScan = null
-            refused = null
             received = 0
             const userId = ec.user.userId
             if (!userId) { ec.message.addError('No user'); return }
@@ -237,7 +231,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (row && Number(row.totalSize) !== size) { ec.message.addError(ec.resource.expand('The upload ${uploadId} is of another file', '', {uploadId: uploadId})); return }
             if (row && row.completedDate != null) { received = Number(row.receivedSize); complete = true; return }
             received = row ? Number(row.receivedSize || 0) : 0
-            const scans = !!ec.factory.getConfValue('resource-facade/malware-scan@address')
+            // the whole file is held to the rules for what arrives, and scanned: a chunk is no archive and no picture
+            const scans = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js').isOn()
             const waiting = (upload) => ({storeLocation: String(upload.storeLocation), fileName: upload.fileName, contentType: upload.contentType})
             // joined, and not scanned when it was
             if (row && received === size) {
@@ -287,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.set('lastChunkDate', now)
             if (received === size) {
                 // every byte is here: the chunks become the file, in their order, each read into the file's one buffer
-                let file = new Uint8Array(size)
+                const file = new Uint8Array(size)
                 const starts = []
                 for (let start = 0; start < size;) {
                     let bytes = ec.resource.getLocationReference(`${store}/${chunkName(start)}`).openStream()?.readAllBytes()
@@ -297,14 +292,6 @@ along with this software (see the LICENSE.md file). If not, see
                     starts.push(start)
                     start += bytes.length
                     bytes = null
-                }
-                // what a deployer asks of a file that arrives is asked of the whole one: a chunk is no archive and no picture
-                if (['refuse-archive-links', 'remove-image-metadata'].some((name) => ec.factory.getConfValue('resource-facade/uploads@' + name) === 'true')) {
-                    const held = ec.service.sync().name('org.moqui.resource.MalwareServices.hold#ArrivedFile')
-                            .parameters({content: file, fileName: row.fileName, place: 'an upload in chunks'}).call()
-                    if (ec.message.hasError()) return
-                    if (held.message) { refused = held.message; return }
-                    if (held.content) file = held.content
                 }
                 ec.resource.getLocationReference(`${store}/file`).putBytes(file)
                 for (const start of starts) {

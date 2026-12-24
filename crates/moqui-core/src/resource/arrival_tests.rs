@@ -15,7 +15,6 @@
 use std::io::Write;
 
 use super::*;
-use crate::resource::source::MemorySource;
 
 const LINKS_ONLY: Rules = Rules {
     refuse_archive_links: true,
@@ -31,7 +30,7 @@ fn check(rules: Rules, bytes: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
     rules.check(&content)
 }
 
-fn zip_of(link: bool) -> Vec<u8> {
+pub(super) fn zip_of(link: bool) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     zip.start_file("a.txt", options).unwrap();
@@ -42,7 +41,7 @@ fn zip_of(link: bool) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-fn tar_of(kind: Option<tar::EntryType>) -> Vec<u8> {
+pub(super) fn tar_of(kind: Option<tar::EntryType>) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
     let mut header = tar::Header::new_gnu();
     header.set_size(1);
@@ -57,7 +56,7 @@ fn tar_of(kind: Option<tar::EntryType>) -> Vec<u8> {
     tar.into_inner().unwrap()
 }
 
-fn gzip(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gzip.write_all(bytes).unwrap();
     gzip.finish().unwrap()
@@ -165,11 +164,7 @@ fn a_jpeg_keeps_its_picture_and_loses_who_and_where() {
         assert!(has(&kept, &picture) && has(&kept, b"colors") && has(&kept, b"JFIF"));
         assert!(has(&kept, &[EXIF, &orientation_only(6)].concat()));
         assert!(kept.ends_with(&[0xff, 0xd9]));
-        assert_eq!(
-            check(METADATA_ONLY, &kept).unwrap(),
-            Some(kept),
-            "nothing more to take off"
-        );
+        assert_eq!(check(METADATA_ONLY, &kept), Ok(None), "nothing more to take off");
     }
     assert_eq!(check(LINKS_ONLY, &jpeg(true)), Ok(None), "the rule is off");
     // one whose segments do not hold together cannot be told to be without

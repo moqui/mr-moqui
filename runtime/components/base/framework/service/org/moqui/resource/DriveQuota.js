@@ -1,9 +1,10 @@
 // What a drive may hold (FileServices.xml): the bytes and the files its row names (ResourceDrive.quotaBytes, quotaFiles), and in a
 // personal drive, which its owner manages, no more than the deployer gives every user
 // (resource-facade/uploads@personal-drive-max-bytes, @personal-drive-max-files). Empty is no limit, as each ships.
+// A value that is no whole number above 0 ("10g") is a mistake, and holds everything out rather than nothing (over logs it).
 const setting = name => {
-    const most = Number(ec.factory.getConfValue("resource-facade/uploads@" + name))
-    return most > 0 ? most : null
+    const text = String(ec.factory.getConfValue("resource-facade/uploads@" + name) || "").trim()
+    return !text ? null : /^[1-9][0-9]{0,14}$/.test(text) ? Number(text) : 0
 }
 const least = (own, most) => (own == null ? most : most == null ? Number(own) : Math.min(Number(own), most))
 
@@ -22,8 +23,13 @@ function limits(row) {
  */
 function over(drive, moreBytes, moreFiles) {
     const root = drive.rootLocation.replace(/\/+$/, "")
-    const passed = (most, used, more, unit) =>
-        used + more > most ? ` ${drive.driveName} (${most} ${unit}; ${used} used, ${more} more)` : null
+    const passed = (most, used, more, unit) => {
+        if (used + more <= most) return null
+        const name = `personal-drive-max-${unit}`
+        if (drive.driveKindEnumId === "RdkPersonal" && setting(name) === 0)
+            ec.logger.error(`resource-facade/uploads@${name} is not a whole number, so users' own drives take nothing more`)
+        return ` ${drive.driveName} (${most} ${unit}; ${used} used, ${more} more)`
+    }
     if (drive.quotaBytes != null && moreBytes > 0) {
         // a personal drive's owner's call recordings count toward its quota (CallRecordings.js)
         const recordings =

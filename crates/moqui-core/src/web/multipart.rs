@@ -321,9 +321,14 @@ impl Read for SpooledReader {
     }
 }
 
-/// The field of a piece of a file sent in chunks (`ClientSyncServices.upload#Chunk`), which is no archive and no picture:
-/// that service holds the file to the rules once it has joined it. No service takes a whole file by this name.
-const PIECE: &str = "chunk";
+/// Whether `field` of a request to `path` is a piece of a file sent in chunks, which is no archive and no picture: the
+/// transition `uploadChunk` (`basic-comms/template/UploadTransitions.xml`) gives it to `ClientSyncServices.upload#Chunk`, which
+/// holds the file to the rules once it has joined it. It is a file of the request by its own name only, never one of
+/// `_fileUploadList`, so no other transition keeps it as a whole file.
+#[must_use]
+pub fn is_piece(field: &str, path: &str) -> bool {
+    field == "chunk" && path.ends_with("/uploadChunk")
+}
 
 /// A shebang or one of the program headers. A ZIP is not a program.
 #[must_use]
@@ -339,11 +344,11 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    /// Hold each file to `rules` ([`UploadedFile::arrive`]) up to the first that is refused, as [`Self::scan`] does; a
-    /// [`PIECE`] of one waits for the rest.
-    pub fn arrive(&mut self, rules: Rules, spool: &Spool) {
+    /// Hold each file to `rules` ([`UploadedFile::arrive`]) up to the first that is refused, as [`Self::scan`] does; a piece
+    /// of one ([`is_piece`] of the request's `path`) waits for the rest.
+    pub fn arrive(&mut self, rules: Rules, spool: &Spool, path: &str) {
         for at in 0..self.files.len() {
-            if self.files[at].field_name == PIECE {
+            if is_piece(&self.files[at].field_name, path) {
                 continue;
             }
             self.files[at].arrive(rules, spool);

@@ -20,8 +20,8 @@
 //! protects something says what for.
 //!
 //! It reads the calls by name, so it does not see a primitive written by hand (moqui-host's
-//! `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` looks for those), nor one a library runs on its
-//! own (TLS, SSH, DTLS: `deny.toml` holds those to the libraries allowed), nor whether a use is right. The applications'
+//! `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` looks for those), nor a crate a `Cargo.toml` renames or a
+//! function another file gives a name of its own, nor one a library runs on its own (TLS, SSH, DTLS: `deny.toml` holds those to the libraries allowed), nor whether a use is right. The applications'
 //! repositories are not read. `UPDATE_GOLDEN=1 cargo test -p moqui-release crypto_inventory` writes the kinds and the list
 //! of digests and random values again; the reason of a new row is written by hand.
 
@@ -48,15 +48,15 @@ const KINDS: [&str; 8] = [
 const RUST: [(&str, &str); 8] = [
     (
         "encrypt",
-        r"\b(aes|aes_gcm|cbc|ctr|cfb8|des|chacha20|chacha20poly1305)::|\bAes(128|256)\w*\b|\baws_lc_rs::(aead|cipher)\b|\baead::(seal|open)|\bhpke::|\bage::(encrypt|decrypt|seal|open|Enc|Dec)\w*",
+        r"\b(aes|aes_gcm|cbc|ctr|cfb8|des|chacha20|chacha20poly1305)::|\bAes(128|256)\w*\b|\baws_lc_rs::(aead|cipher)\b|\baws_lc_rs::\{[^;]*\b(aead|cipher)\b|\baead::(seal|open|\w*Key\b)|\bhpke::|\bage::(encrypt|decrypt|seal|open|Enc|Dec)\w*",
     ),
     (
         "agree",
-        r"\b(x25519|x25519_dalek|ml_kem|x_wing)::|\baws_lc_rs::agreement\b|\becdh::",
+        r"\b(x25519|x25519_dalek|ml_kem|x_wing)::|\baws_lc_rs::agreement\b|\baws_lc_rs::\{[^;]*\bagreement\b|\becdh::",
     ),
     (
         "sign",
-        r"\baws_lc_rs::signature\b|\bsignature::(Ed|EC|RSA|Unparsed)|\brsa::|\becdsa::|\bed25519(_dalek)?::|\bmoqui_vault::sign\b|\bsign::(sign|verify)|\bsigner::",
+        r"\baws_lc_rs::signature\b|\baws_lc_rs::\{[^;]*\bsignature\b|\bsignature::(Ed|EC|RSA|Unparsed)|\brsa::|\becdsa::|\bed25519(_dalek)?::|\bmoqui_vault::sign\b|\bsign::(sign|verify)|\bsigner::",
     ),
     ("mac", r"\bhmac::|\bHmac(<|::<)|\bhmac_\w+\("),
     (
@@ -66,7 +66,7 @@ const RUST: [(&str, &str); 8] = [
     ("certificate", r"\brcgen::|\baws_lc_rs::default_provider\b"),
     (
         "hash",
-        r"\b(sha1|sha2|sha3|md5|md_5|blake2|blake3)::|\bSha(1|224|256|384|512)\b|\bMd5\b|\baws_lc_rs::digest\b|\bdigest::(digest|SHA)|\bsha(1|256|512)_?\w*\(",
+        r"\b(sha1|sha2|sha3|md5|md_5|blake2|blake3)::|\bSha(1|224|256|384|512)\b|\bMd5\b|\baws_lc_rs::digest\b|\baws_lc_rs::\{[^;]*\bdigest\b|\bdigest::(digest|SHA)|\bsha(1|256|512)_?\w*\(",
     ),
     (
         "random",
@@ -112,6 +112,31 @@ fn compiled(patterns: &[(&'static str, &str)]) -> Vec<(&'static str, Regex)> {
         .collect()
 }
 
+/// `text` with the names it gives a crate (`use aes_gcm as gcm;`) or the browser's `crypto.subtle` (`const c = crypto.subtle`)
+/// replaced by their own, so a call by another name is read as what it is.
+fn by_their_names(text: &str, renames: &Regex, script: bool) -> String {
+    let mut out = text.to_string();
+    for found in renames.captures_iter(text) {
+        let mut names = found.iter().skip(1).flatten().map(|name| name.as_str());
+        let (of, name) = match (names.next(), names.next()) {
+            (Some(of), Some(name)) => (of, name),
+            (Some(name), None) => ("subtle", name),
+            _ => continue,
+        };
+        if of == name || name == "_" {
+            continue;
+        }
+        let (used, own) = if script {
+            (format!(r"\b{name}(?:\(\))?\s*\."), format!("{of}."))
+        } else {
+            (format!(r"\b{name}::"), format!("{of}::"))
+        };
+        let used = Regex::new(&used).expect("a name's pattern");
+        out = used.replace_all(&out, own.as_str()).to_string();
+    }
+    out
+}
+
 /// Directories whose files are not the shipped code: tests and their data, documents and plans, what others wrote (the
 /// vendored patches, the browser's libraries), builds.
 const SKIPPED_DIRS: [&str; 18] = [
@@ -152,6 +177,11 @@ fn found(root: &Path) -> BTreeMap<String, Vec<&'static str>> {
     let html_comment = Regex::new(r"(?s)<!--.*?-->").expect("a pattern");
     // a line comment starts its line or follows a space, so a URL's // stays
     let comment = Regex::new(r"(?s)(?m:(^|\s)//[^\n]*)|(^|\s)/\*.*?\*/").expect("a pattern");
+    let crate_as =
+        Regex::new(r"\b(?:use\s+(?:::)?|extern\s+crate\s+)(\w+)(?:::\{\s*self)?\s+as\s+(\w+)").expect("a pattern");
+    let subtle_as =
+        Regex::new(r"(?m)\b(?:const|let|var)\s+(\w+)\s*=[^;\n]*\bsubtle\s*(?:[;,)]|$)|\bsubtle\s*:\s*(\w+)")
+            .expect("a pattern");
     let mut out = BTreeMap::new();
     let mut walk: Vec<PathBuf> = vec![root.join("crates"), root.join("runtime/components")];
     while let Some(dir) = walk.pop() {
@@ -179,6 +209,11 @@ fn found(root: &Path) -> BTreeMap<String, Vec<&'static str>> {
             };
             let text = html_comment.replace_all(&text, "");
             let text = comment.replace_all(&text, " ");
+            let text = match path.extension().and_then(|end| end.to_str()) {
+                Some("rs") => by_their_names(&text, &crate_as, false),
+                Some("kt" | "java") => text.to_string(),
+                _ => by_their_names(&text, &subtle_as, true),
+            };
             let kinds: Vec<&'static str> = KINDS
                 .into_iter()
                 .filter(|kind| {
@@ -331,6 +366,23 @@ fn a_new_use_is_found() {
         "// aes_gcm::Aes256Gcm\n/* sha2::Sha256 */\nfn f() {}",
     );
     write("crates/a/src/lib_tests.rs", "use sha2::Sha256;");
+    // by the module a group names, and by a name of the file's own
+    write(
+        "crates/a/src/group.rs",
+        "use aws_lc_rs::{aead, digest};\nfn f() { aead::LessSafeKey::new(k); }",
+    );
+    write(
+        "crates/a/src/key.rs",
+        "use super::group::aead;\nfn f() { aead::LessSafeKey::new(k); }",
+    );
+    write(
+        "crates/a/src/named.rs",
+        "use aes_gcm as gcm;\nuse sha2 as s;\nfn f() { gcm::Aes::new(k); s::digest(b); }",
+    );
+    write(
+        "crates/a/src/other.rs",
+        "use serde_json as s;\nfn f() { s::digest(b); }",
+    );
     write(
         "runtime/components/base/x/service/X.xml",
         "<script>const h = ec.resource.digestText(t)</script><!-- subtle.sign -->",
@@ -343,6 +395,18 @@ fn a_new_use_is_found() {
         "runtime/components/base/x/test/x.js",
         "crypto.subtle.digest('SHA-256', b)",
     );
+    write(
+        "runtime/components/base/x/screen/named.js",
+        "const c = window.crypto && window.crypto.subtle;\nawait c.encrypt(a, k, b);",
+    );
+    write(
+        "runtime/components/base/x/screen/taken.js",
+        "const { subtle: s } = crypto; s.sign(a, k, b); const t = () => crypto.subtle; t().digest(a, b)",
+    );
+    write(
+        "runtime/components/base/x/screen/unlike.js",
+        "const c = pen.color; c.encrypt(a)",
+    );
     let found = found(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     let kinds: Vec<(&str, String)> = found
@@ -352,7 +416,12 @@ fn a_new_use_is_found() {
     assert_eq!(
         kinds,
         [
+            ("crates/a/src/group.rs", "encrypt hash".to_string()),
+            ("crates/a/src/key.rs", "encrypt".to_string()),
             ("crates/a/src/lib.rs", "encrypt mac hash".to_string()),
+            ("crates/a/src/named.rs", "encrypt hash".to_string()),
+            ("runtime/components/base/x/screen/named.js", "encrypt".to_string()),
+            ("runtime/components/base/x/screen/taken.js", "sign hash".to_string()),
             ("runtime/components/base/x/screen/x.js", "derive".to_string()),
             ("runtime/components/base/x/service/X.xml", "hash".to_string()),
         ]
