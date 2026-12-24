@@ -380,24 +380,24 @@ fn authorize_as(artifact_type: &str, name: &str, action: &str, is_access: bool) 
     }
 }
 
-/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, as a push
-/// decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a hit or recording a
-/// failure: a check of whether the user may, not a use. For a write that needs two actions allowed before it runs,
-/// such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
+/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, and the frame's
+/// auth info, as a push decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a
+/// hit or recording a failure: a check of whether the user may, not a use. For a write that needs two actions allowed
+/// before it runs, such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
 ///
 /// # Errors
 ///
 /// Returns an error when the user's authorization records cannot be read.
-pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -> Result<bool, Error> {
+pub(super) fn entity_decision(name: &str, action: &str, requires_authz: bool) -> Result<(bool, AuthInfo), Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok((true, AuthInfo::default()));
     }
     let StackAuthz {
         last,
         ancestor_deny,
         authz_disabled: disabled,
     } = ExecutionContext::with_current(|ec| ec.stack_authz_state()).unwrap_or(StackAuthz::NO_CONTEXT);
-    let (permitted, _) = is_permitted(
+    is_permitted(
         AT_ENTITY,
         name,
         action,
@@ -410,8 +410,7 @@ pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -
         },
         last.as_ref(),
         ancestor_deny,
-    )?;
-    Ok(permitted)
+    )
 }
 
 /// Authorize `action` on an artifact by its own authorization records only: an inheritable authorization of the frames
@@ -876,6 +875,14 @@ fn authz_service_type(
         .get("authzTypeEnumId")
         .map(moqui_lib::object::to_plain_string)
         .filter(|text| !text.is_empty()))
+}
+
+/// The failure row of a write the user's entity filters refuse ([`super::filter::outside_write`]).
+pub(super) fn record_entity_failure(name: &str, action: &str, user_id: &str) {
+    let guard = disable_authz_guard();
+    if let (Ok(_guard), Ok(facade)) = (guard, entity_facade()) {
+        record_failure(&facade, AT_ENTITY, name, action_enum(action), user_id, false);
+    }
 }
 
 /// Write the failure row. It is advisory, so a failure here is logged and the decision stands.
@@ -1504,8 +1511,10 @@ pub fn view_only_problem(user_id: &str) -> Result<Option<String>, Error> {
 
 /// Bounded delegation for an action taken as or on another account (SEC-ADM-05, Identity.js `heldBeyond`): the reason
 /// the current user may not act as `user_id`, or None when they may. An account in a privileged group the current user
-/// is not in, or holding through a current group a sealed permission the current user lacks, holds access the current
-/// user could not be given.
+/// is not in, in a group only the holders of a permission assign (its `CapabilityBundle`'s `delegablePermissionId`)
+/// that the current user is neither in nor holds the permission for, or holding through a current group a sealed
+/// permission the current user lacks, holds access the current user could not be given. A member of `ADMIN` administers
+/// the members of every such bundle.
 ///
 /// # Errors
 ///
@@ -1539,6 +1548,24 @@ pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
         if privileged.contains(group) && !super::is_in_group(group)? {
             return Ok(Some(format!(
                 "The account is in the privileged group {group}, which you are not in"
+            )));
+        }
+        let delegable = {
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            facade
+                .find("moqui.security.CapabilityBundle")?
+                .eq("userGroupId", Value::string(group))
+                .one()?
+                .map(|bundle| text(&bundle, "delegablePermissionId"))
+                .unwrap_or_default()
+        };
+        if !delegable.is_empty()
+            && !super::has_permission(&delegable)?
+            && !super::is_in_group(group)?
+            && !super::is_in_group("ADMIN")?
+        {
+            return Ok(Some(format!(
+                "The account is in the group {group}, which only holders of {delegable} assign"
             )));
         }
     }

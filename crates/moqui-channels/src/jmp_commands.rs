@@ -339,7 +339,10 @@ pub fn run_jmp_command(
                             out.insert("voiceTrunkId".to_string(), trunk.clone());
                         }
                     }
-                    Err(err) => tracing::error!("JMP commands: the SIP account was not kept as a trunk: {err}"),
+                    Err(err) => {
+                        tracing::warn!("JMP commands: the SIP account was not kept as a trunk: {err}");
+                        out.insert("trunkRefused".to_string(), Value::Bool(true));
+                    }
                 }
             }
         }

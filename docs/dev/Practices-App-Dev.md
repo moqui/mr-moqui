@@ -276,6 +276,21 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `moqui_core::entity::audit_identity::preserve_original_key` to retain the original name and positions
   (`positional-v1`, `entity`, `primary`, `secondary`, `rest`) without guessing the names of deleted fields.
   Use the business rows for effective dates and the shared change id for attribution.
+- **Entity filters hold writes too.** A user's write is held to the `EntityFilter` rows of the grant that authorizes it,
+  as their finds are ([Attack-Surface-Data](../security/Attack-Surface-Data.md)). With `write-filters="refuse"` in the
+  conf, the default, an update or a delete of a row the filters leave out is the error of a row that is not there, and a
+  create, or a change of a field a filter reads, that leaves a row outside them is an authorization error; with `log` each
+  goes on, and with both the log has the warning `Write outside the entity filters`. Write services for `refuse`:
+  - Write the organization (or the owner) in the create itself, not in an update after it, and leave no row of a filtered
+    entity without one unless its filter says so.
+  - `ec.artifactExecution.disableAuthz()` in a service does not hold for the services it calls: a `create#`, `update#` or
+    `delete#` call checks the user again. A service whose own check allows a write the user's filters do not puts
+    `.disableAuthz()` (`disable-authz="true"`) on that one call, after the check, with a comment naming the check.
+  - A filter whose `filterMap` lists the rows of the user by id needs a `writeMap`, since a new row cannot be in the
+    list. It says what the user may create: the organization, the owner, the kind of record and the permission, never
+    any row. With no `writeMap` such a create is refused.
+  - A script that catches the error of a write must not take "does not exist" for a row that was deleted: it may be one
+    the user does not see.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system

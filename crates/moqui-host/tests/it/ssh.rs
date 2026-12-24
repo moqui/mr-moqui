@@ -857,7 +857,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     .unwrap();
     assert!(first.is_ok(), "{first:?}");
     // the check at each request reads the account and changes nothing: the failed-login count a web password guess
-    // is held to stays as it is
+    // is held to stays as it is, and a sign-out in a browser (hasLoggedOut) leaves the connection
     let failed_logins = |set: Option<i64>| {
         let mut account = entity
             .find("moqui.security.UserAccount")
@@ -869,6 +869,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
             .unwrap();
         if let Some(count) = set {
             account.set("successiveFailedLogins", Value::I64(count));
+            account.set("hasLoggedOut", Value::string("Y"));
             account.update(&entity).unwrap();
         }
         account

@@ -524,6 +524,22 @@ judged), so the server names each as of an earlier policy until the test is run 
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
+### What a screen write's card lists
+
+A write of the `screen` tool posts a whole form, not only the fields the agent changed. Its card (`tools/screen.rs` `posted_rows`,
+from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each value with where it comes from:
+
+- the fields the agent changed, from the old value to the new one;
+- a value with the name of a parameter of the page's address ("from the page's address"), such as the record's id, as the agent
+  may have opened the page with it;
+- a password that was typed, only as "set";
+- under Details: hidden fields and the parameters of the button pressed ("posted with it"), named on the fold, and the form's other
+  fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
+  posted with it is not folded.
+
+A value whose name is a secret's is `(hidden)`. The terminal shows the same. A room's card folds nothing, so it counts the fields that
+stay as they were. An Edit in screen fills only the agent's changes.
+
 ### What is hidden in what is approved
 
 A person approves what a card shows, so a character that nobody sees, or that turns the direction of the text around it, is shown:
@@ -2888,7 +2904,9 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
 - **What it answers.** `send#Message` hands each message to the agent members (`deliver#AgentMessage`, async).
   `handle#ChatMessage` reads the message from the room, so the sender is whoever posted it, and answers a message that
   mentions the agent, any message of a direct room with it, and the sender's next message in a thread where the agent
-  already works for them. Messages of agents (the chat or run-as user of any agent) start nothing. A message sent
+  already works for them. Messages of agents (the chat or run-as user of any agent) start nothing. To one that came
+  through a bridge, as a line of a mesh radio does, the agent answers only that it does not act on it (`through_bridge`);
+  from a radio, `assist` asks an agent ([Chat-Commands](../tools/Chat-Commands.md#admin-over-a-mesh)). A message sent
   before the agent joined or before the conversation began, one the conversation answered already, and one older than
   five minutes that is not its sender's newest are left, so handing the entry point an old message starts no run. Only
   an agent's chat user may be given the `agent` role (`add#Member`, `set#MemberRole`).
@@ -3515,7 +3533,10 @@ when one is down, and a tier the user picks for an agent on that feature. It goe
 ([Workers](#workers)), and holds for the calls made beside a run's own: a service its tool calls (`ec.llm`, an AI
 task), the words it searches by (a remote embedder is not asked: a hybrid search goes by words alone, a semantic one
 says so), and a skill worded from it. A conversation such a run starts with another agent, or writes in, is held too
-from then on (`AgentConversation.localOnly`). What it leaves for all to see is not: the site's own index embeds a record
+from then on (`AgentConversation.localOnly`). An evaluation of its runs keeps to them too: its judge, a dataset item saved from
+one (`AgentDatasetItem.localOnly`) and the item's experiments; with no local model for the judge the score's row says so. A service as the experiment's
+target or as a scorer is not given such an item or run, the evals' own scorers apart (its calls are not held to local models), and the
+result's or the score's row says so. What it leaves for all to see is not: the site's own index embeds a record
 it saved as it does any other, and a trigger on that record or an agent in a chat room it wrote to answers on its own
 model. Local models only is about models: the outside agents and MCP servers an agent may call are named for it on their
 own pages. Nor does it hold an Agent Code thread, whose harness calls its own models, or a tool's own HTTP call to the

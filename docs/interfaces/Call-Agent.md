@@ -18,7 +18,9 @@ the agent bridge; the messages and events are the same either way.
 4. `join#AgentLeg` makes an answered leg of type `CltAgent` and sends `startAgent` to the call's media node.
 5. The media node (`crates/moqui-host/src/rtc/agent.rs`) connects to the worker, or starts the built-in one, and runs
    the leg.
-6. The worker's events go to `eventService`. That service answers with `send#AgentLeg` (`say`, `clear`).
+6. The worker's events go to `eventService`, called as internal work, so the conf says which services it may be:
+   `calls/agent@event-services` or `calls/agent@services`. `join#AgentLeg` refuses another (`eventServiceRefused`), and
+   the media node checks it again. That service answers with `send#AgentLeg` (`say`, `clear`).
 7. The agent leaves with `leave#AgentLeg`, when the worker goes, or when the call ends. The call ends when the last
    person leaves. An agent leg is not a person.
 
@@ -33,8 +35,13 @@ All three services are internal (`allow-remote="false"`).
 | `calls/agent@local-legs` | The most agent legs on the built-in worker one node runs at once (default 1); a further one is refused `busy`. |
 | `calls/agent@token-file` | A file with the token, used when `calls/agent@token` is empty. `~/` is the home directory. |
 | `calls/agent@services` | A comma list of the services an agent's `moqui.call.agentService` preference may name. Empty: no agent is asked to join. |
+| `calls/agent@event-services` | A comma list of the services `join#AgentLeg` may name as `eventService`, besides those of `calls/agent@services`. Empty: only those. |
 
 The URL and the token are settings only. A request never names them.
+
+With an edge or all-in-one node as the media node of a local node's calls, the event service runs on the local node, so
+it must be one of the `delegate` elements of `edge` in the conf of both nodes, and `_EDGE_` must be granted it (an
+`EDGE_DELEGATE` artifact group member). The media node starts no agent for another one, and never runs it itself.
 
 ## The agent bridge
 
@@ -58,7 +65,8 @@ plays on the leg's played clock ([WebRTC, Captions](WebRTC.md#captions)); a say 
 is `session.ready`, `session.error`, `turn.final`, `barge`, `ignored`, `say.first_audio`, `say.done`, `say.error`.
 The service always gets `{type: "agent.ended", reason}` at the end. The reason is `stopped`, `roomClosed`,
 `workerClosed`, `workerRefused`, `unreachable`, `refused`, `notConfigured`, `badUrl`, `tokenUnreadable` or
-`notBuiltIn` (`local:` in a build without the agent runtime).
+`notBuiltIn` (`local:` in a build without the agent runtime). An event service the media node does not take gets none:
+the agent leaves the call, and the media node logs the service.
 
 `roomEventList` names the events that every leg gets as `{rtc: "agent", leg, event}`. The default is `say.visemes`,
 `clear`, `barge`, `vad.start`, `vad.end`. The times `from_ms` and `cues[i][0]` are moved to the leg's played clock.
@@ -84,7 +92,9 @@ calls names the host who turned it on), else the agent user, else the call's hos
 `api` quota is checked when the session starts and before each say (`say.error` `quotaExceeded`) and each turn
 (`ignored` `failed`, `error` `quotaExceeded`), and each sentence spoken and each turn heard is kept as an `LlmCall`
 (`clientId` `call-agent:<callSessionId>`, its use estimated, no price on the built-in engine). A turn the session's end
-cuts is not kept.
+cuts is not kept. An edge or all-in-one node counts what it speaks and hears for a paired node's call against no user,
+since that node's users are not its own. `calls/agent@local-legs` bounds these legs together with the node's own, on
+the built-in worker alone: the legs of an external `ws://` worker have no bound here, so set one in the worker.
 
 **Options** are the URL's query, with the fields of `session.start` (`join#AgentLeg`'s `sessionOptions`) over them:
 

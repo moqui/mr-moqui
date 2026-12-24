@@ -216,10 +216,10 @@ fn a_send_to_a_key_goes_to_its_node_and_each_outcome_comes_back() {
     let ann_key = NodeKey::from_hex(&key("a1")).unwrap();
     let sent = network.send_direct(&ann_key, "hi Ann", 0, 0).unwrap();
     assert_eq!(sent.timeout, Duration::from_secs(150));
-    assert!(fake
-        .commands()
-        .iter()
-        .any(|command| matches!(command, proto::Command::SendDirect(send) if send.to == "!a1b2c3d4" && send.want_ack)));
+    assert!(fake.commands().iter().any(
+        |command| matches!(command, proto::Command::SendDirect(send) if send.to == "!a1b2c3d4"
+            && send.want_ack && send.public_key == Some(key("a1")))
+    ));
     let acked = event(&network, |event| matches!(event, MeshEvent::Acknowledged { .. }));
     assert!(matches!(acked, MeshEvent::Acknowledged { ack, .. } if ack == sent.ack));
     fake.configure(|config| config.delivery = FakeDelivery::Relayed);
@@ -491,6 +491,29 @@ fn a_key_on_two_nodes_is_refused_until_a_pkc_message_settles_it() {
     // a later node list does not take a PKC message's key away
     network.contacts().unwrap();
     network.send_direct(&ann_key, "again", 0, 0).unwrap();
+}
+
+/// A person's radio set up again has a new key on the same node number, and what is for that key goes to it.
+#[test]
+fn a_node_with_a_new_key_is_reached_by_it() {
+    let mut config = FakeHelperConfig::meshtastic("Base", &key("0b"));
+    config.contacts = vec![ann()];
+    let (fake, network) = started(config);
+    connected(&network);
+    network
+        .send_direct(&NodeKey::from_hex(&key("a1")).unwrap(), "before", 0, 0)
+        .unwrap();
+    let mut again = ann();
+    again.public_key = Some(key("a2"));
+    fake.configure(|config| config.contacts = vec![again]);
+    network.contacts().unwrap();
+    network
+        .send_direct(&NodeKey::from_hex(&key("a2")).unwrap(), "after", 0, 0)
+        .unwrap();
+    assert!(fake.commands().iter().any(
+        |command| matches!(command, proto::Command::SendDirect(send) if send.text == "after"
+            && send.to == "!a1b2c3d4" && send.public_key == Some(key("a2")))
+    ));
 }
 
 /// Acceptance: the real helper, `MOQUI_GPL_HELPER` its path (moqui-gpl-helper, installed or built apart; never linked),

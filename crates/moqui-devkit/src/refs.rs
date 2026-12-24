@@ -215,25 +215,12 @@ pub fn component_xml_files(factory: &moqui_core::context::ExecutionContextFactor
     let mut files = Vec::new();
     for component in factory.components().iter() {
         for dir in ["entity", "service", "screen", "screen-extend"] {
-            collect(&component.location.join(dir), &mut files);
+            let dir = component.location.join(dir);
+            let xml = |path: &std::path::Path| path.extension().is_some_and(|ext| ext == "xml");
+            files.extend(crate::walk::files_under(&dir, &|_| true, &xml));
         }
     }
     files
-}
-
-fn collect(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect(&path, into);
-        } else if path.extension().is_some_and(|ext| ext == "xml") {
-            into.push(path);
-        }
-    }
 }
 
 #[cfg(test)]

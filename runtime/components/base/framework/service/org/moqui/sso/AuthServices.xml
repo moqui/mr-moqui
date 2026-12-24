@@ -38,7 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="anonymous-all">
         <description>
             Handles the login callback: completes the flow the session started, syncs the UserAccount and its user
-            groups (AuthFlowFieldMap, AuthFlowRoleMap, defaultUserGroupId), and logs the user in locally. authFlowId is the
+            groups (AuthFlowFieldMap, AuthFlowRoleMap, and defaultUserGroupId when the sign-in makes or first links the
+            account), and logs the user in locally. authFlowId is the
             provider whose address the answer came to (/sso/callback/{authFlowId}); one the browser was not sent to is refused.
         </description>
         <in-parameters>

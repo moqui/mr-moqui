@@ -77,7 +77,7 @@ moqui_entity::hooks::submit! {
             })
         },
         entity_permitted: |name, action, requires_authz| {
-            ExecutionContext::with_current(|_| crate::user::entity_permitted(name, action, requires_authz))
+            ExecutionContext::with_current(|_| crate::user::permitted_unfiltered(name, action, requires_authz))
         },
         pop_artifact: || {
             ExecutionContext::with_current(|ec| {
@@ -91,6 +91,8 @@ moqui_entity::hooks::submit! {
         entity_filters: crate::user::apply_entity_filters,
         entity_filters_apply: crate::user::entity_filters_apply,
         view_filters: crate::user::apply_view_filters,
+        write_filter: crate::user::write_filter,
+        outside_write: crate::user::outside_write,
         note_write: crate::user::note_entity_write,
         push_frame: crate::script::push_context_frame,
         pop_frame: || drop(crate::script::ContextFrame),

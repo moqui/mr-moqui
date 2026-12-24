@@ -1278,7 +1278,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "b2cf4d1c", make: function (Vue) {
+        "m-assist-card": { hash: "e85d2522", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1486,7 +1486,7 @@
                                                           }, _toDisplayString(_ctx.originOf(change)), 9, ["data-origin"]))
                                                         : _createCommentVNode("", true)
                                                     ]),
-                                                    (_ctx.card.screenTool)
+                                                    (_ctx.card.screenTool || change.origin)
                                                       ? (_openBlock(), _createElementBlock("td", { key: 0 }, [
                                                           _createElementVNode("span", { class: "m-assist-proposed" }, _toDisplayString(change.proposed), 1)
                                                         ]))

@@ -63,6 +63,14 @@ and for an open-ended range it was told no length.
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
 
+A page may use the native vault only from a window whose own document is a vault screen's
+(`moqui_client_tauri::vault`). Chromium sends a custom scheme no `Sec-Fetch-Dest`, so the app's protocol handler could not
+tell that document's request from a frame's.
+
+- `src/cef_impl/request_handler.rs`: `process_request` marks the request of a window's main-frame document
+  (`x-moqui-main-frame`, from the request's resource type) and takes off a copy a page sent. The wry patch of the phone
+  app sets the same mark.
+
 Web tabs show content nobody chose to trust ([Autofill-Tools §3.2](../../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
 SEC-CLI-131). The published runtime gives every webview Tauri's initialization scripts (the invoke key among them),
 an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI schemes and the drag-drop bridge.

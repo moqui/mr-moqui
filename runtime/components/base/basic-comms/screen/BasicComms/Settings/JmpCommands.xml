@@ -50,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.message.hasError()) {
                 ec.web.sessionAttributes.put('jmpCommand', JSON.stringify(Object.assign({chatBridgeId, node: kept.node}, out)))
                 if (out.voiceTrunkId) ec.message.addMessage(ec.l10n.localize('Your number\'s JMP trunk now has this SIP account'), 'success')
+                if (out.trunkRefused) ec.message.addMessage(ec.l10n.localize('This SIP account was not set as your number\'s trunk: ask an administrator to add it'), 'warning')
             }
         ]]></script></actions>
         <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>

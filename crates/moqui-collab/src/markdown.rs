@@ -25,6 +25,7 @@
 //! link (`[[Page]]`); the markdown written is normalized (`-` bullets, `**` and `*`, fenced code), so a page that is opened
 //! and saved without a change keeps its own text (the save compares).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -41,6 +42,12 @@ pub const FRAGMENT: &str = "default";
 /// once a level would overflow a worker's stack, which ends the process (plans/archive/Security-Review-Medium.md SEC-TLS-95).
 pub const MAX_DEPTH: usize = 32;
 
+/// The most a page's markdown may repeat of what its document holds once: the quote marks and indents before each line
+/// of nested blocks, and the address of a link written for each stretch of it. Everything else written is a few bytes
+/// for one of the document's, so this bounds the text of any document; a page a person writes repeats a small part of
+/// it.
+pub const MAX_REPEATED: usize = 32 << 20;
+
 // ---------- the parsed tree ----------
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,7 +57,7 @@ struct Marks {
     strike: bool,
     underline: bool,
     code: bool,
-    link: Option<String>,
+    link: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -213,7 +220,7 @@ fn parse(markdown: &str) -> Vec<Block> {
                 Tag::Emphasis => marks.italic = true,
                 Tag::Strong => marks.bold = true,
                 Tag::Strikethrough => marks.strike = true,
-                Tag::Link { dest_url, .. } => marks.link = Some(dest_url.to_string()),
+                Tag::Link { dest_url, .. } => marks.link = Some(Arc::from(&*dest_url)),
                 Tag::Image { dest_url, title, .. } => {
                     // the image's alt text comes as the text events up to its end
                     stack.push(Open::Code(
@@ -453,7 +460,7 @@ fn mark_attributes(marks: &Marks) -> HashMap<Arc<str>, Any> {
     }
     let link = marks.link.as_ref().map_or(Any::Null, |href| {
         let mut link = HashMap::new();
-        link.insert("href".to_string(), Any::String(Arc::from(href.as_str())));
+        link.insert("href".to_string(), Any::String(Arc::clone(href)));
         Any::Map(Arc::new(link))
     });
     out.insert(Arc::from("link"), link);
@@ -596,18 +603,52 @@ pub fn append(doc: &Doc, markdown: &str) {
 
 // ---------- out of the document ----------
 
+/// A document being written out: its transaction, and how much may still be repeated ([`MAX_REPEATED`]).
+struct Page<'a, T> {
+    txn: &'a T,
+    left: Cell<Option<usize>>,
+}
+
+impl<T> Page<'_, T> {
+    /// Whether `bytes` more may be repeated. Once they may not, nothing more is written: the page is refused.
+    fn repeat(&self, bytes: usize) -> bool {
+        self.left.set(self.left.get().and_then(|left| left.checked_sub(bytes)));
+        !self.is_over()
+    }
+
+    fn is_over(&self) -> bool {
+        self.left.get().is_none()
+    }
+}
+
 /// The markdown of the document's fragment.
-pub fn render(doc: &Doc) -> String {
+///
+/// # Errors
+///
+/// The text would repeat more than [`MAX_REPEATED`] bytes of the document.
+pub fn render(doc: &Doc) -> Result<String, String> {
+    render_within(doc, MAX_REPEATED)
+}
+
+fn render_within(doc: &Doc, max_repeated: usize) -> Result<String, String> {
     let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
     let txn = doc.transact();
+    let page = Page {
+        txn: &txn,
+        left: Cell::new(Some(max_repeated)),
+    };
     let mut out = String::new();
-    render_blocks(&txn, &fragment, "", &mut out, 0);
-    let trimmed = out.trim_end_matches('\n');
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("{trimmed}\n")
+    render_blocks(&page, &fragment, "", &mut out, 0);
+    if page.is_over() {
+        return Err(format!(
+            "its text would repeat quote marks, indents and link addresses for more than {max_repeated} bytes"
+        ));
     }
+    out.truncate(out.trim_end_matches('\n').len());
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 fn number_attribute<T: ReadTxn>(txn: &T, node: &XmlElementRef, name: &str) -> Option<f64> {
@@ -634,12 +675,18 @@ fn children<T: ReadTxn>(txn: &T, node: &impl XmlFragment) -> Vec<XmlOut> {
 
 /// `prefix` begins each line after the first of a block (a quote's `> `, a list item's indent). `depth` is how deep
 /// `parent` is (the fragment is 0); an element below [`MAX_DEPTH`] is its plain text ([`flat_text`]).
-fn render_blocks<T: ReadTxn>(txn: &T, parent: &impl XmlFragment, prefix: &str, out: &mut String, depth: usize) {
-    render_blocks_in(txn, parent, prefix, out, false, depth);
+fn render_blocks<T: ReadTxn>(
+    page: &Page<'_, T>,
+    parent: &impl XmlFragment,
+    prefix: &str,
+    out: &mut String,
+    depth: usize,
+) {
+    render_blocks_in(page, parent, prefix, out, false, depth);
 }
 
 fn render_blocks_in<T: ReadTxn>(
-    txn: &T,
+    page: &Page<'_, T>,
     parent: &impl XmlFragment,
     prefix: &str,
     out: &mut String,
@@ -649,13 +696,16 @@ fn render_blocks_in<T: ReadTxn>(
     let mut first = true;
     let mut previous: Option<String> = None;
     let mut alternated = false;
-    for child in children(txn, parent) {
+    for child in children(page.txn, parent) {
+        if page.is_over() {
+            return;
+        }
         let XmlOut::Element(node) = child else {
             // text outside a block: a paragraph of it
             if let XmlOut::Text(text) = child {
-                let inline = render_text(txn, &text);
+                let inline = render_text(page, &text);
                 if !inline.trim().is_empty() {
-                    push_block_text(out, prefix, &mut first, &inline);
+                    push_block_text(page, out, prefix, &mut first, &inline);
                 }
             }
             continue;
@@ -667,9 +717,9 @@ fn render_blocks_in<T: ReadTxn>(
             && !alternated;
         alternated = alternate;
         let block = if depth >= MAX_DEPTH {
-            Some(escape_text(&flat_text(txn, &node)))
+            Some(escape_text(&flat_text(page.txn, &node)))
         } else {
-            render_block(txn, &node, &tag, alternate, depth + 1)
+            render_block(page, &node, &tag, alternate, depth + 1)
         };
         if let Some(block) = block {
             // in a list item a nested list follows its paragraph on the next line, so the list stays tight
@@ -677,6 +727,9 @@ fn render_blocks_in<T: ReadTxn>(
                 && previous.as_deref() == Some("paragraph")
                 && matches!(tag.as_str(), "bulletList" | "orderedList" | "taskList");
             if tight {
+                if !page.repeat(repeated(prefix, &block)) {
+                    return;
+                }
                 out.push_str(prefix);
                 let mut lines = block.split('\n');
                 if let Some(line) = lines.next() {
@@ -690,15 +743,27 @@ fn render_blocks_in<T: ReadTxn>(
                 out.push('\n');
                 first = false;
             } else {
-                push_block_text(out, prefix, &mut first, &block);
+                push_block_text(page, out, prefix, &mut first, &block);
             }
             previous = Some(tag);
         }
     }
 }
 
+/// The bytes `prefix` takes before the lines of `block`.
+fn repeated(prefix: &str, block: &str) -> usize {
+    if prefix.is_empty() {
+        return 0;
+    }
+    let lines = 1 + block.bytes().filter(|byte| *byte == b'\n').count();
+    prefix.len().saturating_mul(lines)
+}
+
 /// Add a block's text: blocks are parted by a blank line; every line but the very first gets the prefix.
-fn push_block_text(out: &mut String, prefix: &str, first: &mut bool, block: &str) {
+fn push_block_text<T>(page: &Page<'_, T>, out: &mut String, prefix: &str, first: &mut bool, block: &str) {
+    if !page.repeat(repeated(prefix, block)) {
+        return;
+    }
     if !*first {
         out.push_str(prefix.trim_end());
         out.push('\n');
@@ -722,23 +787,29 @@ fn push_block_text(out: &mut String, prefix: &str, first: &mut bool, block: &str
 }
 
 /// One block element, `depth` deep.
-fn render_block<T: ReadTxn>(txn: &T, node: &XmlElementRef, tag: &str, alternate: bool, depth: usize) -> Option<String> {
+fn render_block<T: ReadTxn>(
+    page: &Page<'_, T>,
+    node: &XmlElementRef,
+    tag: &str,
+    alternate: bool,
+    depth: usize,
+) -> Option<String> {
     Some(match tag {
-        "paragraph" => render_inlines(txn, node, depth),
+        "paragraph" => render_inlines(page, node, depth),
         "heading" => {
-            let level = number_attribute(txn, node, "level").unwrap_or(1.0).clamp(1.0, 6.0) as usize;
-            format!("{} {}", "#".repeat(level), render_inlines(txn, node, depth))
+            let level = number_attribute(page.txn, node, "level").unwrap_or(1.0).clamp(1.0, 6.0) as usize;
+            format!("{} {}", "#".repeat(level), render_inlines(page, node, depth))
         }
         "blockquote" => {
             let mut inner = String::new();
-            render_blocks(txn, node, "> ", &mut inner, depth);
+            render_blocks(page, node, "> ", &mut inner, depth);
             format!("> {}", inner.trim_end_matches('\n'))
         }
         "bulletList" | "orderedList" | "taskList" => {
             let ordered = tag == "orderedList";
-            let mut number = number_attribute(txn, node, "start").unwrap_or(1.0) as u64;
+            let mut number = number_attribute(page.txn, node, "start").unwrap_or(1.0) as u64;
             let mut items = Vec::new();
-            for item in children(txn, node) {
+            for item in children(page.txn, node) {
                 let XmlOut::Element(item) = item else { continue };
                 let marker = match (ordered, alternate) {
                     (true, false) => format!("{number}. "),
@@ -746,24 +817,24 @@ fn render_block<T: ReadTxn>(txn: &T, node: &XmlElementRef, tag: &str, alternate:
                     (false, false) => "- ".to_string(),
                     (false, true) => "* ".to_string(),
                 };
-                number += 1;
+                number = number.saturating_add(1);
                 let indent = " ".repeat(marker.len());
                 let mut inner = String::new();
                 if depth >= MAX_DEPTH {
-                    inner = escape_text(&flat_text(txn, &item));
+                    inner = escape_text(&flat_text(page.txn, &item));
                 } else {
-                    render_blocks_in(txn, &item, &indent, &mut inner, true, depth + 1);
+                    render_blocks_in(page, &item, &indent, &mut inner, true, depth + 1);
                 }
                 items.push(format!("{marker}{}", inner.trim_end_matches('\n')));
             }
             items.join("\n")
         }
         "codeBlock" => {
-            let language = text_attribute(txn, node, "language").unwrap_or_default();
-            let code: String = children(txn, node)
+            let language = text_attribute(page.txn, node, "language").unwrap_or_default();
+            let code: String = children(page.txn, node)
                 .into_iter()
                 .filter_map(|child| match child {
-                    XmlOut::Text(text) => Some(text.get_string(txn)),
+                    XmlOut::Text(text) => Some(text.get_string(page.txn)),
                     _ => None,
                 })
                 .collect();
@@ -772,21 +843,21 @@ fn render_block<T: ReadTxn>(txn: &T, node: &XmlElementRef, tag: &str, alternate:
         }
         "horizontalRule" => "---".to_string(),
         "image" => {
-            let src = text_attribute(txn, node, "src").unwrap_or_default();
-            let alt = text_attribute(txn, node, "alt").unwrap_or_default();
-            match text_attribute(txn, node, "title").filter(|title| !title.is_empty()) {
+            let src = text_attribute(page.txn, node, "src").unwrap_or_default();
+            let alt = text_attribute(page.txn, node, "alt").unwrap_or_default();
+            match text_attribute(page.txn, node, "title").filter(|title| !title.is_empty()) {
                 Some(title) => format!("![{}]({src} \"{}\")", escape_text(&alt), title.replace('"', "\\\"")),
                 None => format!("![{}]({src})", escape_text(&alt)),
             }
         }
-        "table" => render_table(txn, node, depth),
+        "table" => render_table(page, node, depth),
         // a node this mapping does not know: its text, so nothing written is lost
         _ => {
             let mut inner = String::new();
-            render_blocks(txn, node, "", &mut inner, depth);
+            render_blocks(page, node, "", &mut inner, depth);
             let inner = inner.trim_end_matches('\n').to_string();
             if inner.is_empty() {
-                render_inlines(txn, node, depth)
+                render_inlines(page, node, depth)
             } else {
                 inner
             }
@@ -794,23 +865,23 @@ fn render_block<T: ReadTxn>(txn: &T, node: &XmlElementRef, tag: &str, alternate:
     })
 }
 
-fn render_table<T: ReadTxn>(txn: &T, node: &XmlElementRef, depth: usize) -> String {
+fn render_table<T: ReadTxn>(page: &Page<'_, T>, node: &XmlElementRef, depth: usize) -> String {
     let mut rows: Vec<(bool, Vec<String>)> = Vec::new();
-    for row in children(txn, node) {
+    for row in children(page.txn, node) {
         let XmlOut::Element(row) = row else { continue };
         let mut cells = Vec::new();
         let mut header = true;
-        for cell in children(txn, &row) {
+        for cell in children(page.txn, &row) {
             let XmlOut::Element(cell) = cell else { continue };
             header &= cell.tag().as_ref() == "tableHeader";
             let mut text = String::new();
-            for part in children(txn, &cell) {
+            for part in children(page.txn, &cell) {
                 if let XmlOut::Element(part) = part {
                     if !text.is_empty() {
                         text.push_str("<br>");
                     }
                     // a cell's part is three below the table: its row, its cell, then the part
-                    text.push_str(&render_inlines(txn, &part, depth + 3).replace('\n', " "));
+                    text.push_str(&render_inlines(page, &part, depth + 3).replace('\n', " "));
                 }
             }
             cells.push(text.replace('|', "\\|"));
@@ -818,25 +889,42 @@ fn render_table<T: ReadTxn>(txn: &T, node: &XmlElementRef, depth: usize) -> Stri
         rows.push((header && !cells.is_empty(), cells));
     }
     let columns = rows.iter().map(|(_, cells)| cells.len()).max().unwrap_or(1).max(1);
-    let line = |cells: &[String]| {
-        let mut padded: Vec<String> = cells.to_vec();
-        padded.resize(columns, String::new());
-        format!("| {} |", padded.join(" | "))
+    // a short row is filled out to the others, as an editor keeps a table. Markdown reads it the same without that, so
+    // a table that is mostly gaps is written as it is and its text stays about as long as its cells
+    let cells: usize = rows.iter().map(|(_, cells)| cells.len()).sum();
+    let filled = if columns.saturating_mul(rows.len()) <= cells.saturating_mul(4).saturating_add(64) {
+        columns
+    } else {
+        1
     };
-    let mut out = Vec::new();
+    let mut out = String::new();
+    let mut line = |cells: &[String], width: usize| {
+        out.push('|');
+        for cell in cells {
+            out.push(' ');
+            out.push_str(cell);
+            out.push_str(" |");
+        }
+        for _ in cells.len()..width {
+            out.push_str("  |");
+        }
+        out.push('\n');
+    };
     let mut body = rows.as_slice();
+    // the header has every column, or the cells past it would not be read
     match rows.first() {
         Some((true, cells)) => {
-            out.push(line(cells));
+            line(cells, columns);
             body = &rows[1..];
         }
-        _ => out.push(line(&vec![String::new(); columns])),
+        _ => line(&[], columns),
     }
-    out.push(format!("|{}", " --- |".repeat(columns)));
+    line(&vec!["---".to_string(); columns], columns);
     for (_, cells) in body {
-        out.push(line(cells));
+        line(cells, filled);
     }
-    out.join("\n")
+    out.pop();
+    out
 }
 
 /// The marks of a run of text, from its formatting attributes.
@@ -856,7 +944,7 @@ fn marks_of(attributes: Option<&HashMap<Arc<str>, Any>>) -> Marks {
             "link" => {
                 if let Any::Map(map) = value {
                     if let Some(Any::String(href)) = map.get("href") {
-                        marks.link = Some(href.to_string());
+                        marks.link = Some(Arc::clone(href));
                     }
                 }
             }
@@ -866,28 +954,30 @@ fn marks_of(attributes: Option<&HashMap<Arc<str>, Any>>) -> Marks {
     marks
 }
 
-fn render_text<T: ReadTxn>(txn: &T, text: &yrs::XmlTextRef) -> String {
-    let runs: Vec<(String, Marks)> = text
-        .diff(txn, |_| ())
+fn render_text<T: ReadTxn>(page: &Page<'_, T>, text: &yrs::XmlTextRef) -> String {
+    let runs: Vec<(Arc<str>, Marks)> = text
+        .diff(page.txn, |_| ())
         .into_iter()
         .filter_map(|Diff { insert, attributes, .. }| match insert {
-            Out::Any(Any::String(chunk)) => Some((chunk.to_string(), marks_of(attributes.as_deref()))),
+            Out::Any(Any::String(chunk)) => Some((chunk, marks_of(attributes.as_deref()))),
             _ => None,
         })
         .collect();
-    render_runs(&runs)
+    render_runs(page, &runs)
 }
 
 /// The inline markdown of a block's children: texts with their marks, hard breaks as a backslash and a new line. `node`
 /// is `depth` deep; an element in it below [`MAX_DEPTH`] is its plain text.
-fn render_inlines<T: ReadTxn>(txn: &T, node: &XmlElementRef, depth: usize) -> String {
+fn render_inlines<T: ReadTxn>(page: &Page<'_, T>, node: &XmlElementRef, depth: usize) -> String {
     let mut out = String::new();
-    for child in children(txn, node) {
+    for child in children(page.txn, node) {
         match child {
-            XmlOut::Text(text) => out.push_str(&render_text(txn, &text)),
+            XmlOut::Text(text) => out.push_str(&render_text(page, &text)),
             XmlOut::Element(element) if element.tag().as_ref() == "hardBreak" => out.push_str("\\\n"),
-            XmlOut::Element(element) if depth >= MAX_DEPTH => out.push_str(&escape_text(&flat_text(txn, &element))),
-            XmlOut::Element(element) => out.push_str(&render_inlines(txn, &element, depth + 1)),
+            XmlOut::Element(element) if depth >= MAX_DEPTH => {
+                out.push_str(&escape_text(&flat_text(page.txn, &element)))
+            }
+            XmlOut::Element(element) => out.push_str(&render_inlines(page, &element, depth + 1)),
             XmlOut::Fragment(_) => {}
         }
     }
@@ -922,7 +1012,7 @@ fn flat_text<T: ReadTxn>(txn: &T, node: &XmlElementRef) -> String {
 
 /// Runs of text as markdown: the marks opened and closed in a stable order (link outside, then bold, italic, strike,
 /// underline), so a run that keeps a mark of the one before it does not close and open it again.
-fn render_runs(runs: &[(String, Marks)]) -> String {
+fn render_runs<T>(page: &Page<'_, T>, runs: &[(Arc<str>, Marks)]) -> String {
     let mut out = String::new();
     let mut index = 0;
     while index < runs.len() {
@@ -930,16 +1020,30 @@ fn render_runs(runs: &[(String, Marks)]) -> String {
         let link = runs[index].1.link.clone();
         let end = runs[index..]
             .iter()
-            .position(|(_, marks)| marks.link != link)
+            .position(|(_, marks)| !same_link(marks.link.as_ref(), link.as_ref()))
             .map_or(runs.len(), |offset| index + offset);
         let inner = render_unlinked(&runs[index..end]);
         match link {
-            Some(href) => out.push_str(&format!("[{inner}]({})", link_destination(&href))),
+            Some(href) => {
+                if !page.repeat(href.len()) {
+                    break;
+                }
+                out.push_str(&format!("[{inner}]({})", link_destination(&href)));
+            }
             None => out.push_str(&inner),
         }
         index = end;
     }
     out
+}
+
+/// Whether two runs have one address; the runs of a stretch of text share theirs, so it is not read for each.
+fn same_link(one: Option<&Arc<str>>, other: Option<&Arc<str>>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => Arc::ptr_eq(one, other) || one == other,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn link_destination(href: &str) -> String {
@@ -950,7 +1054,7 @@ fn link_destination(href: &str) -> String {
     }
 }
 
-fn render_unlinked(runs: &[(String, Marks)]) -> String {
+fn render_unlinked(runs: &[(Arc<str>, Marks)]) -> String {
     const ORDER: [(&str, &str); 4] = [("bold", "**"), ("italic", "*"), ("strike", "~~"), ("underline", "<u>")];
     let has = |marks: &Marks, name: &str| match name {
         "bold" => marks.bold,
@@ -1001,11 +1105,13 @@ fn render_unlinked(runs: &[(String, Marks)]) -> String {
 /// Text escaped only where markdown would read it as formatting: `\`, `*`, `` ` ``, `~~`, `_` at a word's edge, a
 /// bracket pair followed by `(` (a link), and what would start a block at the start of a line. HTML and wiki links stay.
 fn escape_text(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    for (index, ch) in chars.iter().enumerate() {
-        let before = index.checked_sub(1).map(|at| chars[at]);
-        let after = chars.get(index + 1).copied();
+    let mut before = None;
+    // the first `]` from here on, looked for again only once it is behind: the text is read once for all its brackets
+    let mut close = text.find(']');
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        let after = chars.peek().map(|(_, ch)| *ch);
         let at_line_start = index == 0 || before == Some('\n');
         match ch {
             '\\' | '*' | '`' => out.push('\\'),
@@ -1013,29 +1119,30 @@ fn escape_text(text: &str) -> String {
             '_' if !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)) => {
                 out.push('\\')
             }
-            '[' if link_ahead(&chars[index..]) => out.push('\\'),
+            '[' => {
+                if close.is_some_and(|at| at < index) {
+                    close = text[index..].find(']').map(|at| index + at);
+                }
+                // `[text](` starts here
+                if close.is_some_and(|at| text[at + 1..].starts_with('(')) {
+                    out.push('\\');
+                }
+            }
             '#' | '>' | '+' | '=' if at_line_start => out.push('\\'),
             '-' if at_line_start && (after.is_none_or(char::is_whitespace) || after == Some('-')) => out.push('\\'),
             _ => {}
         }
         // `1. ` at the start of a line would start a numbered list
         if matches!(ch, '.' | ')') && after.is_none_or(char::is_whitespace) {
-            let digits = chars[..index].iter().rev().take_while(|c| c.is_ascii_digit()).count();
-            if digits > 0 && (digits == index || chars[index - digits - 1] == '\n') {
+            let line = text[..index].trim_end_matches(|c: char| c.is_ascii_digit());
+            if line.len() < index && (line.is_empty() || line.ends_with('\n')) {
                 out.push('\\');
             }
         }
-        out.push(*ch);
+        out.push(ch);
+        before = Some(ch);
     }
     out
-}
-
-/// Whether `[text](` starts here.
-fn link_ahead(chars: &[char]) -> bool {
-    let Some(close) = chars.iter().position(|ch| *ch == ']') else {
-        return false;
-    };
-    chars.get(close + 1) == Some(&'(')
 }
 
 #[cfg(test)]

@@ -363,8 +363,10 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     assert_eq!(fill::origin_of("about:blank"), None);
     assert_eq!(fill::origin_of("file:///x.html"), None);
 
-    assert!(fill::focus_script("pass").contains(r#"window.__moquiFill["pass"]"#));
-    assert!(fill::focus_script("x\"]); alert(1); //").contains(r#"["x\"]); alert(1); //"]"#));
+    // the value and the field's name are JSON text in the script, and the field is found in the script that sets it
+    let script = fill::put_script(fill::Field::Kept("pass"), "a \"quoted\" value");
+    assert!(script.contains(r#"const field = () => f["pass"];"#), "{script}");
+    assert!(script.contains(r#"const value = "a \"quoted\" value";"#), "{script}");
     // the find script keeps its fields in the isolated world and answers only what it found
     assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp, named, fresh }"));
     assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
@@ -480,9 +482,11 @@ fn a_form_s_tokens_take_an_item_s_fields_of_its_type() {
     ] {
         assert_eq!(fill::token_value("card", token, &card).as_deref(), want, "card {token}");
     }
-    let script = fill::named_script("country", "GB\"); alert(1); (\"");
-    assert!(script.contains(r#"named["country"]"#), "{script}");
-    assert!(script.contains(r#"String("GB\"); alert(1); (\"")"#), "{script}");
+    let script = fill::put_script(fill::Field::Named("country"), "GB");
+    assert!(
+        script.contains(r#"const value = "GB"; const field = () => f.named && f.named["country"];"#),
+        "{script}"
+    );
 }
 
 /// A fake of the server's REST that answers one body and keeps what it was asked.

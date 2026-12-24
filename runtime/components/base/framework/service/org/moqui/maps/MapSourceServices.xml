@@ -108,7 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
             notes). Answers a sanitized GeoJSON FeatureCollection (geojson, unless summaryOnly) with featureCount,
             rejectedCount, bounds and crs; a file that cannot be an overlay is valid false with reasonCode (FORMAT_UNKNOWN,
             NOT_FOUND, NOT_READ, NOT_TEXT, TOO_LARGE, NOT_PARSED, NOT_FORMAT, CRS_UNSUPPORTED, TOO_MANY_FEATURES,
-            NO_FEATURES) and reason. Writes nothing. It reads whatever location it is given, so no group is granted it:
+            NO_FEATURES, and BUSY for a file of a MiB or more that got no turn: two are read at once, of different users) and
+            reason. Writes nothing. It reads whatever location it is given, so no group is granted it:
             the overlay services (MapOverlays.js) call it after their own check of the caller's drive access.</description>
         <in-parameters>
             <parameter name="location"/>
@@ -146,8 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
             zoom from 0 simplified (Douglas–Peucker to half a pixel), clipped to each tile with a small buffer, points thinned
             to one a pixel, written as one MVT layer overlay with each feature's label and description, until a zoom keeps
             everything (from zoom 12), maxZoom (14), or before a zoom that would pass maxTiles (50,000) or maxArchiveBytes
-            (64 MiB); answered as a PMTiles archive (bytes; tiles and directories gzipped). Each zoom made is written to
-            overlayId's MapOverlayTiles row as tilesProgress (in its own transaction) and its tilesCancel read, so a cancel stops it
+            (64 MiB); answered as a PMTiles archive (bytes; tiles and directories gzipped). Its progress is written to
+            overlayId's MapOverlayTiles row as tilesProgress (in its own transaction) after each zoom and at most once a
+            second within one, and its tilesCancel read, so a cancel stops it
             (CANCELLED, cancelled true). Refusals: the overlay reader's reasons, NOT_FOUND, NOT_READ, NOT_TEXT,
             TOO_LARGE_TO_TILE (zoom 0 alone passes the limits), NO_TILES. Writes nothing but the progress. It reads whatever
             location it is given, so no group is granted it: build#OverlayTiles calls it after its own check.</description>

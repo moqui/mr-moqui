@@ -65,8 +65,9 @@ fn status_routes_check_the_client_a_proxy_names() {
     assert!(!allowed("10.0.0.2", proxy, ip("198.51.100.7"), Direct, false));
     // passed on by a proxy on this machine with no believed header for its client: not a probe of this machine's
     assert!(!allowed("127.0.0.1", local, local, Direct, true));
-    // a proxy elsewhere that status-ips lists
-    assert!(allowed("10.0.0.2", proxy, proxy, Direct, true));
+    // nor one by a proxy elsewhere, though status-ips lists its address; what that machine asks itself is answered
+    assert!(!allowed("10.0.0.2", proxy, proxy, Direct, true));
+    assert!(allowed("10.0.0.2", proxy, proxy, Direct, false));
 }
 
 /// A forwarding header says a proxy passed the request on; a believed `client-ip-header` says for whom.

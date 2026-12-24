@@ -955,9 +955,9 @@ fn an_entity_permitted_check_records_no_failure() {
     let world = world();
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
-    assert!(!super::entity_permitted(ENTITY, "create", true).unwrap());
+    assert!(!super::entity_decision(ENTITY, "create", true).unwrap().0);
     assert!(
-        super::entity_permitted(ENTITY, "create", false).unwrap(),
+        super::entity_decision(ENTITY, "create", false).unwrap().0,
         "authorize-skip covers it"
     );
     {
@@ -973,8 +973,8 @@ fn an_entity_permitted_check_records_no_failure() {
     }
     grant_actions(&world, "PERMIT_TEST", ENTITY, &["AUTHZA_CREATE"]);
     session::set_user("nobody", "nobody");
-    assert!(super::entity_permitted(ENTITY, "create", true).unwrap());
-    assert!(!super::entity_permitted(ENTITY, "update", true).unwrap());
+    assert!(super::entity_decision(ENTITY, "create", true).unwrap().0);
+    assert!(!super::entity_decision(ENTITY, "update", true).unwrap().0);
 }
 
 /// With authorization on, a create-or-update is one upsert where the user may both create and update the entity

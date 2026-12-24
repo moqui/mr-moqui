@@ -19,8 +19,36 @@ const LIMITS: OverlayLimits = OverlayLimits {
     max_features: 10,
 };
 
-fn read(text: &str, format: OverlayFormat) -> Overlay {
-    convert_overlay(text, format, &LIMITS).expect("the file reads")
+/// An overlay as a map is given it: the features of its GeoJSON, with what its reading found.
+pub(super) struct Read {
+    pub(super) features: Vec<Value>,
+    pub(super) rejected: usize,
+    pub(super) bounds: Option<[f64; 4]>,
+    pub(super) crs: String,
+    pub(super) transform: String,
+    pub(super) notes: Vec<String>,
+}
+
+impl From<Overlay> for Read {
+    fn from(overlay: Overlay) -> Self {
+        let mut collection: Value = serde_json::from_str(&overlay.geojson()).expect("the GeoJSON parses");
+        assert_eq!(collection["type"], "FeatureCollection");
+        let Value::Array(features) = collection["features"].take() else {
+            panic!("the features are a list");
+        };
+        Self {
+            features,
+            rejected: overlay.rejected,
+            bounds: overlay.bounds,
+            crs: overlay.crs,
+            transform: overlay.transform,
+            notes: overlay.notes,
+        }
+    }
+}
+
+fn read(text: &str, format: OverlayFormat) -> Read {
+    convert_overlay(text, format, &LIMITS).expect("the file reads").into()
 }
 
 fn refused(text: &str, format: OverlayFormat, limits: &OverlayLimits) -> OverlayError {
@@ -96,6 +124,41 @@ fn geojson_crs_web_mercator_converted_other_refused() {
 }
 
 #[test]
+fn a_collection_reads_whatever_the_order_of_its_members() {
+    let text = r#"{"name":"stops","features":[
+        {"id":"f2","type":"Feature","properties":{"name":"First","color":"red"},"geometry":{"type":"Point","coordinates":[0,0]}},
+        {"type":"Feature","properties":null,"geometry":{"type":"Point","coordinates":[111319.49079327358,0]}},
+        {"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]}}],
+        "crs":{"type":"name","properties":{"name":"EPSG:3857"}},"type":"FeatureCollection"}"#;
+    let overlay = read(text, OverlayFormat::GeoJson);
+    assert_eq!(overlay.crs, "EPSG:3857");
+    assert!((overlay.features[1]["geometry"]["coordinates"][0].as_f64().unwrap() - 1.0).abs() < 1e-9);
+    // its own id is kept, and the numbers given to the others pass it
+    let ids: Vec<&Value> = overlay.features.iter().map(|feature| &feature["id"]).collect();
+    assert_eq!(ids, ["f2", "f3", "f4"]);
+    assert_eq!(overlay.features[0]["properties"], json!({"label": "First"}));
+    assert_eq!(overlay.features[2]["properties"], json!({}));
+    assert!(overlay
+        .notes
+        .iter()
+        .any(|note| note.starts_with("1 features had other properties")));
+    let no_list = r#"{"type":"FeatureCollection","features":{}}"#;
+    assert_eq!(refused(no_list, OverlayFormat::GeoJson, &LIMITS).code, "NOT_FORMAT");
+}
+
+#[test]
+fn features_left_out_have_a_limit_of_their_own() {
+    let mut reader = Reader::new(&LIMITS, &Registry::empty());
+    reader.left_out = LEFT_OUT_MAX;
+    assert!(reader.wkt_file("POINT (1 2)\nPOINT EMPTY\n").is_ok());
+    let error = reader
+        .wkt_file("POINT (3 4)\n")
+        .expect_err("one more than the limit left out");
+    assert_eq!(error.code, "TOO_MANY_FEATURES");
+    assert!(error.message.contains("50000"), "{}", error.message);
+}
+
+#[test]
 fn caps_and_whole_file_refusals() {
     let point = r#"{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}"#;
     let eleven = format!(
@@ -167,7 +230,7 @@ fn kml_sanitized_and_references_not_followed() {
         2
     );
     assert_eq!(overlay.features[3]["geometry"]["type"], "LineString");
-    let all = serde_json::to_string(&overlay.feature_collection()).unwrap();
+    let all = serde_json::to_string(&overlay.features).unwrap();
     assert!(!all.contains("tracker.example"), "{all}");
     assert!(
         !all.contains("<script") && !all.contains("alert") && !all.contains("onerror"),
@@ -250,10 +313,7 @@ fn markup_stripped_in_linear_time() {
         max_features: 10,
     };
     let overlay = convert_overlay(&description, OverlayFormat::GeoJson, &limits).unwrap();
-    assert!(overlay.features[0]["properties"]["description"]
-        .as_str()
-        .unwrap()
-        .starts_with("a a a"));
+    assert!(overlay.features[0].description.starts_with("a a a"));
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
 

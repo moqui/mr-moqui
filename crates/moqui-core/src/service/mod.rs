@@ -62,7 +62,7 @@ mod idle;
 #[cfg(feature = "image")]
 mod images;
 #[cfg(feature = "image")]
-pub(crate) use images::decode_limited as decode_image;
+pub(crate) use images::decode_at as decode_image;
 pub mod http_fixtures;
 pub mod info;
 mod initial_admin;

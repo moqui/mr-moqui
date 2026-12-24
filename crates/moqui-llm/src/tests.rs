@@ -1981,3 +1981,28 @@ fn a_run_keeps_to_the_fallback_of_an_endpoint_it_found_down() {
     assert_eq!(down.recall("R1", &hosted, false).unwrap().model.id, "further-model");
     assert_eq!(down.recall("R1", &local, false).unwrap().model.id, "further-model");
 }
+
+#[test]
+fn a_message_is_through_a_bridge_when_its_mapping_says_it_came_in() {
+    let facade = facade();
+    for (id, seq, origin) in [("1", 4, "CeoInbound"), ("2", 5, "CeoOutbound")] {
+        let mut value = facade.make_value("moqui.chat.ChatEventExternal").unwrap();
+        for (name, text) in [
+            ("chatEventExternalId", id),
+            ("chatRoomId", "R1"),
+            ("chatBridgeId", "RADIO"),
+            ("externalRoomId", "follow:1"),
+            ("externalEventId", id),
+            ("originEnumId", origin),
+        ] {
+            value.set(name, Value::string(text));
+        }
+        value.set("eventSeq", Value::I64(seq));
+        value.create(&facade).unwrap();
+    }
+    let came_in: Vec<bool> = [3, 4, 5]
+        .into_iter()
+        .map(|seq| crate::chat::through_bridge(&facade, "R1", seq).unwrap())
+        .collect();
+    assert_eq!(came_in, [false, true, false]);
+}

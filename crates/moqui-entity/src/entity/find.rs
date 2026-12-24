@@ -953,7 +953,7 @@ impl EntityFind {
             Some(plan.tx.scope(None)?)
         };
         plan.tx
-            .with_connection(|conn| conn.open_stream(&plan.sql, &plan.params))?;
+            .with_own_connection(|conn| conn.open_stream(&plan.sql, &plan.params))?;
         self.record_query(&plan.sql);
         after_statement(&self.facade, &plan.tx, false);
         cache::note_db_read(&plan.tx);
@@ -1938,7 +1938,7 @@ impl EntityListIterator {
             )));
         }
         loop {
-            let row = tx.with_connection(|conn| conn.next_row())?;
+            let row = tx.with_own_connection(|conn| conn.next_row())?;
             let Some(row) = row else {
                 self.close()?;
                 return Ok(None);

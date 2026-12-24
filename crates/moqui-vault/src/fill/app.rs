@@ -237,7 +237,8 @@ pub fn known_browser(package: &str, certificates: &[String]) -> bool {
 }
 
 /// The sign-ins for an app's request (§3.12): for a known browser that names its site, the items for that site
-/// ([`super::sign_in`], https; the browser's frame is its top document); else the items for the app itself.
+/// ([`super::sign_in`], https); else the items for the app itself. The site is that of the page or frame whose fields
+/// the request fills, and no other's (`AutofillRules.kt` `inFocus`), so it is the top document and the frame here.
 pub fn for_request(
     package: &str,
     certificates: &[String],

@@ -52,6 +52,7 @@ function makeUser(userId, fields) {
             resetPassword: null, resetPasswordSetDate: null}, fields || {}), true, null, null)
         row.update()
         ec.entity.find("moqui.security.UserPasswordHistory").condition("userId", userId).deleteAll()
+        ec.entity.find("moqui.chat.ChatAddress").condition("userId", userId).deleteAll()
         ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
     })
 }
@@ -143,7 +144,7 @@ feature("a new password ends the account's other sessions", {
     }
 })
 
-feature("a password change ends the account's keys and app passwords when asked, and after a mailed reset password", {
+feature("a password change ends the account's keys, app passwords and mesh radios when asked, and after a mailed reset password", {
     when() {
         ec.user.logoutUser()
         const SEC = "moqui.security."
@@ -155,11 +156,14 @@ feature("a password change ends the account's keys and app passwords when asked,
                 scope: "dav", passwordHash: "pwgate-app", createdDate: ec.user.nowTimestamp, revokedDate: null}).createOrUpdate()
             ec.entity.makeValue(SEC + "UserSshKey").setAll({sshKeyId: "PWGATE_SPEC_SSH", userId: KEYS, description: "Laptop",
                 publicKey: "ssh-ed25519 pwgate", fingerprint: "SHA256:pwgate", fromDate: ec.user.nowTimestamp, thruDate: null}).createOrUpdate()
+            ec.entity.makeValue("moqui.chat.ChatAddress").setAll({chatAddressId: "PWGATE_SPEC_RADIO", userId: KEYS, networkEnumId: "MnMeshCore",
+                externalKey: "e1f2a3" + "0".repeat(58), addressName: "Radio", linkedDate: ec.user.nowTimestamp, thruDate: null}).createOrUpdate()
         })
         const row = (entity, field, id) => ec.entity.find(SEC + entity).condition(field, id).one()
         const ended = () => sys(() => ({
             key: ec.user.timestampMillis(row("UserLoginKey", "loginKey", "PWGATE_SPEC_KEY").thruDate) <= Date.now(),
             app: row("UserAppPassword", "appPasswordId", "PWGATE_SPEC_APP").revokedDate != null,
+            radio: ec.entity.find("moqui.chat.ChatAddress").condition("chatAddressId", "PWGATE_SPEC_RADIO").one().thruDate != null,
             ssh: row("UserSshKey", "sshKeyId", "PWGATE_SPEC_SSH").thruDate != null
         }))
         const set = (oldPassword, newPassword, more) => {
@@ -180,12 +184,12 @@ feature("a password change ends the account's keys and app passwords when asked,
     },
     then({plain, asked, reset}) {
         plain.out.updateSuccessful == true
-        !plain.ended.key && !plain.ended.app
+        !plain.ended.key && !plain.ended.app && !plain.ended.radio
         asked.out.updateSuccessful == true
-        asked.ended.key && asked.ended.app
+        asked.ended.key && asked.ended.app && asked.ended.radio
         // left, as revoke#OwnAccess leaves them
         !asked.ended.ssh
         reset.out.updateSuccessful == true
-        reset.ended.key && reset.ended.app && !reset.ended.ssh
+        reset.ended.key && reset.ended.app && reset.ended.radio && !reset.ended.ssh
     }
 })

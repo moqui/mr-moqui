@@ -179,6 +179,8 @@ struct SimSession {
     /// Step savepoints open on this sim ([`super::sim_step`]). While one is, a rolled-back transaction fails the step
     /// instead of ending the sim: the step's savepoint undoes what it wrote.
     steps: usize,
+    /// What [`with_sim_local`] keeps, one value of a type.
+    locals: HashMap<std::any::TypeId, Box<dyn std::any::Any>>,
 }
 
 /// What a step savepoint restores of a sim session ([`super::sim_step`]): which tables, rows, replicas and tombstones
@@ -207,6 +209,7 @@ impl SimSession {
             poisoned: None,
             tracked: HashSet::new(),
             steps: 0,
+            locals: HashMap::new(),
         }
     }
 }
@@ -235,6 +238,8 @@ pub(super) fn restore_sim_state(state: SimState) {
             session.replicas = state.replicas;
             session.copied = state.copied;
             session.poisoned = state.poisoned;
+            // made from rows the step may have written
+            session.locals.clear();
         }
     });
 }
@@ -1826,6 +1831,21 @@ pub fn sim_entered() -> bool {
     sim_session_open()
 }
 
+/// `body` on the `T` the innermost sim session of this thread keeps, made on first use: for what code holds in the
+/// server's memory and must not change there from a sim (`ec.cache`). It goes with the session, and with a step that is
+/// rolled back. `None` with no session, and `body` is not called. `body` may not come back to the sim.
+pub fn with_sim_local<T: Default + 'static, R>(body: impl FnOnce(&mut T) -> R) -> Option<R> {
+    SIM.with(|slot| {
+        let mut sessions = slot.borrow_mut();
+        let session = sessions.last_mut()?;
+        let local = session
+            .locals
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()));
+        local.downcast_mut::<T>().map(body)
+    })
+}
+
 /// The innermost sim schema of this thread, when a sim session is open.
 pub(super) fn sim_schema() -> Option<String> {
     SIM.with(|slot| slot.borrow().last().map(|session| session.schema.clone()))
@@ -2998,11 +3018,7 @@ fn cmp_order(left: &Value, right: &Value, descending: bool, nulls_first: bool) -
 /// `condition` with each value converted to its field's type, as a condition binds it in SQL
 /// (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
 /// memory has the time. `None` when the condition needs no change.
-pub(crate) fn typed_condition(
-    facade: &EntityFacade,
-    entity_name: &str,
-    condition: Option<&Condition>,
-) -> Option<Condition> {
+pub fn typed_condition(facade: &EntityFacade, entity_name: &str, condition: Option<&Condition>) -> Option<Condition> {
     let condition = condition?;
     facade
         .with_entity(entity_name, |entity, _, _| Ok(retype(entity, condition)))
@@ -3079,6 +3095,43 @@ fn retype(entity: &moqui_db::model::EntityDefinition, condition: &Condition) -> 
 /// `EntityCondition.mapMatches`. A SQL fragment (`makeConditionWhere`) cannot be checked against a row in memory.
 pub fn condition_matches(condition: &Condition, fields: &FieldMap) -> bool {
     eval_condition(condition, fields)
+}
+
+/// The fields `condition` reads, by name.
+pub fn condition_fields(condition: &Condition, fields: &mut std::collections::BTreeSet<String>) {
+    match condition {
+        Condition::Equals(field, _)
+        | Condition::NotEquals(field, _)
+        | Condition::Less(field, _)
+        | Condition::Greater(field, _)
+        | Condition::LessEqual(field, _)
+        | Condition::GreaterEqual(field, _)
+        | Condition::Like(field, _)
+        | Condition::NotLike(field, _)
+        | Condition::Contains(field, _)
+        | Condition::NotContains(field, _)
+        | Condition::Begins(field, _)
+        | Condition::In(field, _)
+        | Condition::NotIn(field, _)
+        | Condition::Between(field, _, _)
+        | Condition::NotBetween(field, _, _)
+        | Condition::IsNull(field)
+        | Condition::IsNotNull(field) => {
+            fields.insert(field.name.clone());
+        }
+        Condition::CompareFields(left, _, right) => {
+            fields.insert(left.name.clone());
+            fields.insert(right.name.clone());
+        }
+        Condition::And(parts) | Condition::Or(parts) => {
+            for part in parts {
+                condition_fields(part, fields);
+            }
+        }
+        Condition::Not(inner) | Condition::IgnoreCase(inner) => condition_fields(inner, fields),
+        // what a filter map or a find by fields never makes
+        Condition::Bound(..) | Condition::FullText(..) | Condition::Where(_) => {}
+    }
 }
 
 fn row_matches(condition: Option<&Condition>, fields: &FieldMap) -> bool {

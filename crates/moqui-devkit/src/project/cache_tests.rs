@@ -243,3 +243,61 @@ fn a_topology_conf_is_in_the_structure() {
     );
     clean(&root);
 }
+
+/// A project's own `runtime/.env` sets its conf, and nothing of this process: not its settings, its default locale or its
+/// time zone.
+#[test]
+fn a_projects_settings_stay_its_own() {
+    let root = mr_clone("settings");
+    std::fs::write(
+        root.join("runtime/.env"),
+        "PROJ_NOTE=theirs\nmoqui_conf__instance__default_locale=fr\nmoqui_conf__instance__default_time_zone=Asia/Tokyo\n",
+    )
+    .unwrap();
+    let ours = || {
+        (
+            moqui_lib::env::get_prop_or_env("PROJ_NOTE"),
+            moqui_core::l10n::server_locale(),
+            moqui_core::l10n::server_time_zone_name(),
+        )
+    };
+    let before = ours();
+    let dirs = super::super::detect(&root).unwrap().model_dirs(|| None).unwrap();
+    let factory = super::super::boot(&dirs).unwrap();
+    let conf = moqui_lib::node::MNode::parse_text("moqui-conf", &factory.conf_text()).unwrap();
+    let instance = conf.first_named("instance").unwrap();
+    assert_eq!(instance.attribute("default-locale").as_deref(), Some("fr"));
+    assert_eq!(ours(), before);
+    clean(&root);
+}
+
+/// A component's files are the ones in it: a link to one of them is another, a link to a directory is not followed. An
+/// address of another server is taken as it is written.
+#[cfg(unix)]
+#[test]
+fn a_components_files_are_read_where_they_are() {
+    let root = mr_clone("links");
+    let component = root.join("runtime/components/addon/proj-a");
+    let entities = component.join("entity");
+    std::os::unix::fs::symlink(entities.join("ProjEntities.xml"), entities.join("Linked.xml")).unwrap();
+    std::os::unix::fs::symlink(&component, entities.join("again")).unwrap();
+    let files: Vec<String> = crate::index::directory_files("proj-a", &component)
+        .into_iter()
+        .map(|file| file.location)
+        .collect();
+    assert!(
+        files.contains(&"component://proj-a/entity/Linked.xml".to_string()),
+        "{files:?}"
+    );
+    assert!(
+        files.contains(&"component://proj-a/entity/ProjEntities.xml".to_string()),
+        "{files:?}"
+    );
+    assert!(!files.iter().any(|file| file.contains("/again/")), "{files:?}");
+    let ctx = ExecutionContextFactory::test_context();
+    assert!(crate::index::location_exists(
+        ctx.factory(),
+        "https://docs.example.com/guide.html"
+    ));
+    clean(&root);
+}

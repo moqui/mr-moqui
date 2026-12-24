@@ -90,7 +90,7 @@ ec.service.sync().name("store#moqui.security.UserPreference")
 | Verb | |
 |---|---|
 | `create#Entity` | Creates the record. With one primary key field left out, it gets the entity's next sequenced id. With several, when the last one is left out it gets the next secondary sequence within the others (an item sequence id). A `fromDate` primary key left out is now |
-| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one |
+| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one. A status that a flow has is not cleared by a call in a request |
 | `store#Entity` | Creates the record when any primary key field is missing (sequenced as `create#`), else creates or updates it by its primary key. The `statusId` check of `update#` applies when the record exists |
 | `delete#Entity` | Deletes the record. Every primary key field is needed; `*` in one or more of them deletes each record that matches the other fields given |
 
@@ -176,7 +176,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |
-| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR values `qrUri`, `dataUri` |
+| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR code's text `qrUri` |
 | `validate#UserAuthcFactorCode` | `userId*`, `code*` → `verified`, `factorId` |
 | `create#SingleUseAuthcCodes` | `userId*`, `numberOfCodes` → `singleUseCodes` |
 | `create#UserAccessToken`, `revoke#UserAccessToken` | `description`, `expireDays` → `accessToken`, `tokenId`, `loginKey`, `thruDate`. The token is shown once; revoke takes `tokenId` (or `loginKey`, the stored hash) |
@@ -215,7 +215,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 | `get#DataFeedDocuments` | `dataFeedId*`, `fromUpdateStamp`, `thruUpdateStamp` → `documentList` |
 | `get#DataFeedLatestDocuments` | `dataFeedId*` → `documentList`, and moves the feed's `lastFeedStamp` |
 | `create#`, `update#`, `clone#DataDocument`; `create#`, `update#`, `delete#` of `DataDocumentField` and `DataDocumentCondition` | Defining data documents in the database: any for who may change them in Tools, and for another user a report of a group of theirs ([Attack-Surface-Tools](../security/Attack-Surface-Tools.md)) |
-| `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename`, `fileType` → `recordsWritten` |
+| `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename` (the file's name ends in `-partial` for a user without `ADMIN_BACKUP_DOWNLOAD`), `fileType` → `recordsWritten` |
 | `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded` |
 | `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
@@ -608,7 +608,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.store#LocalizedMessage` | `original*`, `locale*`, `localized`, `expectedRevision` |
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
-| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts` |
+| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |
@@ -662,7 +662,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitReviewServices.propose#MergeRequest` | `repositoryId*`, `targetRef*`, `headCommitId*`, `topic`, `title`, `description`, `draft`, `mergeRequestId` → `mergeRequestId`, `mergeRequestNum`, `created`: what a push to `refs/for/<branch>` calls; authorization disabled only |
 | `GitReviewServices.detach#MergeRequestSource` | `mergeRequestId*` → `sourceDetachedDate`: a merge request from a fork stops following the fork's branch; the delete right on the fork, its author, or authorization disabled |
 | `GitReviewServices.set#MergeRequestHidden` | `mergeRequestId*`, `hidden` → `hiddenDate`: its head is not fetched or read by id while hidden; authorization disabled, else the delete right |
-| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note` → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
+| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
 | `GitServices.queue#GitWebhookEvent`, `GitReviewServices.queue#MergeRequestEvent` | `repositoryId*`, `event*`, `action`, `payload`; `mergeRequestId*`, `action*`: an event to the repository's webhooks. The update right on the repository, or authorization disabled |
 | `GitCiServices.find#PipelineRuns` | `repositoryId*`, `refName`, `event`, `statusId`, `mergeRequestId`, `commitId`, `pipelineName`, `pageIndex`, `pageSize`, `includeHidden` → `runList`, `runCount`: pipeline runs ([Pipelines](../interfaces/Pipelines.md#services)) |
 | `GitCiServices.get#PipelineRun`, `get#JobRun` | `pipelineRunId` (or `repositoryId`, `runNum`); `jobRunId*` → `run`, `jobList`, `canUpdate`; `job`, `stepList`, `failedTestList`, `artifactList` |

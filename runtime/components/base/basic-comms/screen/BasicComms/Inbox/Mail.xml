@@ -214,9 +214,13 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="unsubscribe">
         <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.unsubscribe#Message').parameter('emailMessageId', emailMessageId || '').call()
+            // a message to the list's address is answered first, for the page to show, and sent when it asks again with sendMail
+            const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.unsubscribe#Message').parameters({emailMessageId: emailMessageId || '',
+                onlyMailto: String(sendMail) === 'true'}).call()
+            const done = out?.method === 'mailto' ? ec.l10n.localize('Request to unsubscribe sent to') + ' ' + out.mailtoAddress : ec.l10n.localize('Unsubscribed')
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {method: out.method, unsubscribed: out.unsubscribed, url: out.url,
-                messageInfos: out.unsubscribed ? [{type: 'success', message: ec.l10n.localize('Unsubscribed')}] : []})
+                mail: out.method === 'mailto' ? {to: out.mailtoAddress, subject: out.mailtoSubject, body: out.mailtoBody, isOwnDomain: out.mailtoOwnDomain} : null,
+                messageInfos: out.unsubscribed ? [{type: 'success', message: done}] : []})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

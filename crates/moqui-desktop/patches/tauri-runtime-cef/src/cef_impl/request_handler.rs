@@ -35,6 +35,9 @@ use crate::{
   webview::{CefInitScript, INITIAL_LOAD_URL},
 };
 
+// MR Moqui patch: the name `moqui_client_tauri::scheme::MAIN_FRAME_HEADER` reads
+const MAIN_FRAME_HEADER: &str = "x-moqui-main-frame";
+
 type HttpResponse = Arc<RefCell<Option<http::Response<Cursor<Vec<u8>>>>>>;
 /// Runs a closure on the runtime's main thread, see [`WebResourceHandler`]. Type-erased so
 /// the CEF-side handlers, which are not generic over the user event type, can carry it.
@@ -471,6 +474,17 @@ wrap_with_args! {
 
         let data = read_request_body(request);
         let mut headers = get_request_headers(request);
+
+        // MR Moqui patch: the window's own document (its main frame's) is marked by the
+        // runtime, as Chromium sends a custom scheme no `Sec-Fetch-Dest`. A copy of the
+        // mark that a page sent is taken off.
+        headers.remove(MAIN_FRAME_HEADER);
+        if matches!(
+          request.resource_type().as_ref(),
+          sys::cef_resource_type_t::RT_MAIN_FRAME
+        ) {
+          headers.insert(MAIN_FRAME_HEADER, HeaderValue::from_static("1"));
+        }
 
         // The renderer can issue an IPC request before its execution context is
         // fully wired to the loader; in that window Chromium sends the request

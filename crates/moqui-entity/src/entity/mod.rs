@@ -33,6 +33,7 @@ pub mod vector_field;
 mod data_writer;
 mod dbresource;
 pub mod derived;
+pub mod direct;
 mod etl;
 pub mod exec;
 mod facade;

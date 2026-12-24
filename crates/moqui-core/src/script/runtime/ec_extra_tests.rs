@@ -36,6 +36,8 @@ fn js_safe_escapes_backslash_first_and_the_line_separators() {
 fn web_string_and_collection_helpers() {
     clear_context_stack();
     holds(r#"WebUtilities.encodeHtmlJsSafe("a'b\"<\n") === "a\\'b&quot;&lt;\\n""#);
+    // the control character another encoding has for an apostrophe is written as one is
+    holds(r#"WebUtilities.encodeHtmlJsSafe("a\u0012b") === "a\\'b""#);
     holds(
         r#"WebUtilities.fieldValuesEncodeHtmlJsSafe({a: "x'y", b: [1, true, null]}) === "{'a':'x\\'y','b':[1,true,null]}""#,
     );

@@ -147,7 +147,7 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
     assert!(alice.can_edit);
     assert_eq!(alice.user_name, "alice Example");
     let alice_doc = client(&alice);
-    assert_eq!(super::markdown::render(&alice_doc), "# Plan\n\nFirst draft.\n");
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), "# Plan\n\nFirst draft.\n");
     let bob_vector = Doc::new().transact().state_vector().encode_v1();
     let bob = super::join(&key, "bob", &bob_vector).unwrap();
     let bob_doc = client(&bob);
@@ -166,8 +166,8 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         .apply_update(Update::decode_v1(&from_alice).unwrap())
         .unwrap();
     let server = super::snapshot(&key).unwrap();
-    assert_eq!(super::markdown::render(&alice_doc), server);
-    assert_eq!(super::markdown::render(&bob_doc), server);
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), server);
+    assert_eq!(super::markdown::render(&bob_doc).unwrap(), server);
     assert!(
         server.contains("Alice's line.") && server.contains("Bob's line."),
         "{server}"
@@ -228,7 +228,7 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
     );
     let again = super::join(&key, "bob", &[]).unwrap();
     assert_eq!(
-        super::markdown::render(&client(&again)),
+        super::markdown::render(&client(&again)).unwrap(),
         "# Plan\n\nRewritten in the text editor.\n"
     );
     // the client's state vector gets only what it lacks
@@ -336,8 +336,13 @@ fn an_update_lost_between_servers_is_merged_from_the_stored_state_and_saved() {
         .transact_mut()
         .apply_update(Update::decode_v1(&updates[0]).unwrap())
         .unwrap();
-    assert!(super::markdown::render(&carol_doc).contains("From the other server."));
-    assert_eq!(super::snapshot(&key).unwrap(), super::markdown::render(&carol_doc));
+    assert!(super::markdown::render(&carol_doc)
+        .unwrap()
+        .contains("From the other server."));
+    assert_eq!(
+        super::snapshot(&key).unwrap(),
+        super::markdown::render(&carol_doc).unwrap()
+    );
     super::tick();
     assert!(updates_for(&key).is_empty(), "a row read once is not merged again");
 
@@ -355,7 +360,7 @@ fn an_update_lost_between_servers_is_merged_from_the_stored_state_and_saved() {
         .transact_mut()
         .apply_update(Update::decode_v1(&updates[0]).unwrap())
         .unwrap();
-    assert_eq!(super::markdown::render(&carol_doc), written);
+    assert_eq!(super::markdown::render(&carol_doc).unwrap(), written);
     super::leave(&key);
     super::tick();
     let _ = super::take_events();
@@ -1451,7 +1456,7 @@ fn a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save() {
         .apply_update(Update::decode_v1(&sent[0]).unwrap())
         .unwrap();
     let server = super::snapshot(&key).unwrap();
-    assert_eq!(super::markdown::render(&alice_doc), server);
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), server);
     assert!(
         server.contains("Typed before.") && server.contains("Its **point**."),
         "{server}"

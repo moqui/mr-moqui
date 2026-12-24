@@ -113,7 +113,7 @@ spec({
             }
         })
         // each listener setting the features change is put back when the spec ends; they start from HTTPS on, HTTP off on
-        // every address with no proxy believed in front, and SSH on, as the dev conf has them
+        // every address with no proxy believed in front, and SSH on (the dev conf serves on this machine alone)
         for (const selector of [HTTP, HTTPS, SSH, BIND, PROXIES, DAV]) setConf(selector, null)
         for (const [selector, value] of [
             [HTTP, "false"],

@@ -235,6 +235,8 @@ feature("A01 the login form posts to the login path", {
         body.includes("Login/login")
         body.includes("Login/resetPassword")
         body.includes("Login/changePassword")
+        // the change form offers to end the account's keys and app passwords too, ticked
+        /<input type="checkbox" name="endCredentials" value="true" checked>/.test(body)
         body.includes("/js/login-water.js")
         !body.toLowerCase().includes("javascript:")
     },

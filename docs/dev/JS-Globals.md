@@ -311,6 +311,7 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
 | `call(name, parameters)`, `checkedCall(name, parameters)` | Call with service authorization, throwing any errors recorded in the message facade |
 | `probe(name, parameters)`, `checkedProbe(name, parameters)` | The same call in its own transaction and error frame, restoring the caller's errors even on a refusal |
+| `uncheckedCall(name, parameters)`, `uncheckedProbe(name, parameters)` | The two calls with authorization off for that one call, the user kept: for a write the service has checked itself, which the entity filters of the user's grant need not admit |
 | `errorsError()` | The errors left on the message facade as an error to throw |
 
 Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` and `rowsIn` turn authorization off and
@@ -396,7 +397,7 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | Member | |
 |---|---|
 | `encodeHtml(text)` | HTML-escaped text: `& < > " '` and `{`, which is `&#123;` so that `{{ }}` in the text is not an expression of a qvt page (a Vue template); it reads as `{` in HTML text and attributes. Null is `""` |
-| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs |
+| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs: for text in the script of an attribute, such as `@click="$root.setUrl('...')"`, where the HTML escapes are read back before the script is |
 | `fieldValuesEncodeHtmlJsSafe(map)` | The map as a JavaScript object literal with its values escaped that way; `"null"` for what is not a map |
 | `ipMatches(patterns, address)` | The address matches one of the patterns. No patterns matches every address |
 | `isSafeSinglePathSegment(text)` | The text is one path segment of URL-safe characters |

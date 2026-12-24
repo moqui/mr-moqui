@@ -1467,6 +1467,107 @@ fn with_both_job_workers_busy_a_third_due_job_is_not_claimed() {
     });
 }
 
+/// A job several people start leaves a job worker for the others: its second run waits while another job's runs, and
+/// goes when the first ends. As many wait as the queue has places, and they take none of another job's: a due job runs
+/// beside them.
+#[test]
+fn the_runs_of_one_job_leave_a_worker_for_the_others() {
+    let hold = Hold::new();
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let blocking = r#"<services>
+            <service verb="block" noun="Job" type="rust" location="test::blocking_job"/>
+        </services>"#;
+    let (job_hold, job_started) = (hold.clone(), Arc::clone(&started));
+    let world = jobs_world_with(1, 8, Some(blocking), move |factory| {
+        factory
+            .register_service("test::blocking_job", move |_ec, _info, _parameters| {
+                job_started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "ASKED", "block#Job", "", &[("errorHistoryOnly", "Y")]);
+    add_job(&world, "DUE", "echo#Note", "* * * * * *", &[]);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let asked = 1 + shared.job_queue_max.max(shared.job_pool_max);
+    let ask = || super::super::jobs::run_job_now("ASKED", &BTreeMap::new());
+    ask().expect("asked for by name");
+    wait_for("the first run to start", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    for _ in 1..asked {
+        ask().expect("asked for by name");
+    }
+    let counted = || lock_row(&world, "ASKED").map(|lock| text(&lock, "runCount"));
+    assert_eq!(counted(), Some(asked.to_string()));
+    assert!(ask().is_err(), "every place of the runs held back is taken");
+    assert_eq!(
+        counted(),
+        Some(asked.to_string()),
+        "a run that does not start does not count"
+    );
+    assert_eq!(runs(&world, "ASKED").len(), asked);
+    let count = |job: &str| {
+        let found = runs(&world, job);
+        found.iter().filter(|run| text(run, "hasError") == "N").count()
+    };
+    wait_for("the due job to run beside the one asked for", || {
+        pools.tick();
+        count("DUE") > 0
+    });
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the second run waits"
+    );
+    hold.open();
+    wait_for("the runs asked for to end", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == asked && runs(&world, "ASKED").is_empty()
+    });
+}
+
+/// A due job whose own runs, started by hand, are all the workers take of one job stays due: a pass does not claim its
+/// lock, and a later one runs it.
+#[test]
+fn a_due_job_waits_unclaimed_for_its_own_runs() {
+    let hold = Hold::new();
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let blocking = r#"<services>
+            <service verb="block" noun="Job" type="rust" location="test::blocking_job"/>
+        </services>"#;
+    let (job_hold, job_started) = (hold.clone(), Arc::clone(&started));
+    let world = jobs_world_with(1, 8, Some(blocking), move |factory| {
+        factory
+            .register_service("test::blocking_job", move |_ec, _info, _parameters| {
+                job_started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "BOTH", "block#Job", "* * * * * *", &[]);
+    super::super::jobs::run_job_now("BOTH", &BTreeMap::new()).expect("asked for by name");
+    wait_for("the run asked for to start", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 0);
+    assert!(lock_row_of(&world.facade, "BOTH").is_none(), "its lock is not claimed");
+    assert_eq!(runs(&world, "BOTH").len(), 1);
+    hold.open();
+    wait_for("a later pass to run it", || {
+        pools.tick();
+        let found = runs(&world, "BOTH");
+        found.iter().filter(|run| text(run, "hasError") == "N").count() > 1
+    });
+}
+
 /// A lock held by a member that is not live is taken over before `expireLockTime`, and the run it named is ended as
 /// failed; a lock held by a live member is not.
 #[test]

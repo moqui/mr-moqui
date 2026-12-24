@@ -25,12 +25,15 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!entitiesToSkip) entitiesToSkip = null
                 if (entitiesToSkip != null && !Array.isArray(entitiesToSkip)) entitiesToSkip = [entitiesToSkip]
                 if (fileType == "CSV") filePerEntity = true
+                // the file's name as the job writes it: with no ADMIN_BACKUP_DOWNLOAD it ends in -partial
+                baseFilename = ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').exportName(baseFilename)
+                if (!baseFilename) return
                 jobRunId = ec.service.job("ExportEntityDataSnapshot")
                     .parameters({fromDate: fromDate, thruDate: thruDate, baseFilename: baseFilename, fileType: fileType,
                                  filePerEntity: filePerEntity, isoDateTime: isoDateTime, tableColumnNames: tableColumnNames,
                                  entitiesToSkip: entitiesToSkip, entitiesToInclude: entitiesToInclude}).run()
             ]]></script>
-            <message>Started Export Entity Data Snapshot ${baseFilename} (Job ID ${jobRunId})</message>
+            <if condition="baseFilename"><message>Started Export Entity Data Snapshot ${baseFilename} (Job ID ${jobRunId})</message></if>
         </actions>
         <default-response url="."/>
     </transition>
@@ -39,6 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!WebUtilities.isSafeSinglePathSegment(filename)) {
                 ec.web.sendJsonError(404, "Snapshot not found")
+            } else if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').allowed(filename)) {
+                // a full snapshot is a whole backup: its download needs what making it did
+                ec.web.sendJsonError(403, "Downloading this snapshot needs ADMIN_BACKUP_DOWNLOAD")
             } else {
                 ec.web.sendResourceResponse("runtime://db/snapshot/" + filename)
             }
@@ -50,6 +56,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!WebUtilities.isSafeSinglePathSegment(filename)) {
                 ec.message.addError(ec.l10n.localize("Snapshot not found"))
+            } else if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').allowed(filename)) {
+                ec.message.addError(ec.l10n.localize("Deleting this snapshot needs ADMIN_BACKUP_DOWNLOAD"))
             } else {
                 ec.resource.getLocationReference("runtime://db/snapshot/" + filename).delete()
             }
@@ -111,6 +119,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!filename?.endsWith(".zip") || !WebUtilities.isSafeSinglePathSegment(filename)) {
                 ec.message.addError(`File ${filename} is not a zip file, should be a zip containing one or more xml data files`); return
             }
+            if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').uploadable(filename)) {
+                ec.message.addError(ec.l10n.localize('A name that ends in -partial is for a snapshot with no restricted records: rename the file')); return
+            }
             // written beside the exported snapshots, where Import finds it; one of the same name is replaced
             const stream = snapshotFile.getInputStream()
             try { ec.resource.getLocationReference('runtime://db/snapshot/' + filename).putStream(stream) }
@@ -122,11 +133,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <script><![CDATA[
+            const snapshots = ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js')
             const snapshotDir = ec.resource.getLocationReference('runtime://db/snapshot')
             snapshotList = []
             if (snapshotDir != null && snapshotDir.exists) for (const sfile of snapshotDir.getDirectoryEntries())
                 if (!sfile.isDirectory() && sfile.fileName.endsWith(".zip") && sfile.getSize() > 0)
-                    snapshotList.push({name: sfile.fileName, lastModified: sfile.getLastModified(), size: sfile.getSize()})
+                    snapshotList.push({name: sfile.fileName, lastModified: sfile.getLastModified(), size: sfile.getSize(), allowed: snapshots.allowed(sfile.fileName)})
         ]]></script>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="snapshotStamp" from="ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd-HHmm')"/>
@@ -175,8 +187,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <row-col sm="4"><label text="${sfile.name}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(basicConvert(sfile.lastModified, 'Timestamp'), null)}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(sfile.size/(1024*1024), '#,##0.00')} MiB"/></row-col>
-                <row-col sm="1"><link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}"/></row-col>
-                <row-col sm="1"><link url="deleteSnapshot" text="Delete" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
+                <row-col sm="1"><link url="downloadSnapshot" text="Download" condition="sfile.allowed" parameter-map="{filename:sfile.name}"/></row-col>
+                <row-col sm="1"><link url="deleteSnapshot" text="Delete" condition="sfile.allowed" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
                 <row-col sm="1"><container-dialog id="ImportDialog" button-text="Import">
                     <!-- hemp: tools:outline/DataFiles#eycwu -->
                     <form-single name="ImportForm" transition="importSnapshot">

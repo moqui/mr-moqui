@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 pub use ironcalc;
 use ironcalc::base::expressions::utils::column_to_number;
-use ironcalc::base::types::{Alignment, Cell, Color, Fill, HorizontalAlignment, Style, VerticalAlignment};
+use ironcalc::base::types::{Alignment, Cell, Color, Fill, HorizontalAlignment, Style, VerticalAlignment, Workbook};
 use ironcalc::base::Model;
 
 use crate::context::Error;
@@ -236,7 +236,7 @@ impl WorkbookWriter {
     ///
     /// Returns the engine's error when the workbook is not one it takes.
     pub fn into_model(self) -> Result<Model<'static>, Error> {
-        Model::from_workbook(self.model.workbook, "en").map_err(engine_error)
+        model_of(self.model.workbook)
     }
 
     /// The `.xlsx` file.
@@ -289,7 +289,36 @@ pub fn open_xlsx_checked(
     // the workbook as the file has it, its values those the file holds: the caller calculates it
     let (workbook, _) = ironcalc::import::load_from_xlsx_bytes_with_notes(checked.bytes(), name, "en", "UTC")
         .map_err(|err| Error::new(format!("Error reading xlsx: {err}")))?;
-    Model::from_workbook(workbook, "en").map_err(engine_error)
+    model_of(workbook)
+}
+
+/// The engine's model of `workbook`, its cells with the values it holds. The engine itself works out the conditional
+/// formats of a workbook as it takes it, before a caller can bound them or set a time limit; here they are kept and the
+/// first calculation draws them.
+///
+/// # Errors
+///
+/// Returns the engine's error when the workbook is not one it takes.
+pub fn model_of(mut workbook: Workbook) -> Result<Model<'static>, Error> {
+    let rules: Vec<_> = workbook
+        .worksheets
+        .iter_mut()
+        .map(|sheet| std::mem::take(&mut sheet.conditional_formatting))
+        .collect();
+    let mut model = Model::from_workbook(workbook, "en").map_err(engine_error)?;
+    for (sheet, rules) in model.workbook.worksheets.iter_mut().zip(rules) {
+        sheet.conditional_formatting = rules;
+    }
+    Ok(model)
+}
+
+/// [`model_of`] the workbook that [`Model::to_bytes`] wrote.
+///
+/// # Errors
+///
+/// Returns the engine's error for bytes that are not one.
+pub fn model_of_bytes(bytes: &[u8]) -> Result<Model<'static>, Error> {
+    model_of(ironcalc::base::stored::workbook_from_bytes(bytes).map_err(engine_error)?)
 }
 
 /// A cell or a range of one sheet, rows and columns from 1.

@@ -84,6 +84,8 @@
         <field name="recordId" type="text-medium"><description>The ID of the record that the case is about</description></field>
         <field name="humanPassed" type="text-indicator"><description>The newest HUMAN_REVIEW score of the case: passed</description></field>
         <field name="humanScore" type="number-decimal"><description>The newest HUMAN_REVIEW score of the case. Its date is the item's createdDate</description></field>
+        <field name="localOnly" type="text-indicator"><description>Y: saved from a conversation that keeps to local models, so
+            its experiments' runs and judges do</description></field>
         <relationship type="one" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <relationship type="one-nofk" title="SourceRun" related="moqui.agent.AgentRun">
             <key-map field-name="sourceRunId" related="agentRunId"/></relationship>

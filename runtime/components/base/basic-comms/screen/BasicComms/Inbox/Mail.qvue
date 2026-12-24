@@ -2168,11 +2168,19 @@ module.exports = {
             }, moqui.handleAjaxError);
         },
         unsubscribe(message) {
-            this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => {
-                this.post('unsubscribe', { emailMessageId: message.emailMessageId }).then((json) => {
-                    if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
-                }, () => {});
-            });
+            const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
+                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
+            }, () => {});
+            // a list that asks for a message has one question, with that message in it
+            if (message.unsubscribeMethod === 'mailto') leave(false);
+            else this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => leave(false));
+        },
+        confirmUnsubscribeMail(mail) {
+            const lines = [t('Stop getting mail from this list? It asks for this message from your address:'), '', t('To') + ': ' + mail.to,
+                t('Subject') + ': ' + mail.subject, t('Text') + ': ' + mail.body];
+            if (mail.isOwnDomain) lines.push('', t('This address is in your own mail domain.'));
+            return this.confirm(t('Unsubscribe'), lines.join('\n'), t('Send'));
         },
         blockSender(message) {
             const who = message.from ? this.personFull(message.from) : '';
@@ -2720,7 +2728,7 @@ module.exports = {
         // a confirmation (Quasar's Dialog plugin): resolves on OK; Cancel, Esc or a click outside resolves nothing
         confirm(title, message, okLabel, danger) {
             return new Promise((resolve) => {
-                this.$q.dialog({ title, message, ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
+                this.$q.dialog({ title, message, style: 'white-space:pre-line;overflow-wrap:anywhere', ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
                     cancel: { label: t('Cancel'), flat: true, noCaps: true } }).onOk(() => resolve());
             });
         },

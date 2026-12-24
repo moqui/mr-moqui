@@ -20,9 +20,12 @@
 //! and plain-text rule. A GeoPackage is not read: it is an SQLite database, and the server links no SQLite reader
 //! (docs/tools/Maps.md, Overlays and places).
 //!
-//! - Bounded: a file over `max_bytes`, or with more than `max_features` features, is refused whole. A zipped shapefile's
-//!   members are inflated to at most four times `max_bytes` in all, at most a hundred times their compressed size, and
-//!   a TopoJSON file's arcs, which features may share, to at most `max_bytes / 4` positions in all.
+//! - Bounded: a file over `max_bytes`, with more than `max_features` features, or with more than [`LEFT_OUT_MAX`] left
+//!   out, is refused whole. A zipped shapefile's members are inflated to at most four times `max_bytes` in all, at most
+//!   a hundred times their compressed size, and a TopoJSON file's arcs, which features may share, to at most
+//!   `max_bytes / 4` positions in all. What a feature costs to read goes by its own bytes, not by its table's header.
+//! - Compact: a GeoJSON FeatureCollection is read a feature at a time ([`geojson`]), a feature is kept as its numbers
+//!   and texts ([`Feature`]), and the GeoJSON for the browser is written from those ([`Overlay::geojson`]).
 //! - Coordinates are WGS84 longitude and latitude, each in range and finite. GPX and KML are WGS84 by definition; a
 //!   GeoJSON or TopoJSON file is WGS84 unless its (pre-2016) `crs` member names EPSG:4326 or CRS84 (the same), or
 //!   EPSG:3857 (Web Mercator, converted here); an EsriJSON file's `spatialReference`, a GML geometry's `srsName` (an
@@ -45,6 +48,7 @@
 //! No ExecutionContext: `moqui_tools::maps_overlay` reads the file through the resource facade and serves the result.
 
 mod esrijson;
+mod geojson;
 mod gml;
 mod shapefile;
 mod topojson;
@@ -53,6 +57,7 @@ mod wkt;
 
 use std::collections::BTreeMap;
 
+use serde::{Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 use crate::node::MNode;
@@ -187,8 +192,7 @@ impl OverlayError {
 /// A file read as an overlay.
 #[derive(Clone, Debug)]
 pub struct Overlay {
-    /// GeoJSON Feature objects, WGS84, each with an `id` and the properties `label` and `description` (plain text).
-    pub features: Vec<Value>,
+    pub features: Vec<Feature>,
     /// The features left out for a geometry that is not sane.
     pub rejected: usize,
     /// west, south, east, north of every position kept.
@@ -203,10 +207,59 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// The features as a GeoJSON FeatureCollection.
+    /// The features as the text of a GeoJSON FeatureCollection.
     #[must_use]
-    pub fn feature_collection(&self) -> Value {
-        json!({"type": "FeatureCollection", "features": self.features})
+    pub fn geojson(&self) -> String {
+        #[derive(Serialize)]
+        struct Collection<'a> {
+            r#type: &'static str,
+            features: &'a [Feature],
+        }
+        // a collection of numbers and texts does not fail to write
+        serde_json::to_string(&Collection {
+            r#type: "FeatureCollection",
+            features: &self.features,
+        })
+        .unwrap_or_default()
+    }
+}
+
+/// A feature kept, WGS84: an id unique in its file, a geometry, and a label and description as plain text (empty for
+/// none). It is written as a GeoJSON Feature whose properties are the label and the description it has.
+#[derive(Clone, Debug)]
+pub struct Feature {
+    pub id: String,
+    pub geometry: Geometry,
+    pub label: String,
+    pub description: String,
+}
+
+impl Serialize for Feature {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Properties<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            label: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            description: Option<&'a str>,
+        }
+        #[derive(Serialize)]
+        struct Written<'a> {
+            r#type: &'static str,
+            id: &'a str,
+            geometry: &'a Geometry,
+            properties: Properties<'a>,
+        }
+        Written {
+            r#type: "Feature",
+            id: &self.id,
+            geometry: &self.geometry,
+            properties: Properties {
+                label: Some(self.label.as_str()).filter(|text| !text.is_empty()),
+                description: Some(self.description.as_str()).filter(|text| !text.is_empty()),
+            },
+        }
+        .serialize(serializer)
     }
 }
 
@@ -215,6 +268,15 @@ const LABEL_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 2000;
 /// The rejected features named one by one in the notes; the rest are counted.
 const REJECTS_NAMED: usize = 10;
+/// The most features of a file that may be left out (a geometry that is not sane, a record marked deleted), or
+/// `max_features` when that is more: a table most of whose rows have no position is read, and reading one that gives
+/// nothing to draw ends.
+const LEFT_OUT_MAX: usize = 50_000;
+/// The properties a feature's label and its description are read from, in the order they are looked for, in any case.
+const LABELS: [&str; 3] = ["name", "title", "label"];
+const DESCRIPTIONS: [&str; 2] = ["description", "desc"];
+/// The note of a feature with any other property.
+const OTHER_PROPERTIES: &str = "{count} features had other properties, which are not shown";
 /// The half-circumference of the Web Mercator sphere, in meters.
 const MERCATOR_EDGE: f64 = 20_037_508.342_789_244;
 const EARTH_RADIUS: f64 = 6_378_137.0;
@@ -319,9 +381,10 @@ fn parse_json(text: &str) -> Result<Value, OverlayError> {
 /// A position as kept: longitude, latitude.
 type Position = [f64; 2];
 
-/// A geometry as kept.
-#[derive(Clone, Debug)]
-enum Geometry {
+/// A geometry as kept, written as GeoJSON has it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", content = "coordinates")]
+pub enum Geometry {
     Point(Position),
     MultiPoint(Vec<Position>),
     LineString(Vec<Position>),
@@ -331,18 +394,6 @@ enum Geometry {
 }
 
 impl Geometry {
-    fn to_json(&self) -> Value {
-        let (kind, coordinates) = match self {
-            Self::Point(point) => ("Point", json!(point)),
-            Self::MultiPoint(points) => ("MultiPoint", json!(points)),
-            Self::LineString(line) => ("LineString", json!(line)),
-            Self::MultiLineString(lines) => ("MultiLineString", json!(lines)),
-            Self::Polygon(rings) => ("Polygon", json!(rings)),
-            Self::MultiPolygon(polygons) => ("MultiPolygon", json!(polygons)),
-        };
-        json!({"type": kind, "coordinates": coordinates})
-    }
-
     fn for_each_position(&self, mut body: impl FnMut(&Position)) {
         match self {
             Self::Point(point) => body(point),
@@ -359,8 +410,10 @@ struct Reader {
     /// the positions all features may have: a file's bytes give at most a position for every four (`max_bytes / 4`), so
     /// only a format whose features share parts could pass it, and memory stays bounded whatever the format
     positions_left: usize,
-    features: Vec<Value>,
+    features: Vec<Feature>,
     rejected: usize,
+    /// the features left out: those rejected, and a shapefile's records marked deleted
+    left_out: usize,
     rejects_named: Vec<String>,
     /// a note's text to the times it happened
     counted: BTreeMap<&'static str, usize>,
@@ -379,6 +432,9 @@ struct Reader {
     /// a GeoJSON feature's own id, kept for the next feature added when it is short, plain and not used yet
     given_id: Option<String>,
     ids: std::collections::HashSet<String>,
+    /// the least number a feature with no id of its own may still take: it only goes forward, so the numbers a file's
+    /// own ids take are passed once
+    next_id: usize,
 }
 
 impl Reader {
@@ -388,6 +444,7 @@ impl Reader {
             positions_left: (limits.max_bytes / 4).max(1000),
             features: Vec::new(),
             rejected: 0,
+            left_out: 0,
             rejects_named: Vec::new(),
             counted: BTreeMap::new(),
             bounds: None,
@@ -399,7 +456,21 @@ impl Reader {
             number: 0,
             given_id: None,
             ids: std::collections::HashSet::new(),
+            next_id: 1,
         }
+    }
+
+    /// Goes on to the file's next feature, whatever is made of it.
+    fn next_feature(&mut self) -> Result<(), OverlayError> {
+        self.number += 1;
+        let most = self.max_features.max(LEFT_OUT_MAX);
+        if self.left_out > most {
+            return Err(OverlayError::new(
+                "TOO_MANY_FEATURES",
+                format!("the file has more than {most} features that a map cannot draw"),
+            ));
+        }
+        Ok(())
     }
 
     fn count(&mut self, note: &'static str) {
@@ -409,13 +480,14 @@ impl Reader {
     fn reject(&mut self, reason: &str) {
         self.given_id = None;
         self.rejected += 1;
+        self.left_out += 1;
         if self.rejects_named.len() < REJECTS_NAMED {
             self.rejects_named
                 .push(format!("feature {} left out: {reason}", self.number));
         }
     }
 
-    fn add(&mut self, geometry: &Geometry, label: &str, description: &str) -> Result<(), OverlayError> {
+    fn add(&mut self, geometry: Geometry, label: &str, description: &str) -> Result<(), OverlayError> {
         if self.features.len() >= self.max_features {
             return Err(OverlayError::new(
                 "TOO_MANY_FEATURES",
@@ -440,15 +512,6 @@ impl Reader {
                 Some([west, south, east, north]) => [west.min(lon), south.min(lat), east.max(lon), north.max(lat)],
             });
         });
-        let mut properties = Map::new();
-        let label = plain_text(label, LABEL_MAX, false);
-        if !label.is_empty() {
-            properties.insert("label".to_string(), Value::String(label));
-        }
-        let description = plain_text(description, DESCRIPTION_MAX, true);
-        if !description.is_empty() {
-            properties.insert("description".to_string(), Value::String(description));
-        }
         let given = self.given_id.take().filter(|id| {
             !id.is_empty()
                 && id.len() <= 64
@@ -458,15 +521,20 @@ impl Reader {
                 && !self.ids.contains(id)
         });
         let id = given.unwrap_or_else(|| {
-            let mut number = self.features.len() + 1;
+            let mut number = self.next_id.max(self.features.len() + 1);
             while self.ids.contains(&format!("f{number}")) {
                 number += 1;
             }
+            self.next_id = number + 1;
             format!("f{number}")
         });
         self.ids.insert(id.clone());
-        self.features
-            .push(json!({"type": "Feature", "id": id, "geometry": geometry.to_json(), "properties": properties}));
+        self.features.push(Feature {
+            id,
+            geometry,
+            label: plain_text(label, LABEL_MAX, false),
+            description: plain_text(description, DESCRIPTION_MAX, true),
+        });
         Ok(())
     }
 
@@ -599,8 +667,6 @@ impl Reader {
     /// A feature's label and description from its properties (the first of `name`, `title`, `label`, and of
     /// `description`, `desc`, by those names in any case), with the other properties counted, not kept.
     fn pick_properties(&mut self, properties: Option<&Map<String, Value>>) -> (String, String) {
-        const LABELS: [&str; 3] = ["name", "title", "label"];
-        const DESCRIPTIONS: [&str; 2] = ["description", "desc"];
         let Some(properties) = properties else {
             return (String::new(), String::new());
         };
@@ -621,17 +687,8 @@ impl Reader {
         };
         let label = text_of(&LABELS);
         let description = text_of(&DESCRIPTIONS);
-        let others = properties
-            .keys()
-            .filter(|key| {
-                !LABELS
-                    .iter()
-                    .chain(DESCRIPTIONS.iter())
-                    .any(|kept| key.eq_ignore_ascii_case(kept))
-            })
-            .count();
-        if others > 0 {
-            self.count("{count} features had other properties, which are not shown");
+        if properties.keys().any(|key| !is_text_name(key)) {
+            self.count(OTHER_PROPERTIES);
         }
         (label, description)
     }
@@ -652,7 +709,7 @@ impl Reader {
                 if geometries.len() > 1 {
                     self.count("{count} geometry collections were drawn as their parts");
                 }
-                for geometry in &geometries {
+                for geometry in geometries {
                     self.add(geometry, label, description)?;
                 }
             }
@@ -732,6 +789,10 @@ impl Reader {
     // ===== GeoJSON =====
     /// A GeoJSON file; a TopoJSON or EsriJSON one given the GeoJSON format (a `.json` file) is read as that.
     fn geojson(&mut self, text: &str, max_bytes: usize) -> Result<(), OverlayError> {
+        if let Some(collection) = geojson::collection(text) {
+            self.declared_crs(collection.crs.as_ref())?;
+            return geojson::for_each_feature(text, |feature| self.geojson_feature(feature));
+        }
         let document = parse_json(text)?;
         let Some(object) = document.as_object() else {
             return Err(OverlayError::new("NOT_FORMAT", "the file is not a GeoJSON object"));
@@ -745,13 +806,8 @@ impl Reader {
         self.declared_crs(object.get("crs"))?;
         match object.get("type").and_then(Value::as_str) {
             Some("FeatureCollection") => {
-                let Some(features) = object.get("features").and_then(Value::as_array) else {
-                    return Err(OverlayError::new(
-                        "NOT_FORMAT",
-                        "the FeatureCollection has no features list",
-                    ));
-                };
-                for feature in features {
+                let features = object.get("features").and_then(Value::as_array);
+                for feature in features.ok_or_else(geojson::no_features_list)? {
                     self.geojson_feature(feature)?;
                 }
             }
@@ -789,7 +845,7 @@ impl Reader {
     }
 
     fn geojson_feature(&mut self, feature: &Value) -> Result<(), OverlayError> {
-        self.number += 1;
+        self.next_feature()?;
         if feature.get("type").and_then(Value::as_str) != Some("Feature") {
             self.reject("it is not a GeoJSON Feature");
             return Ok(());
@@ -810,23 +866,23 @@ impl Reader {
             let members = geometry
                 .get("geometries")
                 .and_then(Value::as_array)
-                .cloned()
+                .map(Vec::as_slice)
                 .unwrap_or_default();
             if members.is_empty() {
                 self.reject("an empty GeometryCollection");
                 return Ok(());
             }
             self.count("{count} GeometryCollections were drawn as their parts");
-            for member in &members {
+            for member in members {
                 match self.geojson_geometry(member) {
-                    Ok(geometry) => self.add(&geometry, &label, &description)?,
+                    Ok(geometry) => self.add(geometry, &label, &description)?,
                     Err(reason) => self.reject(&reason),
                 }
             }
             return Ok(());
         }
         match self.geojson_geometry(geometry) {
-            Ok(geometry) => self.add(&geometry, &label, &description)?,
+            Ok(geometry) => self.add(geometry, &label, &description)?,
             Err(reason) => self.reject(&reason),
         }
         Ok(())
@@ -928,10 +984,10 @@ impl Reader {
         for child in root.children() {
             match local(&child.name()) {
                 "wpt" => {
-                    self.number += 1;
+                    self.next_feature()?;
                     match self.gpx_point(&child) {
                         Ok(point) => self.add(
-                            &Geometry::Point(point),
+                            Geometry::Point(point),
                             &child_text(&child, "name"),
                             &gpx_description(&child),
                         )?,
@@ -939,14 +995,14 @@ impl Reader {
                     }
                 }
                 "rte" => {
-                    self.number += 1;
+                    self.next_feature()?;
                     let points: Result<Vec<Position>, String> = named(&child, "rtept")
                         .iter()
                         .map(|point| self.gpx_point(point))
                         .collect();
                     match points.and_then(|points| self.line(points)) {
                         Ok(line) => self.add(
-                            &Geometry::LineString(line),
+                            Geometry::LineString(line),
                             &child_text(&child, "name"),
                             &gpx_description(&child),
                         )?,
@@ -954,7 +1010,7 @@ impl Reader {
                     }
                 }
                 "trk" => {
-                    self.number += 1;
+                    self.next_feature()?;
                     let mut lines = Vec::new();
                     let mut failure = None;
                     for segment in named(&child, "trkseg") {
@@ -976,8 +1032,8 @@ impl Reader {
                     match (failure, lines.len()) {
                         (Some(reason), _) => self.reject(&reason),
                         (None, 0) => self.reject("a track with no segment of two points or more"),
-                        (None, 1) => self.add(&Geometry::LineString(lines.remove(0)), &label, &description)?,
-                        (None, _) => self.add(&Geometry::MultiLineString(lines), &label, &description)?,
+                        (None, 1) => self.add(Geometry::LineString(lines.remove(0)), &label, &description)?,
+                        (None, _) => self.add(Geometry::MultiLineString(lines), &label, &description)?,
                     }
                 }
                 "extensions" | "metadata" => {}
@@ -1026,7 +1082,7 @@ impl Reader {
     }
 
     fn kml_placemark(&mut self, placemark: &MNode) -> Result<(), OverlayError> {
-        self.number += 1;
+        self.next_feature()?;
         let label = child_text(placemark, "name");
         let description = child_text(placemark, "description");
         if placemark
@@ -1060,7 +1116,7 @@ impl Reader {
         }
         // one geometry, or a MultiGeometry's parts: as a multi geometry when they are of one kind, else each by itself
         for geometry in combine(geometries) {
-            self.add(&geometry, &label, &description)?;
+            self.add(geometry, &label, &description)?;
         }
         Ok(())
     }
@@ -1323,6 +1379,27 @@ fn ring_holds(ring: &[Position], [x, y]: Position) -> bool {
         }
     }
     inside
+}
+
+/// Whether a property of this name is a feature's label or description.
+fn is_text_name(name: &str) -> bool {
+    LABELS
+        .iter()
+        .chain(DESCRIPTIONS.iter())
+        .any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
+/// The columns of a table a row's label or description is read from: for each of `wanted` in turn the first column of
+/// that name. Found once from the header, so a row costs its own cells.
+fn columns_of<N: AsRef<str>>(header: &[N], wanted: &[&str]) -> Vec<usize> {
+    wanted
+        .iter()
+        .filter_map(|wanted| {
+            header
+                .iter()
+                .position(|name| name.as_ref().eq_ignore_ascii_case(wanted))
+        })
+        .collect()
 }
 
 fn is_kml_geometry(node: &MNode) -> bool {
