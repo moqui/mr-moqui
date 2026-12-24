@@ -2107,7 +2107,7 @@
             disable-fk-create="false">
         <!-- crypt-read-plain: true reads the stored text of an encrypted field that is not ciphertext as its value
             (logged), for a migration of values stored before their field was encrypted; off, such text is
-            _DECRYPT_FAILED_ (SEC-DAT-10) -->
+            _DECRYPT_FAILED_ and a random part, which nothing takes for the secret (SEC-DAT-10) -->
         <!-- crypt-read-java: true reads values in the formats of Moqui Java (the crypt-algo of this element and of the
             decrypt-alt entries: AES-CBC and DES-CBC with no integrity check), only for a migration: turn it on, run
             org.moqui.impl.EntityServices.rewrap#EncryptedFields, turn it off. Off, such a value is _DECRYPT_FAILED_, kept

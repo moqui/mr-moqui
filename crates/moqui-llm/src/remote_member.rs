@@ -767,6 +767,13 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     };
+    let secret = match prepared.endpoint.secret_text("token") {
+        Ok(secret) => secret,
+        Err(error) => {
+            tracing::error!("remote agent {} was not woken: {error}", prepared.agent_id);
+            return Ok(BTreeMap::new());
+        }
+    };
     let token = new_token()?;
     let now = now_millis();
     let expires = now + turn_minutes(&factory) * 60_000;
@@ -879,7 +886,6 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
             crate::mcp::base_url(&factory, &crate::mcp::Origin::default()).trim_end_matches('/')
         ),
     };
-    let secret = text_of(&prepared.endpoint, "token");
     // the body and the headers by the endpoint's kind
     let payload = match kind {
         Kind::Webhook => webhook_body(&wake),

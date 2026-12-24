@@ -154,32 +154,43 @@ pub(crate) fn check_url(factory: &ExecutionContextFactory, url: &str) -> Result<
 fn config_json(row: &EntityValue) -> Json {
     let mut config =
         json!({"id": text_of(row, "pushConfigId"), "taskId": text_of(row, "agentRunId"), "url": text_of(row, "url")});
-    if let Some(scheme) = settings(row).0.map(|(scheme, _)| scheme) {
+    let stored = stored_settings(row).unwrap_or(Json::Null);
+    if let Some(scheme) = settings(&stored).0.map(|(scheme, _)| scheme) {
         config["authentication"] = json!({"scheme": scheme});
     }
     config
 }
 
-/// The headers a config sends beside its authentication (`authenticationJson`'s `headers`, encrypted): a remote chat
-/// member's wake ([`enqueue`]), never an A2A client's config.
-fn extra_headers(row: &EntityValue) -> Vec<(String, String)> {
-    text_of(row, "authenticationJson")
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .and_then(|stored| stored.get("headers").and_then(Json::as_object).cloned())
+/// A config's stored settings (`authenticationJson`, encrypted): its authentication, headers, base URL and access; null
+/// when it has none.
+///
+/// # Errors
+///
+/// They could not be decrypted: nothing is sent, and the config is not taken for one with none.
+fn stored_settings(row: &EntityValue) -> Result<Json, Error> {
+    Ok(row
+        .secret_text("authenticationJson")?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Json::Null))
+}
+
+/// The headers of a config's `stored` settings, sent beside its authentication: a remote chat member's wake
+/// ([`enqueue`]), never an A2A client's config.
+fn extra_headers(stored: &Json) -> Vec<(String, String)> {
+    stored
+        .get("headers")
+        .and_then(Json::as_object)
         .map(|headers| {
             headers
-                .into_iter()
-                .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
+                .iter()
+                .filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_string())))
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// A config's authentication and the base URL its links are made with (`authenticationJson`, encrypted).
-fn settings(row: &EntityValue) -> (Option<(String, Option<String>)>, Option<String>) {
-    let stored = text_of(row, "authenticationJson")
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .unwrap_or(Json::Null);
+/// The authentication of a config's `stored` settings, and the base URL its links are made with.
+fn settings(stored: &Json) -> (Option<(String, Option<String>)>, Option<String>) {
     let authentication = stored.get("scheme").and_then(Json::as_str).map(|scheme| {
         (
             scheme.to_string(),
@@ -198,9 +209,7 @@ fn still_asked(factory: &ExecutionContextFactory, config: &EntityValue) -> Resul
     if text_of(config, "remoteTurnId").is_some() {
         return Ok(true);
     }
-    let stored = text_of(config, "authenticationJson")
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .unwrap_or(Json::Null);
+    let stored = stored_settings(config)?;
     let user_id = text_of(config, "userId").unwrap_or_default();
     super::access::Access::of_json(&user_id, stored.get("access")).stands(factory)
 }
@@ -747,7 +756,7 @@ fn project_config(
         .limit(PROJECT_PAGE)
         .disable_authz()
         .list()?;
-    let base_url = settings(&config)
+    let base_url = settings(&stored_settings(&config)?)
         .1
         .unwrap_or_else(|| super::card::base_url(factory, &Origin::default()));
     let mut projector = Projector::new(Follow::of(task, &base_url));
@@ -1067,6 +1076,8 @@ fn deliver_one(
         drop_config(facade, &text_of(config, "pushConfigId").unwrap_or_default())?;
         return Ok(false);
     }
+    let stored = stored_settings(config)?;
+    let token = config.secret_text("token")?;
     let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     let timeout = Duration::from_secs(conf.timeout.max(1));
@@ -1157,13 +1168,13 @@ fn deliver_one(
         .header("A2A-Version", types::VERSION)
         .text("application/json", text_of(row, "payloadJson").unwrap_or_default())
         .timeout(timeout);
-    if let Some(token) = text_of(config, "token") {
+    if let Some(token) = token {
         call = call.header("X-A2A-Notification-Token", token);
     }
-    if let (Some((scheme, Some(credentials))), _) = settings(config) {
+    if let (Some((scheme, Some(credentials))), _) = settings(&stored) {
         call = call.header("Authorization", format!("{scheme} {credentials}"));
     }
-    for (name, value) in extra_headers(config) {
+    for (name, value) in extra_headers(&stored) {
         call = call.header(&name, value);
     }
     let mut traced = moqui_core::outbound::ClientCall::start("POST", &url);

@@ -671,6 +671,12 @@ pub(crate) fn fetch(
         .and_then(|remote| remote.with_refspecs(specs.iter().map(String::as_str), gix::remote::Direction::Fetch))
         .map_err(|err| Error::new(format!("bad git remote {}: {err}", moqui_core::outbound::redacted(url))))?;
     let secret = credentials.token.clone();
+    if secret.as_deref().is_some_and(moqui_core::entity::field_rw::is_decrypt_failed) {
+        return Err(Error::new(format!(
+            "{} is not fetched: the repository's access token could not be decrypted; the server's log says why",
+            moqui_core::outbound::redacted(url)
+        )));
+    }
     let connection = remote.connect(gix::remote::Direction::Fetch).map_err(|err| {
         Error::of_kind(
             fetch_error_kind(&err),

@@ -1303,7 +1303,7 @@ fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
     assert!(sealed.stored.starts_with("v2:field."), "{}", sealed.stored);
     assert!(!sealed.stored.contains("password"));
     assert!(to_plain_string(held.get("fieldsJson").unwrap()).contains("authJson"));
-    assert_eq!(opened, moqui_entity::entity::field_rw::DECRYPT_FAILED);
+    assert_eq!(opened, moqui_entity::entity::field_rw::decrypt_failed());
     assert_eq!(read(&boss), "a card number of the system of record");
 }
 

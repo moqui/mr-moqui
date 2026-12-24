@@ -490,6 +490,7 @@ pub(crate) static ENTITY_VALUE: HostClass = HostClass {
             value_is_field_modified
         ),
         method!("EntityValue", "isModified", [], None, leaf, value_is_modified),
+        method!("EntityValue", "isUnreadable", [Text], None, leaf, value_is_unreadable),
         method!(
             "EntityValue",
             "getOriginalDbValue",
@@ -2169,6 +2170,14 @@ fn value_is_field_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = call.text_or_empty(0);
     let modified = val(&cell).is_field_modified(&field);
     Ok(modified.into())
+}
+
+/// `value.isUnreadable(field)`: whether the field is encrypted and could not be decrypted ([`EntityValue::is_unreadable`]).
+fn value_is_unreadable(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let cell = this_cell(call)?;
+    let field = call.text_or_empty(0);
+    let unreadable = val(&cell).is_unreadable(&field);
+    Ok(unreadable.into())
 }
 
 fn value_is_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {

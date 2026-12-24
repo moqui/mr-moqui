@@ -532,7 +532,14 @@ pub(super) fn call_remote(
     let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
     let username = map_text(sync, "targetUsername");
     if !username.is_empty() {
-        let credentials = format!("{username}:{}", map_text(sync, "targetPassword"));
+        let password = map_text(sync, "targetPassword");
+        if crate::entity::field_rw::is_decrypt_failed(&password) {
+            return Err(LibError::new(format!(
+                "the targetPassword of EntitySync {} could not be decrypted, so it is not used; the server's log says why",
+                map_text(sync, "entitySyncId")
+            )));
+        }
+        let credentials = format!("{username}:{password}");
         headers.push((
             "Authorization".to_string(),
             format!("Basic {}", STANDARD.encode(credentials)),

@@ -1972,7 +1972,11 @@ fn send_webhook_delivery(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let body = field(&message, "messageText").unwrap_or_else(|| "{}".into());
     let url = field(&webhook, "url").unwrap_or_default();
     drop(_rows);
-    match deliver(&url, &event, &message_id, field(&webhook, "secret").as_deref(), &body) {
+    let sent = match webhook.secret_text("secret") {
+        Ok(secret) => deliver(&url, &event, &message_id, secret.as_deref(), &body),
+        Err(err) => Err(err.to_string()),
+    };
+    match sent {
         Ok(status) => {
             record_attempt(facade, &webhook_id, &status.to_string());
             if (200..300).contains(&status) {

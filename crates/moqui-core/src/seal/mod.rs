@@ -1186,7 +1186,7 @@ impl Keeper {
         let disk = file::load(&self.path)?.ok_or_else(|| Error::new("this runtime has no seal yet"))?;
         if let Some(held) = inner.file.as_ref() {
             if held.root_id != disk.root_id || held.generation != disk.generation {
-                return Err(Error::new(
+                return Err(refusal(
                     "seal.json was changed by another process (a rekey or rotate-root there): restart this server",
                 ));
             }
@@ -1658,6 +1658,29 @@ impl std::fmt::Debug for PreparedRecovery {
 /// The marker beside the seal file at `path` that an operator sealed it.
 fn marker_of(path: &Path) -> PathBuf {
     path.with_file_name("sealed-by-operator")
+}
+
+/// The mark of an error by which the seal or its keyring refuses the keys ([`refusal`]).
+#[derive(Debug)]
+struct Refusal;
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the seal refuses its keys")
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// An error that refuses the keys: the seal or the keyring's rows say so themselves, so no key read before is used
+/// either. Any other error of the keyring (a database that does not answer) says nothing of the keys held.
+fn refusal(message: impl Into<String>) -> Error {
+    Error::new(message).with_source(Refusal)
+}
+
+/// Whether `err` is a [`refusal`].
+fn is_refusal(err: &Error) -> bool {
+    std::error::Error::source(err).is_some_and(|source| source.is::<Refusal>())
 }
 
 /// How a root key was unwrapped, for [`check_root`]: by the seal's method, or by its recovery shares.

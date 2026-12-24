@@ -269,7 +269,7 @@ fn load_flow_as(
             FlowKind::Oidc(OidcConfig {
                 client_type: field(&row, "clientTypeEnumId"),
                 client_id: field(&row, "clientId"),
-                secret: field(&row, "secret"),
+                secret: row.secret_text("secret")?.unwrap_or_default(),
                 discovery_uri: field(&row, "discoveryUri"),
                 issuer: field(&row, "issuer"),
                 realm: field(&row, "realm"),
@@ -289,7 +289,7 @@ fn load_flow_as(
             FlowKind::Oauth(OauthConfig {
                 client_type: field(&row, "clientTypeEnumId"),
                 client_id: field(&row, "clientId"),
-                secret: field(&row, "secret"),
+                secret: row.secret_text("secret")?.unwrap_or_default(),
                 authorize_url: field(&row, "authorizeUrl"),
                 token_url: field(&row, "tokenUrl"),
                 user_info_url: field(&row, "userInfoUrl"),

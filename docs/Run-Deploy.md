@@ -2085,7 +2085,9 @@ to older ones is refused. A database that holds no key row and no encrypted valu
 which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
-the values under the lost key read as `_DECRYPT_FAILED_`.
+the values under the lost key read as `_DECRYPT_FAILED_` and a random part. A secret that reads so is not used: the
+message, connection, mail server or payment file that needs it stops with an error naming the record, until the secret
+is set again.
 
 The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
 (`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file

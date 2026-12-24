@@ -189,6 +189,7 @@ struct StoredToken {
 /// token; `None` when an admin set neither, and git's own helpers and SSH agent answer.
 fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    // `Some(None)`: one is stored that could not be decrypted (logged), so no other is used in its place
     let find = |user_id: Option<&str>| {
         let mut find = context
             .facade
@@ -205,17 +206,24 @@ fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
                 .map(moqui_lib::object::to_plain_string)
                 .unwrap_or_default()
         };
-        Some(StoredToken {
+        let token = match row.secret_text("token") {
+            Ok(token) => token?,
+            Err(err) => {
+                tracing::error!("Dev AIDE git token for {}: {err}", root.id);
+                return Some(None);
+            }
+        };
+        Some(Some(StoredToken {
             username: field("username"),
-            token: field("token"),
+            token,
             url_prefix: field("urlPrefix"),
-        })
-        .filter(|stored| !stored.token.is_empty())
+        }))
     };
     (!user.is_empty())
         .then(|| find(Some(&user)))
         .flatten()
         .or_else(|| find(None))
+        .flatten()
 }
 
 /// The group server tokens of the current user that Connect let git have (`useForGit`), each with its host.
@@ -236,21 +244,25 @@ fn server_tokens(context: &Context) -> Vec<StoredToken> {
         .unwrap_or_default();
     rows.iter()
         .filter(|row| !moqui_lib::object::to_plain_string(row.get("serverId").unwrap_or(&Value::Null)).is_empty())
-        .map(|row| {
+        .filter_map(|row| {
             let field = |name: &str| {
                 row.get(name)
                     .map(moqui_lib::object::to_plain_string)
                     .unwrap_or_default()
             };
-            StoredToken {
+            let token = row.secret_text("token").unwrap_or_else(|err| {
+                tracing::error!("Dev AIDE git token for {}: {err}", field("urlPrefix"));
+                None
+            })?;
+            Some(StoredToken {
                 username: Some(field("username"))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| moqui_core::user::current_username().ok().flatten().unwrap_or_default()),
-                token: field("token"),
+                token,
                 url_prefix: field("urlPrefix"),
-            }
+            })
         })
-        .filter(|stored| !stored.token.is_empty() && !stored.url_prefix.is_empty())
+        .filter(|stored| !stored.url_prefix.is_empty())
         .collect()
 }
 

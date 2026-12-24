@@ -61,8 +61,8 @@ pub use etl::{EtlLoader, EtlTransactions, EtlWriter};
 // for the tests in moqui-core that run these with a context entered
 pub use exec::{is_transaction_conflict, statement_stats};
 pub use facade::{
-    EntityFacade, EntityFlags, EntityGroup, FieldKeySource, SimStarter, WeakEntityFacade, WriteSwitchScope,
-    WriteSwitches,
+    EntityFacade, EntityFlags, EntityGroup, FieldKeySource, FieldKeysError, SimStarter, WeakEntityFacade,
+    WriteSwitchScope, WriteSwitches,
 };
 pub use find::{
     EntityFind, EntityListIterator, Purged, BULK_CHUNK, TYPE_FORWARD_ONLY, TYPE_SCROLL_INSENSITIVE,

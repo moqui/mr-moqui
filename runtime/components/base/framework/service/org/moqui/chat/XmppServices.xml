@@ -123,7 +123,13 @@ along with this software (see the LICENSE.md file). If not, see
                 const password = ec.entity.find('moqui.security.UserAppPassword').condition('appPasswordId', id).disableAuthz().one()
                 return !!password && password.userId === account.userId && !password.revokedDate
             }
-            tokenList = Array.from(rows).filter((row) => live(row.appPasswordId))
+            // a token that did not decrypt is none: the client signs in with its password again
+            const readable = (row) => {
+                if (!row.isUnreadable('token')) return true
+                ec.logger.error('FAST token ' + row.fastTokenId + ' could not be decrypted, so it is not used')
+                return false
+            }
+            tokenList = Array.from(rows).filter((row) => live(row.appPasswordId) && readable(row))
                     .map((row) => ({fastTokenId: row.fastTokenId, token: row.token, appPasswordId: row.appPasswordId,
                         mechanism: row.mechanism ?? null}))
         ]]></script></actions>

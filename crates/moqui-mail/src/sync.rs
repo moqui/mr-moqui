@@ -620,6 +620,8 @@ fn sign_in(client: imap::Client<Net>, server: &ServerInfo) -> Result<imap::Sessi
             .authenticate("XOAUTH2", &authenticator)
             .map_err(|(err, _)| classify_login(&err, &server.host));
     }
+    // not a refused sign-in: the account is tried again as after any other failure to connect
+    super::inbound::password_opened(&server.password, &server.host).map_err(SyncFailure::Connect)?;
     client
         .login(&server.user, &server.password)
         .map_err(|(err, _)| classify_login(&err, &server.host))

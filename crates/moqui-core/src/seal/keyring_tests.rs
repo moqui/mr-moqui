@@ -655,6 +655,28 @@ fn a_seal_drops_the_field_keys_at_once() {
     assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
 }
 
+/// The keyring is read in a transaction of its own: a first use of a field key in a transaction that can only be rolled
+/// back, which refuses reads, still loads the keys.
+#[test]
+fn the_keyring_is_read_apart_from_a_transaction_that_only_rolls_back() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "K1", "kept");
+    facade.clear_field_keys();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    let mut active = None;
+    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
+        tx.set_rollback_only("the work of this transaction is given up")?;
+        active = facade.field_keys()?.map(|keys| keys.active_id().to_string());
+        Ok(())
+    });
+    assert!(ended.is_err(), "rolled back");
+    assert_eq!(active.as_deref(), Some("field.1"));
+    assert_eq!(read_secret(&facade, "K1").as_deref(), Some("kept"));
+}
+
 /// A key refused in an emergency stays refused after the next normal rotation: the floor the emergency set (the new
 /// version) is carried forward, so the refused version's row put back as it was while active verifies nothing, though
 /// the newest version's window for the ones before it is open again (plans/archive/Sealed-Secrets.md §3.11).

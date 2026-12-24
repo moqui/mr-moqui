@@ -35,7 +35,7 @@ use super::file::{self, KeyringSeal, SealedValue};
 use super::{decode, encode, Keeper, RootKey};
 use crate::context::Error;
 use crate::entity::crypto::FieldKeys;
-use crate::entity::{EntityFacade, FieldKeySource};
+use crate::entity::{EntityFacade, FieldKeySource, FieldKeysError};
 use crate::transaction::TransactionAttribute;
 use moqui_db::sql::{Condition, FieldRef};
 
@@ -226,8 +226,8 @@ fn open_keyring_key(root: &RootKey, sealed: &SealedValue) -> Result<Key32, Error
     let ad = keyring_key_ad(sealed.generation);
     let parts: Vec<&[u8]> = ad.iter().map(Vec::as_slice).collect();
     let opened = moqui_vault::aead::open(&root_as_key(root), &parts, &decode(&sealed.sealed)?)
-        .map_err(|_| Error::new("the keyring key does not open under this root key"))?;
-    Key32::from_slice(&opened).map_err(|err| Error::new(format!("the keyring key: {err}")))
+        .map_err(|_| super::refusal("the keyring key does not open under this root key"))?;
+    Key32::from_slice(&opened).map_err(|err| super::refusal(format!("the keyring key: {err}")))
 }
 
 /// The keyring part of a new seal: a new id and keyring key, no generations yet.
@@ -773,10 +773,10 @@ const MACHINE_ACCESS: &str = "moqui.security.vault.VaultMachineAccess";
 /// The mesh radios, whose kept private keys are sealed under the `mesh-radio-key` key (`keySealed`).
 const MESH_RADIO: &str = "moqui.chat.MeshRadio";
 
-/// A refusal of the keyring's: logged as an alert, and the error.
+/// A refusal of the keyring's: logged as an alert, and the error ([`super::refusal`]).
 fn refused(message: String) -> Error {
     tracing::error!("Alert: {message}");
-    Error::new(message)
+    super::refusal(message)
 }
 
 /// The versions of `purpose`: the active one first (the newest generation that opens, which must be active), then the
@@ -1441,7 +1441,7 @@ pub fn reload_notice() {
 }
 
 /// Record that `instance_id` loaded the version `key_id`; a write that fails is logged (the next heartbeat tries again).
-fn acknowledge_version(facade: &EntityFacade, key_id: &str, instance_id: &str) {
+pub(super) fn acknowledge_version(facade: &EntityFacade, key_id: &str, instance_id: &str) {
     if instance_id.is_empty() {
         return;
     }
@@ -1786,8 +1786,10 @@ fn demote_version(
 
 /// One purpose's versions, read for each use of a key from code (a session's signature on each request): kept for
 /// [`RELOAD`], or until the keyring changes here.
+#[derive(Clone)]
 struct Cached {
-    at: std::time::Instant,
+    /// When they are read again.
+    reload_at: std::time::Instant,
     changes: u64,
     versions: Arc<Vec<Version>>,
     legacy: bool,
@@ -1818,21 +1820,41 @@ fn cached_versions(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result
     }
     let slot = (keeper.path().to_path_buf(), name.to_string());
     let changes = CHANGES.load(std::sync::atomic::Ordering::SeqCst);
-    {
-        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(held) = cache.get(&slot) {
-            if held.changes == changes && held.at.elapsed() < RELOAD {
-                return Ok((Arc::clone(&held.versions), held.legacy));
-            }
+    // a version read before a change of the keyring is not used after it: an emergency may have refused it
+    let held = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&slot)
+        .filter(|held| held.changes == changes)
+        .cloned();
+    if let Some(held) = &held {
+        if std::time::Instant::now() < held.reload_at {
+            return Ok((Arc::clone(&held.versions), held.legacy));
         }
     }
-    let (versions, legacy) = versions_of(keeper, facade, name)?;
+    let (versions, legacy, reload) = match (versions_of(keeper, facade, name), held) {
+        (Ok((versions, legacy)), _) => (versions, legacy, RELOAD),
+        // the keyring could not be read (the database did not answer), which says nothing against the ones held: they
+        // stay in use, each until its own time, and are read again soon
+        (Err(err), Some(held)) if keeper.is_unsealed() && !super::is_refusal(&err) => {
+            tracing::warn!(error = %err, "The {name} keys could not be read again now: the ones held stay in use");
+            let now = now_millis();
+            let versions: Vec<Version> = held
+                .versions
+                .iter()
+                .filter(|version| version.is_usable(now))
+                .cloned()
+                .collect();
+            (versions, held.legacy, REFUSAL_HELD)
+        }
+        (Err(err), _) => return Err(err),
+    };
     let versions = Arc::new(versions);
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.insert(
         slot,
         Cached {
-            at: std::time::Instant::now(),
+            reload_at: std::time::Instant::now() + reload,
             changes,
             versions: Arc::clone(&versions),
             legacy,
@@ -2174,9 +2196,9 @@ pub struct KeyringSource {
     /// The last refusal and when it was made: given again for [`REFUSAL_HELD`] without reading the keyring, so a
     /// refused keyring does not take the seal's lock and query the database for each field of each row.
     refusal: std::sync::Mutex<Option<(std::time::Instant, u64, String)>>,
-    /// When the keys the facade holds were loaded, and the keyring changes then: they are loaded again after
-    /// [`RELOAD`], so a version another member of a cluster made is read, and at once after a change here.
-    loaded: std::sync::Mutex<Option<std::time::Instant>>,
+    /// When the keys the facade holds are to be loaded again, and the keyring changes when they were: [`RELOAD`] after
+    /// a load, so a version another member of a cluster made is read, and at once after a change here.
+    reload_at: std::sync::Mutex<Option<std::time::Instant>>,
     loaded_changes: std::sync::atomic::AtomicU64,
     /// Drops the facade's field keys and its list caches at once when the keeper is sealed (§3.5), not at the next
     /// use; held as long as the source, and through a weak handle, so it keeps the facade from nothing.
@@ -2204,7 +2226,7 @@ impl KeyringSource {
         Self {
             keeper,
             refusal: std::sync::Mutex::new(None),
-            loaded: std::sync::Mutex::new(None),
+            reload_at: std::sync::Mutex::new(None),
             loaded_changes: std::sync::atomic::AtomicU64::new(CHANGES.load(std::sync::atomic::Ordering::SeqCst)),
             seal_watch: std::sync::Mutex::new(None),
         }
@@ -2223,6 +2245,12 @@ impl KeyringSource {
         let changes = CHANGES.load(std::sync::atomic::Ordering::SeqCst);
         *slot = message.map(|message| (std::time::Instant::now(), changes, message));
     }
+
+    /// Have the keys held loaded again `after` from now.
+    fn reload_after(&self, after: std::time::Duration) {
+        *self.reload_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            std::time::Instant::now().checked_add(after);
+    }
 }
 
 impl FieldKeySource for KeyringSource {
@@ -2230,21 +2258,30 @@ impl FieldKeySource for KeyringSource {
         &self,
         facade: &EntityFacade,
         pass_keys: &[(String, Key32)],
-    ) -> Result<Option<FieldKeys>, moqui_lib::error::Error> {
-        self.load(facade, pass_keys).map_err(Into::into)
+    ) -> Result<Option<FieldKeys>, FieldKeysError> {
+        self.load(facade, pass_keys).map_err(|err| {
+            if !self.keeper.is_unsealed() || super::is_refusal(&err) {
+                FieldKeysError::Refused(err.into())
+            } else {
+                FieldKeysError::Unavailable(err.into())
+            }
+        })
     }
 
     fn still_held(&self) -> bool {
-        let changes = CHANGES.load(std::sync::atomic::Ordering::SeqCst);
-        let fresh = self
-            .loaded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_none_or(|at| at.elapsed() < RELOAD);
-        if self.loaded_changes.swap(changes, std::sync::atomic::Ordering::SeqCst) != changes {
+        if !self.keeper.is_unsealed() {
             return false;
         }
-        fresh && self.keeper.is_unsealed()
+        let changes = CHANGES.load(std::sync::atomic::Ordering::SeqCst);
+        let changed = self.loaded_changes.swap(changes, std::sync::atomic::Ordering::SeqCst) != changes;
+        let mut reload_at = self.reload_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if !changed && reload_at.is_none_or(|at| now < at) {
+            return true;
+        }
+        // this caller loads them; until it has, and if it cannot, the others use the ones held
+        *reload_at = now.checked_add(REFUSAL_HELD);
+        false
     }
 }
 
@@ -2254,10 +2291,10 @@ impl KeyringSource {
             return Ok(None);
         }
         if !self.keeper.is_unsealed() {
-            return Err(Error::new("sealed: the encrypted fields open only once unsealed"));
+            return Err(super::refusal("sealed: the encrypted fields open only once unsealed"));
         }
         if let Some(message) = self.held_refusal() {
-            return Err(Error::new(message));
+            return Err(super::refusal(message));
         }
         flush_write_counts(&self.keeper, facade);
         let versions = match versions(&self.keeper, facade, FIELD) {
@@ -2266,19 +2303,20 @@ impl KeyringSource {
                 versions
             }
             Err(err) => {
-                self.hold_refusal(Some(err.message().to_string()));
+                // only a refusal is given again: the database may answer the next read
+                self.hold_refusal(super::is_refusal(&err).then(|| err.message().to_string()));
                 return Err(err);
             }
         };
         let mut versions = versions.into_iter();
         let Some(first) = versions.next() else {
-            return Err(Error::new("the keyring gave no field key"));
+            return Err(refused("the keyring gave no field key".to_string()));
         };
         let mut keys = FieldKeys::new(first.key_id, first.key)?;
         for version in versions {
             keys.add_decrypt_only(version.key_id, version.key)?;
         }
-        *self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+        self.reload_after(RELOAD);
         // values written under the crypt pass before the keyring (a development install that made its seal later)
         for (id, key) in pass_keys {
             keys.add_decrypt_only(id.clone(), key.clone())?;

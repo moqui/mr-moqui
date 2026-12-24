@@ -305,7 +305,7 @@ that converts them.
   with the Java key and sealed again.
 
 **Encrypted fields.** Java's formats (AES-CBC and DES-CBC, with no integrity check) are refused by default: a value in
-one reads as `_DECRYPT_FAILED_`, stays as it is stored, and the server's start logs an error naming what holds some. A
+one reads as `_DECRYPT_FAILED_...`, stays as it is stored, and the server's start logs an error naming what holds some. A
 migration turns them on, and off again once nothing needs them:
 
 - *An import* (`import-snapshot` with the source settings' `crypt`) refuses to start until
