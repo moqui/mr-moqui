@@ -24,6 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- find#SecretAccess checks ADMIN_ACCESS_VIEW itself and reads the decrypt log with authorization off -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.AuditServices.find#SecretAccess"/>
+    <!-- find#MalwareFindings too: the files the malware scan refused, by the names their people gave them -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.AuditServices.find#MalwareFindings"/>
     <!-- the decrypt log is kept seal@secret-access-retention-days: older rows are deleted each night -->
     <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
             serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>

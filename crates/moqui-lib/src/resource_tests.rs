@@ -165,3 +165,14 @@ fn file_write_replaces_whole_and_delete_reports_failures() {
         .unwrap());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_size_walk_counts_as_many_as_it_may_and_then_says_it_stopped() {
+    let mut walk = SizeWalk::new(2, None);
+    assert!(walk.count().is_ok() && walk.count().is_ok());
+    assert!(!walk.stopped());
+    assert!(walk.count().is_err());
+    assert!(walk.stopped());
+    let mut late = SizeWalk::new(2, Some(Instant::now()));
+    assert!(late.count().is_err() && late.stopped());
+}

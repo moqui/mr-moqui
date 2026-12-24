@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     DatabasePicker section. `db` is `group:<groupName>`, the first of the groups on that database
     (org.moqui.dev.DatabaseServices.get#DatabaseList, with label); the last choice is the user preference database.selected. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="selectDatabase">
+    <transition name="selectDatabase" method="post">
         <actions><script><![CDATA[
             // the posted value: the section's always-actions have already put a known database in place of an unknown one
             const posted = String(ec.web.requestParameters.db || '')

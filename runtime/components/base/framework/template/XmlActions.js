@@ -185,6 +185,12 @@
         return `.nearest(${literalOrExpand(attr(near, "field"))}, { ${options}})`;
     };
 
+    const formFields = (node) => {
+        const always = jsString(attr(node, "form-select-fields") || "");
+        // the fields with a hide expression, each its name or ""
+        return has(node, "form-select-shown") ? `[${always}, ${attr(node, "form-select-shown")}].join(",")` : always;
+    };
+
     const findPrefix = (node) => {
         const cached = attr(node, "cache") === "true";
         return joinPresent([
@@ -193,7 +199,8 @@
             has(node, "limit") && `.limit(${countExpr(attr(node, "limit"))})`,
             childrenNamed(node, "select-field").map((kid) => `.selectField(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
             // The fields a form-list shows, set by the screen on the copy of its entity-find (not a schema attribute).
-            has(node, "form-select-fields") && `.selectFormFields(${jsString(attr(node, "form-select-fields"))})`,
+            (has(node, "form-select-fields") || has(node, "form-select-shown")) &&
+                `.selectFormFields(${formFields(node)})`,
             childrenNamed(node, "order-by").map((kid) => `.orderBy(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
             node.children.map((kid) => findCondition(kid, cached)).join(""),
             node.name === "entity-find" && nearestCall(node)
@@ -331,7 +338,7 @@
         `;
     };
 
-    // A sync call is one host call, ec.service.callXml(name, flags, timeout, inMap, fields), with the options as the
+    // A sync call is one host call, ec.service.callXml(name, flags, timeout, inMap, fields, outMap), with the options as the
     // bits of service.rs's call_xml (plans/archive/Profiling3.md S3a); an async call keeps the builder.
     const serviceCallXml = (node) => {
         const inMap = attr(node, "in-map");
@@ -341,6 +348,7 @@
         if (attr(node, "multi") === "true") flags |= 2;
         // optional="true": the call answers {out, failure} (service/optional.rs, Big-Reviews1 4.6)
         if (attr(node, "optional") === "true") flags |= 64;
+        if (attr(node, "ignore-error") === "true") flags |= 128;
         if (has(node, "transaction")) {
             if (tx === "ignore") flags |= 4;
             if (tx === "force-new" || tx === "force-cache") flags |= 8;
@@ -362,7 +370,10 @@
         const fieldsExpr = fieldMaps.length
             ? `{${fieldMaps.map((kid) => `${jsString(attr(kid, "field-name"))}: ${fieldExpr(kid)}`).join(", ")}}`
             : "null";
-        return `ec.service.callXml(${literalOrExpand(attr(node, "name"))}, ${flagsExpr}, ${timeout}, ${inMapExpr}, ${fieldsExpr})`;
+        // the out-map's name, whose value the call drops when it is still what the request sent (service.rs, drop_request)
+        const outMap = attr(node, "out-map");
+        const outMapArg = outMap ? `, ${jsString(outMap.split(".")[0])}` : "";
+        return `ec.service.callXml(${literalOrExpand(attr(node, "name"))}, ${flagsExpr}, ${timeout}, ${inMapExpr}, ${fieldsExpr}${outMapArg})`;
     };
 
     const serviceCallChain = (node, isAsync) => {

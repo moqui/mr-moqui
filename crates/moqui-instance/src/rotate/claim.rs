@@ -107,12 +107,59 @@ pub fn note_action(facade: &EntityFacade, vault_id: &str, binding: &str, token: 
     });
 }
 
+/// Notes that the job asked a lease for `binding` because of `changed` (a login that would go elsewhere than before) and
+/// told the administrators, under the claim of that lease.
+pub fn note_waits(facade: &EntityFacade, vault_id: &str, binding: &str, token: &str, changed: &str) {
+    update(facade, vault_id, binding, token, |row| {
+        row.set("waitsFor", Value::string(changed));
+    });
+}
+
+/// Whether the job asked a lease for `binding` because of `changed` before, no rotation of it ran since, and its row
+/// changed last after `since` (the job's note, or the end of that lease).
+pub fn waits_for(
+    facade: &EntityFacade,
+    vault_id: &str,
+    binding: &str,
+    changed: &str,
+    since: i64,
+) -> Result<bool, LibError> {
+    let row = find(facade, ROTATION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?;
+    Ok(row.is_some_and(|row| {
+        field(&row, "waitsFor") == changed
+            && row
+                .get("lastUpdatedStamp")
+                .and_then(moqui_core::user::value_millis)
+                .is_some_and(|at| at > since)
+    }))
+}
+
+/// Notes that the administrators were told of the failed rotation `action_id` of `binding`, which nothing rotates now.
+pub fn note_failure_told(facade: &EntityFacade, vault_id: &str, binding: &str, action_id: &str) {
+    update(facade, vault_id, binding, "", |row| {
+        row.set("waitsFor", Value::string(action_id));
+    });
+}
+
+/// Whether the administrators were told of the failed rotation `action_id` of `binding`.
+pub fn failure_told(facade: &EntityFacade, vault_id: &str, binding: &str, action_id: &str) -> Result<bool, LibError> {
+    let row = find(facade, ROTATION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?;
+    Ok(row.is_some_and(|row| !action_id.is_empty() && field(&row, "waitsFor") == action_id))
+}
+
 /// Lets a claim go, when `token` holds it, with how the rotation ended when it ran (its action's status and id).
 pub fn release(facade: &EntityFacade, vault_id: &str, binding: &str, token: &str, ended: Option<(&str, &str)>) {
     update(facade, vault_id, binding, token, |row| {
         row.set("claimToken", Value::Null);
         row.set("claimedUntil", Value::Null);
         if let Some((status, action_id)) = ended {
+            row.set("waitsFor", Value::Null);
             row.set("lastStatusId", Value::string(status));
             row.set("lastEndDate", moqui_core::user::now_value());
             row.set("lastActionId", Value::string(action_id));

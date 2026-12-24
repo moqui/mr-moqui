@@ -31,7 +31,7 @@ feature("a recipient opens a view-once photo and its file is served on the GET t
             cache: file.header("Cache-Control")}, sender: sender.status}
     },
     then({attachmentId, opened, linked, file, sender}) {
-        linked == 400
+        linked == 405
         !!attachmentId
         opened.chatAttachmentId == attachmentId
         file.status == 200

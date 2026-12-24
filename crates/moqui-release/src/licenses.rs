@@ -304,6 +304,9 @@ pub fn cargo_deny(
     checks: &[&str],
 ) -> Result<DenyResult, String> {
     let manifest_text = manifest.map(|m| m.to_string_lossy().into_owned());
+    if let Some(m) = manifest.filter(|m| !m.is_file()) {
+        return Err(format!("no {}, so its crates are not checked", m.display()));
+    }
     let mut args = vec!["deny", "--format", "json"];
     if let Some(m) = &manifest_text {
         args.extend(["--manifest-path", m]);

@@ -1486,37 +1486,30 @@ pub mod sts {
     }
 
     /// The client every policy fetch shares, so its connections and TLS setup are reused. The policy host is the
-    /// recipient domain's to name, so only a public address is fetched from (SEC-MAIL-66): its resolver gives only
-    /// public addresses, and it follows no redirect and uses no proxy named in the environment, which would resolve
-    /// the name past the resolver. Each of these is the client's, not the call's, so one client keeps them all.
-    fn client() -> Result<&'static reqwest::blocking::Client, String> {
-        static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> = std::sync::OnceLock::new();
-        CLIENT
-            .get_or_init(|| {
-                reqwest::blocking::Client::builder()
-                    .timeout(Duration::from_secs(30))
-                    .redirect(reqwest::redirect::Policy::none())
-                    .no_proxy()
-                    .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly))
-                    .build()
-                    .map_err(|err| err.to_string())
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+    /// recipient domain's to name, so only a public address is fetched from (SEC-MAIL-66), with no redirect and no proxy.
+    /// The deployer's list of hosts (`resource-facade@outbound-hosts`) does not hold it, as it does not hold the mail
+    /// itself: a policy not fetched would send the mail without the TLS its domain enforces. At most 64 KiB are read,
+    /// whatever the server sends (RFC 8461 policies are a few lines).
+    pub(super) fn client() -> &'static moqui_lib::http::RestClient {
+        static CLIENT: std::sync::OnceLock<moqui_lib::http::RestClient> = std::sync::OnceLock::new();
+        CLIENT.get_or_init(|| {
+            moqui_lib::http::RestClient::new()
+                .public_addresses()
+                .redirects(0, false)
+                .timeout(Duration::from_secs(30))
+                .max_response_bytes(64 * 1024)
+                .truncate_body(true)
+        })
     }
 
     /// The policy file of `domain`.
-    fn fetch(domain: &str) -> Result<String, String> {
+    pub(super) fn fetch(domain: &str) -> Result<String, String> {
         let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
-        let response = client()?.get(&url).send().map_err(|err| format!("{url}: {err}"))?;
-        if !response.status().is_success() {
+        let response = client().get(&url).send(false).map_err(|err| format!("{url}: {err}"))?;
+        if response.status() / 100 != 2 {
             return Err(format!("{url}: {}", response.status()));
         }
-        // at most 64 KiB read, whatever the server sends (RFC 8461 policies are a few lines)
-        let mut body = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(response, 64 * 1024), &mut body)
-            .map_err(|err| format!("{url}: {err}"))?;
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        Ok(String::from_utf8_lossy(response.bytes()).into_owned())
     }
 
     /// The MTA-STS policy of `domain`, or none. A policy kept and not expired is used while its record's id is the

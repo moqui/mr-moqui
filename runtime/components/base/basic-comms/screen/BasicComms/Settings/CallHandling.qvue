@@ -99,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-select v-if="selective" dense outlined emit-value map-options v-model="form.callerListId" :options="listOptions" :label="t('Callers on')"></q-select>
                 <q-select dense outlined emit-value map-options clearable v-model="form.targetTypeEnumId" :options="targetOptions" :label="t('Where they go')"></q-select>
                 <q-input v-if="form.targetTypeEnumId === 'ChtNumber'" dense outlined v-model="form.targetId" :label="t('Number, with its country code')"></q-input>
-                <m-drop-down v-if="form.targetTypeEnumId === 'ChtUser'" v-model="form.targetId" name="ruleTargetUser" server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Person')"></m-drop-down>
+                <m-drop-down v-if="form.targetTypeEnumId === 'ChtUser'" v-model="form.targetId" name="ruleTargetUser" server-search :server-min-length="1" :options-url="url('searchUsers')" options-method="get" :label="t('Person')"></m-drop-down>
                 <q-select v-if="form.targetTypeEnumId === 'ChtGroup'" dense outlined emit-value map-options v-model="form.targetId" :options="groupOptions" :label="t('Ring group')"></q-select>
                 <div class="row q-gutter-sm">
                     <q-select dense outlined emit-value map-options clearable v-model="form.commsScheduleId" :options="scheduleOptions" :label="t('Schedule')" style="min-width:180px"></q-select>

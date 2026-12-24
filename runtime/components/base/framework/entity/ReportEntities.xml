@@ -68,13 +68,19 @@
             (crates/moqui-report/src/business.rs, SEC-TLS-92)</description>
         <field name="datasetId" type="id-long" is-pk="true"/>
         <field name="fieldSeqId" type="id" is-pk="true"/>
+        <field name="dataDocumentId" type="id"><description>The document it was added to: the ids count within one, and the
+            dataset may read another later.</description></field>
         <relationship type="one" related="moqui.report.BusinessDataset" short-alias="dataset"/>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument" short-alias="document"/>
     </entity>
     <entity entity-name="BusinessDatasetCondition" package="moqui.report" use="configuration" cache="never">
         <description>A condition of its document a dataset added: the only ones its steward changes or removes</description>
         <field name="datasetId" type="id-long" is-pk="true"/>
         <field name="conditionSeqId" type="id" is-pk="true"/>
+        <field name="dataDocumentId" type="id"><description>The document it was added to: the ids count within one, and the
+            dataset may read another later.</description></field>
         <relationship type="one" related="moqui.report.BusinessDataset" short-alias="dataset"/>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument" short-alias="document"/>
     </entity>
     <!-- A definition folder (body.folder) kept in a directory of a git repository, one JSON file per definition: a save
         pushes its file, and a push or fetch to the repository pulls (report/git_sync.rs). Runs as userId. -->
@@ -114,7 +120,7 @@
         the legacy ScreenScheduled, which keeps the timing, output and the paused switch its runner reads for every
         schedule. A screen schedule with no row here is a plain one (a saved list's delivery). -->
     <!-- hemp: framework:data-statement/Report#d15e7 -->
-    <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never">
+    <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never" generic-access="read">
         <description>The report facts of a ScreenScheduled that delivers a report definition (crates/moqui-report:
             schedule.rs, delivery.rs).</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>

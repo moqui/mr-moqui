@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Load" default-menu-index="5">
 
-    <transition name="load" authz-action="all">
+    <transition name="load" method="post" authz-action="all">
         <actions><script><![CDATA[
             const edl = ec.entity.makeDataLoader()
             let source = ""
@@ -53,6 +53,18 @@ along with this software (see the LICENSE.md file). If not, see
             // from a request (SEC-TLS-81)
             edl.restrictSensitiveEntities(true)
             edl.protectUserAccounts(true)
+            // demo data on a production instance loads only when the box that says so is ticked, after a warning that names
+            // its accounts; data that does not read is reported by the load below
+            const demoConfirmed = String(context.confirmDemoData) == 'true'
+            if (demoConfirmed) edl.confirmDemoData(true)
+            else if (!checkOnly) {
+                let warning = null
+                try { warning = edl.demoDataWarning() } catch (e) { warning = null }
+                if (warning) {
+                    ec.message.addError(ec.resource.expand('${warning} Nothing was loaded: tick the box for demo data to load it.', '', {warning}))
+                    return
+                }
+            }
 
             // with wrapForeignKeys the load runs on a worker between the jobs of plan#LoadWrap: the foreign keys of the tables
             // in the data are dropped, the data loaded, and the keys made again whatever the load did (the DatabaseLoadWrap
@@ -88,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
                 for (const warning of wrap.warnings || []) ec.message.addMessage(String(warning), 'warning')
                 if (!wrap.dropJobId || !wrap.restoreJobId) { ec.message.addError(String(wrap.jobReason || ec.l10n.localize('The foreign keys could not be planned'))); return }
                 const parameters = {dropJobId: wrap.dropJobId, restoreJobId: wrap.restoreJobId, loadKind: 'data',
-                    onlyCreate: !!onlyCreate, dummyFks: !!dummyFks, useTryInsert: !!useTryInsert}
+                    onlyCreate: !!onlyCreate, dummyFks: !!dummyFks, useTryInsert: !!useTryInsert, confirmDemoData: demoConfirmed}
                 for (const name of ['location', 'types', 'components']) if (context[name]) parameters[name] = String(context[name])
                 // the text goes in a private file the job reads and deletes, not in the job run's parameters (SEC-DAT-96)
                 if (!(types || components || location)) {
@@ -108,7 +120,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
 
             if (checkOnly) {
-                // do nothing, checkOnly handled in screen actions before render
+                // the check runs as the screen renders, a page of its rows at a time, and only for the mark that this POST leaves in
+                // the user's session: a link of another site has none
+                runCheck = ec.user.randomString(24)
+                ec.web.sessionAttributes['DataLoad.check'] = runCheck
             } else {
                 if (onlyCreate) edl.onlyCreate(true)
                 const messages = []
@@ -134,7 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <conditional-response url="." save-parameters="true">
             <condition><expression>checkOnly</expression></condition>
-            <parameter name="runCheck" value="true"/>
+            <parameter name="runCheck"/>
         </conditional-response>
         <default-response url="."/>
         <error-response url="." save-parameters="true"/>
@@ -223,6 +238,9 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="wrapForeignKeys" hide="!ec.user.hasPermission('DATABASE_ADMIN')"><default-field title="" tooltip="For a large load: the foreign keys of the tables in the data are dropped, the data loaded on a worker, and the keys made again after it, as database jobs (DATABASE_ADMIN)">
                 <check><option key="true" text="Drop foreign keys first and create them after"/></check></default-field></field>
 
+            <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
+                <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
+
             <field name="types"><default-field tooltip="Comma Separated (from entity-facade-xml.@type)">
                 <text-line size="60"/></default-field></field>
             <field name="components"><default-field tooltip="Component Names, Comma Separated">
@@ -248,6 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field-layout>
                 <field-ref name="timeout"/>
                 <field-row-big><field-ref name="dummyFks"/><field-ref name="useTryInsert"/><field-ref name="hideNoActionFiles"/><field-ref name="wrapForeignKeys"/></field-row-big>
+                <field-ref name="confirmDemoData"/>
                 <field-accordion>
                     <field-group title="By Data Types"><field-ref name="types"/><field-ref name="components"/></field-group>
                     <field-group title="Resource Location"><field-ref name="location"/></field-group>
@@ -270,9 +289,9 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section-iterate>
 
         <!-- The check reads the stored records the data names, so it needs what load needs, all actions on this screen, though
-            it runs as the screen renders; the loader refuses the entities a load refuses, and the check does not compare a
+            it runs as the screen renders (for the mark of the user's last Check Data only); the loader refuses the entities a load refuses, and the check does not compare a
             password or encrypted field (plans/archive/Security-Review-Medium.md SEC-TLS-84). -->
-        <section name="CheckDiffSection" condition="runCheck == 'true'"><actions>
+        <section name="CheckDiffSection" condition="runCheck &amp;&amp; runCheck == ec.web?.sessionAttributes['DataLoad.check']"><actions>
             <script><![CDATA[
                 diffInfoList = []
                 if (!ec.artifactExecution.isPermitted(sri.getActiveScreenDef().getLocation(), 'AT_XML_SCREEN', 'all')) {

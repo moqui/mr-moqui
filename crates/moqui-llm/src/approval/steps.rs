@@ -261,6 +261,8 @@ fn fenced_call(call: &SimCall, label: &str) -> Result<BTreeMap<String, Value>, S
         // a user's step is refused the custom fields the call it tries would be; one of the system's own work is not
         let options = moqui_core::service::call::CallOptions {
             on_behalf: moqui_core::user::current_user_id().is_ok_and(|user| user.is_some()),
+            // the tool names the service: a stored row or a proposal, as a generic tool does
+            generic: true,
             ..Default::default()
         };
         let ran = moqui_core::service::call::sync_checked(&call.service_name, &call.parameters, &options);

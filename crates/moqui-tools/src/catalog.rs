@@ -36,8 +36,7 @@ pub mod postgres {
          pg_has_role(current_user, 'pg_signal_backend', 'MEMBER') AS pg_signal_backend";
     /// The extensions the screens use, whether the server has them and whether this database has them installed.
     pub const EXTENSIONS: &str = "SELECT name AS name, installed_version AS installed_version \
-         FROM pg_available_extensions \
-         WHERE name IN ('pg_stat_statements', 'pgstattuple', 'amcheck', 'pg_buffercache', 'pg_visibility')";
+         FROM pg_available_extensions WHERE name = 'pg_stat_statements'";
     /// The libraries the postmaster loaded at start.
     pub const PRELOAD: &str = "SELECT current_setting('shared_preload_libraries') AS libraries";
     /// Reads only when the library is loaded and the extension installed.

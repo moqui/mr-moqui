@@ -1877,6 +1877,25 @@ pub fn thread_in_transaction() -> bool {
     STACKS.with(|stacks| stacks.borrow().values().any(|frames| !frames.is_empty()))
 }
 
+/// True when a frame of any manager on this thread, active or suspended, holds a connection: one takes it at its first
+/// statement, not when it begins.
+pub fn thread_holds_connection() -> bool {
+    STACKS.with(|stacks| {
+        stacks
+            .borrow()
+            .values()
+            .flatten()
+            // one in use now is held
+            .any(|frame| frame.conn.try_borrow().map_or(true, |conn| conn.is_some()))
+    })
+}
+
+/// The time left to the transaction of this thread that ends first, of any manager, active or suspended; `None` with none.
+pub fn thread_time_remaining() -> Option<Duration> {
+    let deadline = STACKS.with(|stacks| stacks.borrow().values().flatten().map(|frame| frame.deadline).min());
+    deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+}
+
 /// True on a target without threads, or when the entered context's factory uses the inline
 /// executor. No other thread will return a connection or fire a deadline.
 pub fn single_threaded() -> bool {

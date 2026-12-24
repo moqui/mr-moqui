@@ -24,6 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
         <env name="CARGO_TERM_COLOR" value="never"/>
         <job name="lint" image="moqui-build" pool="linux" timeout-minutes="90">
             <cache key="cargo-lint-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>
+            <!-- first in each job that builds: fails when Cargo.lock does not name every dependency of the manifests, so nothing is
+                 built from a version or a source that no one committed; what is fetched is checked against its sums -->
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step run="cargo lint"/>
             <step run="cargo lint-min"/>
             <step run="scripts/check-packages.sh"/>
@@ -34,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
             <!-- libs/ is never cached, so build-js here rebuilds from the locks and fails on any difference from
                  MANIFEST.json: it is the verify-js check, done once -->
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step run="./moq build-js"/>
             <step run="./moq test-framework"/>
             <!-- the framework's entity model against each frozen release's (docs/Build-Test.md, Entity compatibility) -->
@@ -49,6 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
             <step name="Get the components" run="./moq component-get apps mr-l10n"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step run="./moq build-js"/>
             <step run="./moq test-all"/>
             <!-- the model with the add-ons against each frozen release's: the framework job does not load them -->
@@ -65,6 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step run="./moq build-js"/>
             <step run="./moq test-limits --junit test-results"/>
             <report junit="test-results/*/*.xml"/>
@@ -74,18 +80,28 @@ along with this software (see the LICENSE.md file). If not, see
             <step name="Get the components" run="./moq component-get apps mr-l10n"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step run="./moq build-js"/>
             <step run="./moq accept-all --junit test-results"/>
             <report junit="test-results/*/*.xml"/>
         </job>
         <!-- the published advisories against the crates, which change with no commit of ours: any fails the first job, on
              the night it is published; the second lists each with the day that is its patching goal and fails, to remind the
-             maintainers, when one is past it. Not on a push. The bundled programs and the git forks are in no check -->
+             maintainers, when one is past it, for the apps and the GPL helper (which it clones) too; the third fails on any
+             against the JavaScript libraries, whose registry gives no day to count from. Not on a push. The bundled
+             programs, FFmpeg among them, and the git forks are in no check -->
         <job name="advisories" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="cargo deny --features moqui-ml-helper/vulkan check advisories sources"/>
         </job>
         <job name="advisory-goals" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="./moq advisories"/>
+        </job>
+        <job name="js-advisories" image="moqui-build" pool="linux" timeout-minutes="30">
+            <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
+            <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
+            <!-- it reads the version of a library that is copied into a built file -->
+            <step run="./moq build-js"/>
+            <step run="./moq audit-js"/>
         </job>
     </pipeline>
 
@@ -101,6 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
             <cache key="release-source-${hash:.git/HEAD}" path="target/release-source"/>
             <!-- at the release's own tag, as the GPL helper's clone is (SEC-SUP-202) -->
             <step name="Get release components" run="./moq component-get --tag &quot;$MOQUI_CI_REF&quot; apps mr-l10n"/>
+            <step name="Dependencies as locked" run="cargo fetch --locked"/>
             <step name="Prepare offline sources" run="mkdir -p target/release-source &amp;&amp; ./moq source-archive target/source.tar.gz &amp;&amp; cp target/source.tar.gz target/release-source/mr-moqui-source.tar.gz"/>
             <step run="./moq build-js"/>
             <step run="./moq build --release"/>

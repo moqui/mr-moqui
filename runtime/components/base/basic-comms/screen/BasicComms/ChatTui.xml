@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="activityCursor"/>
 
     <!-- a message of plain text, as paragraphs of light HTML -->
-    <transition name="send">
+    <transition name="send" method="post">
         <actions><script><![CDATA[
             const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
             const text = String(bodyText || '').replace(/\r\n?/g, '\n').trim()
@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a rich message (plans/archive/Comms-Messaging2.md §1, ChatRichServices.send#Rich): words with reply buttons (replies, comma
         separated), or with a card title a card of the title and the words with up to 4 reply buttons -->
-    <transition name="sendRich">
+    <transition name="sendRich" method="post">
         <actions><script><![CDATA[
             const buttons = String(replies || '').split(',').map((part) => part.replace(/\s+/g, ' ').trim()).filter((part) => part)
                     .map((text) => ({type: 'reply', text}))
@@ -81,14 +81,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
     <!-- RCS only for the room (ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
-    <transition name="setRcsOnly">
+    <transition name="setRcsOnly" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '', rcsOnly: rcsOnly || null}).call()
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
     <!-- a message's failed or uncertain deliveries sent again (deliveryIds, comma separated) -->
-    <transition name="retryDelivery">
+    <transition name="retryDelivery" method="post">
         <actions><script><![CDATA[
             for (const id of String(deliveryIds || '').split(',').map((part) => part.trim()).filter((part) => part)) {
                 ec.service.sync().name('org.moqui.chat.ChatBridgeServices.retry#Delivery').parameter('chatBridgeDeliveryId', id).call()
@@ -98,19 +98,19 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
-    <transition name="markRead">
+    <transition name="markRead" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.mark#Read').parameters({chatRoomId: chatRoomId || '', eventSeq: null}).call()
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>
     </transition>
-    <transition name="markAllRead">
+    <transition name="markAllRead" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.mark#AllRead').call()
         ]]></script></actions>
         <default-response url="../Chat"/>
     </transition>
-    <transition name="join">
+    <transition name="join" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.comms.ChatScreenServices.join#ChatRoom').parameter('chatRoomId', chatRoomId || '').call()
             if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('Joined'), 'success')

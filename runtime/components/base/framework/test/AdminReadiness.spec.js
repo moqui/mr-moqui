@@ -497,7 +497,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
             clock: provider("org.moqui.chat.MeshClockServices.check#ClockReadiness", "chat.meshClock"),
             presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
             localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
-            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper")
+            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper"),
+            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan")
         }
     },
     then({
@@ -514,7 +515,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         clock,
         presenter,
         localModels,
-        media
+        media,
+        malwareScan
     }) {
         overview == 403
         instanceSetup == 403
@@ -530,6 +532,35 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         presenter == 403
         localModels == 403
         media == 403
+        malwareScan == 403
+    }
+})
+
+feature("a malware scanner that is set and does not answer is a failed check; with none set it is ready", {
+    when() {
+        const scanner = ec.factory.getTool("MalwareScanner")
+        const check = address =>
+            withConf(
+                "resource-facade/malware-scan@address",
+                address,
+                () =>
+                    as(users.reader, () =>
+                        call("org.moqui.resource.MalwareServices.check#ScannerReadiness", {providerKey: "admin.malwareScan"})
+                    ).checks[0]
+            )
+        const off = check("")
+        const up = check(scanner.start())
+        // nothing listens there
+        const down = check("127.0.0.1:1")
+        return {off, up, down}
+    },
+    then({off, up, down}) {
+        off.state == "ready" && off.message.startsWith("Off")
+        up.state == "ready" && up.message == "The scanner answers"
+        down.state == "failed"
+        down.reasonCode == "SCANNER_UNAVAILABLE"
+        // no address and no reason of the system's in what the page shows
+        !down.message.includes("127.0.0.1")
     }
 })
 
@@ -551,4 +582,38 @@ feature("telemetry readiness summarizes each configured exporter without publish
         assert.equal(telemetryCheck({local: "ready", remote: "waiting"}).state, "unavailable")
         assert.equal(telemetryCheck({local: "ready", remote: "ready"}).state, "ready")
     },
+})
+
+feature("the mails of a second factor's recovery are checked: a From address and a relay for each, and an address for the Cancel link", {
+    when() {
+        const set = fields => ["LINK", "NOTICE", "CODE", "DONE"].forEach(kind => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        })
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.recoveryMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_READINESS_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_READINESS_RELAY", webHostName: "erp.example.com"})
+        const whole = state()
+        set({webHostName: "localhost"})
+        return {loaded, whole, here: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.recoveryMail")}
+    },
+    then({loaded, whole, here, registered}) {
+        loaded == "RECOVERY_MAIL"
+        whole == "ready"
+        here == "RECOVERY_LINK"
+        registered == true
+    },
+    cleanup() {
+        for (const kind of ["LINK", "NOTICE", "CODE", "DONE"]) {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setAll({fromAddress: "", emailServerId: "SYSTEM", webHostName: ""})
+            template.update()
+        }
+    }
 })

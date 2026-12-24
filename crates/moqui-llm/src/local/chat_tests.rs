@@ -143,7 +143,7 @@ fn the_request_is_hugging_faces_messages_tools_and_options() {
         json!([
             {"role": "system", "content": "You help."},
             {"role": "user", "content": "Find the open orders"},
-            {"role": "assistant", "content": "Looking.", "tool_calls": [
+            {"role": "assistant", "content": "Looking.", "neutral_assistant": true, "tool_calls": [
                 {"id": "c1", "type": "function", "function": {"name": "search", "arguments": {"q": "orders"}}}]},
             {"role": "tool", "content": "3 orders", "tool_call_id": "c1", "name": "search"}
         ])

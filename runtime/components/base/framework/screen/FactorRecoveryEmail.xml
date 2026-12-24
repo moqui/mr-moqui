@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- hemp: framework:outline/SystemMails -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <!-- The mails of a lost second factor's recovery (org.moqui.impl.FactorRecoveryServices, docs/security/Factor-Recovery.md),
+        by kind: link (follow it to ask), started, reminder and staff (notices, each with the Cancel link), code, and used (it
+        was replaced). parameters: username, startUrl, cancelUrl, recoveryCode, usableText, expireText, whenText, waitHours,
+        linkDays. A mail says what happened, what the reader does when it was not them, and never asks for a password. -->
+    <actions><script><![CDATA[
+        const say = (text, map) => ec.resource.expand(ec.l10n.localize(text), null, map || {})
+        const account = say('Account: ${username}', {username: username ?? ''})
+        const notYou = 'If this was not you, someone knows your password: cancel it with the link below, then change your password. The link needs no sign-in.'
+        const cancel = context.cancelUrl ? {text: say('Cancel the replacement'), url: cancelUrl} : null
+        const kinds = {
+            link: () => ({
+                title: say('Replace your second factor'),
+                lines: [
+                    say('Your password was just given with a request to replace the second factor of this account, because it is lost.'),
+                    say('Follow the link to go on. A code then comes to this address after ${waitHours} hours, and your present second factor works until you use that code.', {waitHours}),
+                    say('The link works for ${linkDays} days. If this was not you, do not follow it, and change your password: someone knows it.', {linkDays})
+                ],
+                link: {text: say('Ask for the replacement'), url: startUrl}
+            }),
+            started: () => ({
+                title: say('Someone asked to replace the second factor of your account'),
+                lines: [say('A code that replaces it is sent on ${usableText}. Until then nothing changes, and a sign-in with your present second factor cancels the request.', {usableText}), say(notYou)],
+                link: cancel
+            }),
+            reminder: () => ({
+                title: say('The second factor of your account can soon be replaced'),
+                lines: [say('The code that replaces it is sent on ${usableText}.', {usableText}), say(notYou)],
+                link: cancel
+            }),
+            staff: () => ({
+                title: say('An administrator started to replace the second factor of your account'),
+                lines: [
+                    say('They say that they verified you in person, by a video call or by a call to your number. You get a code from them, and your present second factor works until you use that code.'),
+                    cancel
+                        ? say('If you did not ask for this, cancel it with the link below and tell your administrators another way. The link needs no sign-in.')
+                        : say('If you did not ask for this, tell your administrators at once, another way than by mail: they can cancel it. A sign-in with your present second factor cancels it too.')
+                ],
+                link: cancel
+            }),
+            code: () => ({
+                title: say('Your code to replace your second factor'),
+                lines: [
+                    say('Sign in with your password, choose that you lost your second factor, and enter this code. It sets up one new authenticator app and works until ${expireText}.', {expireText}),
+                    say('Nobody asks you for this code. If you did not ask for it, cancel it with the link below, then change your password.')
+                ],
+                code: recoveryCode, link: cancel
+            }),
+            used: () => ({
+                title: say('The second factor of your account was replaced'),
+                lines: [
+                    say('A new authenticator app was set up on ${whenText}. The earlier second factors and printed codes ended, and every other session of the account was signed out.', {whenText}),
+                    say('If this was not you, tell an administrator of the site at once.')
+                ]
+            })
+        }
+        const mail = kinds[kind || 'started']()
+        mail.lines.push(account)
+        context.mail = mail
+    ]]></script></actions>
+    <widgets><render-mode>
+        <text type="html"><![CDATA[
+<html><body>
+    <h3>${html(mail.title)}</h3>
+    <#list mail.lines as line><p>${html(line)}</p>
+    </#list><#if mail.code><p style="font-size:1.4em;font-family:monospace">${html(mail.code)}</p>
+    </#if><#if mail.link><p><a href="${html(mail.link.url)}">${html(mail.link.text)}</a></p></#if>
+</body></html>
+        ]]></text>
+        <text type="text"><![CDATA[
+${mail.title}
+
+<#list mail.lines as line>${line}
+
+</#list><#if mail.code>${mail.code}
+
+</#if><#if mail.link>${mail.link.text}: ${mail.link.url}</#if>
+        ]]></text>
+    </render-mode></widgets>
+</screen>

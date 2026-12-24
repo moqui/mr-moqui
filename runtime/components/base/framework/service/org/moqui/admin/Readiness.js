@@ -270,6 +270,23 @@ const instanceChecks = {
                   )
         ]
     },
+    // the mails of a lost second factor's recovery (FactorRecovery.js canMail): a server does nothing by mail that it cannot send
+    "admin.recoveryMail": () => {
+        const recovery = ec.resource.script("component://framework/service/org/moqui/impl/FactorRecovery.js")
+        const title = "Second factor recovery mail"
+        const warning = (code, message, more) => [check("admin.recoveryMail", title, "warning", code, message, more)]
+        if (!recovery.canMail())
+            return warning(
+                "RECOVERY_MAIL",
+                ec.l10n.localize("Each FACTOR_RECOVERY email template needs a From address and a mail server with an SMTP host. Until then customers cannot replace a lost second factor themselves, and nobody is told that an administrator recovers theirs.")
+            )
+        if (!recovery.ownPageUrl())
+            return warning(
+                "RECOVERY_LINK",
+                ec.l10n.localize("The mail that tells a user of a recovery has no link to cancel it, since this server knows no public address of its own. Set the FACTOR_RECOVERY_NOTICE template's web host name, or the webapp's host.")
+            )
+        return [ready("admin.recoveryMail", title, ec.l10n.localize("The mails of a second factor's recovery can be sent"))]
+    },
     "admin.reportAlertTopic": () => {
         const topic = one("moqui.security.user.NotificationTopic", {topic: "ReportAlert"})
         if (!topic)

@@ -480,6 +480,7 @@ fn send_frame(tap: &mut QueueTap, encoder: &mut OpusEncoder, speaker: &Arc<str>,
     let pcm = if loud { tone(i, 8_000.0) } else { vec![0; FRAME] };
     let data = encoder.encode(&pcm).unwrap().to_vec();
     tap.on_frame(&TapFrame {
+        at: Instant::now(),
         leg: speaker,
         kind: Kind::Audio,
         source: Source::Microphone,

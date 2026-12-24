@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="cacheName" required="true"/>
 
-    <transition name="clearCacheElement">
+    <transition name="clearCacheElement" method="post">
         <actions>
             <script><![CDATA[
                 ec.logger.info(`Clearing cache entry with key ${key} from cache ${cacheName}`)

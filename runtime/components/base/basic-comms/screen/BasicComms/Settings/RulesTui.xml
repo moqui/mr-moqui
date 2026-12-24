@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Rules" default-menu-include="false">
 
-    <transition name="setEnabled">
+    <transition name="setEnabled" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.mail.EmailClientServices.update#EmailRule').parameters({emailRuleId: emailRuleId || '',
                 enabled: enabled === 'Y' ? 'Y' : 'N'}).call()
@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="../Rules"/>
     </transition>
-    <transition name="deleteRule">
+    <transition name="deleteRule" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#EmailRule').parameter('emailRuleId', emailRuleId || '').call()
             if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize(String(unblock) === 'true' ? 'Unblocked' : 'Rule deleted'), 'success')

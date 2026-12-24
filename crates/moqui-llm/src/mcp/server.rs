@@ -631,7 +631,7 @@ pub fn server_card(base_url: &str, versions: &[String]) -> Json {
     json!({
         "$schema": CARD_SCHEMA,
         "name": "org.moqui/moqui",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": super::SHOWN_VERSION,
         "title": "Moqui",
         "description": "The apps of a Moqui server as tools: screens, search, data and the services it exposes",
         "websiteUrl": "https://www.moqui.org",

@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     <trigger>An administrator, or the user, ends an account's access.</trigger>
     <step id="tjbn7"><text>Take each kind of access on its own: sessions on every server, login keys, app passwords,
         SSH keys, desk phones, linked mesh radios, the account's other tokens, the file, invite and call links it made,
-        agents that run as the user.</text></step>
+        what was mailed or handed out for it and not used yet (reset passwords, codes, invitations), agents that run as the
+        user.</text></step>
     <step id="t2uia"><text>End it; when one kind fails, name it and end the others. Name what the account set that others
         may use and that goes on: repository mirrors and webhooks, chat bridges, shared devices of other
         accounts.</text></step>

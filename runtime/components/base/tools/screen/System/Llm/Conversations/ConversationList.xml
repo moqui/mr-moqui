@@ -18,9 +18,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Conversations" default-menu-index="1">
 
-    <transition name="conversationDetail"><default-response url="../ConversationDetail"/></transition>
-    <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
-    <transition name="userAccountDetail"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
+    <transition name="conversationDetail" method="get"><default-response url="../ConversationDetail"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../../Runs/RunDetail"/></transition>
+    <transition name="userAccountDetail" method="get"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
 
     <widgets>
         <!-- hemp: tools:outline/AgentRuns#e3e45 -->

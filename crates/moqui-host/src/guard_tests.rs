@@ -450,6 +450,9 @@ fn the_default_conf_is_off_until_there_are_trusted_proxies() {
         "/rest/sendOtp",
         "/rest/sendOtp/x",
         "/SecondFactor/verifyUserAuthcFactor",
+        "/SecondFactor/useRecoveryCode",
+        "/FactorRecovery/cancelRecovery",
+        "/rest/s1/pass/v1/sites/100/account/factorrecovery",
     ] {
         assert!(login.applies("", "POST", path, false), "{path}");
     }
@@ -858,19 +861,22 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
     );
     assert!(guard.check_load(steady, "", "/apps", &headers).is_ok());
 
-    // Probes, OTLP ingest routes (shed by IngestKey) and exempt loopback clients are never shed here.
-    for path in [
-        "/health",
-        "/metrics",
-        "/v1/traces",
-        "/v1/recovery",
-        "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
-    ] {
+    // Probes and exempt loopback clients are never shed here; the OTLP receiver's paths are when it does not take the
+    // request (`http/serve.rs` asks it first).
+    for path in ["/health", "/metrics"] {
         assert!(guard.check_load(surger, "", path, &headers).is_ok(), "{path}");
     }
     assert!(guard.check_load(loopback, "", "/apps", &headers).is_ok());
+    // A request to the OTLP receiver that shows no key known to be good is its client's.
+    #[cfg(feature = "telemetry")]
+    {
+        use crate::shed::Decision;
+        assert!(matches!(guard.client_load(surger, 0), Decision::Shed { .. }));
+        assert!(matches!(guard.client_load(steady, 0), Decision::Allow));
+        assert!(matches!(guard.client_load(loopback, 0), Decision::Allow));
+    }
     // SEC-CLU-201: the cluster's paths are its own listener's, so here they shed as any other does
-    for path in ["/cluster/cache", "/cluster/none"] {
+    for path in ["/cluster/cache", "/cluster/none", "/v1/traces"] {
         assert!(guard.check_load(surger, "", path, &headers).is_err(), "{path}");
     }
 

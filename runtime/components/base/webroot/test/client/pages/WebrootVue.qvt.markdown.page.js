@@ -107,6 +107,24 @@ test("cleaned, a heading keeps its id and a link its attributes and class, and a
     assert.ok(box.querySelector("pre.m-md-mermaid"));
 });
 
+// v5.0.0-3.2.3, with the DOMPurify the page has
+test("an id or a name in the text names nothing of the page, and a heading is found by its id", () => {
+    const out = md.render(marked, '# Intro\n\n<a id="moqui-config" name="moqui">x</a>\n\n<img name="moqui" alt="y">', {});
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    try {
+        const mine = window.moqui;
+        box.innerHTML = md.sanitize(DOMPurify, out.html);
+        assert.equal(box.querySelectorAll("a, img, h1").length, 3);
+        assert.equal(box.querySelectorAll("[name]").length, 0);
+        assert.deepEqual(Array.from(box.querySelectorAll("[id]")).map((el) => el.id), ["md-intro", "md-moqui-config", "md-moqui"]);
+        assert.ok(window.moqui === mine && document.getElementById("moqui-config") === null);
+        const scrollTo = moqui.qvt.components["m-markdown"].methods.scrollTo;
+        assert.equal(scrollTo.call({ $el: box }, out.outline[0].id), true);
+        assert.equal(scrollTo.call({ $el: box }, "md-none"), false);
+    } finally { box.remove(); }
+});
+
 test("the markdown component's template compiles and takes its props", () => {
     const comp = moqui.qvt.components["m-markdown"];
     assert.ok(comp);
@@ -212,7 +230,8 @@ test("every Autodoc diagram golden parses with the vendored Mermaid", async () =
 test("the page's #hash scrolls to its heading: by the id as rendered, or by its words from another page's link", () => {
     const methods = moqui.qvt.components["m-markdown"].methods;
     const host = document.createElement("div");
-    host.innerHTML = md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html;
+    // cleaned as the component cleans it, which gives each id its prefix
+    host.innerHTML = md.sanitize(DOMPurify, md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html);
     const scrolled = [];
     host.querySelectorAll("h1, h2").forEach((el) => { el.scrollIntoView = () => scrolled.push(el.id); });
     const vm = { $el: host, headingPrefix: "md-" };

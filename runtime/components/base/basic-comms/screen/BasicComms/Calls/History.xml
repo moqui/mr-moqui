@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="heard"/>
 
     <!-- voicemail (V2): each the owner's own, refused for anyone else by the services -->
-    <transition name="markVoicemail">
+    <transition name="markVoicemail" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.mark#VoicemailHeard').parameters({voicemailId: voicemailId || '',
                 heard: String(heard) !== 'false'}).requireNewTransaction(true).disableAuthz().call()
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder"/></default-response>
         <error-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder"/></error-response>
     </transition>
-    <transition name="deleteVoicemail">
+    <transition name="deleteVoicemail" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.delete#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder"/></default-response>
         <error-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder"/></error-response>
     </transition>
-    <transition name="restoreVoicemail">
+    <transition name="restoreVoicemail" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.restore#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call()
@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder" value="trash"/></default-response>
         <error-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder" value="trash"/></error-response>
     </transition>
-    <transition name="emptyVoicemailTrash">
+    <transition name="emptyVoicemailTrash" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.empty#VoicemailTrash').requireNewTransaction(true).disableAuthz().call() || {}
             if (!ec.message.hasError()) ec.message.addMessage(ec.resource.expand('${n} deleted for good', '', {n: out.deletedCount || 0}), 'success')
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="outcome" value="voicemail"/><parameter name="folder" value="trash"/></error-response>
     </transition>
 
-    <transition name="newCall">
+    <transition name="newCall" method="post">
         <actions><script><![CDATA[
             const list = calleeUserIdList ? (Array.isArray(calleeUserIdList) ? calleeUserIdList : String(calleeUserIdList).split(',')) : []
             const out = ec.service.sync().name('org.moqui.call.CallServices.start#Call').parameters({calleeUserIdList: list,
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a phone number, through a SIP trunk (V1): from one of the user's numbers -->
-    <transition name="callNumber">
+    <transition name="callNumber" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.place#PhoneCall').parameters({phoneNumber: phoneNumber || '',
                 fromNumber: fromNumber || null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -96,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- C4-SMS: the room of the pair (one of my numbers, theirs), with its texts and calls -->
-    <transition name="textNumber">
+    <transition name="textNumber" method="post">
         <actions><script><![CDATA[
             // the form's fields are textTo and textFrom: toNumber is a name the script runtime has already
             const out = ec.service.sync().name('org.moqui.call.SmsServices.open#PairRoom').parameters({toNumber: textTo || '',
@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the same people again, or the room's call for a room's call -->
-    <transition name="callBack">
+    <transition name="callBack" method="post">
         <actions><script><![CDATA[
             const room = chatRoomId && String(isRoomCall) === 'true' ? chatRoomId : null
             // an end-to-end encrypted call (W8) is called back encrypted, never as a plain call
@@ -122,7 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a call link: its address once, in the message -->
-    <transition name="createLink">
+    <transition name="createLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.create#CallLink').parameters({name: name || '',
                 wikiPageId: typeof wikiPageId !== 'undefined' ? wikiPageId || null : null,
@@ -135,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="openLink">
+    <transition name="openLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.open#CallLink').parameter('callLinkId', callLinkId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -145,7 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="revokeLink">
+    <transition name="revokeLink" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.revoke#CallLink').parameter('callLinkId', callLinkId || '')
                 .requireNewTransaction(true).disableAuthz().call()
@@ -154,21 +154,21 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="answer">
+    <transition name="answer" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.answer#Call').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()
         ]]></script></actions>
         <default-response url="../Call"><parameter name="callSessionId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="decline">
+    <transition name="decline" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.decline#Call').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()
         ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term, purpose:'call'}" out-map="found"/>
             <script>ec.web.sendJsonResponse(Array.from(found.userList || []).filter((user) =&gt; user.value !== ec.user.userId).map((user) =&gt; ({value: user.value, label: user.label})))</script>

@@ -52,6 +52,7 @@ use super::{
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
+use crate::resource::malware;
 
 pub(super) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -339,7 +340,7 @@ pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &Web
     let Some(adapter) = adapter_of(factory, &facade, &info) else {
         return WebhookResponse::not_signed();
     };
-    if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+    if super::is_stopped(factory, &facade, &row) {
         let verified = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.verify_webhook(&info, request)));
         return match verified {
             Ok(None) => WebhookResponse::text(503, "the bridge is disabled"),
@@ -736,8 +737,8 @@ fn adjust_media(
 /// [`fetch_media`](super::ChatBridgeAdapter::fetch_media), at most `maxBytes`) and keep it as a `ChatAttachment` of room
 /// `chatRoomId` with no uploader and no event yet, at `chat@attachment-root`/(room)/(attachment)/(name). The fetch is made
 /// outside a transaction (the service has none), and what it brought kept in one of its own. Out: chatAttachmentId,
-/// fileName, contentType, fileSize; or `error` (and no chatAttachmentId) when the file cannot be fetched, which is not an
-/// error of the call, so the message goes on without it.
+/// fileName, contentType, fileSize; or `error` (and no chatAttachmentId) when the file cannot be fetched or the malware
+/// scan refuses it, which is not an error of the call, so the message goes on without it.
 fn store_bridge_media(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -792,6 +793,16 @@ fn store_bridge_media(
             .or(fetched.content_type.as_deref()),
     );
     let file_name = safe_name(param(parameters, "fileName").as_deref(), &content_type);
+    let place = format!("room {room}");
+    let bridge = format!("chat bridge {bridge_id}");
+    let file = malware::Incoming {
+        name: &file_name,
+        place: &place,
+        giver: malware::Giver::Stranger(&bridge),
+    };
+    if let Err(refused) = malware::take(&file, fetched.bytes.len() as u64, &mut fetched.bytes.as_slice()) {
+        return not_kept(refused.message());
+    }
     super::force_new(facade, "moqui.chat.ChatAttachment", || {
         keep_media(
             &factory,
@@ -802,6 +813,10 @@ fn store_bridge_media(
             day_left,
         )
     })
+}
+
+fn not_kept(why: &str) -> Result<BTreeMap<String, Value>, LibError> {
+    Ok(BTreeMap::from([("error".to_string(), Value::string(why))]))
 }
 
 fn not_fetched(error: String) -> Result<BTreeMap<String, Value>, LibError> {
@@ -963,7 +978,7 @@ fn send_bridge_direct(
             Some("Unknown chat bridge".to_string()),
         );
     };
-    if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+    if super::is_stopped(&factory, facade, &row) {
         return answer(
             "failed",
             None,

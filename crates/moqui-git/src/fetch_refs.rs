@@ -215,6 +215,9 @@ impl GitProvider {
                 received
                     .check_closure(&HashSet::new())
                     .map_err(|err| Error::new(format!("fetching from {shown}: {}", err.message())))?;
+                received
+                    .scan(&format!("git fetch from {shown} into {repository_id}"))
+                    .map_err(|err| Error::new(format!("fetching from {shown}: {}", err.message())))?;
                 if checked {
                     if let Some(foreign) = self.foreign_in_pack(&repo, received)? {
                         tracing::warn!(

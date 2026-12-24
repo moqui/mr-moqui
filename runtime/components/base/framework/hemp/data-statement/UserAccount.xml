@@ -39,6 +39,12 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="designs" ref="story/SignIn#alcwy"/>
         <link type="implements" artifact="entity:moqui.security.UserAuthcFactor"/>
     </statement>
+    <statement id="d7frr">
+        <text>User Account can have recoveries of a lost second factor, one open at a time, each with who asked for it, how
+            the person was verified and how it ended.</text>
+        <link type="designs" ref="story/SignIn#ax6sv"/>
+        <link type="implements" artifact="entity:moqui.security.FactorRecovery"/>
+    </statement>
     <statement id="dzogs">
         <text>User Account can have keys, each with what it is for, its scope and its end.</text>
         <link type="designs" ref="story/SignIn#aph84"/>

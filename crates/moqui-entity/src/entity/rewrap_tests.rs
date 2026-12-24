@@ -24,7 +24,7 @@ use super::{
 };
 use crate::entity::crypto::{encrypt, CryptConfig};
 use crate::entity::exec::{execute_tx, query_tx};
-use crate::entity::field_rw::DECRYPT_FAILED;
+use crate::entity::field_rw::decrypt_failed;
 use crate::entity::EntityFacade;
 
 const SECRET: &str = "moqui.test.TestSecret";
@@ -129,7 +129,7 @@ fn an_old_format_value_in_an_entity_marked_v2_only_is_refused() {
     put_java_row(&facade, "R1", "one");
     assert_eq!(read(&facade, "R1").as_deref(), Some("one"), "read before the mark");
     marks.mark_v2_only(SECRET).unwrap();
-    assert_eq!(read(&facade, "R1").as_deref(), Some(DECRYPT_FAILED));
+    assert_eq!(read(&facade, "R1").as_deref(), Some(decrypt_failed()));
     let tx = facade.transactions_for(SECRET).unwrap();
     execute_tx(
         &tx,
@@ -138,7 +138,7 @@ fn an_old_format_value_in_an_entity_marked_v2_only_is_refused() {
     )
     .unwrap();
     facade.set_crypt_read_plain(true);
-    assert_eq!(read(&facade, "R1").as_deref(), Some(DECRYPT_FAILED));
+    assert_eq!(read(&facade, "R1").as_deref(), Some(decrypt_failed()));
     let report = rewrap_entity(&facade, SECRET).unwrap();
     assert_eq!((report.rewrapped, report.skipped), (0, 1));
     assert_eq!(stored(&facade, "R1"), "planted plaintext");
@@ -281,11 +281,11 @@ fn a_java_value_is_refused_by_default_and_kept_until_a_migration_reads_it() {
     current.update(&facade).unwrap();
 
     for (id, was, _) in &forms {
-        assert_eq!(read(&facade, id).as_deref(), Some(DECRYPT_FAILED), "{id}");
+        assert_eq!(read(&facade, id).as_deref(), Some(decrypt_failed()), "{id}");
         // the placeholder written back: nothing changed, so an update writes nothing; put in another row it is refused
         let mut back = facade.make_value(SECRET).unwrap();
         back.set("fooId", Value::string(*id));
-        back.set("secretText", Value::string(DECRYPT_FAILED));
+        back.set("secretText", Value::string(decrypt_failed()));
         back.update(&facade).unwrap();
         assert_eq!(&stored(&facade, id), was, "{id}");
         back.set("fooId", Value::string("V1"));

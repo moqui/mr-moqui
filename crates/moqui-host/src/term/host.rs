@@ -436,7 +436,14 @@ pub(crate) fn run_as_for(factory: &ExecutionContextFactory, username: &str) -> R
             .values()
             .first()
             .and_then(|row| row.get("osUsername").map(moqui_lib::object::to_plain_string))
-            .filter(|account| !account.is_empty())
+            .filter(|account| {
+                // the rule of the service that writes the row, asked of the row too
+                let good = super::accounts::os_account_ok(account);
+                if !good {
+                    tracing::error!("terminal: the OS account of {username} is not one a host session may run as");
+                }
+                good
+            })
     });
     account
         .map(|account| Some(RunAs::of(factory, account)))

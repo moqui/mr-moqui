@@ -18,10 +18,10 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Usage" default-menu-index="3">
 
-    <transition name="rollupUsage"><service-call name="org.moqui.agent.AgentAdminServices.rollup#LlmUsage"/>
+    <transition name="rollupUsage" method="post"><service-call name="org.moqui.agent.AgentAdminServices.rollup#LlmUsage"/>
         <default-response url="."/></transition>
-    <transition name="callList"><default-response url="../Calls/CallList"/></transition>
-    <transition name="userAccountDetail"><default-response url="../../Security/UserAccount/UserAccountDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../Calls/CallList"/></transition>
+    <transition name="userAccountDetail" method="get"><default-response url="../../Security/UserAccount/UserAccountDetail"/></transition>
 
     <actions>
         <entity-find entity-name="moqui.llm.LlmUsageSummary" list="summaryList">

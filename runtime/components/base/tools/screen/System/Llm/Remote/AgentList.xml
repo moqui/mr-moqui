@@ -17,8 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Remote Agents" default-menu-index="1">
 
-    <transition name="agentDetail"><default-response url="../AgentDetail"/></transition>
-    <transition name="createAgent"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
+    <transition name="agentDetail" method="get"><default-response url="../AgentDetail"/></transition>
+    <transition name="createAgent" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
         <default-response url="../AgentDetail" parameter-map="{remoteId:remoteId}"/>
         <error-response url="."/></transition>
 

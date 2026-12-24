@@ -185,14 +185,15 @@ or was told. A `prompt_cache_key` or `user` keeps a proxy's end users in namespa
 without one they share the namespace, never a conversation's cache.
 
 **Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
-16 deep (as are a call's arguments sent back), with no object of more than 64 required properties (the most the
-grammar holds) and at most 500,000 parts in its grammar, 4 stop strings of at most 256 characters; each is a 400 `invalid_request_error` naming the parameter. A
+16 deep (as are a call's arguments sent back, whose JSON counts in the prompt text), with no object of more than 64
+required properties (the most the grammar holds) and at most 500,000 parts in its grammar, 4 stop strings of at most
+256 characters; each is a 400 `invalid_request_error` naming the parameter. A
 prompt over the model's context is 400 `context_length_exceeded`.
 
 **Special tokens.** The chat script makes an added token's text (`<|im_end|>`, Qwen's `<tool_call>`, `<think>`) in
 the messages ordinary text, so it is never read as the token: in system, user and tool messages, in the tools' names,
-descriptions and schemas and in call arguments, as for every caller, and for the gateway in the assistant's messages
-too (`neutral_assistant`), since its caller writes them.
+descriptions and schemas and in call arguments, as for every caller, and for the gateway in all of the assistant's
+messages too (`neutral_assistant`), since its caller writes them.
 
 **The answer** is the facade's events in the API's shape: Chat Completions' `chat.completion` (`message.content`,
 `tool_calls` with JSON-text `arguments`, `finish_reason`, `usage`) or its `chat.completion.chunk` stream (the role

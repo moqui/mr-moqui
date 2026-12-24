@@ -295,6 +295,18 @@ pub struct DirectSend {
     pub timeout: Duration,
 }
 
+/// What a message's own packet carries that tells it from its sender's other messages, the same each time the packet is
+/// heard. What is made here at each reception (the time it was heard) never is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacketMark {
+    /// The sender's own time, in the message's `sent_at`: it gives the order of the sender's messages too (MeshCore).
+    SenderTime,
+    /// The sender's id for the packet, which says nothing of its order (Meshtastic). `sent_at` is when it was heard.
+    Id(u32),
+    /// Nothing. `sent_at` is when it was heard.
+    None,
+}
+
 /// Something that happened on the mesh or the link.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeshEvent {
@@ -314,7 +326,9 @@ pub enum MeshEvent {
         /// message: the key it was decrypted with). MeshCore leaves it `None`: its radios authenticate the sender and
         /// name it by a prefix, which its `resolve_sender` resolves among the radio's contacts.
         sender_key: Option<NodeKey>,
+        /// The sender's time where `mark` is [`PacketMark::SenderTime`], else when it was heard.
         sent_at: u32,
+        mark: PacketMark,
         text: String,
         hops: Option<u8>,
         snr: Option<f32>,
@@ -335,7 +349,9 @@ pub enum MeshEvent {
     Channel {
         channel: ChannelRef,
         from: Option<NodeKey>,
+        /// As a direct message's.
         sent_at: u32,
+        mark: PacketMark,
         text: String,
         hops: Option<u8>,
         snr: Option<f32>,

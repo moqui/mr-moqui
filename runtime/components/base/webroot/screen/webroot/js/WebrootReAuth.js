@@ -8,26 +8,32 @@
  *
  * - check(): Promise<{recent, method, secondFactor, authFlowId, authFlowList}>.
  * - confirm(): asks for the password, then the code of the second factor when the account has one (offering to send it to
- *   an email or phone factor), in Quasar dialogs. Resolves when the server took them; rejects {reasonCode: 'cancelled'}
+ *   an email or phone factor), in Quasar dialogs, or the page's own dialog element where there is no Quasar (the html
+ *   render mode). Resolves when the server took them; rejects {reasonCode: 'cancelled'}
  *   when the user cancels. An account without a password goes to a fresh sign-in at its identity provider
  *   (a POST of /sso/reauth with the session token), which comes back to this page: the promise does not resolve, and the user does the
  *   action again there.
- * - ensure(): check(), then confirm() when the sign-in is not recent.
+ * - ensure(): check(), then confirm() when the sign-in is not recent, or will not be in a minute: what follows may not
+ *   reach the server at once.
  * - retry(fn): fn(); when it is refused with reauthRequired, confirm() and fn() once more.
  */
 (function (root) {
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
-    const t = (text) => moqui.t(text);
+    const t = (text) => (moqui.t ? moqui.t(text) : text);
+    // the html render mode keeps the session's token in the page's head
+    const sessionToken = () => moqui.sessionToken || (root.document.querySelector("meta[name=moquiSessionToken]") || {}).content || "";
     const BASE = "/ReAuth/";
     const TRIES = 5;
+    const ROOM_SECONDS = 60;
+    const MAX_AGE_SECONDS = 300;
 
     function request(name, body) {
         const headers = { Accept: "application/json" };
         const init = { method: body ? "POST" : "GET", headers, credentials: "same-origin" };
         if (body) {
             headers["Content-Type"] = "application/json";
-            if (moqui.sessionToken) headers["X-CSRF-Token"] = moqui.sessionToken;
+            if (sessionToken()) headers["X-CSRF-Token"] = sessionToken();
             init.body = JSON.stringify(body);
         }
         return root.fetch(BASE + name, init).then((response) => {
@@ -40,10 +46,59 @@
         });
     }
 
+    /** The dialogs below without Quasar: a dialog element with a prompt or a choice, OK and Cancel. */
+    function nativeDialog(options) {
+        const doc = root.document;
+        const add = (parent, tag, attrs, text) => {
+            const node = doc.createElement(tag);
+            Object.keys(attrs || {}).forEach((name) => node.setAttribute(name, attrs[name]));
+            if (text) node.textContent = text;
+            parent.appendChild(node);
+            return node;
+        };
+        return new Promise((resolve, reject) => {
+            const box = add(doc.body, "dialog", { "aria-label": options.title });
+            add(add(box, "header"), "h4", null, options.title);
+            const form = add(add(box, "div", { class: "body" }), "form", { method: "dialog" });
+            add(form, "p", null, options.message);
+            let value = () => null;
+            if (options.prompt) {
+                const input = add(form, "input", { type: options.prompt.type, name: "reauth", required: "", "aria-label": options.message,
+                    autocomplete: options.prompt.type === "password" ? "current-password" : "one-time-code" });
+                value = () => input.value;
+            } else if (options.options) {
+                options.options.items.forEach((item) => {
+                    const radio = add(add(form, "p"), "label");
+                    const input = add(radio, "input", { type: "radio", name: "reauth", value: item.value });
+                    input.checked = item.value === options.options.model;
+                    radio.appendChild(doc.createTextNode(" " + item.label));
+                });
+                value = () => (form.querySelector("input:checked") || {}).value || "";
+            }
+            const buttons = add(form, "p");
+            add(buttons, "button", { type: "submit", "data-btn": "primary" }, options.ok.label);
+            const cancel = add(buttons, "button", { type: "button" }, t("Cancel"));
+            cancel.addEventListener("click", () => box.close());
+            let sent = false;
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                sent = true;
+                box.close();
+            });
+            box.addEventListener("close", () => {
+                const given = value();
+                box.remove();
+                if (sent) resolve(given);
+                else reject({ reasonCode: "cancelled" });
+            });
+            box.showModal();
+        });
+    }
+
     function dialog(options) {
         const vm = moqui.webrootVue;
         const open = vm && vm.$q && vm.$q.dialog ? (o) => vm.$q.dialog(o) : root.Quasar && root.Quasar.Dialog ? (o) => root.Quasar.Dialog.create(o) : null;
-        if (!open) return Promise.reject({ reasonCode: "noDialog", errors: t("Sign in again to do this") });
+        if (!open) return nativeDialog(options);
         return new Promise((resolve, reject) => {
             open(Object.assign({ persistent: true, cancel: { label: t("Cancel"), flat: true, noCaps: true } }, options))
                 .onOk((value) => resolve(value)).onCancel(() => reject({ reasonCode: "cancelled" }));
@@ -87,7 +142,7 @@
             const form = root.document.createElement("form");
             form.method = "post";
             form.action = "/sso/reauth";
-            for (const [name, value] of [["authFlowId", flow.authFlowId], ["returnTo", back], ["moquiSessionToken", moqui.sessionToken || ""]]) {
+            for (const [name, value] of [["authFlowId", flow.authFlowId], ["returnTo", back], ["moquiSessionToken", sessionToken()]]) {
                 const input = root.document.createElement("input");
                 input.type = "hidden";
                 input.name = name;
@@ -142,7 +197,7 @@
 
     async function ensure() {
         const info = await check();
-        if (info.recent) return true;
+        if (info.recent && Number(info.authAgeSeconds) <= MAX_AGE_SECONDS - ROOM_SECONDS) return true;
         return confirm(info);
     }
 

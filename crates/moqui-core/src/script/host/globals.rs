@@ -109,6 +109,8 @@ const GLOBALS_JS: &str = concat!(
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
         assertCanonicalForm: hidden.assertCanonicalForm,
+        assertJobChange: hidden.assertJobChange,
+        jobAsksRecentAuth: hidden.jobAsksRecentAuth,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -632,6 +634,20 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_canonical_form
         ),
+        method!(
+            "UserSecurityChecks",
+            "assertJobChange",
+            [OptValue, OptValue, OptValue, OptValue],
+            None,
+            assert_job_change
+        ),
+        method!(
+            "UserSecurityChecks",
+            "jobAsksRecentAuth",
+            [OptValue],
+            None,
+            job_asks_recent_auth
+        ),
     ]],
 };
 
@@ -716,6 +732,29 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
     crate::service::assert_sealed_group_membership(&super::entity_facade()?, &id_text(call, 0), ends_sooner)
         .map_err(lib)?;
     Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `SnapshotImportJob*` rules'
+/// check (`Security.eecas.xml`) of a write of a service job, or with a parameter's name of that parameter: a person is asked
+/// for a recent sign-in when the job imports a data snapshot, before the write or with it.
+fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (name, value) = (id_text(call, 2), id_text(call, 3));
+    let parameter = (!name.is_empty()).then_some((name.as_str(), value.as_str()));
+    crate::service::assert_job_change(
+        &super::entity_facade()?,
+        &id_text(call, 0),
+        &id_text(call, 1),
+        parameter,
+    )
+    .map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.jobAsksRecentAuth(jobName)`: whether a person who starts or changes the job is asked for a recent
+/// sign-in, for a page that asks before it sends.
+fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asks = crate::service::job_asks(&super::entity_facade()?, &id_text(call, 0), "", None).map_err(lib)?;
+    Ok(Ret::from(asks))
 }
 
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.
@@ -832,13 +871,15 @@ fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
-/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
-/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access`,
+/// `privileged_member` and `factor_recovery`. Another kind is refused, so a script cannot make the alerts of the server's
+/// own events.
 fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let event = id_text(call, 0);
     if ![
         crate::security_events::REVOKE_ALL,
         crate::security_events::PRIVILEGED_MEMBER,
+        crate::security_events::FACTOR_RECOVERY,
     ]
     .contains(&event.as_str())
     {
@@ -1242,7 +1283,8 @@ fn linear_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(String
 /// `pattern` compiled by the Rust `regex` crate, whose matching takes time linear in the text: no back-references or
 /// look-around, so a pattern a user writes (a forum's content rule, SEC-PFS-90) cannot backtrack for as long as the
 /// request lasts. Kept compiled in a bounded cache ([`LINEAR_CACHE_MAX`]). An error for a pattern over
-/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile.
+/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile. `\<` and `\>` are the characters `<` and `>`, as in a
+/// script's `RegExp` ([`plain_angles`]).
 fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostError> {
     if pattern.chars().count() > LINEAR_PATTERN_MAX {
         return Err(HostError::message(format!(
@@ -1253,7 +1295,7 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     if let Some(found) = moqui_lib::sync::lock(linear_cache()).get(&key) {
         return Ok(found.clone());
     }
-    let compiled = regex::RegexBuilder::new(pattern)
+    let compiled = regex::RegexBuilder::new(&plain_angles(pattern))
         .case_insensitive(ignore_case)
         .size_limit(1 << 20)
         .build()
@@ -1264,6 +1306,24 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     }
     cache.insert(key, compiled.clone());
     Ok(compiled)
+}
+
+/// `pattern` with each `\<` and `\>` as the plain character. The `regex` crate reads the two as the start and the end of a
+/// word, so a pattern written for a `RegExp` (a mail rule's `List-Id: \<news`) would match other text with no error.
+fn plain_angles(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match (ch, chars.clone().next()) {
+            ('\\', Some('<' | '>')) => {}
+            ('\\', Some(escaped)) => {
+                out.extend([ch, escaped]);
+                chars.next();
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// `StringUtilities.regexTest(pattern, text, ignoreCase)`: whether `text` has a match of `pattern`, in linear time

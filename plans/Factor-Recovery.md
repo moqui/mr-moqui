@@ -1,6 +1,7 @@
 # Recovering a lost second factor
 
-Status 2026-12-23: design approved as written; not built. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
+Status 2026-12-23: design approved as written, and built: the guide is
+[docs/security/Factor-Recovery](../docs/security/Factor-Recovery.md), and [As built](#as-built) has where it differs. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
 SEC-BOS-145 ([proofs](../docs/security/proofs/V6-Authentication.md), [Remaining-Work](Remaining-Work.md)).
 
 ## The problem
@@ -65,11 +66,31 @@ Proofs under 6.4.4, black-box: the code without the password is refused, and the
 once; the PASS code is refused before the wait ends; the old factor's sign-in cancels it. In-process: no code is stored
 in clear, and a sealed account needs a second administrator.
 
-## Decisions for the owner
-
-1. The customer wai## The owner's decisions (2026-12-23)
+## The owner's decisions (2026-12-23)
 
 1. A customer waits 72 hours.
 2. An account with sealed permissions needs a second administrator. Where an instance has only one, `moqui operator`
    approves.
 3. PASS customers may start a recovery themselves; it is on by default.
+
+## As built
+
+Where the design left a choice or did not work as written, the safer way was taken (2026-12-23):
+
+- **The old factors end when the new one gave its first code**, in one transaction, not when the recovery's code is entered. An
+  enrolment left half done never leaves the account with its password alone. The enrolment lasts 30 minutes, in the session that
+  gave the code.
+- **A second administrator** also approves for a member of a privileged group, not only for a holder of a sealed permission. A
+  request waits three days for it. Who asked shows the code; who approved does not. Access that ended in the last 30 days, or
+  begins later, counts, and access given after the approval needs another.
+- **`moqui operator` approves, or starts a recovery, only where no administrator could**: an instance's only administrator who loses
+  their own factor has nobody else to ask. No job, script or request can do it in its place.
+- **An account in any user group**, now, in the last 30 days or from a later date, is an administrator's to recover, whether or not
+  it opens BOSS.
+- **A code makes one new factor**, and is not spent by being entered: the password and the code open the setting up again, with
+  another secret, for as long as the code is good.
+- **No mail, no offer:** a site offers a customer's recovery only where all four of its mails can be sent.
+- **A changed address or password cancels** an administrator's recovery too.
+- **No other way:** an administrator neither ends nor adds a factor of an account whose sign-in asks for one.
+- **On web pages only.** The terminal's sign-in dialog, `ssh`, `/rest/login` and the client apps' own sign-in forms do not take a
+  recovery's code; the person uses the sign-in page of the server or the site.

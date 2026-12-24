@@ -547,6 +547,12 @@ function countSent(counterKeys, day, delta) {
   for (const counterKey of counterKeys) countersApi.sms(counterKey, day, delta)
 }
 
+/** Change the day's counts of counters (countersOf) by delta, their locks taken first, as checkSend does. */
+function countLocked(counters, day, delta) {
+  countSent(counters.locks, day, 0)
+  countSent(counters.keys, day, delta)
+}
+
 /** The number in E.164 of a counted text's fromNumber, for its promotional count; null when it is not promotional. */
 function promoNumber(p) {
   return isTrue(p.isPromotional) && !blank(p.fromNumber) ? voice('toE164', { phoneNumber: p.fromNumber }).number || null : null
@@ -554,13 +560,13 @@ function promoNumber(p) {
 
 /** Internal: a text went to the provider (taken, or not known): it counts for the sender's day (a user's, and all users'; or the system's), and a promotional one for its number's. */
 function noteSent(p) {
-  countSent(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional)).keys, today(), 1)
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional)), today(), 1)
   return {}
 }
 
 /** Internal: a text check#SmsSend reserved (counted) on counterDay did not reach the provider: it no longer counts. */
 function releaseSend(p) {
-  countSent(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId).keys,
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId),
     blank(p.counterDay) ? today() : String(p.counterDay), -1)
   return {}
 }

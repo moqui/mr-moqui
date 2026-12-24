@@ -44,6 +44,9 @@ pub(crate) mod receive;
 #[cfg(test)]
 mod repository_tests;
 pub(crate) mod review;
+pub(crate) mod scan;
+#[cfg(test)]
+mod scan_tests;
 pub(crate) mod smart_http;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -70,9 +73,10 @@ pub(crate) fn io_error(err: std::io::Error) -> Error {
     Error::new(format!("git connection: {err}"))
 }
 
-/// The `agent` capability: no spaces.
+/// The `agent` capability and the `User-Agent` of a push: the program's name alone, which is all a client logs of it. No
+/// version, since anyone who can reach a repository reads it (OWASP ASVS 13.4.6).
 pub(crate) fn agent() -> String {
-    format!("moqui/{}", env!("CARGO_PKG_VERSION"))
+    "moqui".to_string()
 }
 
 /// A ref name without `refs/heads/` or `refs/tags/`.
@@ -1349,6 +1353,13 @@ impl Session<'_> {
                         }
                     }
                 }
+            }
+        }
+        // the files the push brings, scanned for malware before a lock is taken or anybody can read one
+        if let Some(received) = quarantine.as_ref().filter(|_| results.iter().any(Result::is_ok)) {
+            if let Err(err) = received.scan(&format!("git push to {}", definition.id)) {
+                receive::message(out, &request, err.message())?;
+                results.fill(Err("a file was refused by the check for malware".into()));
             }
         }
         let for_review = |index: usize| request.commands[index].name.starts_with(crate::reach::REVIEW_REFS);

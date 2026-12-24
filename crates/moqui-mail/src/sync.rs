@@ -32,7 +32,8 @@
 //!    them on a first sync, a flag scan, or an expunge found by count). The bodies are fetched by count and by bytes,
 //!    from the sizes the header fetch read, a large message alone; a message whose store keeps failing is read again
 //!    in at most [`STORE_TRIES`] sessions, counted on the folder row (`storeFailUid`, `storeFailCount`), then skipped,
-//!    logged and reported in the account's `lastSyncError`.
+//!    logged and reported in the account's `lastSyncError`; one with a file the malware scanner is not done with in its
+//!    time is counted there too, and stored in the third session with a note for the file ([`super::scan`]).
 //! 4. A message is stored once: one already kept under its folder and UID is not fetched again; one whose
 //!    Message-ID is a row that left another folder in this session is that row, moved (its links and labels kept);
 //!    one whose Message-ID is a local copy waiting for its UID (a sent copy, a move made without UIDPLUS) is that
@@ -67,6 +68,7 @@ use super::inbound::{
     connect_tcp, folder_kind, is_loopback, name_attribute, plain_allowed, plain_refused, run_stored_ecas, stamp_millis,
     use_tls, wrap_tls, Net, Pop3, StoreSettings, StoredMessage,
 };
+use super::scan::NotYet;
 use super::store::{self, parse_message, update_fields, Placement, MESSAGE, MESSAGE_REMOTE, REMOTE};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
@@ -620,6 +622,8 @@ fn sign_in(client: imap::Client<Net>, server: &ServerInfo) -> Result<imap::Sessi
             .authenticate("XOAUTH2", &authenticator)
             .map_err(|(err, _)| classify_login(&err, &server.host));
     }
+    // not a refused sign-in: the account is tried again as after any other failure to connect
+    super::inbound::password_opened(&server.password, &server.host).map_err(SyncFailure::Connect)?;
     client
         .login(&server.user, &server.password)
         .map_err(|(err, _)| classify_login(&err, &server.host))
@@ -1061,6 +1065,13 @@ impl Lease {
                 Ok(())
             }
         }
+    }
+
+    /// The time a session with this lease has for the malware scans. [`Self::keep`] is called between two messages.
+    fn scan_time(&self) -> super::scan::Time {
+        super::scan::Time::of(std::time::Duration::from_millis(
+            self.millis.try_into().unwrap_or_default(),
+        ))
     }
 
     /// Clear the lock only if this session still holds it.
@@ -1541,6 +1552,7 @@ struct Session<'a> {
     /// New UIDs whose Message-ID is a row of another folder that has not left it (yet).
     pending: Vec<PendingCopy>,
     new_inbox_ids: Vec<String>,
+    scan_time: super::scan::Time,
     /// SEARCH SINCE date, and its epoch milliseconds.
     window: Option<(String, i64)>,
     batch: usize,
@@ -1622,6 +1634,11 @@ fn imap_date(millis: i64) -> String {
 }
 
 impl<'a> Session<'a> {
+    /// A message without the files the malware scan refuses ([`super::scan::in_session`]).
+    fn scanned<'r>(&self, raw: &'r [u8], before: u32) -> Result<std::borrow::Cow<'r, [u8]>, NotYet> {
+        super::scan::in_session(raw, &self.account.id, before, &self.scan_time).map(|taken| taken.raw)
+    }
+
     fn new(facade: &'a EntityFacade, account: &'a AccountInfo, lease: &'a Lease) -> Self {
         let window = account.window_days.map(|days| {
             let start = now_millis() - days * 86_400_000;
@@ -1638,6 +1655,7 @@ impl<'a> Session<'a> {
             vanished_by_mid: HashMap::new(),
             pending: Vec::new(),
             new_inbox_ids: Vec::new(),
+            scan_time: lease.scan_time(),
             window,
             batch: usize::try_from(property_number("sync-batch", 500)).unwrap_or(500),
             flag_scan_millis: property_number("flag-scan", 15) * 60_000,
@@ -2540,8 +2558,10 @@ fn sync_folder(
     // a message larger than this, by the size the server gives, is skipped: its answer would pass the connection's
     // limit (`inbound::Net`) and fail every session
     let max_message = super::inbound::max_message();
-    // the first UID not fetched because the account reached its quota (SEC-MAIL-93)
+    // the first UID not taken because the account reached its quota (SEC-MAIL-93) or the malware scanner does not answer
     let mut stopped: Option<u32> = None;
+    // the first UID passed over because the session has no more time to scan
+    let mut passed: Option<u32> = None;
     for chunk in wanted.chunks(HEADER_CHUNK) {
         if stopped.is_some() {
             break;
@@ -2602,7 +2622,7 @@ fn sync_folder(
             }
         }
         let sizes: Vec<Option<i64>> = to_fetch.iter().map(|item| item.3).collect();
-        for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
+        'batches: for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
             let batch = &to_fetch[range];
             // the server stopping ends the session here, before it writes more (SEC-MAIL-93)
             stop_if_stopping(&session.account.id)?;
@@ -2631,7 +2651,40 @@ fn sync_folder(
                     report.skipped_messages += 1;
                     continue;
                 };
-                match store_new(session, folder, *uid, raw, flags, *internal, *size, keywords) {
+                let tries = match known_failure {
+                    Some((known, count)) if known == *uid => count.saturating_add(1),
+                    _ => 1,
+                };
+                let scanned = session.scanned(raw, tries - 1);
+                session.lease.keep(session.facade)?;
+                let raw = match scanned {
+                    Ok(raw) => raw,
+                    // not a failure of this message, so not counted as one: the next session starts from it
+                    Err(NotYet::NoScanner(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        stopped = Some(*uid);
+                        break 'batches;
+                    }
+                    // one of this message alone, and the next ones are read
+                    Err(NotYet::Outlasted(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        report.skipped_messages += 1;
+                        if failed.as_ref().is_none_or(|(lowest, _, _)| *uid < *lowest) {
+                            // counted now: a session with many of them may not come to its end
+                            let fields = store_failure_fields(*uid, tries, &text);
+                            force_new(session.facade, || update_folder(session.facade, &folder.id, &fields))?;
+                            failed = Some((*uid, tries, text));
+                        }
+                        continue;
+                    }
+                    Err(NotYet::NoTime(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        report.skipped_messages += 1;
+                        passed = Some(passed.map_or(*uid, |lowest| lowest.min(*uid)));
+                        continue;
+                    }
+                };
+                match store_new(session, folder, *uid, &raw, flags, *internal, *size, keywords) {
                     Ok(id) => {
                         report.new_count += 1;
                         progress.fetched_one();
@@ -2641,7 +2694,7 @@ fn sync_folder(
                                 run_stored_ecas(
                                     session.facade,
                                     &StoredMessage {
-                                        raw,
+                                        raw: &raw,
                                         server_id: session
                                             .account
                                             .server
@@ -2672,10 +2725,6 @@ fn sync_folder(
                     }
                     Err(StoreFailure::Write(text)) => {
                         report.skipped_messages += 1;
-                        let tries = match known_failure {
-                            Some((known, count)) if known == *uid => count.saturating_add(1),
-                            _ => 1,
-                        };
                         if tries >= STORE_TRIES {
                             tracing::error!(
                                 account = %session.account.id,
@@ -2708,14 +2757,14 @@ fn sync_folder(
             }
         }
     }
-    if capped || failed.is_some() || stopped.is_some() {
+    // where the next session starts
+    let lowest_left = [failed.as_ref().map(|(uid, _, _)| *uid), stopped, passed]
+        .into_iter()
+        .flatten()
+        .min();
+    if capped || lowest_left.is_some() {
         session.incomplete.insert(folder.id.clone());
     }
-    // where the next session starts
-    let lowest_left = match (failed.as_ref().map(|(uid, _, _)| *uid), stopped) {
-        (Some(failed), Some(stopped)) => Some(failed.min(stopped)),
-        (left, None) | (None, left) => left,
-    };
     let next = match lowest_left {
         Some(uid) => uid,
         None if capped => wanted.last().map_or(start, |uid| uid + 1),
@@ -2748,20 +2797,31 @@ fn sync_folder(
     }
     // the failure counted from now on: the lowest that failed (a new UIDVALIDITY or a skip starts its count again)
     match failed {
-        Some((uid, tries, text)) => fields.extend([
-            ("storeFailUid", Value::I64(i64::from(uid))),
-            ("storeFailCount", Value::I64(i64::from(tries))),
-            ("storeFailError", Value::string(clip(&text, 4000))),
-        ]),
-        None if folder.store_failure.is_some() => fields.extend([
-            ("storeFailUid", Value::Null),
-            ("storeFailCount", Value::Null),
-            ("storeFailError", Value::Null),
-        ]),
+        Some((uid, tries, text)) => fields.extend(store_failure_fields(uid, tries, &text)),
+        // one that this session did not come to keeps its count
+        None if folder
+            .store_failure
+            .is_some_and(|(uid, _)| lowest_left.is_none_or(|at| at > uid)) =>
+        {
+            fields.extend([
+                ("storeFailUid", Value::Null),
+                ("storeFailCount", Value::Null),
+                ("storeFailError", Value::Null),
+            ])
+        }
         None => {}
     }
     force_new(session.facade, || update_folder(session.facade, &folder.id, &fields))?;
     Ok(())
+}
+
+/// The failure of a message on its folder's row: its UID, in how many sessions, and why the last time.
+fn store_failure_fields(uid: u32, tries: u32, text: &str) -> [(&'static str, Value); 3] {
+    [
+        ("storeFailUid", Value::I64(i64::from(uid))),
+        ("storeFailCount", Value::I64(i64::from(tries))),
+        ("storeFailError", Value::string(clip(text, 4000))),
+    ]
 }
 
 /// A sync of account `account_id` stops before its next batch once the server's shutdown began, so it writes nothing
@@ -3038,6 +3098,19 @@ fn store_new(
     .map_err(|err| StoreFailure::Write(err.to_string()))
 }
 
+/// Have the next session of a folder read its mail from `uid` on again, when this one went past it.
+fn start_again_at(facade: &EntityFacade, folder_id: &str, uid: u32) -> Result<(), LibError> {
+    force_new(facade, || {
+        let next = find_one(facade, FOLDER, "emailFolderId", folder_id)?
+            .map(|row| field_text(&row, "remoteUidNext"))
+            .and_then(|next| next.parse::<u32>().ok());
+        if next.is_some_and(|next| next > uid) {
+            update_folder(facade, folder_id, &[("remoteUidNext", Value::I64(i64::from(uid)))])?;
+        }
+        Ok(())
+    })
+}
+
 /// The new UIDs whose Message-ID was a row of another folder: that row, when it left its folder in this session (a
 /// move), else a copy of its own.
 fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut SyncReport) -> Result<(), SyncFailure> {
@@ -3104,6 +3177,20 @@ fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut 
                 let item = &copies[*position];
                 let Some(raw) = raw_by_uid.remove(&item.uid) else {
                     continue;
+                };
+                // a copy of a message the account has: no session of its own is counted, so a file that outlasts the
+                // scanner is a note at once
+                let scanned = session.scanned(&raw, super::scan::SESSIONS);
+                session.lease.keep(session.facade)?;
+                let raw = match scanned {
+                    Ok(raw) => raw,
+                    // the folder's next session starts from it
+                    Err(NotYet::NoScanner(text) | NotYet::Outlasted(text) | NotYet::NoTime(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        start_again_at(session.facade, &folder.id, item.uid)
+                            .map_err(|err| SyncFailure::Connect(err.to_string()))?;
+                        break;
+                    }
                 };
                 match store_new(
                     session,
@@ -3271,19 +3358,24 @@ pub(super) fn after_new_mail(account_id: &str, ids: &[String]) {
 // ---- POP3 ----
 
 /// How many new POP3 messages in a row, newest first, that arrived before the sync window end the scan for one session.
-/// Arrival times are in order but for a few out of place (a relay's clock, a message delivered again, one with no
-/// Received whose Date is the sender's), so one or two older messages are skipped and the scan goes on; ten in a row is
-/// the mail before the window, and stopping there keeps the TOPs of a session to the new mail and ten more.
+/// Arrival times are in order but for a few out of place (a relay's clock, a message delivered again), so one or two older
+/// messages are skipped and the scan goes on; ten in a row is the mail before the window, and stopping there keeps the
+/// TOPs of a session to the new mail and ten more.
 const POP_OLDER_RUN: usize = 10;
 
+/// As [`POP_OLDER_RUN`], with those whose only date is the sender's: a sender dates a message as they like, so more of
+/// them are looked past before what follows is taken for the mail before the window.
+const POP_OLDER_SENT_RUN: usize = 200;
+
 /// When a POP3 message arrived, from its header (`TOP n 0`): the date of its topmost dated `Received:` (the receiving
-/// server's, as IMAP's INTERNALDATE), else its `Date:` (the sender's); None with neither.
-fn pop_arrival(head: &[u8]) -> Option<i64> {
+/// server's, as IMAP's INTERNALDATE), else its `Date:` (the sender's), and whether it is the server's; None with neither.
+fn pop_arrival(head: &[u8]) -> Option<(i64, bool)> {
     let message = mail_parser::MessageParser::default().parse_headers(head)?;
     let received = message.all_received().find_map(|received| received.date());
+    let by_server = received.is_some();
     received
         .or_else(|| message.date())
-        .map(|date| date.to_timestamp().saturating_mul(1000))
+        .map(|date| (date.to_timestamp().saturating_mul(1000), by_server))
 }
 
 /// What [`pop_select`] chose of the new POP3 mail.
@@ -3300,8 +3392,8 @@ struct PopSelection {
 /// (so the fetch does not ask again), and how much new mail there is. With the account's sync window (`window`, its
 /// start; POP3 has no server-side date, so the IMAP sync's `SEARCH SINCE` is done here) each message's size comes
 /// first, so one over the largest size is left to the fetch to skip with no TOP, then its arrival by `TOP n 0`
-/// ([`pop_arrival`]): one that arrived before the window is skipped, and [`POP_OLDER_RUN`] of them in a row end the
-/// scan. A message with no date it can read is taken as inside the window. A server that answers TOP with -ERR (TOP is
+/// ([`pop_arrival`]): one that arrived before the window is skipped, and [`POP_OLDER_RUN`] of them in a row (or
+/// [`POP_OLDER_SENT_RUN`] with those only their sender dated) end the scan. A message with no date it can read is taken as inside the window. A server that answers TOP with -ERR (TOP is
 /// optional in RFC 1939) gets no window: what is new is fetched, as before. A connection that fails ends the sync.
 fn pop_select(
     pop: &mut Pop3,
@@ -3320,7 +3412,7 @@ fn pop_select(
     };
     let max_message = super::inbound::max_message();
     let mut picked = Vec::new();
-    let mut older_run = 0;
+    let (mut older_run, mut older_sent_run) = (0, 0);
     let mut rest = unknown.into_iter();
     while picked.len() < batch {
         let Some((number, uidl)) = rest.next() else {
@@ -3347,16 +3439,17 @@ fn pop_select(
             picked.extend(rest.by_ref().take(room));
             break;
         };
-        if pop_arrival(&head).is_some_and(|millis| millis < start) {
-            older_run += 1;
-            if older_run >= POP_OLDER_RUN {
+        if let Some((_, by_server)) = pop_arrival(&head).filter(|(millis, _)| *millis < start) {
+            older_run += usize::from(by_server);
+            older_sent_run += 1;
+            if older_run >= POP_OLDER_RUN || older_sent_run >= POP_OLDER_SENT_RUN {
                 tracing::debug!(account = %account_id, "POP3 message {uidl} and older are before the sync window");
                 let pending = picked.len();
                 return Ok(PopSelection { picked, sizes, pending });
             }
             continue;
         }
-        older_run = 0;
+        (older_run, older_sent_run) = (0, 0);
         picked.push((number, uidl));
     }
     let pending = picked.len() + rest.len();
@@ -3427,6 +3520,7 @@ fn pop_sync(
     progress.new_mail(unknown.len(), pending, known.len());
     let mut new_ids = Vec::new();
     let max_message = super::inbound::max_message();
+    let scan_time = lease.scan_time();
     for (index, (number, uidl)) in unknown.into_iter().enumerate() {
         // the store's quota checked again every batch (SEC-MAIL-93); a message not fetched stays unknown for the next
         if index > 0 && index % FETCH_CHUNK == 0 {
@@ -3461,7 +3555,21 @@ fn pop_sync(
                 )))
             }
         };
+        let scanned = super::scan::in_counted_session(&raw, &account.id, &scan_time);
         lease.keep(facade)?;
+        let super::scan::Taken { raw, unscanned } = match scanned {
+            Ok(taken) => taken,
+            // the scanner does not answer: this one and the older ones stay unknown, for the next session
+            Err(NotYet::NoScanner(text)) => {
+                report.folder_errors.push(format!("INBOX: {text}"));
+                break;
+            }
+            Err(NotYet::Outlasted(text) | NotYet::NoTime(text)) => {
+                report.folder_errors.push(format!("INBOX: {text}"));
+                report.skipped_messages += 1;
+                continue;
+            }
+        };
         let parsed = match parse_message(&raw) {
             Ok(parsed) => parsed,
             Err(text) => {
@@ -3509,7 +3617,8 @@ fn pop_sync(
                     );
                 }
                 new_ids.push(id);
-                if server.store_delete {
+                // the only whole copy of a message with a file left out unscanned stays
+                if server.store_delete && !unscanned {
                     if let Err(err) = pop.delete_number(number) {
                         tracing::warn!("Could not delete POP3 message {uidl} of account {}: {err}", account.id);
                     }

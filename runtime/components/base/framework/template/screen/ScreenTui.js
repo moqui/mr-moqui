@@ -1076,7 +1076,9 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                     : `$headerFields.push({t:"placeholder",id:$uid(${jsString(fieldIdOf(field) + "." + widget.name)}),text:${jsString(widget.name)}});\n`;
             });
             // an agent finds by no ai-opt-out field: its find field is left out of an agent's render
-            code += aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            const finds = aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            // a field its hide condition hides is not offered to find by either
+            code += S.hideGuard(field, finds);
         });
         return code;
     };

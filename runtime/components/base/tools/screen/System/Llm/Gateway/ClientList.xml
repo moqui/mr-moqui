@@ -18,8 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Clients" default-menu-index="1">
 
-    <transition name="clientDetail"><default-response url="../ClientDetail"/></transition>
-    <transition name="createClient"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <transition name="clientDetail" method="get"><default-response url="../ClientDetail"/></transition>
+    <transition name="createClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
         <default-response url="../ClientDetail" parameter-map="{clientId:clientId}"/>
         <error-response url="."/></transition>
 

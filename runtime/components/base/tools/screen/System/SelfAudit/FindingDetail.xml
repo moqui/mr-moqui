@@ -5,8 +5,8 @@
 <!-- hemp: tools:outline/SelfAudits -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Finding" default-menu-include="false">
     <parameter name="selfAuditId" required="true"/><parameter name="findingSeqId" required="true"/>
-    <transition name="auditDetail"><default-response url="../AuditDetail"/></transition>
-    <transition name="conversationDetail"><default-response url="//apps/system/Llm/Conversations/ConversationDetail"/></transition>
+    <transition name="auditDetail" method="get"><default-response url="../AuditDetail"/></transition>
+    <transition name="conversationDetail" method="get"><default-response url="//apps/system/Llm/Conversations/ConversationDetail"/></transition>
     <transition name="updateFinding" method="post">
         <service-call name="org.moqui.agent.SelfAuditServices.update#Finding" in-map="{selfAuditId, findingSeqId, statusId, statusNote, toUpstream, componentName, upstreamTitle, upstreamText, reproduceText}"/>
         <default-response url="."><parameter name="selfAuditId"/><parameter name="findingSeqId"/></default-response></transition>

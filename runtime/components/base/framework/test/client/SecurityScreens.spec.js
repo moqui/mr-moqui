@@ -199,8 +199,7 @@ feature("a GET of sso/logout, setPrefGoLast or createFieldDynamic changes nothin
         pref.status >= 400
         after == before
         after != "from-a-link"
-        field.status == 400
-        field.text.includes("URL parameters")
+        field.status == 405
         crossSite.status == 403
         still.status == 200
     },
@@ -356,11 +355,14 @@ feature("A01 the data grid does not run a SQL source from the query string", {
     when() {
         const s = formSession(USER, PASSWORD)
         const sourceJson = JSON.stringify({ type: "sql", db: "group:transactional", sql: "SELECT 1 AS sec_grid_probe" })
-        const res = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        const got = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        // the one method it takes, with the SQL still in the address
+        const res = s.post("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
         if (res.status == 401 || res.status == 403) skip("logged-in user cannot open the Tools app")
-        return { res, body: res.text.toLowerCase() }
+        return { got: got.status, res, body: res.text.toLowerCase() }
     },
-    then({ res, body }) {
+    then({ got, res, body }) {
+        got == 405
         !body.includes("sec_grid_probe")
         body.includes("request body")
     },

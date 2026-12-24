@@ -1305,6 +1305,25 @@ async fn disco_features(client: &mut Client) -> Vec<String> {
         .collect()
 }
 
+/// ASVS 13.4.6: a server with no version to give, as the host makes it, does not say it answers for one and refuses the
+/// query.
+#[tokio::test]
+async fn with_no_version_to_give_the_version_query_is_refused() {
+    let (server, _) = server_with(Config::for_domain("moqui.local"));
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let features = disco_features(&mut john).await;
+    assert!(features.iter().any(|var| var == ns::PING), "{features:?}");
+    assert!(!features.iter().any(|var| var == ns::VERSION), "{features:?}");
+    let answer = john
+        .send("<iq type='get' id='a'><query xmlns='jabber:iq:version'/></iq>")
+        .await;
+    let text = text_of(&answer);
+    assert!(
+        text.contains("service-unavailable") && !text.contains("Moqui"),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn turn_for_xmpp_is_off_by_default_and_then_neither_advertised_nor_issued() {
     // off (xmpp-server@turn-enabled false, the default): the server's features have no XEP-0215, and a client that asks

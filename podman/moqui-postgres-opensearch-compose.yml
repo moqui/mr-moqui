@@ -44,16 +44,21 @@ services:
     image: docker.io/library/postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${MOQUI_DB_NAME:-moqui}
-      POSTGRES_USER: ${MOQUI_DB_USER:-moqui}
-      POSTGRES_PASSWORD: ${MOQUI_DB_PASSWORD:?set MOQUI_DB_PASSWORD in podman/.env}
+      # The image's superuser, postgres. The server does not sign in as it: postgres-init.sh makes the server's role
+      # and database from the MOQUI_DB_ settings, on the first start of an empty volume only.
+      POSTGRES_PASSWORD: ${MOQUI_DB_ROOT_PASSWORD:?set MOQUI_DB_ROOT_PASSWORD in podman/.env}
+      MOQUI_DB_NAME: ${MOQUI_DB_NAME:-moqui}
+      MOQUI_DB_USER: ${MOQUI_DB_USER:-moqui}
+      MOQUI_DB_PASSWORD: ${MOQUI_DB_PASSWORD:?set MOQUI_DB_PASSWORD in podman/.env}
     volumes:
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-moqui.sh:ro,z
       - moqui-postgres:/var/lib/postgresql
     # Not published by default; uncomment to reach the database from the host (loopback only).
     # ports:
     #   - "127.0.0.1:5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${MOQUI_DB_USER:-moqui} -d ${MOQUI_DB_NAME:-moqui}"]
+      # over TCP, which the image's temporary server of the first start does not listen on
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U \"$$MOQUI_DB_USER\" -d \"$$MOQUI_DB_NAME\" -w -c 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 5s
       retries: 20

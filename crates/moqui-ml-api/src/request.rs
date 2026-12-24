@@ -239,17 +239,26 @@ pub fn asked_output(fields: &Map<String, Json>) -> Option<u64> {
         .max()
 }
 
-/// The characters of the strings in `value`, but those of an inline image (an `image_url` of a content part): its
-/// tokens go by its size, which the caller counts.
+/// The characters of the prompt that `value` gives: of its strings, and of a call's `arguments` given as an object the
+/// JSON, as the prompt has it whole. An inline image of a content part is not text: its tokens go by its size, which the
+/// caller counts.
 pub fn string_chars(value: &Json) -> usize {
     match value {
         Json::String(text) => text.chars().count(),
         Json::Array(items) => items.iter().map(string_chars).sum(),
-        Json::Object(map) => map
-            .iter()
-            .filter(|(key, value)| !(key.as_str() == "image_url" && inline_image(value).is_some()))
-            .map(|(_, value)| string_chars(value))
-            .sum(),
+        Json::Object(map) => {
+            let is_image = matches!(
+                map.get("type").and_then(Json::as_str),
+                Some("image_url" | "input_image")
+            );
+            map.iter()
+                .filter(|(key, value)| !(is_image && key.as_str() == "image_url" && inline_image(value).is_some()))
+                .map(|(key, value)| match value {
+                    Json::Object(_) | Json::Array(_) if key == "arguments" => value.to_string().chars().count(),
+                    _ => string_chars(value),
+                })
+                .sum()
+        }
         _ => 0,
     }
 }

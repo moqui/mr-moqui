@@ -90,7 +90,9 @@ with no window (`detach-seconds`), a command or host session until it ends or ha
 (`host-detach-hours`). Coming back, a window that says how far it got goes on with nothing repeated, and one that does
 not gets the session's last output again (`replay-kb`, 2 MiB) with the modes in force; an apps session draws itself
 again. A second window of yours takes the typing of a command line or a shell, and the first watches on with Take it
-back (an apps session's first window is let go). A logout closes the windows and leaves the sessions. Typing in a terminal keeps your HTTP session from timing out.
+back (an apps session's first window is let go). A logout closes the windows and leaves the sessions.
+Closing your account (disabled for good, or past its end date) ends them within a minute. Typing in a terminal keeps your
+HTTP session from timing out.
 
 Host sessions are held by `moqui term-hold`, a process the server starts beside itself, so they outlive a restart of
 the server (`./moq run` again, Restart Now, a rebuild): the restarted server lists them again. The holder ends a minute
@@ -364,12 +366,12 @@ typo never turns it on (and `true` on a production instance is a warning in the 
 
 ## The socket
 
-`GET /termws?session=<id>[&ticket=]`, by session cookie or a device's `login_key`; binary messages are the terminal's
+`GET /termws?session=<id>`, by session cookie or a device's `login_key`; binary messages are the terminal's
 bytes both ways, text messages JSON:
 
 | From | Message |
 | --- | --- |
-| page | `{"type":"attach","cols","rows","have"}`: the first, with how many of the session's bytes it drew (or null) |
+| page | `{"type":"attach","cols","rows","have","ticket"}`: the first, with how many of the session's bytes it drew (or null), and an app's ticket of a recent sign-in, which is never in the address |
 | server | `{"type":"attached","kind","title","cwd","cols","rows","from","reset"}` |
 | page | `{"type":"resize","cols","rows"}`, `{"type":"ack","count"}` (each 100,000 bytes drawn), `{"type":"view","visible"}` |
 | server | `{"type":"state","title","cwd","status","statusText","progress","unseen"}`, `{"type":"ended","status","reason"}` |

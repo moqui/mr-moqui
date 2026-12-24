@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <render-mode><text type="html"><![CDATA[
             <main class="error-page">
-                <h1><i class="fa fa-exclamation-circle text-danger"></i> Internal Server Error (${html(errorCode)})</h1>
+                <h1><i class="fa fa-exclamation-circle text-danger"></i> <#if errorCode == 422>Request Not Accepted<#elseif errorCode == 503>Not Available Now<#else>Internal Server Error</#if> (${html(errorCode)})</h1>
                 <p class="text-danger">${html(errorMessage)}</p>
                 <p class="actions">
                 <a data-btn="primary" data-size="lg" href="${sri.buildUrl("/").url}">Go Home</a>

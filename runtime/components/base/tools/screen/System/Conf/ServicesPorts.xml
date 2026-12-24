@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- no transaction: set#Listener keeps conf settings, not rows, and a guard's refusal it answers is turned into the
         form again here, which a transaction marked for rollback by that refusal would not allow -->
-    <transition name="setListener" begin-transaction="false">
+    <transition name="setListener" method="post" begin-transaction="false">
         <condition><expression>ec.user.hasPermission('LISTENER_CONTROL')</expression></condition>
         <actions><script><![CDATA[
             const {yes, text} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')

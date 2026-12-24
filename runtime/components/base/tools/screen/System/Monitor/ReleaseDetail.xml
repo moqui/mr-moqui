@@ -5,10 +5,10 @@
 <!-- hemp: tools:outline/Releases -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Release" default-menu-include="false">
     <parameter name="serviceName" required="true"/><parameter name="version" required="true"/>
-    <transition name="incident"><default-response url="../IncidentDetail"/></transition>
-    <transition name="error"><default-response url="../ErrorDetail"/></transition>
-    <transition name="compare"><default-response url="../Split"/></transition>
-    <transition name="dismissRegression">
+    <transition name="incident" method="get"><default-response url="../IncidentDetail"/></transition>
+    <transition name="error" method="get"><default-response url="../ErrorDetail"/></transition>
+    <transition name="compare" method="get"><default-response url="../Split"/></transition>
+    <transition name="dismissRegression" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Regression" in-map="{regressionId:regressionId, statusId:'MrgDismissed'}"/>
         <default-response url="."/>
     </transition>

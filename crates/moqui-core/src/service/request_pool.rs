@@ -13,11 +13,18 @@
  */
 
 //! Per-factory request workers. Drop stops and joins only this pool's threads.
+//!
+//! **A worker lent.** A job that waits for something outside the server for longer than a moment (the malware scanner)
+//! waits in [`outside`]: its worker's place goes to the next job, on a thread more. A job that comes back goes on at
+//! once and never waits for a place, so no lock it holds can keep the jobs that wait for that lock, and with them the
+//! pool, from going on. The next job of the queue waits instead, until fewer run than the pool has places. No more jobs
+//! are outside at a time than the pool has places, so it never has more than twice as many begun: the connection pools, with
+//! two for each request and each service worker ([`check_serve_caps`]), have more connections than there are jobs still, so
+//! one that holds a connection and waits for its second gets it.
 
 use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -46,8 +53,6 @@ struct Shared {
     state: Mutex<State>,
     workers: usize,
     queue_cap: usize,
-    /// The workers running a job now.
-    busy: AtomicUsize,
     handles: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -55,6 +60,14 @@ struct Shared {
 struct State {
     stop: bool,
     queue: VecDeque<Work>,
+    /// The jobs running now, but for those outside.
+    running: usize,
+    /// The jobs waiting outside, their places lent.
+    away: usize,
+    /// Those of them that hold a database connection.
+    away_connected: usize,
+    /// The threads alive or being started.
+    threads: usize,
     /// The workers waiting for work, woken one at a time (plans/archive/Profiling3.md W13).
     idle: super::idle::Idle,
 }
@@ -143,7 +156,7 @@ impl RequestPool {
                 return Err(Error::of_kind(ErrorKind::Unavailable, "request queue is full"));
             }
             state.queue.push_back(pack(factory, job, done));
-            state.idle.wake_one();
+            cover(&shared, &mut state);
         }
         Ok(())
     }
@@ -154,11 +167,11 @@ impl RequestPool {
         let Some(shared) = shared else {
             return RequestPoolStatus::default();
         };
-        let queued = lock(&shared.state).queue.len();
+        let state = lock(&shared.state);
         RequestPoolStatus {
             workers: shared.workers,
-            busy: shared.busy.load(Ordering::Relaxed),
-            queued,
+            busy: state.running,
+            queued: state.queue.len(),
             queue_cap: shared.queue_cap,
         }
     }
@@ -427,9 +440,9 @@ fn make_shared(workers: usize, queue: usize) -> Result<Arc<Shared>, Error> {
         state: Mutex::new(State::default()),
         workers,
         queue_cap: queue,
-        busy: AtomicUsize::new(0),
         handles: Mutex::new(Vec::new()),
     });
+    lock(&shared.state).threads = workers;
     let handles = spawn_all(&shared, workers)?;
     *lock(&shared.handles) = handles;
     Ok(shared)
@@ -457,26 +470,128 @@ fn spawn_worker(shared: &Arc<Shared>, index: usize) -> Result<JoinHandle<()>, Er
     .map_err(|err| Error::new(format!("request worker did not start: {err}")))
 }
 
-fn worker_loop(shared: Arc<Shared>) {
-    crate::script::mark_request_thread();
-    let waiter = Arc::new(Condvar::new());
-    while let Some(work) = next_work(&shared, &waiter) {
-        shared.busy.fetch_add(1, Ordering::Relaxed);
-        // run_work catches a job's panic, so the count always comes back down
-        run_work(work);
-        shared.busy.fetch_sub(1, Ordering::Relaxed);
+thread_local! {
+    /// The pool whose worker this thread is; none while its job is outside.
+    static WORKER: std::cell::RefCell<Option<Arc<Shared>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `work`, which waits for something outside the server, with this worker's place lent to the jobs that wait: see
+/// the module. On a thread that is no worker of a pool, it only runs. `None`, and nothing run, when as many jobs as the
+/// pool has places are outside already, or when this one holds a database connection and a quarter as many are outside
+/// with one: the caller answers that the server is busy.
+///
+/// It is for a wait with a time limit of its own. The job keeps what it holds meanwhile, a transaction's row locks among
+/// it, so a caller waits before its transaction's first statement where it can.
+pub fn outside<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let Some(shared) = WORKER.take() else {
+        return Some(work());
+    };
+    let connected = usize::from(crate::transaction::thread_holds_connection());
+    {
+        let mut state = lock(&shared.state);
+        let few = (shared.workers / 4).max(1);
+        if state.away >= shared.workers || state.away_connected + connected > few {
+            drop(state);
+            WORKER.set(Some(shared));
+            return None;
+        }
+        state.running -= 1;
+        state.away += 1;
+        state.away_connected += connected;
+        cover(&shared, &mut state);
+    }
+    let _back = Back { shared, connected };
+    Some(work())
+}
+
+/// A job outside; dropped, it is back.
+struct Back {
+    shared: Arc<Shared>,
+    connected: usize,
+}
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared.state);
+        state.away -= 1;
+        state.away_connected -= self.connected;
+        state.running += 1;
+        // the thread that stood in for this one goes, if it has no job
+        if state.threads > self.shared.needed(&state) {
+            state.idle.wake_one();
+        }
+        drop(state);
+        WORKER.set(Some(Arc::clone(&self.shared)));
     }
 }
 
-/// The next job, waiting on `waiter`, this worker's own, while there is none.
-fn next_work(shared: &Shared, waiter: &Arc<Condvar>) -> Option<Work> {
+impl Shared {
+    /// The threads the pool has use for: one a place, and those of the jobs outside.
+    fn needed(&self, state: &State) -> usize {
+        self.workers + state.away
+    }
+
+    /// Whether a job of the queue may run now.
+    fn has_place(&self, state: &State) -> bool {
+        state.running < self.workers
+    }
+}
+
+/// See that a waiting job has a thread, when it has a place: an idle one, or one more while a job is outside.
+fn cover(shared: &Arc<Shared>, state: &mut State) {
+    if state.stop || state.queue.is_empty() || !shared.has_place(state) {
+        return;
+    }
+    if !state.idle.is_empty() {
+        state.idle.wake_one();
+    } else if state.threads < shared.needed(state) {
+        match spawn_worker(shared, state.threads) {
+            Ok(handle) => {
+                state.threads += 1;
+                let mut handles = lock(&shared.handles);
+                handles.retain(|handle| !handle.is_finished());
+                handles.push(handle);
+            }
+            // the job waits for the workers there are
+            Err(err) => tracing::warn!("no request worker more: {err}"),
+        }
+    }
+}
+
+fn worker_loop(shared: Arc<Shared>) {
+    crate::script::mark_request_thread();
+    WORKER.set(Some(Arc::clone(&shared)));
+    let waiter = Arc::new(Condvar::new());
+    let mut ran = false;
+    while let Some(work) = next_work(&shared, &waiter, ran) {
+        // run_work catches a job's panic, so the count of those running always comes back down
+        run_work(work);
+        ran = true;
+    }
+}
+
+/// The next job, waiting on `waiter`, this worker's own, while there is none; `ran` when the worker ran one before. `None`
+/// when the pool stops, or has more threads than it has use for.
+fn next_work(shared: &Arc<Shared>, waiter: &Arc<Condvar>, ran: bool) -> Option<Work> {
     let mut state = lock(&shared.state);
+    if ran {
+        state.running -= 1;
+    }
     loop {
         if state.stop {
             return None;
         }
-        if let Some(work) = state.queue.pop_front() {
-            return Some(work);
+        if state.threads > shared.needed(&state) {
+            state.threads -= 1;
+            // a wake this thread took was another's
+            cover(shared, &mut state);
+            return None;
+        }
+        if shared.has_place(&state) {
+            if let Some(work) = state.queue.pop_front() {
+                state.running += 1;
+                return Some(work);
+            }
         }
         state.idle.enter(waiter);
         state = wait(waiter, state);

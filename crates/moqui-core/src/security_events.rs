@@ -47,6 +47,8 @@ pub const PRIVILEGED_MEMBER: &str = "privileged_member";
 pub const DEPLOY: &str = "component_deploy";
 /// `revoke#AllAccess` ended every credential.
 pub const REVOKE_ALL: &str = "revoke_all_access";
+/// A recovery of an account's lost second factor was asked for, approved, used or cancelled.
+pub const FACTOR_RECOVERY: &str = "factor_recovery";
 /// The server was sealed (`moqui operator seal`).
 pub const SEAL: &str = "seal";
 /// The server was unsealed.
@@ -195,13 +197,15 @@ pub const REFUSED_CROSS_SITE: &str = "cross_site";
 pub const REFUSED_ORIGIN: &str = "origin";
 /// Web protection: a deny rule, a ban or a rate limit.
 pub const REFUSED_PROTECTION: &str = "web_protection";
+/// A file in which the malware scanner found something ([`crate::resource::malware`]), by any way in.
+pub const REFUSED_MALWARE: &str = "malware";
 
 /// The refusals of one kind from one client logged a minute; the count of the others is a line after it.
 const REFUSALS_LOGGED: u32 = 5;
 
 /// Log a request a defence refused (ASVS 16.3.3), `kind` one of the constants here and `detail` what it asked for with no
-/// secret, and count it. A flood from one client is a few lines a minute.
-pub fn note_refusal(kind: &'static str, address: &str, detail: &str) {
+/// secret, and count it. A flood from one client is a few lines a minute. Whether this one is a line.
+pub fn note_refusal(kind: &'static str, address: &str, detail: &str) -> bool {
     if let Some(telemetry) = crate::telemetry::current() {
         let mut attributes = ValueMap::default();
         attributes.insert(REFUSAL.to_string(), Value::string(kind));
@@ -210,7 +214,7 @@ pub fn note_refusal(kind: &'static str, address: &str, detail: &str) {
     let key = format!("{kind}|{}", client_of(address));
     let Some(left_out) = limiter(&REFUSED).take(&key, REFUSALS_LOGGED, std::time::Instant::now()) else {
         log_left_out_later();
-        return;
+        return false;
     };
     tracing::warn!(
         target: "moqui::security::refused",
@@ -218,6 +222,7 @@ pub fn note_refusal(kind: &'static str, address: &str, detail: &str) {
         or_none(address),
         also(left_out)
     );
+    true
 }
 
 /// The client an address stands for: an IPv6 one's /64, which one client holds.

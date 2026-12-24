@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="9" menu-image="sym_o_table_chart" menu-image-type="icon" default-menu-title="Artifact summary">
 
-    <transition name="serviceReference"><default-response url="//tools/ServiceReference"/></transition>
+    <transition name="serviceReference" method="get"><default-response url="//tools/ServiceReference"/></transition>
 
     <actions>
         <set field="levels" from="levels ? parseInt(levels, 10) : 2"/>

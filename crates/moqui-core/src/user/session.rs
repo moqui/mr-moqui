@@ -1706,8 +1706,9 @@ fn end_user_visit_using(
 /// visit of the user. Each `Visit` gets its `thruDate` and each web session (a live one on this node and its
 /// `HttpSession` row) is ended as [`end_user_visit`] ends one, with the session end published to the cluster. The
 /// current request's own session and visit are kept (a logout ends them), under a new id when all the others of its user
-/// ended ([`renew_id`]), and then the id it had ends at once. The caller checks who may do this; this function decides
-/// nothing about authority. Returns how many web sessions were ended.
+/// ended ([`renew_id`]), and then the id it had ends at once. With none named and in a transaction, the sessions there are
+/// once it has committed end too ([`end_sessions_once_committed`]). The caller checks who may do this; this function
+/// decides nothing about authority. Returns how many web sessions were ended.
 ///
 /// # Errors
 ///
@@ -1741,7 +1742,32 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     };
     // once this session has the id it keeps, which the others leave alone
     publish_sessions_of(&factory, &facade, Some(user_id));
+    end_sessions_once_committed(&factory, &facade, user_id);
     renewed.map(|()| ended)
+}
+
+/// End the sessions of `user_id` but this one again when the transaction in place commits: until then others read the
+/// account as it was, its old password or its access, and may have signed in by that. Outside a transaction what the
+/// caller wrote is there already, and nothing more is done.
+fn end_sessions_once_committed(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, user_id: &str) {
+    let tx = facade
+        .transactions_for(super::login::USER_ACCOUNT)
+        .ok()
+        .filter(crate::transaction::TransactionManager::in_transaction);
+    let Some(tx) = tx else {
+        return;
+    };
+    let (factory, facade, user) = (Arc::clone(factory), facade.clone(), user_id.to_string());
+    let registered = tx.on_commit(move || {
+        let _authz = without_authz();
+        if let Err(err) = end_sessions_using(&factory, &facade, &user, None, delete_session_row) {
+            tracing::error!(user_id = %user, "the sessions begun before a commit were not ended: {err}");
+        }
+        publish_sessions_of(&factory, &facade, Some(&user));
+    });
+    if let Err(err) = registered {
+        tracing::error!(%user_id, "the sessions begun before the commit will not be ended: {err}");
+    }
 }
 
 /// Tell every other server to end the sessions of `user_id` (of everybody for None) that it holds, but this one: a server

@@ -39,6 +39,6 @@ mod network;
 pub use meshcore::ConnectOptions;
 pub use network::{
     hex, unhex, AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact,
-    MeshError, MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeAddress, NodeKey, NodeKind, PrivateKey,
-    RadioSettings, RadioState, SenderMatch,
+    MeshError, MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeAddress, NodeKey, NodeKind, PacketMark,
+    PrivateKey, RadioSettings, RadioState, SenderMatch,
 };

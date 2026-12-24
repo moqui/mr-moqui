@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Origins" default-menu-index="5">
 
-    <transition name="addOrigin">
+    <transition name="addOrigin" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConstitutionServices.get#ReferenceOrigins" out-map="policy"/>
             <service-call name="org.moqui.admin.ConstitutionServices.store#ReferenceOrigins"
@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="removeOrigin">
+    <transition name="removeOrigin" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConstitutionServices.get#ReferenceOrigins" out-map="policy"/>
             <service-call name="org.moqui.admin.ConstitutionServices.store#ReferenceOrigins"

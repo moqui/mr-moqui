@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
         else ec.web.sendJsonResponse(out)
     ]]></script></actions><default-response type="none"/></transition>
-    <transition name="startCall">
+    <transition name="startCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.start#Call').parameters({calleeUserIdList: calleeUserIdList ? (Array.isArray(calleeUserIdList) ? calleeUserIdList : String(calleeUserIdList).split(',')) : null,
                 chatRoomId: chatRoomId || null, video: String(video) !== 'false', idempotencyKey: idempotencyKey || null,
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="answerCall">
+    <transition name="answerCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.answer#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="declineCall">
+    <transition name="declineCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.decline#Call').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="joinCall">
+    <transition name="joinCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.join#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="leaveCall">
+    <transition name="leaveCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.leave#Call').parameters({callSessionId: callSessionId || '', callLegId: callLegId || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="endCall">
+    <transition name="endCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.end#Call').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): a new leg here, the other device's leaving once it connects -->
-    <transition name="moveCall">
+    <transition name="moveCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.move#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -113,7 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the mobile app's native screen share (plans/archive/Comms-Whiteboard.md §3.6): a screen leg of the user's own -->
-    <transition name="addScreenLeg">
+    <transition name="addScreenLeg" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.add#ScreenLeg').parameters({callSessionId: callSessionId || '', callLegId: (typeof callLegId !== 'undefined' && callLegId) || null, sframe: typeof sframe !== 'undefined' && String(sframe) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- call waiting (§8.3 item 7): the user's own leg on hold while they answer another call, or off it -->
-    <transition name="holdOwnLeg">
+    <transition name="holdOwnLeg" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.hold#OwnLeg').parameters({callSessionId: callSessionId || '', callLegId: (typeof callLegId !== 'undefined' && callLegId) || null,
                 held: typeof held === 'undefined' || String(held) !== 'false'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -152,7 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- an end-to-end encrypted call (W8): this browser's leg names its crypto device, before its media binds -->
-    <transition name="registerCallDevice">
+    <transition name="registerCallDevice" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.register#CallDevice').parameters({callSessionId: callSessionId || '',
                 callLegId: (typeof callLegId !== 'undefined' && callLegId) || null, cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -177,7 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
             .parameters({callSessionId,shareModeEnumId}).requireNewTransaction(true).disableAuthz().call() || {}
         ec.web.sendJsonResponse({call:out.call || null,reasonCode:out.reasonCode || null,errors:ec.message.hasError() ? ec.message.errorsString : null})
     ]]></script></actions><default-response type="none"/></transition>
-    <transition name="createCallLink">
+    <transition name="createCallLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.create#CallLink').parameters({name: name || '', chatRoomId: chatRoomId || null, policy: policy === 'link' ? 'link' : 'lobby', wikiPageId:wikiPageId || null, shareModeEnumId:shareModeEnumId || null,
                 video: String(video) !== 'false', expiryHours: expiryHours ? Number(expiryHours) : null,
@@ -188,7 +188,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="openCallLink">
+    <transition name="openCallLink" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.open#CallLink').parameters({callLinkId: callLinkId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the lobby of a call link's meeting, and the host's removing someone -->
-    <transition name="admitGuest">
+    <transition name="admitGuest" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.admit#Guest').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -207,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="denyGuest">
+    <transition name="denyGuest" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.deny#Guest').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -216,7 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="removeParticipant">
+    <transition name="removeParticipant" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.remove#Participant').parameters({callSessionId: callSessionId || '', callParticipantId: callParticipantId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -226,7 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the in-call keypad of a phone call (V1): tones (RFC 4733) to the phones in it, for a user in the call -->
-    <transition name="sendDtmf">
+    <transition name="sendDtmf" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.send#PhoneDtmf').parameters({callSessionId: callSessionId || '', digits: digits || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -239,7 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- V5: hold for the phones in a call (hold music), transfer (blind or attended, then complete or cancel), add a person or a
         number, merge another call in, make it a meeting (org.moqui.call.CallTransferServices: the user's own call, its revision,
         the fraud policy for numbers); and the call-context providers' screen pop for a phone caller -->
-    <transition name="holdCall">
+    <transition name="holdCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.hold#PhoneCall').parameters({callSessionId: callSessionId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -249,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="resumeCall">
+    <transition name="resumeCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.resume#PhoneCall').parameters({callSessionId: callSessionId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -259,7 +259,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="transferCall">
+    <transition name="transferCall" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.transfer#Call').parameters({callSessionId: callSessionId || '', targetType: targetType || '', targetId: targetId || null, mode: mode || 'blind', revision: revision ? Number(revision) : null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -269,7 +269,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="completeTransfer">
+    <transition name="completeTransfer" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.complete#CallTransfer').parameters({callTransferId: callTransferId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -279,7 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelTransfer">
+    <transition name="cancelTransfer" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.cancel#CallTransfer').parameters({callTransferId: callTransferId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -289,7 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="addParticipant">
+    <transition name="addParticipant" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.add#CallParticipant').parameters({callSessionId: callSessionId || '', userId: userId || null, phoneNumber: phoneNumber || null, revision: revision ? Number(revision) : null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -299,7 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="mergeCalls">
+    <transition name="mergeCalls" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.merge#Calls').parameters({callSessionId: callSessionId || '', otherCallSessionId: otherCallSessionId || '', revision: revision ? Number(revision) : null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -309,7 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="toMeeting">
+    <transition name="toMeeting" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTransferServices.convert#CallToMeeting').parameters({callSessionId: callSessionId || '', revision: revision ? Number(revision) : null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -361,7 +361,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="startRecording">
+    <transition name="startRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.start#Recording').parameters({callSessionId: callSessionId || '',
                 kind: kind === 'mixed' ? 'mixed' : 'perTrack'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -371,7 +371,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="stopRecording">
+    <transition name="stopRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.stop#Recording').parameters({callSessionId: callSessionId || '',
                 callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -381,7 +381,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="pauseRecording">
+    <transition name="pauseRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.pause#Recording').parameters({callSessionId: callSessionId || '',
                 callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -391,7 +391,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="resumeRecording">
+    <transition name="resumeRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.resume#Recording').parameters({callSessionId: callSessionId || '',
                 callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -401,7 +401,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="ackRecording">
+    <transition name="ackRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#RecordingNotice').parameters({callSessionId: callSessionId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -411,7 +411,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="withdrawRecording">
+    <transition name="withdrawRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.withdraw#RecordingConsent').parameters({callSessionId: callSessionId || ''})
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -422,7 +422,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- live captions (W6): on and off by someone in the call (CallCaptionServices), and whether the CC button shows -->
-    <transition name="startCaptions">
+    <transition name="startCaptions" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#Captions').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -431,7 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="stopCaptions">
+    <transition name="stopCaptions" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#Captions').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -441,7 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
-    <transition name="startCallAssist">
+    <transition name="startCallAssist" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -450,7 +450,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="stopCallAssist">
+    <transition name="stopCallAssist" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -459,7 +459,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setAssistDirector">
+    <transition name="setAssistDirector" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistDirector').parameters({callSessionId: callSessionId || '',
                 callParticipantId: callParticipantId || '', director: String(director) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -470,7 +470,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a host lets Assist look at a shared screen when asked; the sharer's page answers with one picture -->
-    <transition name="setAssistLook">
+    <transition name="setAssistLook" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistLook').parameters({callSessionId: callSessionId || '',
                 look: String(look) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -492,7 +492,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one or stops; anyone acknowledges its notice or
         withdraws (CallCaptionServices) -->
-    <transition name="startCallTranscript">
+    <transition name="startCallTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallTranscript').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -501,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="stopCallTranscript">
+    <transition name="stopCallTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallTranscript').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -510,7 +510,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="ackTranscript">
+    <transition name="ackTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -519,7 +519,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="withdrawTranscript">
+    <transition name="withdrawTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.withdraw#TranscriptConsent').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -540,7 +540,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveTranscript">
+    <transition name="saveTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.save#Transcript').parameters({
                 callSessionId: callSessionId || null, callRecordingId: callRecordingId || null, target: target === 'files' ? 'files' : 'knowledge',
@@ -583,7 +583,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: basic-comms:outline/CallView#ehqp7 -->
-    <transition name="startPresenter">
+    <transition name="startPresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.start#PresenterSession').parameters({callSessionId: (typeof callSessionId !== 'undefined' && callSessionId) || null, agentId: (typeof agentId !== 'undefined' && agentId) || null, size: (typeof size !== 'undefined' && size) || null, guestsView: typeof guestsView !== 'undefined' && String(guestsView) === 'true', agentMayResize: typeof agentMayResize !== 'undefined' && String(agentMayResize) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -592,7 +592,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="endPresenter">
+    <transition name="endPresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.end#PresenterSession').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -601,7 +601,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="pausePresenter">
+    <transition name="pausePresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.pause#PresenterSession').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -610,7 +610,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="resumePresenter">
+    <transition name="resumePresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.resume#PresenterSession').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -619,7 +619,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="updatePresenter">
+    <transition name="updatePresenter" method="post">
         <actions><script><![CDATA[
             // a toggle not sent is kept
             const flag = value => value == null || value === '' ? null : String(value) === 'true'
@@ -630,7 +630,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="raisePresenterCap">
+    <transition name="raisePresenterCap" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.raise#PresenterCap').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -640,7 +640,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: basic-comms:outline/CallView#ehqp7 -->
-    <transition name="requestPresenter">
+    <transition name="requestPresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.request#Presenter').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, requestText: (typeof requestText !== 'undefined' && requestText) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -649,7 +649,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="askPresenter">
+    <transition name="askPresenter" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.ask#Presenter').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, requestText: (typeof requestText !== 'undefined' && requestText) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -658,7 +658,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="decidePresenterAsk">
+    <transition name="decidePresenterAsk" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.decide#PresenterAsk').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, presenterRequestId: (typeof presenterRequestId !== 'undefined' && presenterRequestId) || null, decision: (typeof decision !== 'undefined' && decision) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -667,7 +667,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="dropPresenterRequest">
+    <transition name="dropPresenterRequest" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.drop#PresenterRequest').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, presenterRequestId: (typeof presenterRequestId !== 'undefined' && presenterRequestId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -676,7 +676,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelPresenterRequest">
+    <transition name="cancelPresenterRequest" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.cancel#PresenterRequest').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, presenterRequestId: (typeof presenterRequestId !== 'undefined' && presenterRequestId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -685,7 +685,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="grantPresenterDirector">
+    <transition name="grantPresenterDirector" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.grant#PresenterDirector').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, userId: (typeof userId !== 'undefined' && userId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -694,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="revokePresenterDirector">
+    <transition name="revokePresenterDirector" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.revoke#PresenterDirector').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, userId: (typeof userId !== 'undefined' && userId) || null}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
@@ -704,7 +704,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- people to call, for the New call picker -->
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term, purpose:'call'}" out-map="found"/>
             <script>ec.web.sendJsonResponse(Array.from(found.userList || []).filter((user) =&gt; user.value !== ec.user.userId).map((user) =&gt; ({value: user.value, label: user.label})))</script>

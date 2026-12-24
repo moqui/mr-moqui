@@ -41,6 +41,9 @@ along with this software (see the LICENSE.md file). If not, see
             and uses only a pool that takes untrusted runs.</description></field>
         <field name="protectedRef" type="text-indicator"><description>Y when a branch rule names the ref (or, for a
             merge request, never): a secret of the protected or tags scope is given only then</description></field>
+        <field name="outsideRef" type="text-indicator"><description>Y for a run made again of a ref that is protected
+            now, when the run it repeats was not a protected one or the ref no longer has the commit: it is given no
+            secrets, and its protectedRef is N</description></field>
         <field name="hidden" type="text-indicator"><description>Y for a run of a hidden merge request's head: read
             only with authorization disabled, or by the merge request's author</description></field>
         <field name="approvalState" type="text-short"><description>none, waiting, approved, or refused (the
@@ -105,7 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciCancelled" toStatusId="GciQueued" transitionName="Run Again"/>
         </seed-data>
     </entity>
-    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never">
+    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A pipeline of a repository's default branch that runs on schedule, kept by the engine whenever
             that branch moves, so the schedule job reads no file.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
@@ -115,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastCheckDate" type="date-time"><description>It runs when its cron came due after this</description></field>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dt2w2 -->
-    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>One job of a pipeline run, run once in a container or on a registered runner. Its commit status
             has the context ci/pipeline/job.</description>
         <field name="gitJobRunId" type="id" is-pk="true"/>
@@ -142,6 +146,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="instanceRef" type="text-medium"><description>The container's id on the host</description></field>
         <field name="tokenHash" type="text-medium"><description>The SHA-256 of the job token. Kept when the job ends, so a late call with it is answered 410 Gone; only the token of a running job within tokenExpireDate is taken</description></field>
         <field name="tokenExpireDate" type="date-time"/>
+        <field name="mayHoldSecrets" type="text-indicator"><description>Y once it was given secrets or restored a cache that may
+            hold some: the caches it stores are marked so</description></field>
         <field name="logBlobId" type="id-long"><description>The whole log, once the job has ended</description></field>
         <field name="logBytes" type="number-integer"/>
         <field name="nextChunkSeq" type="number-integer"><description>The sequence the next log chunk takes, from 1</description></field>
@@ -209,8 +215,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="contentHash" type="id-long"><description>The SHA-256 of the file's bytes, lowercase hex (the
             blob's id); the artifact API answers it as sha256</description></field>
         <field name="cacheKey" type="text-medium"><description>A cache's key, hashes and matrix values expanded</description></field>
-        <field name="protectedRef" type="text-indicator"><description>A cache written by a run for a protected ref:
-            such a run reads only these, an untrusted run never these, and another trusted run both</description></field>
+        <field name="protectedRef" type="text-indicator"><description>Y when a run for a protected ref wrote it: such a
+            run reads only these caches</description></field>
+        <field name="mayHoldSecrets" type="text-indicator"><description>Y for a cache of a job that may have had secrets, a
+            protected run's or one given an environment's: an untrusted run never reads it</description></field>
         <field name="keep" type="text-indicator"><description>Y: not removed when it expires</description></field>
         <field name="expireDate" type="date-time"/>
         <field name="lastUsedDate" type="date-time"><description>When a cache was last restored</description></field>
@@ -237,7 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.GitJobRun"/>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d3sga -->
-    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A secret a job may ask for (a secret element in ci.xml), of a repository or of an owner the
             application names (a group, an account). Given only to a job of a trusted run: for the protected scope on
             a protected branch or tag (one a branch rule keeps to a push group or to merge requests), for tags on a
@@ -271,7 +279,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitCiSecret"/>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
-    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A place a repository deploys to, which scopes secrets. For deployments (plans/Dogfood.md §8.6,
             docs/interfaces/Pipelines.md "Deployments"): the managed instances' environment, or the target instance not
             managed here and the vault that holds the token it issued; the pipeline that must pass for a commit, and
@@ -298,8 +307,9 @@ along with this software (see the LICENSE.md file). If not, see
             pass for a commit before it deploys</description></field>
         <field name="approvalRequired" type="text-indicator"><description>Y: its secrets go only to a run someone
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
-        <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
-            the repository (the delete right) when empty. Never the requester.</description></field>
+        <field name="approverUserGroupId" type="id"><description>The user group whose members approve the environment's deployments (the services'
+            approverGroupId); a maintainer of the repository (the delete right) when empty. Never the requester. A run with a
+            job in an environment that asks for approval is approved by a maintainer, whatever the group.</description></field>
         <field name="allowedRefs" type="text-long"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
@@ -319,7 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
-    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>Where jobs run: containers started on an InstanceHost through its host type's run services, or
             the registered runners of the pool. A job's pool attribute names poolName.</description>
         <field name="runnerPoolId" type="id" is-pk="true"/>
@@ -356,7 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_POOL_NAME"><index-field name="poolName"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
-    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A registered runner: a long-lived machine that asks its pool for jobs.</description>
         <field name="runnerId" type="id" is-pk="true"/>
         <field name="runnerPoolId" type="id"/>
@@ -395,7 +405,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_USAGE_OWNER"><index-field name="ownerId"/><index-field name="periodKey"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
-    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A commit asked to be deployed to an environment (plans/Dogfood.md §8.6, docs/interfaces/Pipelines.md
             "Deployments"): the environment's pipeline runs for it with the deploy event; once that passed, an approver
             approves when the environment requires it; then the deploy step posts an attestation of the passed run,

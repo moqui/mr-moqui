@@ -130,6 +130,13 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="background-message" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background show this message in a dialog.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>The transition needs a sign-in of the last five minutes (it calls require#RecentAuth,
+                which is the check): a browser asks the user to confirm it is them before it sends the form, so a file is sent
+                once and stays chosen when they cancel. It may be a ${} expression, for a transition that needs one for some
+                records only; a server-static form takes only true, and with an expression asks once the server refused. A
+                terminal does not ask. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="server-static" type="xs:string">
             <xs:annotation><xs:documentation>See details for the screen.@server-static attribute. Defaults to the screen's value.</xs:documentation></xs:annotation>
         </xs:attribute>
@@ -487,6 +494,10 @@ along with this software (see the LICENSE.md file). If not, see
                 fails) the row opens as without the attribute. The browser's row keys open the same link with Enter on a
                 focused row. See docs/ui/TUI.md, Keys, and docs/ui/Qvt-Client.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>As a form-single's, for the form of each row: the browser asks the user to confirm
+                it is them before it sends a row. Not for a multi form. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
         <xs:attribute name="skip-form" type="boolean">
@@ -784,6 +795,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="confirmation" type="xs:string"><xs:annotation><xs:documentation>
             If there is a message here it will show in a confirmation box when the link is clicked on.
         </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+            For a link to a transition that needs a sign-in of the last five minutes, such as a download (the transition calls
+            require#RecentAuth, which is the check): a browser asks the user to confirm it is them before it follows or posts the
+            link, as for a form-single with this attribute, a ${} expression too. A terminal does not ask. See docs/security/Recent-Auth.md.
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter names and values from in addition to the parameter sub-elements.
         </xs:documentation></xs:annotation></xs:attribute>
@@ -1028,7 +1044,7 @@ along with this software (see the LICENSE.md file). If not, see
                 will guess based on definition of field.
 
                 Note that for form-list fields this governs the entire column for the field, and not just a single
-                row. A field hidden is not offered in the find dialog's Order By nor in Select Columns either. The
+                row. A field hidden is not offered in the find dialog, its Order By nor Select Columns either. The
                 request may still name it: where a field is hidden for what the user may see, leave it out of the
                 list's find too (search-form-inputs skip-fields), which takes no condition and no order on
                 it.</xs:documentation></xs:annotation>

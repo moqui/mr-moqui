@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="mark">
+    <transition name="mark" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.mark#VoicemailHeard').parameters({voicemailId: voicemailId || '',
                 heard: String(heard) !== 'false'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="delete">
+    <transition name="delete" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.delete#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="restore">
+    <transition name="restore" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.restore#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="retryTranscript">
+    <transition name="retryTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.retry#VoicemailTranscript').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -92,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a phone call back to the caller's number, from the user's own number (V1) -->
-    <transition name="callBack">
+    <transition name="callBack" method="post">
         <actions><script><![CDATA[
             const vm = ec.service.sync().name('org.moqui.call.VoicemailServices.get#Voicemail').parameter('voicemailId', voicemailId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
