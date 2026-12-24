@@ -1063,9 +1063,16 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
             failure(health_path, status, &health)
         );
     }
+    // the row of the report mail alone: a check of an email template's own From address does link the templates
+    let report_mail = health
+        .split("<tr")
+        .find(|row| row.contains("Report emails have no mail server to send through"))
+        .unwrap_or_default();
     assert!(
-        !health.contains("Error rendering") && !health.contains("moqui.basic.email.EmailTemplate"),
-        "{}",
+        !health.contains("Error rendering")
+            && report_mail.contains("/Protocols/MailRelays")
+            && !report_mail.contains("moqui.basic.email.EmailTemplate"),
+        "{report_mail}: {}",
         failure(health_path, status, &health)
     );
     assert_page(
