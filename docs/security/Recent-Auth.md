@@ -8,9 +8,11 @@ account, getting a code that links a mesh radio, and changing the account's own 
 mailed) or its provider link (`externalUserId`). An administrator's actions on another account need it too: setting its
 password, issuing its codes, adding or ending its factors, changing its email address or provider link, revoking its keys
 and Login as. So do uploading and importing a data snapshot, which writes any record, and making or downloading one,
-which holds any; and the operations of [an administrator's tools](#administrators-tools): data exports, backups, the SQL
-Runner, the command line, component deploys, conf edits and grants of access. A stolen session (a cookie taken from a
-browser left signed in) then cannot do them alone. The check is reusable for any sensitive action.
+which holds any; the operations of [an administrator's tools](#administrators-tools): data exports, backups, the SQL
+Runner, the command line and the server's terminals, component deploys, conf edits, settings and grants of access; approving
+[an agent's action](#an-agents-action) that is one of these; and [money](#money): payment runs, payroll and bank accounts. A
+stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
+sensitive action.
 What else a decision looks at is in [Access-Context](Access-Context.md).
 
 ## What counts as a sign-in
@@ -92,16 +94,18 @@ agent's tool and a script meet the same check:
 | Data exports: Tools' Export and AutoEdit export, Browse's list and a data view as a file or with no page limit (`ListExport.js`), a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
 | Backups: `run#Backup`, `backup#EmbeddedDatabase`, the start or a change of its job, and a change of where backups go (`BackupDestination.js`, besides `ADMIN_BACKUP_DOWNLOAD`). A backup is downloaded and restored on the server's host, by no page | each | the schedule |
 | The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL, a workbook with new SQL as it is saved, and a report of one, or of a dashboard that shows one, sent now (`ask_for_sql`) | when it is opened | each run after that; a workbook on its schedule (`SavedSql`), whose SQL was asked about as it was saved, or came by a repository's own pull |
-| The command line (`js` is code on the server, as Moqui Java's Groovy shell), its lines sent by chat, and an expression in an ETL mapping | when it is opened | each line after that; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
+| What runs code on the server: the command line (`js` does, as Moqui Java's Groovy shell), its lines sent by chat, an expression in an ETL mapping, and the Terminal's host and thread terminals, on the server's own machine too, those that Dev-AIDE's Rebuild and Run locally open among them | when one is opened (`term/access.rs` `check_opened`) | each line, an attach, and each other of them that the session opens, while it uses one; a window that only watches; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
 | Components: `load#Component`, `load#ComponentData`, `deploy#Component`, `update#Component`, `remove#Component` | each | a preview, a scan, discarding a staged one; the command line's own commands, a start, an attested deploy |
-| Conf: `save#ConfFile`; in Dev-AIDE a save, new file, move, delete or replace of a file of `runtime/conf` or a `MoquiConf.xml` (`Context::confirm_conf`) | each save, when the text can be saved | `reload#Conf`, which reads the files the server has; an agent's write, which its tier and approvals allow; a worktree or a hosted branch, which is not loaded; what git writes (a pull, a merge's own files, a discard) |
+| Conf: `save#ConfFile`; in Dev-AIDE a save, new file, move, delete or replace of a file of `runtime/conf` or a `MoquiConf.xml` (`Context::confirm_conf`) | each save, when the text can be saved | `reload#Conf`, which reads the files the server has; an agent's own write, which its tier allows (who approves it is asked, [below](#an-agents-action)); a worktree or a hosted branch, which is not loaded; what git writes ([below](#an-agents-action)) |
+| Settings of the instance: a write of `moqui.server.InstancePreference` (`Security.eecas.xml` `RecentAuthInstancePreference`), from System › Settings, BOSS's Admin, `store#InstancePreference` and entity REST; Agent Code's server settings and policies (`update#Settings`); Dev-AIDE's settings (`set#Setting`) | each | a person's own preferences; what the server keeps there for itself |
 | Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, ending it earlier or starting it later; what a rule gives |
+| Row filters: a write that ends one (`ArtifactAuthzFilter`, `EntityFilterSet`, `EntityFilter`) or may let more through it: another map, entity or set, a condition for when it applies, an "or", a missing field allowed (`GrantRecentAuth.js` `widens`); one that opens a data document to who is held to organizations | each | one more filter, and a condition taken away, which only narrow; a label |
 
 **A tool that is opened** (`require_opened_tool`): the session keeps that its user opened it after a recent sign-in, and
 every use keeps it open, until an hour with no use, a sign-out or another user's sign-in. A run in a session that never
 opened it is asked itself, and refused, so opening is not only the page's matter. The SQL page opens it as it is shown
 (`open#SqlRunner`), the terminal's with its first run (`check#SqlRunner` says whether to show the form for the sign-in). One
-tool does not open the other.
+tool does not open the other: the SQL Runner is one, what runs code on the server the second.
 
 **What a rule gives** asks nobody: a sign-in through a provider, a hire's or a withdrawn separation's groups, the groups of
 an invitation as it is accepted (who invited was asked), a service team's group, a seed load, a job, a setup service, the
@@ -115,6 +119,50 @@ password. A script has the schedule (a job made after a recent sign-in), the ser
 `./moq component-get` and a start, the conf files and `reload#Conf`), and for a deploy the attested one
 ([Component-Deploy](../tools/Component-Deploy.md#the-gate)); a client that signs in with a name and password in each request
 (Basic) has a recent sign-in.
+
+### An agent's action
+
+An agent's run has no sign-in, so an operation that asks refuses the agent, approved or not: a service or a screen the agent
+calls says so, and the person does it themselves. Two things an agent does are not refused, as its tier and the approval
+allow them. There the person who approves is asked as if they did it (`crates/moqui-llm/src/approval/mod.rs` `SignIn`,
+`Decider::confirm`):
+
+- a change set in Dev-AIDE with conf in it, by the rule of a person's own save (`propose.rs` `writes_conf`);
+- opening a terminal for the agent, or letting it use the person's (`agent/terminal.rs`): asked as opening one is, so not
+  while the session has one open. Ending one does not ask.
+
+It is asked wherever the decision is made: the Assist drawer, a chat's card, the terminal pane (its password form; a ticket
+given in the last five minutes answers it), Allow once of a call that Auto-approve denied, and `decide#AgentApproval`. A
+confirmation number over a mesh, which has no sign-in, never approves one. A rejection, Edit in screen (the screen asks) and
+an approval of anything else are not asked. Arguments edited in the card do not get around it: a change set or a terminal's
+call that asks now, and did not when its card was made, is not run. Auto-approve always leaves conf and the opening of a
+terminal to the person; what it allows by itself, typing in a terminal that runs among it, asks nobody, as nobody decides.
+
+**What git writes** in Dev-AIDE (a pull, a merge's files, a discard, the landing of a worktree's branch) asks nobody, conf
+among the files or not. It is so by decision: what git brings was committed, and reviewed, in its repository, one pull or
+merge writes many files at once, and a discard goes back to what was committed. Who may do it is Dev-AIDE's tier's to say.
+
+### Money
+
+mr-mantle asks where the operation is done, so BOSS, Marble, REST and a script ask alike, after who may not is told that:
+
+| Operation | Asked at | Not asked |
+| --- | --- | --- |
+| A payment run (`PaymentRuns.js`): approving it, executing or resuming it, a part of that called by itself, and writing its bank file | each; an execution once, however long | making, changing, sending or cancelling one; a file that was written before |
+| Payroll: approving a pay run and making it final, a pay adjustment's approval, processing a period or a person's pay, approving a period's invoices, making, authorizing and delivering its payments, reopening a period (`PayrollRuns.js`, `PayrollObligations.js`, `PayInputs.js`, `PayrollServices.xml`), and any write of the older payroll's adjustments (`RecentAuth.eecas.xml`) | each | a calculation, a preview, an adjustment proposed or refused, a run sent back to review |
+| Bank accounts, of a person, a supplier, a customer, an organization or a payroll (`RecentAuth.eecas.xml`, `RecentAuthRules.js`, `store#CustomerBankAccount`): one made, its number, bank or NACHA setup changed, its owner or purpose changed, one taken up again after its end | each | ending or removing one, its label, balances and next check number |
+
+A shopper's cards, subscriptions and payments at a PASS site, and cards everywhere, are not asked.
+
+### A service of a component
+
+A service that asks calls `UserSecurityChecks.assertRecentAuth()`, or an ECA rule of the entity does. A service that also runs
+as a job has no session to ask in its run, so the component names it in its conf, and who starts or changes a job of it is
+asked, as for the snapshot's jobs:
+
+```xml
+<user-facade><authz><recent-auth-job name="mantle.humanres.PayrollServices.process#TimePeriodPay"/></authz></user-facade>
+```
 
 ### A snapshot
 
@@ -236,11 +284,18 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   `SnapshotJobChange` (tools): each way of writing its job, refused with nothing written and then taken, and another job's not
   asked. `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which jobs ask, a tool that is opened, a
   rule's grant, and a long upload.
-- `./moq test framework --spec RecentAuthOperations`: an export, a backup, the SQL Runner, a component's load and a grant,
-  each refused and then done; `cargo test -p moqui-devkit --lib conf_edit` a conf save, `cargo test -p moqui-host --lib
-  term::access` the command line; `moqui test-client framework --proofs` two of them over HTTP (V7).
+- `./moq test framework --spec RecentAuthOperations`: an export, a backup, the SQL Runner, a component's load, a grant,
+  a setting and a row filter, each refused and then done; `cargo test -p moqui-devkit --lib conf_edit` a conf save, `cargo
+  test -p moqui-host --lib term::access` the command line, host and thread terminals; `moqui test-client framework --proofs`
+  two of them over HTTP (V7).
   `./moq test tools --spec SqlTui,ConfView`: the terminal's SQL page and conf form.
   `moqui test-client webroot --offline --spec moqui-html`: both browser modes ask before a file is sent and before a link is
   followed, and a page's own request asks and is sent once more.
+
+- `cargo test -p moqui-llm --lib approval`: who approves an act that asks, by each way to decide; `cargo test -p dev-aide
+  --lib a_change_set_with_conf`: which change sets do.
+- `./moq test mr-mantle --spec AccountingPaymentRunControls,PayRuns,PayObligations,PayInputs,PayrollServices,PayrollAdjustments,PaymentMethodServices,AccountingCustomerFinance`:
+  money, each refused and then done, with what is not asked; `./moq test mr-boss --spec
+  AccountingPaymentRuns,AccountingBanking,PeoplePayInputs` and `./moq test mr-marble --spec PaymentMethodForm` their pages.
 
 **Not checked live:** a real SSO provider's `prompt=login`, `max_age` and `auth_time`.

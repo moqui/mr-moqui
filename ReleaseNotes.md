@@ -43,8 +43,10 @@ On by default:
   ([passwords and sign-in codes](docs/Run-Deploy.md#passwords-and-sign-in-codes)). A sent code is good for 10 minutes, in the
   sign-in that asked for it. A lost second factor is replaced by an administrator who verified the person, or for a store's
   customer after a wait ([Factor-Recovery](docs/security/Factor-Recovery.md)).
-- **Confirm it is you.** What gives access, takes a copy of much data, or runs code or SQL asks for a sign-in of the last five
-  minutes. No API key counts as one; schedules are not asked ([Recent-Auth](docs/security/Recent-Auth.md)).
+- **Confirm it is you.** What gives access, takes a copy of much data, runs code or SQL (every terminal on the server too),
+  changes a setting or the conf, or, with mr-mantle, moves money (payment runs, payroll, bank accounts) asks for a sign-in of
+  the last five minutes. So does approving an agent's change of the conf or its use of a terminal. No API key counts as one;
+  schedules are not asked ([Recent-Auth](docs/security/Recent-Auth.md)).
 - **Browsers.** Over https they use https for every host below the server's, and pages run scripts of this server only: see
   "Response headers" in the checklist before you put the server under a name that has other sites below it.
 - **Signing out** removes the drafts and unsent messages kept in the browser, and asks first when there are some. Chat keys stay,
