@@ -2278,7 +2278,10 @@
             const rowsAsked = sri.getListRows();
             if (rowsAsked && !names.includes(rowsAsked.view)) return;
             const chosen = [formId + "_view", "view"].map((name) => String(ctx(name) || "")).find((name) => names.includes(name)) || null;
-            const kept = rowsAsked || chosen ? null : ec.user.getPreference("LIST_VIEW_" + viewsKey(n));
+            // a page looking for changes (WebrootWatch.js, viewsIn) is written at the view it was, whatever is preferred by now
+            const checked = String(ec.web?.request?.getHeader("X-Moqui-Watch-Check") || "").split("&").map((pair) => pair.split("="))
+                .find((pair) => pair.length === 2 && pair[0] === encodeURIComponent(formId));
+            const kept = rowsAsked || chosen ? null : checked ? checked[1] : ec.user.getPreference("LIST_VIEW_" + viewsKey(n));
             const shown = rowsAsked ? rowsAsked.view : chosen || (names.includes(kept) ? kept : names[0]);
             const board = v.board;
             const calendar = v.calendar;

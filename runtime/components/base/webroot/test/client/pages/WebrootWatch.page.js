@@ -147,6 +147,12 @@ test("what is another at each load is not a change", () => {
     assert.notEqual(watch.timeless(data(1, "2026-12-01T00:00:00Z")), watch.timeless(data(1, "2026-12-02T00:00:00Z")));
 });
 
+test("a check asks for the lists of the page at the views they were written at", () => {
+    const list = (form, view) => `<m-list-views id="${form}_views" :rows="[{a:1&gt;0}]" shown="${view}" rows-url="/apps/x" rows-form="${form}">`;
+    assert.equal(watch.viewsIn("<p>" + list("Items", "board") + "</m-list-views>" + list("Two_1", "tree")), "Items=board&Two_1=tree");
+    assert.equal(watch.viewsIn('<m-list-views shown="list">') + watch.viewsIn(null), "");
+});
+
 test("a page that says when it was made is the same page a minute later", () => {
     watch.timeZone = "America/Chicago";
     const at = (time) => Date.parse(`2026-12-24T${time}:20Z`);

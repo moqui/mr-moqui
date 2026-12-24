@@ -1275,6 +1275,8 @@ else the first): the `card_{index}` slots of a board or a calendar, or the `tree
 another view for the first time, `m-list-views` asks the screen's address again with the parameters it has now and
 `moquiListRows={form id}.{view}` (posted when they are longer than an address may be), and the answer (`merged-fragment`, `private,
 no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and server-static renders have no such request.
+[Entity Watch](../logic/Entity-Watch.md) watches such rows apart from the page. Told of a change to them, the client offers it as for
+a list, and rows that do not show now are read again when their view is picked.
 
 - **The switch.** The view before stays in use until the rows are here (`aria-busy`, and the page's loading bar). Picking another
   view meanwhile, or pressing the one shown, drops the request. When it fails, the view stays and the reason is shown. A view shown

@@ -8447,7 +8447,7 @@
             anchor() { this.saveCalendar(); this.loadRange(false); },
             // other rows (another page, a reload): the moves are in them now. The server-merged rows are a literal of the screen's template,
             // a new array whenever the screen draws again, so their text tells a change
-            rowsKey() { this.moved = {}; this.reads = {}; this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
+            rowsKey() { this.moved = {}; this.reads = {}; this.dropRowParts(); this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
             peekKey() { this.peekKept = null; this.markPeekRow(); this.peekUrlParam(); },
             peekShown() { this.$nextTick(this.markPeekRow); }
         },
@@ -8460,7 +8460,10 @@
             try { stored = root.sessionStorage.getItem("moqui." + this.prefKey); } catch (err) { stored = null; }
             // the server has read the view parameter and the preference (chosen, shown); a view kept for this tab that it wrote no rows
             // of shows once they are read
-            const picked = (this.rowsUrl ? [this.chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
+            // one the user picked since the page was asked for is in the page's parameters now (viewUrlParam)
+            const asked = params[this.rowsForm + "_view"] || params.view;
+            const chosen = this.chosen && views.includes(asked) ? asked : this.chosen;
+            const picked = (this.rowsUrl ? [chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
                 .find((name) => name && views.includes(name)) || views[0];
             this.current = this.hasRows(picked) ? picked : this.shown;
             this.picked = picked;
@@ -8508,6 +8511,7 @@
         updated() { if (this.current === "board") this.bindSortables(); },
         beforeUnmount() {
             this.gone = true;
+            this.dropRowParts();
             pageListViews.delete(this);
             clearInterval(this.nowTimer);
             this.stopAsking();
@@ -8587,6 +8591,21 @@
                 const read = this.reads[kind];
                 return (read ? read.changes : this.kindOf(this.shown) === kind ? 0 : -1) === this.changes;
             },
+            // What Entity Watch (WebrootWatch.js) knows the rows of a kind by that were asked for on their own: told of a change
+            // they are asked for again, at once for the view shown, else when it is picked.
+            rowsPart(kind) {
+                if (!moqui.watch) return undefined;
+                const parts = this.rowParts_ || (this.rowParts_ = {});
+                const again = () => {
+                    const read = this.reads[kind];
+                    if (read) this.reads = Object.assign({}, this.reads, { [kind]: markRaw(Object.assign({}, read, { changes: -1 })) });
+                    if (this.kindOf(this.current) !== kind) moqui.watch.clear(parts[kind]);
+                    else { this.old = true; this.freshen(); }
+                };
+                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchUnseen: () => this.kindOf(this.current) !== kind });
+                return moqui.watch.part(part, "list", this) || undefined;
+            },
+            dropRowParts() { Object.values(this.rowParts_ || {}).forEach((part) => moqui.watch.clear(part)); },
             askView(name, picked) {
                 const rootVm = this.$root;
                 const ask = { name, picked, controller: new root.AbortController(), counted: !!rootVm && typeof rootVm.loading === "number" };
@@ -8599,7 +8618,7 @@
                     if (this.ask !== ask) return null;
                     ask.changes = this.changes;
                     const url = this.viewRowsUrl();
-                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load }));
+                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load, watch: this.rowsPart(this.kindOf(name)) }));
                 }).then((result) => {
                     if (this.ask !== ask) return null;
                     if (result.status === 205) { this.stopAsking(); rootVm.setUrl(result.headers.get("X-Redirect-To")); return null; }

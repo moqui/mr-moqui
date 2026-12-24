@@ -169,12 +169,13 @@
         headers() { return watch.on ? { [TAB]: watch.header() } : {}; },
 
         // The part a component that loads a piece of the page is (vm: kept with it, and gone with it). kind: screen (a merged
-        // screen), package or list (the data of a server-static screen or list), data (a .qvue's own).
-        part(vm, kind) {
+        // screen), package or list (the data of a server-static screen or list), data (a .qvue's own). owner: the component the
+        // part is of, when vm is only what takes its changes: it drops the part (clear) as it goes.
+        part(vm, kind, owner) {
             if (!watch.on || !vm) return null;
             const had = vm.watchPart_;
             if (had && watch.parts.get(had.id) === had) return had;
-            const part = raw({ id: "p" + (++watch.partNo), vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
+            const part = raw({ id: "p" + (++watch.partNo), vm, owner: owner || vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
                 due: 0, checkedAt: 0, step: 0, at: 0 });
             vm.watchPart_ = part;
             watch.parts.set(part.id, part);
@@ -443,6 +444,8 @@
             const told = part.told || { changed: false, own: false, records: [] };
             const { load: shown, ask, text, textAt } = part;
             Object.assign(part, { told: null, due: 0, lapsed: false, checkedAt: watch.now(), step: Math.min(part.step + 1, WAITS.length - 1) });
+            // what the user does not look at now is read again when they do
+            if (part.vm.watchUnseen && part.vm.watchUnseen()) { part.vm.watchTake(); return; }
             // a page of live readings reads itself again (m-page-refresh)
             if (told.changed && text && text.includes("<m-page-refresh")) return;
             if (part.once) { if (told.changed) watch.pend(part, { told, reload: true }); return; }
@@ -452,7 +455,7 @@
             let failed = null;
             try {
                 result = await moqui.request(ask.url, { method: ask.method, params: ask.body, accept: ask.accept, watch: false,
-                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: "1" }) });
+                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: watch.viewsIn(text) || "1" }) });
             } catch (err) { failed = err || {}; }
             watch.flying.delete(load);
             // loaded again or gone meanwhile
@@ -499,6 +502,17 @@
         },
 
         // ---- what a page says ----
+
+        // The views the lists of a page were written at (form id=view, as a query), so that a check has the same rows though
+        // the user prefers another by now.
+        viewsIn(text) {
+            const views = new root.URLSearchParams();
+            ((text || "").match(/<m-list-views\b[^>]*>/g) || []).forEach((tag) => {
+                const [form, view] = ["rows-form", "shown"].map((name) => (tag.match(new RegExp(" " + name + '="([^"]*)"')) || [])[1]);
+                if (form && view) views.set(form, view);
+            });
+            return views.toString();
+        },
 
         // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
         // made anew for a save. In a page's text and in the data of a server-static screen.
@@ -627,7 +641,7 @@
             }
             return null;
         },
-        ownerOf: (part) => (part.follow ? part.follow.vm : part.vm),
+        ownerOf: (part) => (part.follow ? part.follow.vm : part.owner),
         // The open dialogs of a kind (the root knows them by their ids): mDynamicDialog loads a screen of its own, the content of
         // an mContainerDialog is the page's.
         openDialogs(name) {
