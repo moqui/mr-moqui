@@ -34,7 +34,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory, Opened, ResourceStat};
 use moqui_core::resource::malware;
-use moqui_core::resource::source::{ByteSource, MemorySource, READ_WINDOW};
+use moqui_core::resource::source::{ByteSource, READ_WINDOW};
 use moqui_dav::dav::files::tree;
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version,
