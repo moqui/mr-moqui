@@ -138,7 +138,10 @@ app password, an SSH key, an identity provider) that gives no client address is 
 `ipAllowed` list, where it was taken unchecked before; the socket logins by key (`/notws`, `/termws`, `/agentws`, run
 events) and Git over HTTP now pass their client's address. A login with no credential and no client (a job, queued
 work, a run-as, a second factor's finish) is checked only when an address is given (`check_ip_allowed`, `Address`;
-`a_credential_sign_in_with_no_address_is_refused_for_an_account_held_to_ip_allowed`). Secrets, MACs and digests are
+`a_credential_sign_in_with_no_address_is_refused_for_an_account_held_to_ip_allowed`). An open session is held to the same
+lists at each request, and an open socket or event stream once a minute: from an address outside them the login ends
+(`session.rs` `refresh_from_account`, `login.rs` `session_address_allowed`). [Access-Context](Access-Context.md) lists every
+context a decision uses. Secrets, MACs and digests are
 compared in constant time (`System.propertyMatches`, the SIP digest response through `System.secretEquals`, the app SSO
 code challenge, `/rest/sm`'s HMAC), and the source scan
 `a_secret_is_compared_in_constant_time_or_the_site_is_listed` (`crates/moqui-host/src/lib_tests.rs`) fails on a new `==`

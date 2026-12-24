@@ -190,11 +190,12 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     let lookup = credential.clone();
     let client = site.client_text();
+    let from = client.clone();
     // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
     let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<String>, bool), CoreError> {
         match (key, lookup) {
-            (Some(key), _) => crate::notws::key_user(factory, key, client),
-            (None, Credential::Session(id)) => Ok((session_user(factory, id)?, false)),
+            (Some(key), _) => crate::notws::key_user(factory, key, from),
+            (None, Credential::Session(id)) => Ok((session_user(factory, id, from)?, false)),
             (None, Credential::KeyHash(_)) => Ok((None, false)),
         }
     })
@@ -229,7 +230,7 @@ pub(crate) async fn upgrade(
             socket,
             factory,
             Session::new(user_id, grant),
-            credential,
+            (credential, client),
             slot,
             shutdown,
         )
@@ -276,7 +277,12 @@ async fn as_user(
 }
 
 /// Whether the socket's user is still signed in. A busy pool or a failed read is not a logout.
-async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mut Credential, user_id: &str) -> bool {
+async fn still_signed_in(
+    factory: &Arc<ExecutionContextFactory>,
+    (credential, client): &mut (Credential, String),
+    user_id: &str,
+) -> bool {
+    let client = client.clone();
     // a re-authentication gives the session a new id, which the socket stands on from then
     if let Credential::Session(id) = credential {
         *id = moqui_core::user::session::current_id(factory, id);
@@ -284,13 +290,13 @@ async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mu
     let current = match credential.clone() {
         Credential::KeyHash(hash) => {
             crate::worker::on_pool(&Arc::downgrade(factory), move |_| {
-                moqui_core::user::login_key_user_by_hash(&hash)
+                crate::notws::key_user_of(&hash, &client)
             })
             .await
         }
         Credential::Session(id) => {
             let factory = Arc::clone(factory);
-            match tokio::task::spawn_blocking(move || session_user(factory, id)).await {
+            match tokio::task::spawn_blocking(move || session_user(factory, id, client)).await {
                 Ok(result) => result,
                 Err(_) => return true,
             }
@@ -341,7 +347,7 @@ async fn run_socket(
     mut socket: WebSocket,
     factory: Arc<ExecutionContextFactory>,
     session: Session,
-    mut credential: Credential,
+    mut opened_with: (Credential, String),
     slot: SocketSlot,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -436,7 +442,7 @@ async fn run_socket(
                 }
             }
             _ = session_check.tick() => {
-                if still_signed_in(&factory, &mut credential, &user_id).await {
+                if still_signed_in(&factory, &mut opened_with, &user_id).await {
                     continue;
                 }
                 Step::Close("signed out".to_string())

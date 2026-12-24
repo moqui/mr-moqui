@@ -347,7 +347,10 @@ pub(crate) async fn upload_has_user(
         state.guard.conf().queue_timeout,
         move || {
             if let Some(session) = session {
-                if matches!(crate::notws::user_of(&factory, &session), Ok(Some(_))) {
+                if matches!(
+                    crate::notws::user_of(&factory, &session, &client.to_string()),
+                    Ok(Some(_))
+                ) {
                     return true;
                 }
             }

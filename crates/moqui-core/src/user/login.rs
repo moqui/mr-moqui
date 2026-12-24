@@ -1338,7 +1338,8 @@ pub fn login_user_key_for(key: &str, scope: &str) -> Result<(), Error> {
 
 /// Recheck a socket's hashed login key without logging in, writing history, or changing its session.
 /// Unknown, expired, revoked keys and accounts disabled for good or terminated have no user; a lock window of the
-/// password does not end a socket (Sealed-Secrets §3.6).
+/// password does not end a socket (Sealed-Secrets §3.6). Where the work gives its client's address ([`client_ip`]), an
+/// account not allowed from it has none either ([`session_address_allowed`]).
 ///
 /// # Errors
 /// Returns a storage error when the credential cannot be checked.
@@ -1361,7 +1362,8 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
         return Ok(None);
     };
     Ok((!user_id.is_empty()
-        && signin_core::admit(&account, Credential::Session, now, policy::disable_minutes()).is_ok())
+        && signin_core::admit(&account, Credential::Session, now, policy::disable_minutes()).is_ok()
+        && session_address_allowed(&facade, &account, &client_ip(), || groups_of(&user_id))?)
     .then_some(user_id))
 }
 
@@ -3363,10 +3365,7 @@ pub(super) fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: 
     if client_ip.is_empty() && address == Address::IfGiven {
         return Ok(());
     }
-    let mut allowed = Vec::new();
-    if let Some(pattern) = nonempty(text_field(account, "ipAllowed")) {
-        allowed.push(pattern);
-    }
+    let mut allowed: Vec<String> = nonempty(text_field(account, "ipAllowed")).into_iter().collect();
     let facade = entity_facade()?;
     for group in super::preference::user_group_ids(Some(&text_field(account, "userId")))? {
         let row = facade
@@ -3377,6 +3376,11 @@ pub(super) fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: 
             allowed.push(pattern);
         }
     }
+    match_ip_allowed(account, client_ip, &allowed)
+}
+
+/// Whether `client_ip` matches one of `allowed`, the lists the account is held to: with none it is not held.
+fn match_ip_allowed(account: &EntityValue, client_ip: &str, allowed: &[String]) -> Result<(), Error> {
     if allowed.is_empty() {
         return Ok(());
     }
@@ -3395,6 +3399,72 @@ pub(super) fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: 
         text_field(account, "username")
     );
     Err(Error::new(INVALID_LOGIN))
+}
+
+/// How long the groups' lists are kept with no write to them seen, for one made in the database directly.
+const GROUP_LISTS_KEPT: Duration = Duration::from_secs(60);
+
+/// The `ipAllowed` of each group that has one, by its id: most servers have none, so an open session's check
+/// ([`session_address_allowed`]) then reads nothing. Kept until a write to `UserGroup` here or on a cluster peer, or for
+/// [`GROUP_LISTS_KEPT`]. A sign-in reads the rows themselves.
+#[derive(Default)]
+struct GroupLists {
+    read: Option<(u64, std::time::Instant)>,
+    lists: Arc<HashMap<String, String>>,
+}
+
+fn group_lists(facade: &EntityFacade) -> Result<Arc<HashMap<String, String>>, Error> {
+    let generation = super::authz::generation();
+    let kept = facade.with_slot_read(GroupLists::default, |kept| {
+        kept.read
+            .is_some_and(|(at, read)| at == generation && read.elapsed() < GROUP_LISTS_KEPT)
+            .then(|| Arc::clone(&kept.lists))
+    });
+    if let Some(lists) = kept {
+        return Ok(lists);
+    }
+    let rows = facade
+        .find("moqui.security.UserGroup")?
+        .condition(Condition::is_not_null("ipAllowed"))
+        .list()?;
+    let lists: HashMap<String, String> = rows
+        .iter()
+        .filter_map(|row| Some((text_field(row, "userGroupId"), nonempty(text_field(row, "ipAllowed"))?)))
+        .collect();
+    let lists = Arc::new(lists);
+    facade.with_slot(GroupLists::default, |kept| {
+        // under the generation from before the read: a write that ran beside it has moved on, and is read next time
+        kept.read = Some((generation, std::time::Instant::now()));
+        kept.lists = Arc::clone(&lists);
+    });
+    Ok(lists)
+}
+
+/// Whether a session of `account` that is open may go on from `client_ip`, by the rule its sign-in was held to
+/// ([`check_ip_allowed`]; ASVS 8.2.4), whatever credential began it: its cookie used from an address that is not allowed,
+/// and one whose list was changed since, are no longer the account's. With no address (work of the server itself, a PASS
+/// site's calls) nothing is checked, as at a login with no client. `groups` gives the user's groups, asked only where a
+/// group has a list.
+pub(super) fn session_address_allowed(
+    facade: &EntityFacade,
+    account: &EntityValue,
+    client_ip: &str,
+    groups: impl FnOnce() -> Result<Vec<String>, Error>,
+) -> Result<bool, Error> {
+    if client_ip.is_empty() {
+        return Ok(true);
+    }
+    let mut allowed: Vec<String> = nonempty(text_field(account, "ipAllowed")).into_iter().collect();
+    let lists = group_lists(facade)?;
+    if !lists.is_empty() {
+        allowed.extend(groups()?.iter().filter_map(|group| lists.get(group).cloned()));
+    }
+    Ok(match_ip_allowed(account, client_ip, &allowed).is_ok())
+}
+
+/// The groups of `user_id`, for [`session_address_allowed`] of a session that is not this thread's.
+fn groups_of(user_id: &str) -> Result<Vec<String>, Error> {
+    Ok(super::preference::user_group_ids(Some(user_id))?.into_iter().collect())
 }
 
 /// The visit that began before login, or the one a session put off and starts now, belongs to the user.
@@ -3451,8 +3521,8 @@ fn disabled_for_good(account: &EntityValue) -> bool {
     signin_core::disabled_for_good(account)
 }
 
-/// [`account_closed`] for the account `user_id`, read now; an unknown account is closed. For the notification socket's
-/// recheck of a web session's user and a job's run-as user.
+/// [`account_closed`] for the account `user_id`, read now; an unknown account is closed. For a job's run-as user and an
+/// event stream's.
 ///
 /// # Errors
 ///
@@ -3461,6 +3531,22 @@ pub fn user_account_closed(user_id: &str) -> Result<bool, Error> {
     let _authz = without_authz();
     let facade = entity_facade()?;
     Ok(find_user_id(&facade, user_id)?.is_none_or(|account| account_closed(&account, now_millis())))
+}
+
+/// Whether an open socket or stream of the web session of `user_id` may go on: the account is not closed
+/// ([`user_account_closed`]), and is allowed from the address the work gives ([`with_client_ip`]).
+///
+/// # Errors
+///
+/// Returns a storage error when the account cannot be read.
+pub fn session_user_stands(user_id: &str) -> Result<bool, Error> {
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(account) = find_user_id(&facade, user_id)? else {
+        return Ok(false);
+    };
+    Ok(!account_closed(&account, now_millis())
+        && session_address_allowed(&facade, &account, &client_ip(), || groups_of(user_id))?)
 }
 
 /// [`account_closed`] for the account of `username` (a job's run-as user), read now; an unknown account is closed.

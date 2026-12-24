@@ -1852,6 +1852,33 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     session::reset_session();
 }
 
+/// ASVS 8.2.4: a socket or stream that stands on a web session or a login key is asked about again with the address it
+/// came from, so a list set since then ends it at its next check, and one it allows does not.
+#[test]
+fn an_open_socket_is_held_to_the_addresses_its_account_is_allowed() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    internal_login_user("ada").unwrap();
+    let hash = password::hash_login_key(&get_login_key(None).unwrap()).unwrap();
+    logout_local().unwrap();
+    let stand = |address: &str| {
+        with_client_ip(address, || {
+            (
+                session_user_stands("ada").unwrap(),
+                login_key_user_by_hash(&hash).unwrap().is_some(),
+            )
+        })
+    };
+    assert_eq!(stand("203.0.113.9"), (true, true), "held to no list");
+    let mut ada = load_user(&facade, "ada");
+    ada.set("ipAllowed", Value::string("10.1.*.*"));
+    ada.update(&facade).unwrap();
+    assert_eq!(stand("203.0.113.9"), (false, false));
+    assert_eq!(stand("10.1.2.3"), (true, true));
+    assert!(!session_user_stands("nobody").unwrap());
+}
+
 /// Sealed-Secrets §3.6 "fails closed": a credential's sign-in that gives no client address (a password, a login key, an
 /// SSH key) is refused for an account held to `ipAllowed`, where it was taken unchecked before; a job's or a run-as login,
 /// which has no client, is not; an account with no `ipAllowed` signs in with no address as before.

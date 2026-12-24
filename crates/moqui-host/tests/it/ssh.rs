@@ -1459,6 +1459,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         ],
     );
     let address = gate.server.ssh_address().expect("the SSH server listens");
+    let factory = Arc::clone(gate.server.factory());
     moqui_host::edge::block_on(async move {
         let handle = connect(address, "john.doe", "moqui").await.expect("john.doe logs in");
         let mut channel = apps::pty(&handle, 100, 40).await;
@@ -1486,6 +1487,30 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
             .await
             .unwrap();
         assert!(!text(&seen).contains("x-6"));
+
+        // a prompt is asked for its permission again at each command, so an open one is no use once it ended
+        let mut seen = Vec::new();
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "MR-Moqui", true).await.unwrap();
+        let ended = tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            moqui_core::user::internal_login_user("john.doe").unwrap();
+            let _authz = context.disable_authz();
+            let entities = factory.entity().unwrap();
+            let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+            entities
+                .find("moqui.security.UserGroupPermission")
+                .unwrap()
+                .eq("userGroupId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), past)])
+                .unwrap()
+        });
+        assert_eq!(ended.await.unwrap(), 1);
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "not available to you any more", true)
+            .await
+            .unwrap();
     })
     .unwrap();
 }

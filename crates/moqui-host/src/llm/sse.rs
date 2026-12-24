@@ -114,9 +114,15 @@ fn busy(full: &Full) -> Response {
         .unwrap_or_else(|_| plain(status, text))
 }
 
-/// What a stream was opened with, asked about again while it is open.
+/// What a stream was opened with, and the address it came from, asked about again while it is open.
 #[derive(Clone)]
-enum Opened {
+struct Opened {
+    credential: Credential,
+    client: String,
+}
+
+#[derive(Clone)]
+enum Credential {
     Session(String),
     /// The stored hash of a login key.
     LoginKey(String),
@@ -125,13 +131,13 @@ enum Opened {
 impl Opened {
     /// Whether it is still `user_id`'s, whose account is open and holds `AgentUse`. Read in the context in place.
     fn stands(&mut self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
-        let user = match self {
-            Self::Session(id) => {
+        let user = match &mut self.credential {
+            Credential::Session(id) => {
                 // a re-authentication gives the session a new id, which the stream stands on from then
                 *id = moqui_core::user::session::current_id(factory, id);
-                crate::notws::user_of(factory, id)?
+                crate::notws::user_of(factory, id, &self.client)?
             }
-            Self::LoginKey(hash) => moqui_core::user::login_key_user_by_hash(hash)?,
+            Credential::LoginKey(hash) => crate::notws::key_user_of(hash, &self.client)?,
         };
         Ok(user.as_deref() == Some(user_id)
             && !moqui_core::user::user_account_closed(user_id)?
@@ -149,15 +155,18 @@ async fn user_of(
         return Err(Box::new(plain(403, "origin not allowed")));
     }
     let factory = Arc::clone(&state.factory);
-    let (opened, loaded) = match session_cookie(headers, site.https()) {
+    let client = site.client_text();
+    let from = client.clone();
+    let (credential, loaded) = match session_cookie(headers, site.https()) {
         Some(cookie) => {
             let session_id = match verify_session_cookie(&cookie) {
                 Ok(Some(id)) if !id.is_empty() => id,
                 Ok(_) | Err(_) => return Err(Box::new(plain(401, "unauthorized"))),
             };
             (
-                Opened::Session(session_id.clone()),
-                tokio::task::spawn_blocking(move || session_user(factory, session_id).map(|user| (user, false))).await,
+                Credential::Session(session_id.clone()),
+                tokio::task::spawn_blocking(move || session_user(factory, session_id, from).map(|user| (user, false)))
+                    .await,
             )
         }
         None => {
@@ -173,10 +182,9 @@ async fn user_of(
                 Ok(hash) => hash,
                 Err(err) => return Err(Box::new(crate::http::internal_error(err.message()))),
             };
-            let client = site.client_text();
             (
-                Opened::LoginKey(hash),
-                tokio::task::spawn_blocking(move || key_user(factory, key, client)).await,
+                Credential::LoginKey(hash),
+                tokio::task::spawn_blocking(move || key_user(factory, key, from)).await,
             )
         }
     };
@@ -189,7 +197,7 @@ async fn user_of(
         })
     });
     match loaded {
-        Ok(Ok(Some(user_id))) => Ok((user_id, opened)),
+        Ok(Ok(Some(user_id))) => Ok((user_id, Opened { credential, client })),
         Ok(Ok(None)) => Err(Box::new(plain(401, "unauthorized"))),
         Ok(Err(err)) if err.kind() == ErrorKind::Unavailable => {
             Err(Box::new(state.guard.unavailable("service unavailable")))

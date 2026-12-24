@@ -8,6 +8,7 @@ link (`externalUserId`). An administrator's actions on another account need it t
 codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. So do
 uploading and importing a data snapshot, which writes any record, and downloading one, which holds any. A stolen session
 (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any sensitive action.
+What else a decision looks at is in [Access-Context](Access-Context.md).
 
 ## What counts as a sign-in
 
