@@ -461,7 +461,9 @@ fn the_schedule_does_what_a_person_was_asked_about() {
     }
     // the job made one that writes a setting, by a person who signed in that many minutes ago: whether each write was taken
     let point_at_a_setting = |minutes: i64| {
-        login_user("plain", "Secret-12").expect("login");
+        // not by the password, whose own time is later and would stay
+        crate::user::session::reset_session();
+        crate::user::internal_login_user("plain").expect("login");
         crate::user::note_recent_auth_at("U1", crate::user::now_millis() - minutes * 60_000);
         let mut job = facade.make_value(JOB).unwrap();
         job.set("jobName", Value::string("NIGHTLY"));
@@ -483,15 +485,29 @@ fn the_schedule_does_what_a_person_was_asked_about() {
     let _authz = context.disable_authz();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        context.factory().service_pools().tick();
-        let found = facade.find(SETTING).unwrap().use_cache(false).one().unwrap();
+        let pass = context.factory().service_pools().tick();
+        let found = facade
+            .find(SETTING)
+            .unwrap()
+            .use_cache(false)
+            .eq("settingKey", Value::string("spec.job"))
+            .one()
+            .unwrap();
         if let Some(row) = found {
             assert_eq!(text(&row, "preferenceValue"), "by the job");
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the schedule did not run the job as it was changed"
+            "the schedule did not run the job as it was changed: {pass:?}, {:?}",
+            facade
+                .find("moqui.service.job.ServiceJobRun")
+                .unwrap()
+                .list()
+                .unwrap()
+                .iter()
+                .map(|run| text(run, "errors"))
+                .collect::<Vec<_>>()
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
