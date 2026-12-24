@@ -20,7 +20,10 @@
 //!     made now shows the record. `focus`: it is what the screen is about, so those who have it open see each other,
 //!     unless `viewers` is false.
 //! ec.entity.noteChanged(entityName, pk, fieldNames) -> the record was changed by code with its own SQL
-//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing}] of the tabs whose screen is about it
+//! ec.entity.getWatchers(entityName, pk) -> [{userId, tabId, visible, editing}] of the tabs whose screen is about it;
+//!     tabId is null for a user at another member of the cluster
+//! ec.entity.getLastChange(entityName, pk) -> {userId, millisAgo} of the last change those tabs were told of; null when
+//!     there was none, or no user made it
 //! ec.entity.clearWatches({userId, sessionId, tabId, scope}) -> how many tabs were dropped
 //! ```
 
@@ -30,13 +33,14 @@ use super::entities::lib;
 use super::vectors::key_of;
 use super::{entity_facade, method, Call, HostError, Method, Ret};
 use crate::entity::{EntityFacade, FieldMap};
-use crate::watch::{note_changed, read, record_key, TabKey};
+use crate::watch::{note_changed, read, record_key, shows_people, TabKey};
 
 pub(super) static WATCH_RECORD: Method =
     method!("ec.entity", "watchRecord", [Text, Value, OptValue], None, watch_record);
 pub(super) static NOTE_CHANGED: Method =
     method!("ec.entity", "noteChanged", [Text, Value, OptValue], None, note_change);
 pub(super) static GET_WATCHERS: Method = method!("ec.entity", "getWatchers", [Text, Value], None, get_watchers);
+pub(super) static GET_LAST_CHANGE: Method = method!("ec.entity", "getLastChange", [Text, Value], None, get_last_change);
 pub(super) static CLEAR_WATCHES: Method = method!("ec.entity", "clearWatches", [Value], None, clear_watches);
 
 /// The key values of the record a call names second.
@@ -55,8 +59,9 @@ fn watch_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let key = record(&facade, &entity, call)?;
     let options = options(call, 2)?;
     let is = |name: &str| options.get(name).map(|value| matches!(value, Value::Bool(true)));
-    let viewers = is("viewers").unwrap_or(true);
-    let focus = is("focus").unwrap_or(false).then_some(viewers);
+    let focus = is("focus")
+        .unwrap_or(false)
+        .then(|| is("viewers").unwrap_or(true) && shows_people());
     Ok(Ret::from(read::record(&facade, &entity, &key, focus)))
 }
 
@@ -84,12 +89,31 @@ fn get_watchers(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let rows = watchers.into_iter().filter(|watcher| watcher.shown).map(|watcher| {
         let mut row = ValueMap::default();
         row.insert("userId".to_string(), Value::string(&*watcher.key.user));
-        row.insert("tabId".to_string(), Value::string(&*watcher.key.tab));
+        let tab = Some(&*watcher.key.tab).filter(|tab| !tab.is_empty());
+        row.insert("tabId".to_string(), tab.map_or(Value::Null, Value::string));
         row.insert("visible".to_string(), Value::Bool(watcher.visible));
         row.insert("editing".to_string(), Value::Bool(watcher.editing));
         Value::Map(row)
     });
     Ok(Ret::Value(Value::List(rows.collect())))
+}
+
+fn get_last_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let entity = call.text_or_empty(0);
+    let facade = entity_facade()?;
+    let key = record(&facade, &entity, call)?;
+    let last = record_key(&facade, &entity, &key)
+        .map_err(lib)?
+        .and_then(|key| facade.watches().last_change(key));
+    Ok(Ret::Value(last.map_or(Value::Null, |(user, ago)| {
+        let mut row = ValueMap::default();
+        row.insert("userId".to_string(), Value::string(&*user));
+        row.insert(
+            "millisAgo".to_string(),
+            Value::I64(i64::try_from(ago).unwrap_or(i64::MAX)),
+        );
+        Value::Map(row)
+    })))
 }
 
 fn clear_watches(call: &mut Call<'_>) -> Result<Ret, HostError> {

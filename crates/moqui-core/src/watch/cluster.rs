@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
-use super::{Change, Credential, Focus, Interest, Origin, Part, Shared, SharedChange, TabKey, Watches};
+use super::{
+    Change, Credential, Focus, Interest, Origin, Part, PeopleNews, Present, Shared, SharedChange, TabKey, Watches,
+};
 use crate::cluster;
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
@@ -33,6 +35,9 @@ use crate::notify::{self, TopicMessage, ENTITY_WATCH};
 const SAY_EVERY: Duration = Duration::from_secs(30);
 /// and is taken to have none when it was not heard for this long.
 const HEARD_WITHIN: Duration = Duration::from_secs(95);
+
+/// The records of one message of who is here.
+const RECORDS: usize = 500;
 
 /// What this member knows of the others.
 #[derive(Default)]
@@ -95,16 +100,25 @@ pub fn turn(factory: &ExecutionContextFactory) {
     let Some(own) = cluster::member_id(&facade).filter(|_| cluster::has_live_peers(factory)) else {
         let mut others = lock(&sharing.others);
         if others.said.is_some() || !others.with_tabs.is_empty() {
-            *others = Others::default();
+            let gone = std::mem::take(&mut *others);
             watches.share(false);
+            left(watches, gone.with_tabs.keys(), true);
         }
         return;
     };
     let tabs = watches.has_tabs();
     let say = {
         let mut others = lock(&sharing.others);
-        others.with_tabs.retain(|_, (heard, _)| heard.elapsed() < HEARD_WITHIN);
+        let unheard = |heard: &Instant| heard.elapsed() >= HEARD_WITHIN;
+        let gone: Vec<String> = others
+            .with_tabs
+            .iter()
+            .filter(|(_, (heard, _))| unheard(heard))
+            .map(|(member, _)| member.clone())
+            .collect();
+        others.with_tabs.retain(|member, _| !gone.contains(member));
         watches.share(!others.with_tabs.is_empty());
+        left(watches, gone.iter(), others.with_tabs.is_empty());
         let say = match others.said {
             Some((said, at)) => said != tabs || (tabs && at.elapsed() >= SAY_EVERY),
             None => tabs,
@@ -120,6 +134,59 @@ pub fn turn(factory: &ExecutionContextFactory) {
     if let Some(shared) = watches.take_shared() {
         publish(&facade, shared_body(&own, &shared));
     }
+}
+
+/// The members `gone` have no tabs any more; with none left nobody is told who is here.
+fn left<'a>(watches: &Watches, gone: impl Iterator<Item = &'a String>, none_left: bool) {
+    let mut any = false;
+    for member in gone {
+        watches.nobody_at(member);
+        any = true;
+    }
+    if any && none_left {
+        watches.announce_people(false);
+    }
+}
+
+/// Take who has which record open since this was last asked: the other members are told of the people here, and the tabs
+/// to tell are answered. For the host's turn.
+#[must_use]
+pub fn people(factory: &ExecutionContextFactory) -> Vec<PeopleNews> {
+    let Some(facade) = factory.entity() else {
+        return Vec::new();
+    };
+    let people = facade.watches().take_people();
+    if let Some(own) = cluster::member_id(&facade).filter(|_| !people.share.is_empty()) {
+        for present in people.share.chunks(RECORDS) {
+            let list: Vec<Json> = present
+                .iter()
+                .map(|one| {
+                    let users: Vec<Json> = one
+                        .people
+                        .iter()
+                        .map(|(user, editing)| json!([&**user, editing]))
+                        .collect();
+                    json!([one.key, users])
+                })
+                .collect();
+            publish(&facade, json!({ "from": own, "people": list }));
+        }
+    }
+    people.tabs
+}
+
+/// The records and people of another member's message.
+fn present(list: &[Json]) -> Vec<Present> {
+    list.iter()
+        .filter_map(|one| {
+            let users = one.get(1)?.as_array()?.iter();
+            let people = users.filter_map(|user| Some((Arc::from(user.get(0)?.as_str()?), user.get(1)?.as_bool()?)));
+            Some(Present {
+                key: one.get(0)?.as_u64()?,
+                people: people.collect(),
+            })
+        })
+        .collect()
 }
 
 /// Send what a render here read to the member `member`, which has the tab's socket. False when it is this one, or the
@@ -216,11 +283,20 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
         let mut others = lock(&sharing.others);
         if tabs {
             let heard = (Instant::now(), watches.take_interest());
-            others.with_tabs.insert(from.to_string(), heard);
+            let new = others.with_tabs.insert(from.to_string(), heard).is_none();
+            watches.share(true);
+            if new {
+                watches.announce_people(true);
+            }
         } else {
-            others.with_tabs.remove(&*from);
+            let gone = others.with_tabs.remove_entry(&*from).map(|(member, _)| member);
+            watches.share(!others.with_tabs.is_empty());
+            left(watches, gone.iter(), others.with_tabs.is_empty());
         }
-        watches.share(!others.with_tabs.is_empty());
+        return;
+    }
+    if body.get("people").is_some() {
+        watches.people_elsewhere(&from, present(list(body, "people")));
         return;
     }
     let changes = list(body, "changes").iter().map(|one| SharedChange {

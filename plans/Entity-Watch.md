@@ -141,7 +141,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P2 Read and write hooks | `find.rs`, `query_rest.rs`, `cache.rs`, `value.rs`, `hooks.rs`, `render.rs`; the entity and service speed tests before and after | Done 2026-12-24 |
 | P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Done 2026-12-24 |
 | P4 Notices | `WebrootWatch.js`: parts, check, notice, merge, conflict dialog, preference; what is another at each load is left out of the comparison | Done 2026-12-24 |
-| P5 People | viewers, names and the hook in mr-mantle, `viewers` on `<context>`, chat | Open |
+| P5 People | who is at a record, on every member of the cluster; names by organization and the hook in mr-mantle; `viewers` on `<context>`; chat; who made a change | Done 2026-12-24 |
 | P6 Forms together | form keys (`ScreenQvt.js`, `ScreenQvtStatic.js`, `statics.rs`), the room, the client, the declared forms | Open |
 | P7 Documents and text areas | Knowledge, `m-coeditors`, `Y.Text` in text areas | Open |
 | P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen, scale numbers, what is left to `Remaining-Work.md` | Open |
@@ -169,6 +169,14 @@ P3, over a real server and socket on one machine: a save elsewhere reaches the t
 
 P4, on the BOSS demo data with a debug build: 683 screens loaded twice, about a minute apart, with nothing changed. 675 compare as the same. The other 8 are 6 that show what did change (recent records,
 sessions, job times, logs) and 2 with the time in a form handled since.
+
+P5, by hand on the BOSS demo data with two signed-in users (an administrator and the demo sales administrator) at one opportunity: each sees the other with full name and username within a few seconds,
+"editing" while something typed is not saved, who made a change in the notice, and the chat button opens their direct room in the tray.
+
+- The app's record rule (`check#RecordVisible`) is asked for the user who asks only. For another user it runs without the grants of any app and refuses all but administrators, and it is not needed: a
+  person is listed because their own page showed them the record by their own authorization within the time of a watch.
+- 50 of the 60 record types that screens name in `<context>` are known to that rule. The others (a job offer, financial and GL accounts, gateway and schedule setup, ...) show nobody.
+- `mantle.product.Product` is cached, so it is not watched. P6 gives it `watch="true"`, as its form is one of those edited together.
 
 ## Verification
 

@@ -18336,11 +18336,12 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "122ac435", make: function (Vue) {
+        "m-watch-layer": { hash: "ff7a8e01", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_watch_notice = _resolveComponent("m-watch-notice")
+              const _component_m_watch_people = _resolveComponent("m-watch-people")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_radio = _resolveComponent("q-radio")
               const _component_q_input = _resolveComponent("q-input")
@@ -18358,15 +18359,42 @@
                       }, null, 8, ["class"]))
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
-                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed))
+                (_openBlock(), _createBlock(_Teleport, {
+                  to: _ctx.peopleTarget || 'body',
+                  disabled: !_ctx.peopleTarget
+                }, [
+                  (_ctx.peopleShown)
+                    ? (_openBlock(), _createBlock(_component_m_watch_people, {
+                        key: 0,
+                        bar: !_ctx.peopleTarget,
+                        class: _normalizeClass({ 'm-watch-bar': !_ctx.peopleTarget })
+                      }, null, 8, ["bar", "class"]))
+                    : _createCommentVNode("", true)
+                ], 8, ["to", "disabled"])),
+                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleCount && !_ctx.s.peopleOpen))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 0,
                       class: "m-watch-chips",
                       role: "status"
                     }, [
-                      (_ctx.s.notice && _ctx.s.postponed)
+                      (_ctx.peopleCount && !_ctx.s.peopleOpen)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 0,
+                            dense: "",
+                            rounded: "",
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "secondary",
+                            icon: "sym_o_group",
+                            class: "q-px-sm",
+                            "data-watch": "people",
+                            label: _ctx.peopleCount === 1 ? _ctx.t('1 other here') : _ctx.t('${n} others here').replace('${n}', _ctx.peopleCount),
+                            onClick: _ctx.people
+                          }, null, 8, ["label", "onClick"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.s.notice && _ctx.s.postponed)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
                             dense: "",
                             rounded: "",
                             unelevated: "",
@@ -18381,7 +18409,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.s.lists)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 1,
+                            key: 2,
                             dense: "",
                             rounded: "",
                             unelevated: "",
@@ -18599,6 +18627,110 @@
                     ])
                   ]))
                 : _createCommentVNode("", true)
+            }
+        } },
+        "m-watch-people": { hash: "99124214", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createCommentVNode: _createCommentVNode, createBlock: _createBlock } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_openBlock(), _createElementBlock("div", { class: "m-watch-notice" }, [
+                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.people, (record) => {
+                  return (_openBlock(), _createElementBlock("div", {
+                    key: record.entity + record.id,
+                    "data-record": record.id
+                  }, [
+                    _createElementVNode("div", {
+                      role: "status",
+                      textContent: _toDisplayString(_ctx.headline(record))
+                    }, null, 8, ["textContent"]),
+                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(record.people, (person) => {
+                      return (_openBlock(), _createElementBlock("div", {
+                        key: person.key,
+                        class: "row items-center no-wrap q-gutter-x-sm m-watch-person"
+                      }, [
+                        _createVNode(_component_q_icon, {
+                          name: "sym_o_person",
+                          size: "sm",
+                          "aria-hidden": "true"
+                        }),
+                        _createElementVNode("div", { class: "col ellipsis" }, [
+                          _createElementVNode("span", {
+                            textContent: _toDisplayString(_ctx.nameOf(person))
+                          }, null, 8, ["textContent"]),
+                          (person.name && person.username && person.username !== person.name)
+                            ? (_openBlock(), _createElementBlock("span", {
+                                key: 0,
+                                class: "text-caption m-muted q-ml-xs",
+                                textContent: _toDisplayString(person.username)
+                              }, null, 8, ["textContent"]))
+                            : _createCommentVNode("", true)
+                        ]),
+                        (person.editing)
+                          ? (_openBlock(), _createElementBlock("span", {
+                              key: 0,
+                              class: "text-caption m-muted",
+                              textContent: _toDisplayString(_ctx.t('editing'))
+                            }, null, 8, ["textContent"]))
+                          : _createCommentVNode("", true),
+                        (_ctx.mayChat && person.chat)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 1,
+                              dense: "",
+                              flat: "",
+                              round: "",
+                              size: "sm",
+                              icon: "sym_o_chat",
+                              disable: _ctx.busy,
+                              "data-watch": "chat",
+                              "aria-label": _ctx.chatLabel(person),
+                              title: _ctx.chatLabel(person),
+                              onClick: $event => (_ctx.chat(record, person))
+                            }, null, 8, ["disable", "aria-label", "title", "onClick"]))
+                          : _createCommentVNode("", true)
+                      ]))
+                    }), 128)),
+                    (record.more)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 0,
+                          class: "text-caption m-muted",
+                          textContent: _toDisplayString(_ctx.t('and ${n} more').replace('${n}', record.more))
+                        }, null, 8, ["textContent"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.mayChat && record.people.filter((person) => person.chat).length > 1)
+                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                          key: 1,
+                          dense: "",
+                          flat: "",
+                          "no-caps": "",
+                          color: "primary",
+                          icon: "sym_o_forum",
+                          disable: _ctx.busy,
+                          "data-watch": "chat-all",
+                          label: _ctx.t('Chat with all'),
+                          onClick: $event => (_ctx.chat(record, null))
+                        }, null, 8, ["disable", "label", "onClick"]))
+                      : _createCommentVNode("", true)
+                  ], 8, ["data-record"]))
+                }), 128)),
+                (_ctx.bar)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 0,
+                      class: "row m-watch-buttons"
+                    }, [
+                      _createVNode(_component_q_btn, {
+                        dense: "",
+                        flat: "",
+                        "no-caps": "",
+                        "data-watch": "people-close",
+                        label: _ctx.t('Close'),
+                        onClick: _ctx.close
+                      }, null, 8, ["label", "onClick"])
+                    ]))
+                  : _createCommentVNode("", true)
+              ]))
             }
         } }
     });

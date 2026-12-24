@@ -20,7 +20,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
 use super::read::{self, Seen};
-use super::{Credential, Live, Part, ScopeNews, Settings, TabKey, TabNews, Watches};
+use super::{Credential, Focus, Live, Part, ScopeNews, Settings, TabKey, TabNews, Watches};
 use crate::entity::{EntityFacade, FieldMap};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
@@ -695,6 +695,146 @@ fn a_tab_may_check_what_it_was_told_of_once() {
 
 /// Two members of a cluster: what is committed on one is told to the tabs of the other, when it was read before; too many
 /// changes at once become one word that anything may have changed.
+/// The tab `key` shows the record "T1" as what its screen is about, and is in view with `socket`.
+fn at_record(watches: &Watches, key: &TabKey, socket: u64, viewers: bool, editing: bool) {
+    let focus = Focus {
+        entity: Arc::from(THING),
+        id: Arc::from("T1"),
+        key: 7,
+        viewers,
+    };
+    assert!(watches.register(part(key, "s1", 1), watches.seen_now(vec![(7, 1)], vec![focus])));
+    let mut live = live(&[("s1", 1)], 1);
+    live.editing = editing;
+    watches.show(key.clone(), session("S"), socket, live);
+}
+
+/// Those told, each with how many records others have open too.
+fn told(watches: &Watches) -> Vec<(String, usize)> {
+    let mut told: Vec<(String, usize)> = watches
+        .take_people()
+        .tabs
+        .iter()
+        .map(|news| (news.key.tab.to_string(), news.records.len()))
+        .collect();
+    told.sort();
+    told
+}
+
+fn names(names: &[(&str, usize)]) -> Vec<(String, usize)> {
+    names
+        .iter()
+        .map(|(name, count)| ((*name).to_string(), *count))
+        .collect()
+}
+
+/// People at one record are told when another user comes, types or leaves, and of nothing else: not of the same user's
+/// other tab, a tab out of view, or one whose screen shows no viewers.
+#[test]
+fn people_at_a_record_are_told_who_comes_and_goes() {
+    let facade = open();
+    let watches = facade.watches();
+    let (ada, ada2, bob, cy) = (tab("ada", "a1"), tab("ada", "a2"), tab("bob", "b1"), tab("cy", "c1"));
+    at_record(watches, &ada, 1, true, false);
+    at_record(watches, &ada2, 2, true, false);
+    at_record(watches, &cy, 3, false, false);
+    assert!(told(watches).is_empty(), "one user, and one who is not shown");
+    at_record(watches, &bob, 4, true, false);
+    assert_eq!(told(watches), names(&[("a1", 1), ("a2", 1), ("b1", 1)]));
+    assert!(told(watches).is_empty(), "told once");
+
+    let shows = |key: &TabKey, socket: u64, visible: bool, editing: bool| {
+        let mut live = live(&[("s1", 1)], 1);
+        (live.visible, live.editing) = (visible, editing);
+        watches.show(key.clone(), session("S"), socket, live);
+    };
+    shows(&bob, 4, true, true);
+    assert_eq!(told(watches), names(&[("a1", 1), ("a2", 1)]), "he types");
+    shows(&bob, 4, false, true);
+    assert_eq!(
+        told(watches),
+        names(&[("a1", 0), ("a2", 0)]),
+        "his tab is behind another"
+    );
+    shows(&bob, 4, true, true);
+    assert_eq!(
+        told(watches),
+        names(&[("a1", 1), ("a2", 1)]),
+        "and back: nothing changed for him"
+    );
+    let news = watches.take_people();
+    assert!(news.tabs.is_empty());
+    watches.people_not_told(&super::PeopleNews {
+        key: ada.clone(),
+        socket: 1,
+        records: Vec::new(),
+    });
+    assert_eq!(
+        told(watches),
+        names(&[("a1", 1)]),
+        "what did not reach it is told again"
+    );
+    watches.clear_tab(&bob);
+    assert_eq!(told(watches), names(&[("a1", 0), ("a2", 0)]));
+}
+
+/// The people of another member of the cluster are told as those here are, and it is told of these.
+#[test]
+fn people_on_another_member_are_seen() {
+    let facade = open();
+    let watches = facade.watches();
+    let ada = tab("ada", "a1");
+    at_record(watches, &ada, 1, true, false);
+    assert!(watches.take_people().share.is_empty(), "no other member has tabs");
+    watches.announce_people(true);
+    let here = |people: &[(&str, bool)]| super::Present {
+        key: 7,
+        people: people
+            .iter()
+            .map(|(user, editing)| (Arc::from(*user), *editing))
+            .collect(),
+    };
+    assert_eq!(watches.take_people().share, [here(&[("ada", false)])]);
+    watches.people_elsewhere("other", vec![here(&[("ada", false), ("bob", true)])]);
+    let people = watches.take_people();
+    assert_eq!((people.tabs.len(), people.share.len()), (1, 0), "{people:?}");
+    let watchers = watches.watchers_of(7);
+    assert_eq!(watchers.len(), 3);
+    assert!(watchers
+        .iter()
+        .any(|one| &*one.key.user == "bob" && one.key.tab.is_empty() && one.editing));
+    watches.nobody_at("other");
+    assert_eq!(told(watches), names(&[("a1", 0)]));
+    watches.clear_tab(&ada);
+    assert_eq!(watches.take_people().share, [here(&[])], "the last one left");
+}
+
+/// Who made the last change is known for as long as someone has the record open.
+#[test]
+fn the_last_change_has_its_user() {
+    let facade = open();
+    let watches = facade.watches();
+    let ada = tab("ada", "a1");
+    at_record(watches, &ada, 1, true, false);
+    assert_eq!(watches.last_change(7), None);
+    let by = |user: Option<&str>| {
+        Arc::new(super::Change {
+            origin: super::Origin {
+                user: user.map(Arc::from),
+                ..Default::default()
+            },
+            fields: Vec::new(),
+        })
+    };
+    watches.apply(&[(super::Record::Key(7), by(Some("bob")))]);
+    assert_eq!(&*watches.last_change(7).unwrap().0, "bob");
+    watches.apply(&[(super::Record::Key(7), by(None))]);
+    assert_eq!(watches.last_change(7), None, "a job");
+    watches.apply(&[(super::Record::Key(7), by(Some("bob")))]);
+    watches.clear_tab(&ada);
+    assert_eq!(watches.last_change(7), None);
+}
+
 #[test]
 fn a_change_on_another_member_is_told_to_the_tabs_here() {
     let (here, there) = (Watches::default(), Watches::default());

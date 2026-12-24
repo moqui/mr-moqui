@@ -941,6 +941,23 @@
         // chatRoomId, eventSeq, note, json}: a message's change in the host's outbox was answered), rooms ({rooms, reset}: the
         // host's changes feeds changed those rooms' held messages, or were reset) and connection ({state, reconnected});
         // returns the function that removes it
+        // Whether this user has the chat tab of the tray, where showRoom shows a room beside the page (the panel takes it: takeRoom).
+        canShowRoom() {
+            const vm = moqui.webrootVue;
+            return !!vm && !!vm.openTray && (vm.trayTabs || []).some((tab) => tab.key === "chat");
+        },
+        showRoom(chatRoomId) {
+            if (!chatRoomId || !chat.canShowRoom()) return;
+            chat.roomToShow = String(chatRoomId);
+            moqui.webrootVue.openTray("chat");
+            chat.emit("show", { chatRoomId: chat.roomToShow });
+        },
+        // the room the panel is to show, once
+        takeRoom() {
+            const room = chat.roomToShow || null;
+            chat.roomToShow = null;
+            return room;
+        },
         on(kind, fn) {
             (chat.listeners[kind] = chat.listeners[kind] || []).push(fn);
             return () => { const list = chat.listeners[kind] || []; const index = list.indexOf(fn); if (index >= 0) list.splice(index, 1); };

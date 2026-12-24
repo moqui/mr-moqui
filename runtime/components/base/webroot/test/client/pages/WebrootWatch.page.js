@@ -28,6 +28,9 @@ const pages = {
     "/apps/Data/rows": () => JSON.stringify({ rows: order.lines })
 };
 const asked = [];
+// who has a record open too, and who changed it, as /watchPeople answers
+let here = {};
+let changedBy = null;
 // how many of the next checks find no network
 let down = 0;
 const marks = { "/apps/Once.qvt": "once" };
@@ -36,6 +39,14 @@ globalThis.fetch = async (url, init) => {
     const headers = new Headers(init.headers);
     const one = { path, tab: headers.get("X-Moqui-Tab"), check: headers.get("X-Moqui-Watch-Check"), method: init.method };
     asked.push(one);
+    if (path === "/watchPeople") {
+        one.records = JSON.parse(new URL(url, location.href).searchParams.get("records"));
+        return new Response(JSON.stringify({ recordList: one.records.map(([entity, id]) => Object.assign({ entity, id, people: [], more: 0, changedBy }, here[id])) }), { headers: { "Content-Type": "application/json" } });
+    }
+    if (path === "/watchChat") {
+        one.params = Object.fromEntries(new URLSearchParams(String(init.body)));
+        return new Response(JSON.stringify({ chatRoomId: "R1" }), { headers: { "Content-Type": "application/json" } });
+    }
     if (one.check && down) { down--; throw new TypeError("no network"); }
     const text = pages[path] ? pages[path]() : "{}";
     const found = new Response(text, { headers: { "Content-Type": path.endsWith(".qvt") ? "text/html" : "application/json" } });
@@ -69,7 +80,7 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 const qvt = moqui.qvt;
 const app = Vue.createApp({
-    data: () => ({ appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, order: true, data: false, once: false, currentPath: "/apps", currentParameters: {} }),
+    data: () => ({ screenContexts: [{ key: "c1", value: { recordEntity: "moqui.Order", recordId: "O1", title: "Chairs for Ada" } }], appRootPath: "", moquiSessionToken: "t", loading: 0, activeContainers: {}, notificationClient: client, labels: {}, order: true, data: false, once: false, currentPath: "/apps", currentParameters: {} }),
     methods: { getCsrfToken() {}, addNotify() {}, addContainer(id, vm) { this.activeContainers[id] = vm; }, removeContainer(id) { delete this.activeContainers[id]; },
         hideContainer() {}, reloadContainer() {}, setUrl() {} },
     template: `<m-dynamic-container v-if="order" id="page" url="/apps/Order"></m-dynamic-container><m-dynamic-container v-if="once" id="oncePage" url="/apps/Once"></m-dynamic-container>
@@ -362,6 +373,75 @@ test("a check without an answer is made again, and a part that ran out does not 
     await press("apply");
     vm.data = false;
     await settle();
+});
+
+test("people who have the record open too are shown, with who edits, and a chat with one or all", async () => {
+    const person = (key, more) => Object.assign({ key, name: "Person " + key, username: "person." + key, outside: false, editing: false, chat: true, userId: key }, more);
+    const others = (...people) => { here = { O1: { people, more: 0 } }; client.hear({ watch: "people", records: [["moqui.Order", "O1"]] }); };
+    const shown = () => Array.from(document.querySelectorAll(".m-watch-person")).map((el) => Array.from(el.querySelectorAll(":scope > div > span, :scope > span")).map((one) => one.textContent).join(" "));
+    const rooms = [];
+    moqui.chat = { canShowRoom: () => true, showRoom: (id) => rooms.push(id) };
+    input("name").focus();
+    await settle();
+    const had = document.activeElement;
+    others(person("B", { editing: true }));
+    await until("the window", () => floats.find("watchPeople", "") && shown().length);
+    assert.deepEqual(shown(), ["Person B person.B editing"]);
+    assert.match($(".m-watch-notice").textContent, /Someone else has "Chairs for Ada" open/);
+    assert.equal(document.activeElement, had, "the keys stay where they were");
+    assert.equal(button("chat-all"), null);
+    await press("chat");
+    await until("the room", () => rooms.length);
+    assert.deepEqual(asked.find((one) => one.path === "/watchChat").params.userId, "B");
+    // the chat is in the tray, where the window would lie: its chip stays
+    assert.equal(floats.find("watchPeople", ""), null);
+    await press("people");
+    others(person("B"), person("C", { name: null, username: null, outside: true, chat: false, userId: null }), person("D"));
+    await until("three", () => shown().length === 3);
+    assert.equal(shown()[1], "Someone in another organization");
+    assert.match($(".m-watch-notice").textContent, /3 others have "Chairs for Ada" open/);
+    await press("chat-all");
+    await until("the second room", () => rooms.length === 2);
+    assert.equal(asked.filter((one) => one.path === "/watchChat")[1].params.userId, "");
+    delete moqui.chat;
+
+    // closed, it is a chip for that record, whoever comes
+    await press("people");
+    floats.close(floats.find("watchPeople", "").id);
+    await settle();
+    assert.equal(floats.find("watchPeople", ""), null);
+    assert.match(button("people").textContent, /3 others here/);
+    others(person("B"));
+    await until("one", () => button("people") && /1 other here/.test(button("people").textContent));
+    assert.equal(floats.find("watchPeople", ""), null);
+    await press("people");
+    assert.ok(floats.find("watchPeople", ""));
+    client.hear({ watch: "people", records: [] });
+    await settle();
+    assert.equal(floats.find("watchPeople", ""), null);
+    assert.equal(button("people"), null);
+});
+
+test("a page not in use asks who is there when it is used again", async () => {
+    const count = () => asked.filter((one) => one.path === "/watchPeople").length;
+    const before = count();
+    watch.usedAt = watch.now() - 10 * 60000;
+    client.hear({ watch: "people", records: [["moqui.Order", "O2"]] });
+    await sleep(400);
+    assert.equal(count(), before);
+    watch.used();
+    await until("the question", () => count() === before + 1);
+    client.hear({ watch: "people", records: [] });
+});
+
+test("the notice says who made the change", async () => {
+    if (watch.state.notice) await press("apply");
+    changedBy = { name: "Person B", username: "person.B", outside: false };
+    order.name = "Tenth";
+    await checked(() => news(part(), { records: [{ entity: "moqui.Order", id: "O1", by: "user" }] }));
+    await until("the name", () => /Person B changed what this page shows/.test($(".m-watch-notice") ? $(".m-watch-notice").textContent : ""));
+    await press("apply");
+    assert.equal(watch.state.changer, "");
 });
 
 test("turned off, no request names the tab and nothing is said", async () => {

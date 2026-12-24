@@ -28,6 +28,7 @@ mod index;
 mod key;
 mod news;
 pub(crate) mod note;
+mod people;
 pub(crate) mod plan;
 pub mod read;
 mod ring;
@@ -47,6 +48,7 @@ use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
 pub use key::HashKey;
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
+pub use people::{People, PeopleNews, Present};
 pub use plan::record_key;
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
@@ -127,6 +129,7 @@ pub struct Part {
 /// Who watches a record a screen is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watcher {
+    /// With an empty tab for a user at another member of the cluster.
     pub key: TabKey,
     pub scope: Arc<str>,
     pub visible: bool,
@@ -241,16 +244,18 @@ impl Watches {
     fn with_tabs<R>(&self, body: impl FnOnce(&mut Tabs) -> R) -> R {
         let mut tabs = lock(&self.tabs);
         let before = tabs.tabs.len();
+        let moved = !tabs.presence.moved.is_empty();
         let out = body(&mut tabs);
         let after = tabs.tabs.len();
+        let moved = !moved && !tabs.presence.moved.is_empty();
         if after > before {
             self.interest.fetch_add(after - before, Ordering::SeqCst);
         } else {
             self.interest.fetch_sub(before - after, Ordering::SeqCst);
         }
         drop(tabs);
-        if before == 0 && after > 0 {
-            // the first tab: the other members of the cluster are to send their changes
+        if moved || (before == 0 && after > 0) {
+            // people came or left, or the first tab: the other members of the cluster are to send their changes
             self.wake();
         }
         out
@@ -530,6 +535,7 @@ impl Watches {
                 .map(|(place, _)| place)
                 .collect();
             for place in places {
+                tabs.moved(place);
                 if let Some(tab) = tabs.tabs.get_mut(place) {
                     tab.socket = None;
                     tab.seen = now;
@@ -605,29 +611,6 @@ impl Watches {
         });
     }
 
-    /// The tabs with a screen about the record of `key` ([`plan::record_key`]).
-    #[must_use]
-    pub fn watchers_of(&self, key: u64) -> Vec<Watcher> {
-        let tabs = lock(&self.tabs);
-        let Some(sets) = tabs.focus.get(&key) else {
-            return Vec::new();
-        };
-        sets.iter()
-            .filter_map(|set| {
-                let set = tabs.sets.get(*set)?;
-                let tab = tabs.tabs.get(set.tab)?;
-                let live = tab.live.as_ref();
-                Some(Watcher {
-                    key: tab.key.clone(),
-                    scope: Arc::clone(&set.scope),
-                    visible: tab.socket.is_some() && live.is_some_and(|live| live.visible),
-                    editing: live.is_some_and(|live| live.editing),
-                    shown: set.focus.iter().any(|focus| focus.key == key && focus.viewers),
-                })
-            })
-            .collect()
-    }
-
     /// Drop what is past its time. For a timer of the host, every few seconds.
     pub fn sweep(&self) {
         self.sweep_at(now());
@@ -667,6 +650,7 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         return false;
     }
     let focus = key.and_then(|key| held.focus.iter().find(|focus| focus.key == key));
+    let focused = focus.map(|focus| focus.key);
     let Some(tab) = tabs.tabs.get_mut(held.tab) else {
         return false;
     };
@@ -676,6 +660,9 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         .or_insert_with(|| ScopeNews::of(&held.scope, held.load));
     news.load = held.load;
     news.add(&tab.key.user, &tab.key.tab, change, focus);
+    if let Some(key) = focused {
+        tabs.changed_by(key, change.origin.user.as_ref());
+    }
     true
 }
 

@@ -770,6 +770,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="chat-target"/>
             <xs:element ref="chat-calendar"/>
             <xs:element ref="shell-indicator"/>
+            <xs:element ref="same-organization"/>
             <xs:element ref="fill-source"/>
             <xs:element ref="custom-field-screens"/>
         </xs:choice>
@@ -829,6 +830,10 @@ along with this software (see the LICENSE.md file). If not, see
         user's calendar, changes or removes it (org.moqui.comms.ProviderInterfaces.chat#CalendarEntry, called by
         org.moqui.chat.ChatCalServices): given only the event's room, message and an action, it reads the event and the
         user's answer itself. With no provider a chat event is offered as an .ics file.</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="same-organization" type="provider-type"><xs:annotation><xs:documentation>Which of the users are of the
+        current user's organization (org.moqui.comms.ProviderInterfaces.same#Organization, sameUserIdList): people who have the
+        same record open have their full names shown to each other then, else their usernames. With no provider everyone is,
+        and when one fails nobody is.</xs:documentation></xs:annotation></xs:element>
     <xs:element name="shell-indicator" type="provider-type"><xs:annotation><xs:documentation>The status chips of the shell's
         app bar for the current user, on every screen (the /shellIndicators transition, asked when the page starts and again
         when a push its answer names comes or after its refreshInSeconds): called with no parameters, it answers indicators, each

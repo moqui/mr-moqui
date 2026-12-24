@@ -1620,8 +1620,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:annotation><xs:documentation>Providers of the hooks the framework asks for whoever acts, the system
                         with no user included, registered by a component apart from any app root (an app root's
                         shell-providers are in mr-xml-screen.xsd): asked by call#Providers after the apps' providers, for
-                        every caller, with authorization disabled, since this conf names them. Only sms-consent and
-                        shell-indicator; another element is logged and left out. Merged by hook and name. No Java
+                        every caller, with authorization disabled, since this conf names them. Only sms-consent,
+                        shell-indicator and same-organization; another element is logged and left out. Merged by hook and name. No Java
                         counterpart.</xs:documentation></xs:annotation>
                     <xs:sequence>
                         <xs:element minOccurs="0" maxOccurs="unbounded" name="sms-consent"><xs:complexType>
@@ -1638,6 +1638,15 @@ along with this software (see the LICENSE.md file). If not, see
                                 apps they may open (the provider hook of mr-xml-screen.xsd's shell-indicator). Run with
                                 authorization disabled, so its service reads only the caller's own rows: the framework's
                                 answers live location's "Sharing location".</xs:documentation></xs:annotation>
+                            <xs:attribute name="name" type="xs:string" use="required"/>
+                            <xs:attribute name="service" type="xs:string" use="required"/>
+                            <xs:attribute name="sequence" type="xs:integer"/>
+                        </xs:complexType></xs:element>
+                        <xs:element minOccurs="0" maxOccurs="unbounded" name="same-organization"><xs:complexType>
+                            <xs:annotation><xs:documentation>Which users are of the current user's organization
+                                (org.moqui.comms.ProviderInterfaces.same#Organization), for whom their full names are shown.
+                                Run with authorization disabled, so its service answers only ids it was asked of. Mantle
+                                answers from who works for which internal organization.</xs:documentation></xs:annotation>
                             <xs:attribute name="name" type="xs:string" use="required"/>
                             <xs:attribute name="service" type="xs:string" use="required"/>
                             <xs:attribute name="sequence" type="xs:integer"/>

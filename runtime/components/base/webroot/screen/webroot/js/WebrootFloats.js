@@ -109,7 +109,7 @@
         // A kind of content that floats (§10.1). def:
         //   title, icon, badge, dot: a value or a function (key, float) of the window's title, icon, count badge and status dot
         //     (a dot is a color name: positive, warning, negative, grey), read at each render so a reactive count shows;
-        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header) or "center" (the default);
+        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header, top px lower) or "center" (the default);
         //   dock(shown, key, float): put the content back where it lives, shown there or closed; the window is gone by then;
         //   inReach: true when Assist may read the floated content (§10.7, D18), false or absent when it may not;
         //   focus(key, bodyEl): give the content the keys (the first focusable element of the body otherwise);
@@ -547,7 +547,7 @@
             const w = Math.min(size.w, area.w - 2 * GAP);
             const h = Math.min(size.h, area.h - 2 * GAP);
             let x = def.place === "right" ? area.x + area.w - w - GAP : area.x + Math.round((area.w - w) / 2);
-            let y = def.place === "right" ? area.y + GAP : area.y + Math.round((area.h - h) / 3);
+            let y = def.place === "right" ? area.y + GAP + (def.top || 0) : area.y + Math.round((area.h - h) / 3);
             // a window opened where another already is goes down and in a step, so both can be seen
             while (floats.state.floats.some((f) => Math.abs(f.x - x) < 4 && Math.abs(f.y - y) < 4)) {
                 x += def.place === "right" ? -CASCADE : CASCADE;

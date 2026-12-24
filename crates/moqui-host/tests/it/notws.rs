@@ -26,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::NotificationMessage;
+use moqui_core::watch::{Credential, Focus, Live, Part, TabKey};
 use moqui_host::{start_server, LoadFlags};
 use moqui_lib::object::{basic_convert, Value};
 use tungstenite::stream::MaybeTlsStream;
@@ -384,6 +385,50 @@ fn a_tab_is_told_of_a_change_of_what_it_shows() {
     assert_absent(&mut socket, "\"news\"", Duration::from_millis(900));
     let missing = live(&mut socket, serde_json::json!([["row", 2], ["other", 1]]));
     assert_eq!(missing, serde_json::json!(["other"]));
+
+    // another user opens the record the tab's screen is about: the tab is told that, not who
+    let facade = factory.entity().unwrap();
+    let watches = facade.watches();
+    let about = |user: &str, tab: &str| {
+        let key = TabKey {
+            user: Arc::from(user),
+            tab: Arc::from(tab),
+        };
+        let focus = Focus {
+            entity: Arc::from("moqui.security.UserAccount"),
+            id: Arc::from("WATCHED"),
+            key: 5,
+            viewers: true,
+        };
+        let part = Part {
+            key: key.clone(),
+            credential: Credential::Session(Arc::from(tab)),
+            scope: Arc::from("about"),
+            load: 3,
+        };
+        assert!(watches.register(part, watches.seen_now(vec![(5, 1)], vec![focus])));
+        key
+    };
+    about(&user_id_of(&factory), "tab1");
+    live(&mut socket, serde_json::json!([["about", 3]]));
+    let other = about("SOMEONE", "tab2");
+    let shown = Live {
+        visible: true,
+        scopes: vec![(Arc::from("about"), 3)],
+        up_to: 3,
+        ..Live::default()
+    };
+    watches.show(other.clone(), Credential::Session(Arc::from("tab2")), u64::MAX, shown);
+    let people = read_until(&mut socket, "\"people\"", Duration::from_secs(5));
+    let told: serde_json::Value = serde_json::from_str(&people).unwrap();
+    let records = serde_json::json!([["moqui.security.UserAccount", "WATCHED"]]);
+    assert_eq!(
+        told,
+        serde_json::json!({ "watch": "people", "tab": "tab1", "records": records })
+    );
+    watches.clear_tab(&other);
+    let people = read_until(&mut socket, "\"people\"", Duration::from_secs(5));
+    assert!(people.contains("\"records\":[]"), "{people}");
 }
 
 /// The presence the userStatus pushes to `user_id` carry, kept while the subscription lives.

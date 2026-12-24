@@ -220,6 +220,7 @@ pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
     let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
         return;
     };
+    let viewers = viewers && shows_people();
     // an id of one value: a record with several key fields is named with ec.entity.watchRecord
     let key = facade.with_entity(entity_name, |entity, _, _| match entity.pk_field_names()[..] {
         [field] => Ok(Some(Arc::from(field))),
@@ -229,6 +230,12 @@ pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
         let values = FieldMap::from([(field, Value::string(id))]);
         read::record(&facade, entity_name, &values, Some(viewers));
     }
+}
+
+/// Whether the signed-in user is shown to others at a record, and they to them: nobody from outside is (`EXTERNAL_USER`).
+pub(crate) fn shows_people() -> bool {
+    let _paused = read::pause();
+    !user::current_user_external()
 }
 
 #[cfg(test)]

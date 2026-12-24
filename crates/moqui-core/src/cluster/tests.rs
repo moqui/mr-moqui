@@ -2288,9 +2288,28 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     );
     assert!(watches.show(key.clone(), session(), 1, live(3)).is_empty());
 
+    // who has the record open is told both ways
+    let people = || {
+        let tabs = watch::cluster::people(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let sent = std::mem::take(&mut *sync::lock(&recording.calls))
+            .iter()
+            .filter(|call| call.topic == notify::ENTITY_WATCH)
+            .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"]["people"].clone())
+            .collect::<Vec<_>>();
+        (tabs.iter().map(|tab| tab.records.len()).collect::<Vec<_>>(), sent)
+    };
+    let (told, sent) = people();
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(sent, [serde_json::json!([[record("W1"), [["ada", false]]]])]);
+    hear(serde_json::json!({ "from": "inst-watch-peer", "people": [[record("W1"), [["bob", true]]]] }));
+    assert_eq!(people(), (vec![1], Vec::new()));
+    assert_eq!(watches.watchers_of(record("W1")).len(), 2);
+
     super::recover_missed(Some(ctx.factory()), &facade).unwrap();
     assert!(watches.take_news()[0].scopes[0].changed);
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": false }));
+    assert_eq!(people(), (vec![0], Vec::new()), "he is not seen any more");
     write("W4");
     assert!(turn().is_empty(), "the peer's tabs are closed");
 }

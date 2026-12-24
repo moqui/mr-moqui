@@ -13,6 +13,8 @@
  *     is anything said: a window that moves and never takes the focus (notice), or a chip when only rows of a list changed.
  *   - Apply puts the checked answer in the part's place. What was typed stays: a field only the user changed keeps the typed
  *     value, one that both changed is asked about (conflicts), and a list's row is found by its record, never by its place.
+ *   - People who have a record of the page open too are shown in a window of their own, with a chat: the server says only that
+ *     they changed, and the page asks who they are (/watchPeople), so it is answered as its user.
  *
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml), which registers its components and calls begin and start.
  * Its tests are test/client/WebrootWatch.spec.js.
@@ -28,6 +30,7 @@
     const CHECK = "X-Moqui-Watch-Check";
     const WATCHED = "X-Moqui-Watch";
     const KIND = "watch";
+    const PEOPLE = "watchPeople";
     const SECOND = 1000;
     const MINUTE = 60 * SECOND;
     // the parts the server takes from one tab
@@ -60,10 +63,14 @@
         client: null,
         usedAt: Date.now(),
         loose: new Set(),
+        // the records others have open too, as the server last said, and those whose window the user closed
+        peopleAt: [],
+        peopleClosed: new Set(),
         // tests set these
         now: () => Date.now(),
         random: () => Math.random(),
-        state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], conflictShow: false, overDialog: false }),
+        state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], conflictShow: false, overDialog: false,
+            people: [], peopleOpen: false, peopleOver: false, changer: "" }),
 
         // ---- the tab ----
 
@@ -99,6 +106,7 @@
             watch.on = false;
             watch.state.on = false;
             watch.showNotice();
+            watch.peopleTold([]);
         },
         visible: () => !root.document || root.document.visibilityState !== "hidden",
 
@@ -114,6 +122,7 @@
                 watch.client.wake();
             }
             if (back) watch.pump();
+            if (watch.peopleDue) watch.askPeople();
         },
         typed(event) {
             const el = event && event.target;
@@ -256,7 +265,80 @@
                     const part = watch.parts.get(news.scope);
                     if (part && news.load >= part.load) watch.tell(part, news, 1.5 * SECOND);
                 });
+            } else if (message.watch === "people") watch.peopleTold(message.records);
+        },
+
+        // ---- who else is here ----
+
+        idle: () => watch.now() - watch.usedAt > 5 * MINUTE,
+        askServer: (name, options) => moqui.request(((moqui.webrootVue && moqui.webrootVue.appRootPath) || "") + "/" + name, options).then((result) => result.json || {}),
+        // Others came to a record of the page, started to type, or left: who is there is asked soon, and by a page in use.
+        peopleTold(records) {
+            watch.peopleAt = (records || []).map((record) => [String(record[0]), String(record[1])]);
+            watch.peopleDue = watch.peopleAt.length > 0;
+            clearTimeout(watch.peopleTimer);
+            if (watch.peopleDue) watch.peopleTimer = setTimeout(watch.askPeople, 200 + Math.round(watch.random() * SECOND));
+            else watch.setPeople([]);
+        },
+        async askPeople() {
+            clearTimeout(watch.peopleTimer);
+            if (!watch.on || !watch.peopleDue || !watch.visible() || watch.idle()) return;
+            watch.peopleDue = false;
+            const at = watch.peopleAt;
+            try {
+                const json = await watch.askServer("watchPeople", { params: { records: JSON.stringify(at) } });
+                if (watch.peopleAt === at) watch.setPeople(json.recordList || []);
+            } catch (err) {
+                // no answer now: again with the next use of the page
+                if (watch.peopleAt === at && !(err && err.status >= 400 && err.status < 500 && err.status !== 429))
+                    watch.peopleTimer = setTimeout(() => { watch.peopleDue = true; watch.askPeople(); }, 15 * SECOND);
             }
+        },
+        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded.
+        setPeople(list) {
+            const state = watch.state;
+            const keyOf = (record) => record.entity + " " + record.id;
+            const before = new Set(state.people.map(keyOf));
+            const now = list.filter((record) => record.people.length);
+            const came = now.some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
+            state.people = now;
+            if (!now.length) state.peopleOpen = false;
+            else if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
+            watch.drawPeople();
+        },
+        showPeople(open) {
+            const state = watch.state;
+            state.peopleOpen = open && state.people.length > 0;
+            if (!open) state.people.forEach((record) => watch.peopleClosed.add(record.entity + " " + record.id));
+            watch.drawPeople();
+        },
+        drawPeople() { watch.draw(PEOPLE, watch.state.peopleOpen); },
+        // How a person is called: by a name this user may see, or not at all.
+        personName: (person) => person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
+        // The record as the page calls it (m-screen-context), else by its id.
+        titleOf(record) {
+            const shown = ((moqui.webrootVue && moqui.webrootVue.screenContexts) || []).map((one) => one.value).find((one) => one.recordEntity === record.entity && String(one.recordId) === record.id);
+            return (shown && shown.title) || record.id;
+        },
+        // A chat with a person at the record, or with all of them, in the tray where it has one.
+        async chat(record, person) {
+            const json = await watch.askServer("watchChat", { method: "POST", params: { recordEntityName: record.entity, recordId: record.id, userId: person ? person.userId : "" } });
+            if (!json.chatRoomId) return;
+            // the window would lie over the tray; its chip stays
+            watch.showPeople(false);
+            moqui.chat.showRoom(json.chatRoomId);
+        },
+        // Who made the change that is told of, once for the records it was made to.
+        async nameChanger(records) {
+            const at = JSON.stringify(records);
+            if (at === watch.changerAt) return;
+            watch.changerAt = at;
+            watch.state.changer = "";
+            try {
+                const json = await watch.askServer("watchPeople", { params: { records: at, lastChange: true } });
+                const found = (json.recordList || []).find((record) => record.changedBy);
+                if (watch.changerAt === at && found) watch.state.changer = watch.personName(found.changedBy);
+            } catch (_) { /* it is someone */ }
         },
 
         // ---- checks ----
@@ -492,6 +574,7 @@
             const vm = moqui.webrootVue;
             return Object.values((vm && vm.activeContainers) || {}).filter((one) => one && one.isShown && one.$options && one.$options.name === name);
         },
+        anyDialog: () => watch.openDialogs("mDynamicDialog").length + watch.openDialogs("mContainerDialog").length > 0,
         dialogsIn: (part) => (part.kind === "screen" ? watch.openDialogs("mContainerDialog").filter((dialog) => watch.within(dialog, part.vm)) : []),
         // The parts an Apply takes now: those behind an open dialog wait until it is closed.
         applicable() {
@@ -508,11 +591,16 @@
             const dialog = pages.some((part) => watch.dialogOf(watch.ownerOf(part)));
             state.lists = parts.filter((part) => part.pending.what === "list" && !watch.inside(part, anew)).length;
             state.overDialog = dialog || pages.some((part) => watch.dialogsIn(part).length > 0);
-            if (!pages.length) { state.notice = null; state.postponed = false; }
+            if (!pages.length) { state.notice = null; state.postponed = false; watch.changerAt = ""; state.changer = ""; }
             else {
                 const by = new Set();
                 pages.forEach((part) => (part.pending.told.records || []).forEach((record) => by.add(record.by)));
                 const reload = pages.every((part) => part.pending.reload);
+                const others = [];
+                pages.forEach((part) => (part.pending.told.records || []).forEach((record) => {
+                    if (record.by === "user" && !others.some(([entity, id]) => entity === record.entity && id === record.id)) others.push([record.entity, record.id]);
+                }));
+                if (others.length) watch.nameChanger(others);
                 state.notice = { by: by.has("user") ? "user" : by.has("you") ? "you" : by.has("system") ? "system" : "", dialog, reload,
                     typed: pages.some((part) => watch.formsIn(part).some((form) => watch.typedNames(form).length > 0)), blocked: null };
             }
@@ -526,16 +614,23 @@
                 overModal: () => !!watch.state.overDialog && !!watch.state.notice && !watch.state.postponed,
                 // the keys stay where the user has them
                 focus: () => true });
+            floats.register(PEOPLE, { title: () => moqui.t("Also here"), icon: "sym_o_group", defaultSize: { w: 320, h: 170 }, minSize: { w: 240, h: 140 }, place: "right",
+                // below the notice, so both are seen
+                top: 208,
+                dock: () => { if (!watch.drawing) watch.showPeople(false); },
+                overModal: () => watch.state.peopleOpen && watch.state.peopleOver && watch.anyDialog(),
+                focus: () => true });
         },
+        floating: () => !!(moqui.floats && moqui.floats.canFloat && moqui.floats.canFloat()),
         // The window is opened and closed with the notice; its content follows the state and nothing takes the focus.
-        drawNotice() {
+        drawNotice() { watch.draw(KIND, !!watch.state.notice && !watch.state.postponed); },
+        draw(kind, wanted) {
             const floats = moqui.floats;
-            if (!floats || !floats.find || !floats.kinds || !floats.kinds[KIND]) return;
-            const wanted = !!watch.state.notice && !watch.state.postponed;
-            const open = floats.find(KIND, "");
+            if (!floats || !floats.find || !floats.kinds || !floats.kinds[kind]) return;
+            const open = floats.find(kind, "");
             watch.drawing = true;
             try {
-                if (wanted && !open) floats.open(KIND, "");
+                if (wanted && !open) floats.open(kind, "");
                 else if (!wanted && open) floats.end(open.id, false);
             } finally { watch.drawing = false; }
         },
@@ -821,12 +916,53 @@
         computed: {
             who() {
                 const { by, dialog } = this.s.notice;
+                const { changer } = this.s;
+                if (by === "user" && changer) return (dialog ? this.t("${name} changed what this dialog shows.") : this.t("${name} changed what this page shows.")).replace("${name}", () => changer);
                 if (by === "you") return dialog ? this.t("You changed what this dialog shows in another tab.") : this.t("You changed what this page shows in another tab.");
                 if (by === "user") return dialog ? this.t("Someone else changed what this dialog shows.") : this.t("Someone else changed what this page shows.");
                 return dialog ? this.t("What this dialog shows has changed.") : this.t("What this page shows has changed.");
             }
         },
         methods: { t(text) { return moqui.t(text); }, apply(options) { watch.apply(options); }, later() { watch.later(); } }
+    };
+
+    // Who else has a record of the page open, in its window, or on a screen where nothing floats in a bar at the bottom.
+    components["m-watch-people"] = {
+        name: "mWatchPeople",
+        data() { return { s: watch.state, busy: false }; },
+        template:
+            '<div class="m-watch-notice">' +
+                '<div v-for="record in s.people" :key="record.entity + record.id" :data-record="record.id">' +
+                    '<div role="status" v-text="headline(record)"></div>' +
+                    '<div v-for="person in record.people" :key="person.key" class="row items-center no-wrap q-gutter-x-sm m-watch-person">' +
+                        '<q-icon name="sym_o_person" size="sm" aria-hidden="true"></q-icon>' +
+                        '<div class="col ellipsis"><span v-text="nameOf(person)"></span>' +
+                            '<span v-if="person.name && person.username && person.username !== person.name" class="text-caption m-muted q-ml-xs" v-text="person.username"></span></div>' +
+                        '<span v-if="person.editing" class="text-caption m-muted" v-text="t(\'editing\')"></span>' +
+                        '<q-btn v-if="mayChat && person.chat" dense flat round size="sm" icon="sym_o_chat" :disable="busy" data-watch="chat" :aria-label="chatLabel(person)" :title="chatLabel(person)" @click="chat(record, person)"></q-btn></div>' +
+                    '<div v-if="record.more" class="text-caption m-muted" v-text="t(\'and ${n} more\').replace(\'${n}\', record.more)"></div>' +
+                    '<q-btn v-if="mayChat && record.people.filter((person) => person.chat).length > 1" dense flat no-caps color="primary" icon="sym_o_forum" :disable="busy" data-watch="chat-all" :label="t(\'Chat with all\')" @click="chat(record, null)"></q-btn>' +
+                '</div>' +
+                '<div v-if="bar" class="row m-watch-buttons"><q-btn dense flat no-caps data-watch="people-close" :label="t(\'Close\')" @click="close"></q-btn></div>' +
+            '</div>',
+        props: { bar: Boolean },
+        computed: { mayChat() { return !!(moqui.chat && moqui.chat.canShowRoom && moqui.chat.canShowRoom()); } },
+        methods: {
+            t(text) { return moqui.t(text); },
+            nameOf(person) { return watch.personName(person); },
+            headline(record) {
+                const count = record.people.length + (record.more || 0);
+                const text = count === 1 ? this.t("Someone else has \"${name}\" open") : this.t("${n} others have \"${name}\" open");
+                return text.replace("${n}", String(count)).replace("${name}", () => watch.titleOf(record));
+            },
+            chatLabel(person) { return this.t("Chat with ${name}").replace("${name}", () => this.nameOf(person)); },
+            chat(record, person) {
+                this.busy = true;
+                // a refusal is shown by the request
+                watch.chat(record, person).catch(() => {}).then(() => { this.busy = false; });
+            },
+            close() { watch.showPeople(false); }
+        }
     };
 
     // The notice in its window, the chips, and the dialog that asks about fields both changed. In the shell's root.
@@ -836,14 +972,19 @@
         computed: {
             target() { return moqui.floats && moqui.floats.target ? moqui.floats.target(KIND, "") : null; },
             // in its window once that is there; a bar where nothing floats
-            bar() { return !(moqui.floats && moqui.floats.canFloat && moqui.floats.canFloat()); },
+            bar() { return !watch.floating(); },
+            peopleTarget() { return moqui.floats && moqui.floats.target ? moqui.floats.target(PEOPLE, "") : null; },
+            peopleShown() { return this.s.peopleOpen && this.s.people.length > 0 && (!!this.peopleTarget || this.bar); },
+            peopleCount() { return this.s.people.reduce((most, record) => Math.max(most, record.people.length + (record.more || 0)), 0); },
             shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
             decided() { return this.s.conflicts.every((item) => item.choice); }
         },
         template:
             '<div class="m-watch-layer">' +
                 '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
-                '<div v-if="s.lists || (s.notice && s.postponed)" class="m-watch-chips" role="status">' +
+                '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget }"></m-watch-people></teleport>' +
+                '<div v-if="s.lists || (s.notice && s.postponed) || (peopleCount && !s.peopleOpen)" class="m-watch-chips" role="status">' +
+                    '<q-btn v-if="peopleCount && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleCount === 1 ? t(\'1 other here\') : t(\'${n} others here\').replace(\'${n}\', peopleCount)" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
                 '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="t(\'Changed by you and someone else\')" width="720" @on-hide="closed">' +
@@ -864,6 +1005,7 @@
         methods: {
             t(text) { return moqui.t(text); },
             again() { watch.again(); },
+            people() { watch.showPeople(true); },
             refresh() { watch.apply({ lists: true }); },
             choose(all) { watch.choose(all); },
             resolve() { watch.resolve(); },

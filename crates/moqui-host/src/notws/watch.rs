@@ -27,6 +27,14 @@
 //!     "records": [{"entity", "id", "by": "you"|"user"|"system"}]}]}
 //! ```
 //!
+//! and, when others come to a record its screen is about, start to type or leave, of which records others have open:
+//!
+//! ```text
+//! <- {"watch": "people", "tab", "records": [[entity, id], ..]}
+//! ```
+//!
+//! Who they are the tab asks as its own user (`org.moqui.ui.WatchServices.get#People`).
+//!
 //! The news of all tabs go out at most twice a second ([`run`]), so a save of many rows is one message.
 
 use std::collections::HashMap;
@@ -34,7 +42,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::watch::{self, valid_scope, valid_tab, Live, ScopeNews, TabKey, TabNews};
+use moqui_core::watch::{self, valid_scope, valid_tab, Live, PeopleNews, ScopeNews, TabKey, TabNews};
 use serde_json::{json, Value as Json};
 
 use super::{push_to_socket, take, Bucket, Credential, Slot};
@@ -178,6 +186,20 @@ fn turn(factory: &ExecutionContextFactory, sweep: bool) {
             watches.put_back(news);
         }
     }
+    for news in watch::cluster::people(factory) {
+        if !push_to_socket(news.socket, people_text(&news)) {
+            watches.people_not_told(&news);
+        }
+    }
+}
+
+fn people_text(news: &PeopleNews) -> String {
+    let records: Vec<Json> = news
+        .records
+        .iter()
+        .map(|(entity, id)| json!([&**entity, &**id]))
+        .collect();
+    json!({ "watch": "people", "tab": &*news.key.tab, "records": records }).to_string()
 }
 
 fn news_text(news: &TabNews) -> String {

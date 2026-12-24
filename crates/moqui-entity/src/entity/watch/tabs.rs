@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use super::index::{ByKey, Index};
 use super::news::{Focus, ScopeNews};
+use super::people::Presence;
 
 /// How long a tab without a socket is kept: one that reloads or loses its connection for a moment is still there.
 pub(super) const SOCKETLESS: u64 = 60_000;
@@ -68,6 +69,8 @@ pub(super) struct Tab {
     pub(super) sent: u64,
     /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
     pub(super) told: Vec<Arc<str>>,
+    /// What it was last told of who else is there, as a hash; 0 for nobody.
+    pub(super) people: u64,
 }
 
 impl Tab {
@@ -195,6 +198,7 @@ pub(super) struct Tabs {
     watches: usize,
     serial: u64,
     pub(super) counters: Counters,
+    pub(super) presence: Presence,
 }
 
 impl Tabs {
@@ -234,6 +238,7 @@ impl Tabs {
             news: HashMap::new(),
             sent: 0,
             told: Vec::new(),
+            people: 0,
         });
         self.by_key.insert(key, place);
         self.users.entry(user).or_default().1.push(place);
@@ -330,6 +335,9 @@ impl Tabs {
         if let Some(made) = self.sets.get(set) {
             for focus in &made.focus {
                 self.focus.entry(focus.key).or_default().push(set);
+                if focus.viewers {
+                    self.presence.moved.insert(focus.key);
+                }
             }
         }
         self.watches += records.len();
@@ -405,7 +413,11 @@ impl Tabs {
                 sets.retain(|held| *held != place);
                 if sets.is_empty() {
                     self.focus.remove(&focus.key);
+                    self.unfocused(focus.key);
                 }
+            }
+            if focus.viewers {
+                self.presence.moved.insert(focus.key);
             }
         }
         self.watches -= set.keys.len();
@@ -475,6 +487,21 @@ impl Tabs {
         for set in left {
             self.remove_set(set, index);
         }
+        let seen_as = |tab: &Tab| {
+            let live = tab.live.as_ref();
+            (
+                tab.socket.is_some(),
+                live.is_some_and(|live| live.visible),
+                live.is_some_and(|live| live.editing),
+            )
+        };
+        if self
+            .tabs
+            .get(place)
+            .is_some_and(|tab| seen_as(tab) != (true, live.visible, live.editing))
+        {
+            self.moved(place);
+        }
         if let Some(tab) = self.tabs.get_mut(place) {
             tab.seen = now;
             tab.socket = Some(socket);
@@ -518,5 +545,6 @@ impl Tabs {
             + self.tabs.items.capacity() * std::mem::size_of::<Option<Tab>>()
             + self.by_key.capacity() * (std::mem::size_of::<TabKey>() + 5)
             + self.ends.capacity() * 24
+            + self.presence.bytes()
     }
 }

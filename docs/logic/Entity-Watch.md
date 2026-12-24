@@ -38,13 +38,35 @@ what I have open is changed" in the Appearance dialog (the preference `ENTITY_WA
 default may set too): their tabs are then not watched. How a screen of its own data takes changes is in
 [Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere).
 
+### Who else is here
+
+When someone else opens the record a page is about, starts to type there or leaves, a second small window says who is there and
+who has typed something not saved yet, with a button to chat with one of them, or with all. Closed, it stays a chip at the
+bottom for that record until the page is loaded again. Only tabs that are in view count, on every server of a cluster.
+
+Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
+
+- **Only between people at the record.** A user is told of others only while a page of their own is about it, and the others
+  are those whose own pages showed it to them, by their own authorization, in the time a watch lasts. Where an app says who
+  may see a record (`check#RecordVisible`, the theme value `STRT_RECORD_VISIBLE_SERVICE`) it is asked for the user too, and
+  for a record of a type it does not know nobody is shown.
+- **Names.** People of the same organization see each other's full name and username, and the `ADMIN` group sees those of all.
+  Others see the username, and when that is an email address only "Someone in another organization". An app says who is of
+  the same organization with the [provider hook](../tools/Comms.md) `same-organization`; Mantle answers it from who works
+  for the same top-level internal organization. With no provider everyone is; when one fails nobody is.
+- **Not shown:** users from outside (`EXTERNAL_USER`), who see nobody either, anyone who turned Entity Watch off, and the name
+  of one who is invisible in chat (when they type, that someone is editing is still said).
+- **Chat** is offered with those chat may reach: not between two people of whom one blocked the other. With one person it
+  is their direct room, with several the record's own room, for its members only, or a private room where the record has
+  none. Who is in it comes from the server's list of who is there.
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
 nothing for, which it reads again: so nothing is missed over a restart, a dropped socket or a part put out by the limits.
 News are joined and sent at most twice a second. A message names the part, whether something in it changed, and for the
 records the screen is about their id and whether it was the user, another user or the system; no value, no name and no
-field.
+field. Of the people at a record a message says only that they changed; the tab asks `/watchPeople` who they are.
 
 An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it shows something the session gives only once
 (a saved message, the values of a failed form), which reading it again would lose.
@@ -62,7 +84,8 @@ after its socket is gone.
 Each server holds the watches of the tabs whose sockets it has. While it has any it says so to the others on the topic
 `entity-watch`, and they send it the keys of what is committed on them, joined into one message twice a second. With no
 tab open on any other server nothing is sent. A request that another server answers sends what it read to the one with the
-tab's socket. After a gap in the messages every tab looks again.
+tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
+users at each record, and forget those of a server they have not heard for a minute and a half.
 
 ## What is watched
 

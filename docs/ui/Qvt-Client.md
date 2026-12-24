@@ -1581,6 +1581,10 @@ created() {
 The callback runs when the user applies the changes, with the paths whose answers are others now. It loads them again and
 keeps what the user is writing. A screen that asks nothing is left alone, as one with live updates of its own (Chat) should be.
 
+Who else has the record of the page's `<context>` open is shown by `moqui.watch` too, asked of `/watchPeople` as the user.
+Its chat opens in the tray: `moqui.chat.showRoom(chatRoomId)` shows a room there from any code of the page, for a user who has
+the chat tab (`moqui.chat.canShowRoom()`).
+
 - The class `m-volatile` (`style="m-volatile"` in screen XML), or the attribute `data-volatile`, on an element leaves it out
   when two answers are compared: a text that is another each time and says nothing changed, such as a count of what the
   server does now. "As of 7:04" and "5 min ago", the range of a report that ends now, and the values of fields no control
