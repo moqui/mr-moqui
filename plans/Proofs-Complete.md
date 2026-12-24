@@ -1,7 +1,26 @@
 # Security proofs: completing the set
 
-Status 2026-12-23: approved; Batch 0, C1, B1 and C2 are merged; A1, B2 and the documents of C3 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
-the clients, and the items other plans left to the proofs. The lost-factor design is [Factor-Recovery](Factor-Recovery.md).
+Status 2026-12-24: every batch is built and reviewed; what stays open is in [What is left](#what-is-left). It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+the clients, and the items other plans left to the proofs. The lost-factor design is
+[Factor-Recovery](Factor-Recovery.md).
+
+## What is left
+
+The matrices give each open row its reason and size. Of the framework's, by what would close them:
+
+| What it needs | Requirements |
+| --- | --- |
+| A larger feature: sender-constrained tokens, pushed authorization requests, private-key clients for the MCP sign-in | 10.3.5, 10.4.13, 10.4.14, 10.4.16 |
+| A larger feature: certificate revocation, Encrypted Client Hello, an isolated module for keys, parsers in a process of their own, secrets cleared from memory after use, device and risk checks for administrators | 8.4.2, 11.7.2, 12.1.4, 12.1.5, 13.3.3, 15.2.5 |
+| Mail to people about their sign-ins, a decision of the owner | 6.3.5, 6.3.7, 6.4.5 |
+| A decision of the owner: each cluster member with keys of its own | 11.1.1 |
+| A change of what a deployment or the other end of a link does | 6.3.6, 11.2.2, 11.2.3, 12.3.5, 13.2.1, 13.3.4 |
+| More of what is there: retention of mail, voicemail and drive files; masking by class of data; locks' order checked as the server runs | 14.2.4, 14.2.7, 15.4.3, 16.2.5 |
+| Kept as they are, with the reason in the row: chat keys stay in a browser after a sign-out; a sign-in page may answer the window that opened it; the bundled programs are in no advisory check, and an add-on adds crates of its own | 3.4.8, 14.3.1, 15.1.2, 15.2.1, 15.2.4 |
+| Smaller: a step limit for a script's patterns, one reader of URLs for the map and connection scripts, a pixel limit for stored images, the documented times tested, a name after a page's own refused | 1.3.12, 1.5.3, 5.2.6, 13.2.6, 14.2.5 |
+
+The clients' own gaps are in their [matrix](../docs/security/proofs/clients/README.md); what needs a phone is in
+[Testing-Needed](Testing-Needed.md).
 
 ## Context
 
@@ -28,6 +47,9 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 | Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |
 | Data protection | Goals for each class of data, in [Data-Classes](../docs/security/Data-Classes.md#goals) |
 | Migration | None between builds: no live systems, every database starts fresh ([README](../README.md)). The Java import stays |
+| Recent sign-in | Asked, with a five minute window, for snapshots (upload, import, download, a job that imports one), data exports, backups, the SQL Runner and the command line when opened, component deploys, conf edits and grants of access; never of a schedule, or of access given by single sign-on, hiring or seed data ([Recent-Auth](../docs/security/Recent-Auth.md)) |
+| Tests | Focused tests for each commit and merge; the whole regression suite once, at the end. Budgets and the 15 second limit are not looked at until then |
+| Builds | One Rust build on the machine at a time: batches are committed unbuilt, merged in one worktree, and linted, built and tested there once ([Build-Test](../docs/Build-Test.md#several-checkouts-on-one-machine)) |
 
 ## How the work runs
 
