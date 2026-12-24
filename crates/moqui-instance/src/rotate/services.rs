@@ -265,7 +265,16 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
                 match super::claim::failed_since(facade, &vault_id, &age.binding, since)? {
                     Some(action_id) => {
                         held += 1;
-                        tell_failed(&environment_id, &age.binding, &action_id, retry_days);
+                        tracing::warn!(
+                            "Instances: {} of environment {environment_id} is due, and its last rotation failed (action \
+                             {action_id}): not retried for {retry_days} days",
+                            age.binding
+                        );
+                        if !super::claim::failure_told(facade, &vault_id, &age.binding, &action_id)?
+                            && tell_failed(&environment_id, &age.binding, &action_id)
+                        {
+                            super::claim::note_failure_told(facade, &vault_id, &age.binding, &action_id);
+                        }
                     }
                     None => due.push(age.binding),
                 }
@@ -368,12 +377,9 @@ fn tell_waiting(environment_id: &str, bindings: &[String], lease_id: &str, chang
     )
 }
 
-/// Tells the administrators that a due credential is not rotated again because its last rotation failed.
-fn tell_failed(environment_id: &str, binding: &str, action_id: &str, retry_days: i64) {
-    tracing::warn!(
-        "Instances: {binding} of environment {environment_id} is due, and its last rotation failed (action {action_id}): \
-         not retried for {retry_days} days"
-    );
+/// Tells the administrators that a due credential is not rotated again because its last rotation failed; whether that was
+/// sent.
+fn tell_failed(environment_id: &str, binding: &str, action_id: &str) -> bool {
     tell(
         FAILED_TOPIC,
         &[
@@ -385,7 +391,7 @@ fn tell_failed(environment_id: &str, binding: &str, action_id: &str, retry_days:
             "{binding} is due and its last rotation failed (action {action_id}): see its report, then rotate it again"
         ),
         binding,
-    );
+    )
 }
 
 /// Sends the administrators a notification of `topic` about the rotation of `named`, kept and shown as an alert; whether

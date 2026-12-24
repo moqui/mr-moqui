@@ -726,6 +726,12 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
     assert!(errors.is_empty(), "{errors}");
     assert_eq!(ran["heldBackCount"], Value::I64(1), "{ran:?}");
     assert_eq!(ran["askedCount"], Value::I64(0), "{ran:?}");
+    // once for that failure: the next night holds it back without another message
+    assert_eq!(super::notices_of(&facade, "InstanceRotationFailed"), 1);
+    let (errors, ran) = sys(|| call("rotate#DueCredentials", &[]));
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(ran["heldBackCount"], Value::I64(1), "{ran:?}");
+    assert_eq!(super::notices_of(&facade, "InstanceRotationFailed"), 1);
 
     // the environment's approver group: an INSTANCE_ADMIN who is not in it is refused, and nothing is asked
     create(

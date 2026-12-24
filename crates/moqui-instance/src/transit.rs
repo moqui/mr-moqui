@@ -71,6 +71,11 @@ pub const TRUST_FIRST_USE: &str = "first-use";
 pub const TRUST_PENDING: &str = "pending";
 /// How long an approval of an unseal stands.
 const APPROVAL_MILLIS: i64 = 15 * 60_000;
+/// How often the administrators are told of an instance's unseals with another root key than its own, and one asked again is
+/// recorded: a sealed instance asks at every status it sends.
+const REFUSED_EVERY_MILLIS: i64 = 60 * 60_000;
+/// How the report of such an unseal begins.
+const OTHER_ROOT_KEY: &str = "refused: an unseal on link generation";
 
 /// The unseal method an instance's environment names: `transit` (the manager's, the default), `tpm`, `passphrase` or
 /// `shamir`.
@@ -260,18 +265,31 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
         // a root key of someone else's making (wrapped to the public transit key by a holder of the link key), or a
         // rotate-root never told: refused and held for an operator, never pinned in place of the instance's
         let report = format!(
-            "refused: an unseal on link generation {} from {} sent a root key that is not the instance's (its proof key \
+            "{OTHER_ROOT_KEY} {} from {} sent a root key that is not the instance's (its proof key \
              is not the one pinned); an operator looks (a stolen link key, or a rotate-root: forget#InstanceUnsealProofKey)",
             ask.generation, ask.remote
         );
-        record(facade, ask, REFUSED, &report)?;
-        tell(
-            ask.instance_id,
-            "ADMIN",
-            REFUSED_TOPIC,
-            "an unseal with a root key that is not the instance's was refused",
-            ask.remote,
-        );
+        let since = moqui_core::user::now_millis() - REFUSED_EVERY_MILLIS;
+        let mut lately = unseal_actions(facade, ask.instance_id, REFUSED)?;
+        lately.retain(|action| {
+            field(action, "report").starts_with(OTHER_ROOT_KEY)
+                && action
+                    .get("startDate")
+                    .and_then(moqui_core::user::value_millis)
+                    .is_some_and(|at| at > since)
+        });
+        if !lately.iter().any(|action| same_ask(action, ask)) {
+            record(facade, ask, REFUSED, &report)?;
+        }
+        if lately.is_empty() {
+            tell(
+                ask.instance_id,
+                "ADMIN",
+                REFUSED_TOPIC,
+                "an unseal with a root key that is not the instance's was refused",
+                ask.remote,
+            );
+        }
         tracing::error!("Alert: Instances: AppInstance {} {report}", ask.instance_id);
         return Err(fail(
             "the root key sent is not this instance's: refused, and held for an operator",
