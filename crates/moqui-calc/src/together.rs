@@ -41,16 +41,15 @@ pub const PRESENCE_TTL: Duration = Duration::from_secs(60);
 ///
 /// # Errors
 ///
-/// [`REOPEN`] when the room cannot follow the log (it is behind a revert, the rows it needs are gone, or it cannot take
-/// back an undone edit): the caller drops it, and its viewers open the document again.
+/// [`REOPEN`] when the room cannot follow the log (it is behind a revert, the rows it needs are gone, it cannot take
+/// back an undone edit, or its document was deleted): the caller drops it, and its viewers open the document again.
 pub fn catch_up(facade: &EntityFacade, room: &mut Room) -> Result<bool, Error> {
     let Some(definition_id) = room.definition_id.clone().filter(|_| room.shared) else {
         return Ok(false);
     };
-    let Some(head) = log::head(facade, &definition_id)? else {
-        return Ok(false);
-    };
-    if head.last_seq <= room.seq {
+    // none before the first edit
+    let head = log::head(facade, &definition_id)?.unwrap_or_default();
+    if head.last_seq == room.seq {
         return Ok(false);
     }
     let rows = log::rows_after(facade, &definition_id, room.seq)?;
@@ -72,6 +71,11 @@ fn follow(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Erro
 /// whether this failed or not (plans/archive/IronCalc-DB2.md, CG1.3). What an edit takes for its undo is read as typed,
 /// never as a value, so it is the same before an evaluation as after one.
 fn follow_paused(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Error> {
+    // the log of a document deleted since, and maybe made again under its id, which another server's room is not told of:
+    // the room has the old one's cells, and an edit of it would be written into the new one
+    if head.last_seq < room.seq {
+        return Err(Error::new(REOPEN));
+    }
     if rows.is_empty() {
         return Ok(());
     }
