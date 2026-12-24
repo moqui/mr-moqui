@@ -39,6 +39,7 @@ pub mod home_widgets;
 pub(crate) mod html_text;
 pub mod index;
 pub mod info;
+pub(crate) mod list_rows;
 pub(crate) mod menu;
 pub mod overlay;
 pub(crate) mod pdf;

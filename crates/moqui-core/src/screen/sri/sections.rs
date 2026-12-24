@@ -315,6 +315,9 @@ pub fn render_section_include(state: &RenderState, runner: &dyn Runner, include:
 }
 
 fn render_section_of(state: &RenderState, runner: &dyn Runner, def: &Arc<ScreenDef>, name: &str) -> Result<(), Error> {
+    if state.list_rows.done() {
+        return Ok(());
+    }
     if !name.is_empty() && !def.sections.contains_key(name) {
         if let Some(other) = extended_section_screen(state, def, name)? {
             let previous = state.override_def.replace(Some(Arc::clone(&other)));

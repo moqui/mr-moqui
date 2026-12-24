@@ -1607,6 +1607,7 @@ mod gate;
 mod golden;
 mod hosts;
 mod html;
+mod list_rows;
 mod markdown;
 mod menu;
 mod modules;
