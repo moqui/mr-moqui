@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="reviewIp"/>
 
     <!-- the change form opens the review of its change (nothing is written) -->
-    <transition name="reviewRule">
+    <transition name="reviewRule" method="post">
         <actions>
             <set field="reviewGroupId" from="userGroupId"/>
             <set field="reviewFactor" from="requireAuthcFactor === 'Y' ? 'Y' : 'N'"/>
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."><parameter name="reviewGroupId"/><parameter name="reviewFactor"/><parameter name="reviewIp"/></default-response>
     </transition>
-    <transition name="storeRule">
+    <transition name="storeRule" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.store#Group" out-map="stored"
                     in-map="{userGroupId:userGroupId, expectedRevision:expectedRevision, requireAuthcFactor:(requireAuthcFactor === 'Y' ? 'Y' : 'N'),

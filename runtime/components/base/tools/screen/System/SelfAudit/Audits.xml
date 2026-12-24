@@ -3,8 +3,8 @@
 <!-- The self audits: when, by whom, the period, the model, the state, what was found and what it cost. -->
 <!-- hemp: tools:outline/SelfAudits -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Audits" default-menu-index="1">
-    <transition name="auditDetail"><default-response url="../AuditDetail"/></transition>
-    <transition name="newAudit"><default-response url="../NewAudit"/></transition>
+    <transition name="auditDetail" method="get"><default-response url="../AuditDetail"/></transition>
+    <transition name="newAudit" method="get"><default-response url="../NewAudit"/></transition>
     <actions>
         <entity-find entity-name="moqui.agent.AgentSelfAudit" list="auditList" limit="100"><select-field field-name="selfAuditId,fromDate,thruDate,modelId,statusId,startedByUserId,startedDate,conversationCount,cost,forUpstream"/>
             <order-by field-name="-startedDate"/></entity-find>

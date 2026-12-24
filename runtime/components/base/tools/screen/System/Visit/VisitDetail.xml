@@ -18,8 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="visitId" required="true"/>
 
-    <transition name="userAccountDetail"><default-response url="../../Security/UserAccount/UserAccountDetail"/></transition>
-    <transition name="getVisitClientIpData"><service-call name="org.moqui.impl.ServerServices.get#VisitClientIpData"/>
+    <transition name="userAccountDetail" method="get"><default-response url="../../Security/UserAccount/UserAccountDetail"/></transition>
+    <transition name="getVisitClientIpData" method="post"><service-call name="org.moqui.impl.ServerServices.get#VisitClientIpData"/>
         <default-response url="."/></transition>
 
     <actions>
@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             artifactHitListPageRangeHigh=artifactHitListPageIndex*artifactHitListPageSize+artifactHitList.length
         ]]></script>
     </actions>
-    <transition name="traceDetail"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
+    <transition name="traceDetail" method="get"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
     <widgets>
         <container-box><box-header title="Visit #${visitId}"/><box-toolbar>
             <section name="ClientIpLinkSection" condition="visit != null &amp;&amp; !visit.clientIpIspName"><widgets>

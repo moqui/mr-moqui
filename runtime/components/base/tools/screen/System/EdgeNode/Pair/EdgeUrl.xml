@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="url"/>
 
-    <transition name="checkEdgeNode">
+    <transition name="checkEdgeNode" method="post">
         <actions><script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             url = String(url || '').trim()

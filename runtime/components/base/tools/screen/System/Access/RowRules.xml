@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="state"/>
     <parameter name="pageIndex"/>
 
-    <transition name="bindScope">
+    <transition name="bindScope" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.apply#Grants" out-map="applied"
                     in-map="{userGroupId:bindGroupId, expectedRevision:expectedRevision, reason:(reason || null),

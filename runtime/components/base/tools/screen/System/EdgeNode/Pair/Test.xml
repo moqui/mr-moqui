@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Test" default-menu-index="5" menu-image="sym_o_network_check" menu-image-type="icon">
 
-    <transition name="confirmTest">
+    <transition name="confirmTest" method="post">
         <actions><script><![CDATA[
             if (testPassed !== 'Y' && continueAnyway !== 'Y') ec.message.addValidationError(null, 'continueAnyway', null,
                 ec.l10n.localize('The test did not pass: go back to fix the setup, or choose Continue anyway'), null)
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../../Status"/>
         <error-response url="."/>
     </transition>
-    <transition name="testAgain">
+    <transition name="testAgain" method="post">
         <actions><script>ec.web.sessionAttributes.remove('edgeTested')</script></actions>
         <default-response url="."/>
     </transition>

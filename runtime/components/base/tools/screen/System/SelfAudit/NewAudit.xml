@@ -5,7 +5,7 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="New Audit" default-menu-index="2">
     <parameter name="fromDate"/><parameter name="thruDate"/><parameter name="sinceLast"/><parameter name="lessons"/><parameter name="errors"/>
     <parameter name="modelId"/><parameter name="forUpstream"/><parameter name="maxCost"/><parameter name="measured"/>
-    <transition name="estimate"><default-response url="."><parameter name="measured" value="Y"/></default-response></transition>
+    <transition name="estimate" method="post"><default-response url="."><parameter name="measured" value="Y"/></default-response></transition>
     <transition name="start" method="post">
         <actions><script><![CDATA[
             const sources = ['conversations']; if (lessons === 'Y') sources.push('lessons'); if (errors === 'Y') sources.push('errors')

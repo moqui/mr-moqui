@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Identity provider" default-menu-include="false">
     <parameter name="authFlowId" required="true"/>
 
-    <transition name="storeConfiguration">
+    <transition name="storeConfiguration" method="post">
         <actions>
             <!-- the secret comes as secretPassword: a name the framework takes for a credential, so a refused save keeps it
                 out of the session's saved parameters and of request details -->
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="storeAccess">
+    <transition name="storeAccess" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, accountLinkEnumId:(accountLinkEnumId ?? null),
@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
     <!-- the mappings change as one list at the revision read: the stored rows, with the row added or without the row removed -->
-    <transition name="changeFieldMap">
+    <transition name="changeFieldMap" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.find#IdentityProviders" out-map="found" in-map="{authFlowId:authFlowId}"/>
             <if condition="!ec.message.hasError() &amp;&amp; found.provider">
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="changeRoleMap">
+    <transition name="changeRoleMap" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.find#IdentityProviders" out-map="found" in-map="{authFlowId:authFlowId}"/>
             <if condition="!ec.message.hasError() &amp;&amp; found.provider">
@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="testProvider">
+    <transition name="testProvider" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.test#IdentityProvider" out-map="tested"
                     in-map="{authFlowId:authFlowId, testRoles:(testRoles || null)}"/>
@@ -121,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="setEnabled">
+    <transition name="setEnabled" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, enabled:(enable === 'Y'), reason:(reason || null)}"/>

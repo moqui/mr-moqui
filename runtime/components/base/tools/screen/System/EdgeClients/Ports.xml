@@ -23,13 +23,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Ports" default-menu-index="3">
 
-    <transition name="addPort">
+    <transition name="addPort" method="post">
         <service-call name="org.moqui.edge.EdgeServices.add#EdgePort" in-map="{port:port, pairedNodeId:pairedNodeId, tunnelKind:tunnelKind}" out-map="portOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Port ${portOut.port} now goes to ${portOut.pairedNodeId}</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removePort">
+    <transition name="removePort" method="post">
         <service-call name="org.moqui.edge.EdgeServices.remove#EdgePort" in-map="{port:port}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="removeOut?.removed"><then><message type="success">Removed port ${port}</message></then>
