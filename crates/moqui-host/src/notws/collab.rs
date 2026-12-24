@@ -97,10 +97,12 @@ fn remote() -> &'static Mutex<HashMap<String, Vec<Remote>>> {
     REMOTE.get_or_init(Mutex::default)
 }
 
-/// What the other servers said of their editors and is not taken in yet, by the tick (it asks what they are called): the
-/// server, the document and the editors, none for one that asks for ours.
-fn heard() -> &'static Mutex<Vec<(String, String, Vec<Json>)>> {
-    static HEARD: OnceLock<Mutex<Vec<(String, String, Vec<Json>)>>> = OnceLock::new();
+/// What another server said of its editors: the server, the document and the editors, none when it asks for ours.
+type Said = (String, String, Vec<Json>);
+
+/// What the other servers said and is not taken in yet, by the tick (it asks what the editors are called).
+fn heard() -> &'static Mutex<Vec<Said>> {
+    static HEARD: OnceLock<Mutex<Vec<Said>>> = OnceLock::new();
     HEARD.get_or_init(Mutex::default)
 }
 

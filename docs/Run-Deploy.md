@@ -1039,7 +1039,8 @@ conf's `resource-watch` element:
 
 An empty value turns that level off; an attribute left out keeps its default, and a conf reload applies a change. The
 memory the server may use is its container's or service unit's limit (the cgroup's `memory.max`) when one is set
-below the machine's memory, else the machine's.
+below the machine's memory, else the machine's. [Entity Watch](logic/Entity-Watch.md#settings), which tells open browser tabs of
+changed records, takes at most about 1% of it.
 
 The levels are in the status map (`ec.factory.getStatusMap()`, its `Resources`), which the System app shows, and the
 attention list of the System home names every reading that is not `ok`
@@ -3340,7 +3341,8 @@ node](#a-local-cluster-with-an-edge-node).
 cluster certificate), Postgres `LISTEN`/`NOTIFY` (`notify`, for members that cannot connect to each other), or its SSH
 server (`ssh`). On the cluster port `cluster-member@protocol` picks gRPC on HTTP/2 (the default) or HTTP/1.1 only (`rest`).
 Members on different settings, or of different builds, still reach each other: the HTTP/1.1 POST is always there. The
-values are in the conf's comments.
+values are in the conf's comments. With `notify` a form is filled in together only by users on one member, as what they type
+is not sent through the database ([Entity-Watch](logic/Entity-Watch.md#in-a-cluster)).
 
 ### What is shared and what is not
 

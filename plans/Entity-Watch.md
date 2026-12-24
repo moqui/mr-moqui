@@ -145,7 +145,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P5 People | who is at a record, on every member of the cluster; names by organization and the hook in mr-mantle; `viewers` on `<context>`; chat; who made a change | Done 2026-12-24 |
 | P6 Forms together | form keys (`ScreenQvt.js`), the room (`notws/form.rs`, `moqui-collab` `form.rs`), the client (`WebrootTogether.js`), the declared forms of mr-boss and mr-marble | Done 2026-12-24 |
 | P7 Documents and text areas | Knowledge live, names in documents for each who reads them (`watch/names.rs`), sheets and boards in the window of section 6, merged text areas (`form/long.rs`) | Done 2026-12-24 |
-| P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen, scale numbers, what is left to `Remaining-Work.md` | Open |
+| P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen; the acceptance walk `EntityWatchWalk` (mr-boss) with two browsers; what is left is in [Remaining-Work](Remaining-Work.md#entity-watch) | Done 2026-12-24 |
 
 ## Measured
 
