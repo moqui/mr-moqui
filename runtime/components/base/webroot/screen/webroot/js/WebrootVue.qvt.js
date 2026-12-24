@@ -2820,7 +2820,7 @@
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
     component("m-editable", {
         name: "mEditable",
-        inject: { mAnswer: { default: null } },
+        inject: { mAnswer: { default: null }, mListViews: { default: null } },
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
             url: { type: String, required: true }, urlParameters: { type: Object, default: () => ({}) },
             parameterName: { type: String, default: "value" }, widgetType: { type: String, default: "textarea" },
@@ -2915,6 +2915,7 @@
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
+                    if (this.mListViews) this.mListViews.rowsChanged();
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
                     const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
@@ -8353,7 +8354,7 @@
             },
             // picked: the user's choice, kept for the tab and as the preference, and told to a screen reader
             openView(name, picked) {
-                // back to the list after a card or event moved: the list again from the server, so it has what changed
+                // back to the list after a card or event moved or was edited in place: the list again from the server, so it has what changed
                 const reloadList = name === "list" && this.dirty;
                 if (this.current === name) this.afterViewChange();
                 this.current = name;
@@ -8391,7 +8392,7 @@
             // ---- the rows of a view ----
             // The server writes the list and the rows of the view it shows: the cards of the board and the calendar, or the tree's.
             // Another view asks the screen's own address for its rows (moquiListRows) when it is first picked, and they are kept until
-            // something moves in a view: then each other view reads them again, so none shows what was before. A view draws from the rows
+            // something is moved or edited in a view: then each other view reads them again, so none shows what was before. A view draws from the rows
             // of its own answer, their values and their cells, since the list may have changed since the page.
             kindOf(name) { return name === "tree" ? "tree" : name === "list" ? "" : "card"; },
             hasRows(name) {
@@ -8532,6 +8533,11 @@
                     moqui.handleAjaxError(err);
                 });
             },
+            // a row changed in the view shown: the other views read it again when they are picked
+            rowsChanged() {
+                this.changes++;
+                if (this.current !== "list") this.dirty = true;
+            },
             reloadRows() {
                 this.dirty = false;
                 if (this.reload) { this.reload(); return; }
@@ -8575,8 +8581,7 @@
                     const json = result.json;
                     if (json && moqui.responseHasErrors(json)) { moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors); return false; }
                     if (json) moqui.notifyMessages(json.messageInfos);
-                    this.dirty = true;
-                    this.changes++;
+                    this.rowsChanged();
                     return true;
                 }, (err) => { moqui.handleAjaxError(err); return false; });
                 this.posting = Promise.all([this.posting, answered]);

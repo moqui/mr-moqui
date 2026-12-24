@@ -1203,7 +1203,7 @@ is an `m-list-views` around the list. The views show the rows of the list's page
 head, a sort, a saved find, another page or page size change what each shows; the list's nav row (and a head with find fields) stays
 above the board and calendar, its rows are hidden. The switch (`q-btn-toggle`, list, board and calendar icons) is above the list; the view
 is the URL's `view` parameter, else the one chosen for the form in this tab, else the user's `LIST_VIEW_{screen path}#{form}` preference
-(set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. Back to the list after a move, the screen is loaded again
+(set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. Back to the list after a move or an in-place edit, the screen is loaded again
 (`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its rows), so the list has what changed.
 A board or tree without `transition` does not move; the macros leave it out when the view has no `transition`, when the user may not
 use it, or when the view's `move-condition` (mr-xml-form.xsd) is false for the render (a server-static template binds `transition` to
@@ -1250,7 +1250,7 @@ server-static renders have no such request.
   Picking another view meanwhile drops the request. When it fails, the view stays and the reason is shown. A view shown for this tab
   that differs from the one the server wrote (`sessionStorage`) is asked for once the page has loaded.
 - **Which rows.** A view draws the rows of its own answer, values and cells, so a record added since the page shows in it. They are
-  kept for the page: a second switch asks nothing. A move in a view makes the rows of the others old, and each is read again when it is
+  kept for the page: a second switch asks nothing. A move or an in-place edit in a view makes the rows of the others old, and each is read again when it is
   picked next; back to the list the screen is loaded again.
 - **Selected rows.** A row-selection belongs to the list. While another view shows, a chip says how many rows are selected in the list:
   a click on it goes back to the list, its remove button clears the selection. A selection that ends because the list is read again

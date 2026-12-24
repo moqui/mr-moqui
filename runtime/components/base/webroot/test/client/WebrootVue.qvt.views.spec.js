@@ -29,6 +29,7 @@ feature("a list's other view is read when it is picked, and the view before it s
                         :reload="() => { reloads++; }" shown="list" chosen="list" rows-url="/apps/x/Items" rows-form="Items">
                     <m-checkbox-set :checkbox-count="2" :checkbox-values="['I1','I2']" checkbox-parameter="ids" v-slot="set">
                         <q-checkbox v-for="n in 2" :key="n" v-model="set.checkboxStates[n - 1]" :label="'Row ' + n" :class="'pick-' + n"></q-checkbox></m-checkbox-set>
+                    <m-editable id="Edit" url="/apps/x/edit" parameter-name="name" widget-type="text-line" label-value="One"></m-editable>
                 </m-list-views>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
@@ -36,7 +37,7 @@ feature("a list's other view is read when it is picked, and the view before it s
             const json={'Content-Type':'application/json'};
             window.fetch=(url,init)=>{const [path,query]=String(url).split('?');const params=Object.fromEntries(new URLSearchParams(query||''));
                 sent.push({path,params});
-                if(path.endsWith('/move')) return Promise.resolve(new Response('{}',{status:200,headers:json}));
+                if(!path.endsWith('.qvt')) return Promise.resolve(new Response('{}',{status:200,headers:json}));
                 return new Promise((done)=>answers.push((text)=>done(text?new Response(text,{status:200,headers:{'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'}})
                     :new Response(JSON.stringify({errorCode:404,errors:'The list is gone'}),{status:404,headers:json}))));};
             // the cards of the names, a row's title and a cell only the server's slot has
@@ -45,7 +46,7 @@ feature("a list's other view is read when it is picked, and the view before it s
                 names.map((name,index)=>'<template v-slot:card_'+index+'><b>'+name+' cell</b></template>').join('')+'</m-list-view-rows>';
             window.tree='<m-list-view-rows view="tree" :rows="[]" :tree="{parentField:\\'parentId\\',keyFields:[\\'id\\'],columns:[{fields:[\\'name\\'],label:\\'Name\\'}],rollups:[]}"></m-list-view-rows>';
             window.look=()=>{const views=document.getElementById('Items_views');return {view:views.dataset.view,
-                cards:Array.from(views.querySelectorAll('.m-board-col .m-board-card'),(card)=>card.textContent.trim()),busy:!!views.querySelector('[aria-busy]'),
+                cards:Array.from(views.querySelectorAll('.m-board-col .m-board-card'),(card)=>card.textContent.trim()),busy:!!views.querySelector('[aria-busy=true]'),
                 said:views.querySelector('.m-list-views-said').textContent,chip:(/[0-9]+ selected in the list/.exec(views.textContent)||[''])[0],
                 focus:(document.activeElement.closest('button')||{}).id};};
             history.replaceState=(state,title,url)=>{links.push(url);};
@@ -78,7 +79,7 @@ feature("a list's other view is read when it is picked, and the view before it s
         page.waitFor(() => document.body.textContent.includes("The list is gone") && !look().busy)
         assert.deepEqual([look().view, look().cards.length, page.evaluate(() => links.length)], ["board", 3, 1])
 
-        // the rows are kept from view to view, and read again once a card has moved; the selection is cleared where it is told
+        // the rows are kept from view to view, and read again once a row was edited or a card moved; the selection is cleared where it is told
         page.locator("#Items_views_list").click()
         page.locator("#Items_views_board").click()
         page.waitFor(() => look().view === "board")
@@ -86,17 +87,26 @@ feature("a list's other view is read when it is picked, and the view before it s
         page.locator(".m-list-views-selected .q-chip__icon--remove").click()
         page.waitFor(() => look().chip === "" && look().focus === "Items_views_board")
         assert.equal(page.evaluate(() => document.querySelectorAll("[aria-checked=true]").length), 0)
+        page.locator("#Items_views_list").click()
+        page.locator("#Edit").click()
+        page.locator(".q-popup-edit input").fill("Edited")
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.getElementById("Edit").textContent === "Edited")
+        page.locator("#Items_views_board").click()
+        page.waitFor(() => answers.length === 3)
+        page.evaluate(() => { answers[2](cards(["Edited"])); return true })
+        page.waitFor(() => look().view === "board" && look().cards.join() === "Edited cell")
         page.evaluate(() => { vm.$refs.views.moveCard(0, "done"); return true })
-        page.waitFor(() => vm.$refs.views.changes === 1)
+        page.waitFor(() => vm.$refs.views.changes === 2)
         assert.equal(look().view, "board")
         page.locator("#Items_views_list").click()
         page.waitFor(() => look().view === "list" && vm.reloads === 1)
         page.locator("#Items_views_board").click()
-        page.waitFor(() => answers.length === 3)
+        page.waitFor(() => answers.length === 4)
         // another view picked while one is read: the one picked last
         page.locator("#Items_views_tree").click()
-        page.waitFor(() => answers.length === 4)
-        page.evaluate(() => { answers[2](cards(["Late"])); answers[3](tree); return true })
+        page.waitFor(() => answers.length === 5)
+        page.evaluate(() => { answers[3](cards(["Late"])); answers[4](tree); return true })
         page.waitFor(() => look().view === "tree")
         assert.deepEqual(look().cards, [])
     },

@@ -2111,7 +2111,12 @@ fn form_list_views_and_the_markdown_view() {
         "{out}"
     );
     assert_eq!(out.matches("<template v-slot:card_").count(), 3, "{out}");
-    for (name, shown) in [("Tasks", "board"), ("Plain", "list"), ("Grouped", "list"), ("Outline", "tree")] {
+    for (name, shown) in [
+        ("Tasks", "board"),
+        ("Plain", "list"),
+        ("Grouped", "list"),
+        ("Outline", "tree"),
+    ] {
         let views = part_of(&out, &format!(r#"<m-list-views id="{name}_views""#), ">\n");
         assert!(
             views.contains(&format!(r#"shown="{shown}" rows-url="/" rows-form="{name}""#)),
