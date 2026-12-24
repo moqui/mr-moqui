@@ -282,7 +282,7 @@ Fields:
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
 | `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |
 | `getFieldValidation(sub)` | `{classes, regexp?, message?}` for a field sub-node |
-| `getFieldValidationJsRules(sub)` | `[{expr, message}]`: the checks a browser runs |
+| `getFieldValidationJsRules(sub, numberInput)` | `[{expr, message}]`: the checks a browser runs. With `numberInput` they read the plain number of an `<input type="number">`, else one as the user's locale writes it |
 | `getFieldValidationRules(sub)` | The same checks as data, `[{kind, ..., message}]`, for a client that runs no JavaScript |
 
 Forms and lists:

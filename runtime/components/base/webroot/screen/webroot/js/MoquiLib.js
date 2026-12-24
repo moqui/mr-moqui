@@ -291,9 +291,22 @@
             }
             return true;
         },
+        // A number as the user's locale writes it, or as a program does (65000.5) where that is not one the locale groups, as the
+        // server reads it (moqui_lib::format::parse_decimal).
         parseNumber: (value) => {
+            const text = String(value).trim();
+            if (/^[-+]?\d*\.\d+$/.test(text) && !(moqui.thousandSeparator === "." && /^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(text))) return parseFloat(text);
             const replValue = String(value).split(moqui.thousandSeparator).join("");
             return replValue.indexOf(moqui.decimalSeparator) === -1 ? parseInt(replValue, 10) : parseFloat(replValue.replace(moqui.decimalSeparator, "."));
+        },
+        // The values of a form's number inputs as they are sent, which is 65000.5 in every locale. Where the user's numbers have a
+        // decimal comma the server would read 1.234 as 1,234, so that is sent as 1.2340. moqui-html.js does the same.
+        sendNumbers: (form, data) => {
+            if (moqui.decimalSeparator === ".") return;
+            Array.from((form && form.elements) || []).forEach((field) => {
+                const value = field.type === "number" && field.name ? data.get(field.name) : null;
+                if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
+            });
         },
         setNumberSeparators: (locale) => {
             try {

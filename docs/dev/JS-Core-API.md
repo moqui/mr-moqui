@@ -271,7 +271,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | `addPeriod(value, amount, uomId, timeZone)` | `value` moved by `amount` of a time unit (`TF_ms`, `TF_s`, `TF_min`, `TF_hr`, `TF_day`, `TF_wk`, `TF_mon`, `TF_yr`, or `millisecond` to `year`). Units below a day are exact lengths; days and weeks are calendar days in `timeZone` (else the session's), keeping the wall time across a DST change; months and years keep the day of the month, the last day of a shorter one (January 31 and a month is February 28). A fraction of a day or week is exact time after its whole days; months and years move by whole ones. A date (`yyyy-MM-dd` text, given back as text, or a `Date`) moves with no zone; null gives null. Use it for a period someone reads on a calendar (a due day, a month's renewal); add milliseconds for a length of time (a token's lifetime, a run's two hours) |
 | `parseDateTime(text, format)` | `parseTimestamp` |
 | `parseDate(text, format)`, `parseTime(text, format)` | A date or a time, or null |
-| `parseNumber(text, format)` | A `Decimal`, or null |
+| `parseNumber(text, format)` | A `Decimal`, or null: the text as the user's locale writes a number, or by the `format`. `65000.5`, as a program and a browser's number input write it, is that number in every locale; only `1.234`, which is also grouped digits, is 1234 where `.` groups |
 | `getAvailableTimeZones()` | The time zone names |
 | `getAvailableLocales()` | A fixed list of common locales, each `{locale, name}` with an English name |
 

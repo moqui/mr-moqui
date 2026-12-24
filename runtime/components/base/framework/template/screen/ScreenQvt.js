@@ -418,7 +418,7 @@
             if (at(n, "rules")) rules.push(at(n, "rules"));
             // getFieldValidationJsRules; a required field is the widget's required prop.
             const sub = n.parent;
-            const js = at(sub, "validate-service") || at(sub, "validate-entity") ? sri.getFieldValidationJsRules(sub) : [];
+            const js = at(sub, "validate-service") || at(sub, "validate-entity") ? sri.getFieldValidationJsRules(sub, isNumberInput(n)) : [];
             js.forEach((rule) => { if (rule.expr !== "!!value") rules.push("value => (" + rule.expr + ") || " + sq(rule.message)); });
             return rules.length ? "[" + rules.join(",") + "]" : null;
         };
@@ -454,6 +454,16 @@
             }
             if (unit) return currency(sri.getFieldValue(field, ""));
             return sri.getFieldValueString(n);
+        };
+
+        // The text of a text-line. A browser's number input takes and sends a plain number alone (65000.5, in every locale), and shows
+        // an empty field for one with the user's separators, so that has the value without them, the zeros after its fraction or
+        // its format (docs/ui/Qvt-Client.md, Number fields).
+        const isNumberInput = (n) => n.name === "text-line" && at(n, "input-type") === "number";
+        const inputText = (n) => {
+            if (!isNumberInput(n)) return sri.getFieldValueString(n);
+            const plain = sri.getFieldValuePlainString(fieldOf(n), at(n, "default-value"));
+            return /^-?\d+\.\d+$/.test(plain) ? plain.replace(/\.?0+$/, "") : plain;
         };
 
         // What addValue reads of a widget, once for each widget: a list row asks it of every field on every row.
@@ -513,7 +523,7 @@
                 } else out[name] = current && current.length ? current[0] : null;
                 if (xn(at(widget, "show-not")) === "true") out[name + "_not"] = ctx(name + "_not") || "N";
             } else if (kind === "text-line" || kind === "text-area" || kind === "lookup") {
-                out[name] = sri.getFieldValueString(widget);
+                out[name] = inputText(widget);
             } else if (kind === "scan-input") {
                 // the id a scan resolves to and its companions, which m-scan-input fills for each scan
                 out[name] = sri.getFieldValueString(widget);
@@ -640,7 +650,7 @@
         const textLine = (n) => {
             const id = fid(n);
             const name = fnm(n);
-            const value = sri.getFieldValueString(n);
+            const value = inputText(n);
             const check = validate(n.parent);
             if (at(n, "ac-transition")) {
                 const remoteInfo = remote(n, at(n, "ac-transition"));

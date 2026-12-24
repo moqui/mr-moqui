@@ -522,3 +522,10 @@ The rules are in `moqui-lib/src/form_defaults.rs` and `formDefaults` of `ScreenS
 | `dynamic-options@min-length` | Unset is `0`: a server search shows options on opening. Java's default is `1`; the browser's `m-drop-down` `serverMinLength` follows (0 unset) | Server-search drop-downs wrote `min-length="0"`; the 4 that wrote none now write `1`, and 21 hand-written `.qvue` pickers `:server-min-length="1"` |
 | `drop-down@allow-empty` | Unset is `true` in a `header-field` (a find field), elsewhere `false`. Java's is `false` everywhere | Find fields need an empty choice to find all; 10 find drop-downs that wrote none gain one |
 | form-list `field@align` | Unset, a column whose `default-field` shows a number (a `display` with a `currency-unit-field`, or a number `format`) is right-aligned, its head and cells. Java's default is `left` | Amounts and quantities wrote `align="right"`; 89 number columns that wrote none are now right-aligned, and the 4 shown only in a `conditional-field` write `right` |
+
+## Number inputs (2026-12-24)
+
+| Area | Difference | Rationale / where documented |
+|---|---|---|
+| `text-line@input-type="number"` | html and qvt write the plain number (`65000.5`) and do not use the `format`; Java writes it with the user's separators | The browser's number input shows an empty field for `65,000`, and a save of the untouched form then sent it; [Qvt-Client, Number fields](../docs/ui/Qvt-Client.md#number-fields) |
+| Number text | Where `.` groups digits (de, es, it, nl, pt and others) text that is a number only with a `.` before its fraction (`65000.5`, `12.34`, `0.125`) is that number (`plain_decimal`, `moqui_lib::format`); Java's `BigDecimalValidator` drops the dot and reads 650005. `1.234` is 1234 in both | A number input sends `65000.5` in every locale, so the value was stored ten times too large |

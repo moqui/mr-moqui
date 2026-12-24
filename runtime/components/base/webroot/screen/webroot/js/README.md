@@ -35,6 +35,7 @@ Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), an acceptanc
 | `form` | `data-focus="name"` | focuses the first field whose name starts with it |
 | `form` | `data-gopage="n"` | the page number box is 1-based and posts a 0-based `pageIndex` |
 | `input[type=datetime-local]` | | the `T` becomes a space in the posted value (`yyyy-MM-dd HH:mm`) |
+| `input[type=number]` | | where the page's language has a decimal comma, `1.234` is posted as `1.2340`, which the server does not read as 1,234 |
 | `input[type=date\|datetime-local\|time]`, `input[data-format]` | `data-step` | date keys: `t` today or now, `y` `m` `d` `w` a year, month, day, week later, `h` `i` `s` an hour, `data-step` (or `step`) minutes, a second later, Shift earlier; a text field with a numeric `data-format` also ArrowUp and ArrowDown for a day. A native input keeps its own arrows |
 | `select` | `class="submit-on-close"` | submits its form when its Tom Select menu closes, or a plain select changes |
 | `select` | `data-ts="select\|remote\|ac"` | Tom Select, loaded on first use; it opens on a click or typing, not on focus, and dynamic options keep the transition's order. `data-combo` allows new values, `data-orderby="inputId"` writes the order-by text there. A quick ENTER or TAB waits for the options of what was typed; TAB takes the highlighted option and moves on |

@@ -1674,6 +1674,7 @@ mod html;
 mod markdown;
 mod menu;
 mod modules;
+mod number_inputs;
 mod print;
 mod qvt;
 mod render;

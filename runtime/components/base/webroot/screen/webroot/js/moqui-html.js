@@ -21,6 +21,13 @@
     // A datetime-local value with a T between date and time becomes the timestamp text the server reads.
     const normalizeDateTime = (value) => (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value || "") ? value.replace("T", " ") : value);
 
+    // What a number input sends is 65000.5 in every locale. Where the user's numbers have a decimal comma the server would read
+    // 1.234 as 1,234, so that is sent as 1.2340 (sendNumbers of MoquiLib.js).
+    const decimalComma = (locale) => {
+        try { return new Intl.NumberFormat(locale || "en").format(0.5).indexOf(".") < 0; } catch (err) { return false; }
+    };
+    const sentNumber = (value, locale) => (/^-?\d{1,3}\.\d{3}$/.test(value || "") && decimalComma(locale) ? value + "0" : value);
+
     const excludeEmptyFields = (data) => {
         const empty = Array.from(data.entries()).filter(([, value]) => value === "" || value === null || value === undefined).map(([name]) => name);
         empty.forEach((name) => data.delete(name));
@@ -219,7 +226,7 @@
         return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
     };
 
-    const pure = { normalizeDateTime, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
+    const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
         datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId };
 
     // ---------- the browser client ----------
@@ -424,10 +431,14 @@
     const initForm = (form) => {
         // first, so nothing else takes the submit it holds
         if (form.hasAttribute("data-recent-auth")) initRecentAuth(form);
-        // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T
+        // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T, number values as sentNumber has them
         form.addEventListener("formdata", (event) => {
             Array.from(form.elements).forEach((field) => {
                 if (field.type === "datetime-local" && field.name && field.value) event.formData.set(field.name, normalizeDateTime(field.value));
+                if (field.type === "number" && field.name && event.formData.has(field.name)) {
+                    const sent = sentNumber(field.value, doc.documentElement.lang);
+                    if (sent !== field.value) event.formData.set(field.name, sent);
+                }
             });
             if (form.dataset.excludeEmptyFields === "true") excludeEmptyFields(event.formData);
         });

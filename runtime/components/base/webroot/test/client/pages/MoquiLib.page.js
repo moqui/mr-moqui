@@ -111,8 +111,21 @@ test("number text checks and parsing", () => {
     assert.equal(moqui.parseNumber("1,234"), 1234);
     moqui.setNumberSeparators("de-DE");
     assert.equal(moqui.parseNumber("1.234,5"), 1234.5);
+    // a number as a program writes it, where it is not one that a dot groups, as the server reads it
+    assert.deepEqual(["65000.5", "12.5", "0.125", "1.234"].map(moqui.parseNumber), [65000.5, 12.5, 0.125, 1234]);
     moqui.setNumberSeparators("en-US");
     assert.equal(moqui.parseNumber("1,234.5"), 1234.5);
+});
+
+test("a number input's decimal of three places is sent with a zero after it where numbers have a decimal comma", () => {
+    const form = document.createElement("form");
+    form.innerHTML = '<input type="number" step="any" name="weight" value="1.234"><input type="number" step="any" name="amount" value="65000.5">' +
+        '<input type="number" name="count" value="65000"><input name="text" value="1.234">';
+    const sent = () => { const data = new FormData(form); moqui.sendNumbers(form, data); return Object.fromEntries(data.entries()); };
+    moqui.setNumberSeparators("de-DE");
+    assert.deepEqual(sent(), { weight: "1.2340", amount: "65000.5", count: "65000", text: "1.234" });
+    moqui.setNumberSeparators("en-US");
+    assert.equal(sent().weight, "1.234");
 });
 
 test("the $mq global is the library, for the field rules the server writes", () => {

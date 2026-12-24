@@ -1000,6 +1000,21 @@ the shell renders for the current user) with its parent, default scheme and lock
 from a parent with Override, which copies the parent's rows of that type into the theme; its schemes with their fonts and extra
 CSS; and one scheme's colors, a `#hex` value as a color picker, with the scheme's contrast. A change shows on the next page load.
 
+## Number fields
+
+A `text-line` shows a number with the user's separators, and the service that takes it reads it by the user's locale. A
+`text-line` with `input-type="number"` is the browser's own number input, whose value is a plain number (`65000.5`) in every
+locale: given `65,000` it shows an empty field. So for that:
+
+- `ScreenQvt.js` and `ScreenHtml.js` write the plain number (`inputText`), with no separators and no zeros after its fraction.
+  Its `format` is not used: the browser shows the number its own way, and a rounded value would be saved. A server-static
+  template has the plain value from its data.
+- Its browser checks read the plain number (`sri.getFieldValidationJsRules(sub, true)`).
+- The server reads `65000.5` as that number in every locale (`moqui_lib::format::parse_decimal`), for a service parameter
+  and `ec.l10n.parseNumber`. Where a dot groups digits, `1.234` is as well 1,234, as a user writes it in another field. There
+  the page sends a number input's `1.234` as `1.2340` (`moqui.sendNumbers` of `MoquiLib.js`, for `m-form` and `m-form-link`;
+  `sentNumber` of `moqui-html.js`).
+
 ## Record panels, rich text, avatars and record cards
 
 IronStone impl-drawers-commons M3: the framework pieces Chatter and record files are built from. The framework knows no data model

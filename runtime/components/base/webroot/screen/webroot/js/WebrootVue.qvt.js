@@ -3446,6 +3446,7 @@
                     if (this.excludeEmptyFields && (fieldValue === "" || fieldValue === null || fieldValue === undefined)) remove.push(fieldName);
                 });
                 remove.forEach((name) => formData.delete(name));
+                moqui.sendNumbers(formEl, formData);
                 formData.set("moquiSessionToken", this.$root.moquiSessionToken);
                 if (btnName) formData.set(btnName, btnValue);
                 // A row action posts the selected rows. With none selected it does not post (Java's posted without them).
@@ -3632,6 +3633,7 @@
                     if (!value || (moqui.isString(value) && value.startsWith("__"))) return;
                     appendFormValue(formData, key, value, true);
                 });
+                moqui.sendNumbers(formEl, formData);
                 const extraList = [];
                 const plainKeyList = [];
                 const parms = [];

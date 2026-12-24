@@ -302,11 +302,31 @@ fn render(value: Decimal, positive: &Layout, negative: Option<&Layout>, locale: 
     out
 }
 
+/// A number as a program, or a browser's number input in any locale, writes it: digits with a `.` before the fraction
+/// (`65000.5`, `.5`). None for other text, and for one that is as well a number grouped by `.` where `grouping` is that
+/// (`1.234`, and not `12.34`, `0.125` or `1.2340`).
+fn plain_decimal(text: &str, grouping: &str) -> Option<Decimal> {
+    let all_digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let (whole, fraction) = text.strip_prefix(['-', '+']).unwrap_or(text).split_once('.')?;
+    if fraction.is_empty() || !all_digits(whole) || !all_digits(fraction) {
+        return None;
+    }
+    let grouped = fraction.len() == 3 && matches!(whole.len(), 1..=3) && !whole.starts_with('0');
+    if grouped && grouping.contains('.') {
+        return None;
+    }
+    text.parse().ok()
+}
+
 /// A number written for `locale`, as Java's `BigDecimalValidator` reads it: the locale's grouping separator (or a
 /// space) is dropped and its decimal separator is the point. A leading `-` or `+` is the sign. None for text that is
-/// not a number.
+/// not a number. Unlike Java, text that is a number only with a `.` before its fraction is that number where `.` groups
+/// too: a browser's number input sends `65000.5` in every locale, and Java reads it as 650005 in a German one.
 pub fn parse_decimal(text: &str, locale: &str) -> Option<Decimal> {
     let (grouping, decimal) = separators(locale);
+    if let Some(plain) = plain_decimal(text.trim(), grouping) {
+        return Some(plain);
+    }
     let mut plain = String::with_capacity(text.len());
     for ch in text.trim().chars() {
         if grouping.contains(ch) || matches!(ch, '\u{a0}' | '\u{202f}' | ' ') && !decimal.contains(ch) {
@@ -363,10 +383,32 @@ pub fn parse_decimal_strict(text: &str, locale: &str) -> Option<Decimal> {
     }
 }
 
+/// The digits of `body`, `decimal` before the fraction and `grouping` (none when it is empty) between groups. None for
+/// text with anything else.
+fn locale_digits(body: &str, grouping: &str, decimal: &str) -> Option<Decimal> {
+    let mut plain = String::with_capacity(body.len());
+    for ch in body.chars() {
+        if ch.is_ascii_digit() {
+            plain.push(ch);
+        } else if decimal.contains(ch) {
+            plain.push('.');
+        } else if !grouping.is_empty() && (grouping.contains(ch) || matches!(ch, '\u{a0}' | '\u{202f}')) {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    if plain.is_empty() || plain == "." || plain.matches('.').count() > 1 {
+        return None;
+    }
+    plain.parse().ok()
+}
+
 /// A number written by the `DecimalFormat` `pattern` for `locale`, as Java's `BigDecimalValidator.validate(text,
 /// pattern, locale)` reads it: the pattern's prefix and suffix around the digits (the negative sub-pattern's, else `-`
 /// before the prefix, for a negative number), the locale's decimal separator, its grouping separator only when the
-/// pattern groups, and a `%` or per-mille pattern scaled back. None for text the pattern does not read.
+/// pattern groups, and a `%` or per-mille pattern scaled back. Digits with a `.` before the fraction read as
+/// [`parse_decimal`] reads them. None for text the pattern does not read.
 pub fn parse_decimal_pattern(text: &str, pattern: &str, locale: &str) -> Option<Decimal> {
     let (positive, negative) = parse_pattern(pattern, "").ok()?;
     let text = text.trim();
@@ -387,22 +429,11 @@ pub fn parse_decimal_pattern(text: &str, pattern: &str, locale: &str) -> Option<
         (None, None) => return None,
     };
     let (grouping, decimal) = separators(locale);
-    let mut plain = String::with_capacity(body.len());
-    for ch in body.chars() {
-        if ch.is_ascii_digit() {
-            plain.push(ch);
-        } else if decimal.contains(ch) {
-            plain.push('.');
-        } else if positive.group > 0 && (grouping.contains(ch) || matches!(ch, '\u{a0}' | '\u{202f}')) {
-            continue;
-        } else {
-            return None;
-        }
-    }
-    if plain.is_empty() || plain == "." || plain.matches('.').count() > 1 {
-        return None;
-    }
-    let mut value: Decimal = plain.parse().ok()?;
+    let grouping = if positive.group > 0 { grouping } else { "" };
+    let mut value = match plain_decimal(body, grouping) {
+        Some(plain) if !body.starts_with(['-', '+']) => plain,
+        _ => locale_digits(body, grouping, decimal)?,
+    };
     for _ in 0..positive.scale {
         value = value.checked_div(Decimal::TEN)?;
     }
@@ -651,5 +682,46 @@ mod tests {
         assert_eq!(read("1,234", "0", "en_US"), None);
         assert_eq!(read("12", "'$'0", "en_US"), None);
         assert_eq!(read("abc", "0.00", "en_US"), None);
+        // what a number input sends, where a comma is the decimal separator
+        assert_eq!(read("65000.5", "#,##0.00", "de"), decimal("65000.5"));
+        assert_eq!(read("1.234", "#,##0.00", "de"), decimal("1234"));
+        assert_eq!(read("1.234", "0.000", "de"), decimal("1.234"));
+        assert_eq!(read("-65000.5", "#,##0.00", "fr"), decimal("-65000.5"));
+        assert_eq!(read("--5.5", "0.00", "en_US"), None);
+    }
+
+    /// A number input sends `65000.5` in every locale; a number a person writes reads by the locale.
+    #[test]
+    fn a_plain_decimal_reads_as_one_in_every_locale() {
+        let read = |text: &str, locale: &str| parse_decimal(text, locale).map(|number| number.normalize().to_string());
+        for locale in ["en_US", "de_DE", "fr_FR", "pt_BR", "de_CH"] {
+            for (text, number) in [
+                ("65000", "65000"),
+                ("65000.5", "65000.5"),
+                ("-65000.50", "-65000.5"),
+                ("12.34", "12.34"),
+                (".5", "0.5"),
+                ("0.125", "0.125"),
+                ("1234.567", "1234.567"),
+                // the zero a page sends after a decimal of three places
+                ("1.2340", "1.234"),
+            ] {
+                assert_eq!(read(text, locale).as_deref(), Some(number), "{text} {locale}");
+            }
+        }
+        for (text, locale, number) in [
+            ("65.000", "de_DE", "65000"),
+            ("-1.234", "de_DE", "-1234"),
+            ("1.234.567", "de_DE", "1234567"),
+            ("65.000,5", "de_DE", "65000.5"),
+            ("1.234", "en_US", "1.234"),
+            ("1.234", "fr_FR", "1.234"),
+            ("65,000", "en_US", "65000"),
+        ] {
+            assert_eq!(read(text, locale).as_deref(), Some(number), "{text} {locale}");
+        }
+        for text in ["", ".", "12a.5"] {
+            assert_eq!(read(text, "de_DE"), None, "{text}");
+        }
     }
 }

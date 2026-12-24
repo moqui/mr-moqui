@@ -299,10 +299,17 @@
 
         // ---- inputs ----
 
+        // The text of a text-line, for a number input the plain number, as ScreenQvt.js has it.
+        const inputText = (n) => {
+            if (n.name !== "text-line" || at(n, "input-type") !== "number") return sri.getFieldValueString(n);
+            const plain = sri.getFieldValuePlainString(fieldOf(n), at(n, "default-value"));
+            return /^-?\d+\.\d+$/.test(plain) ? plain.replace(/\.?0+$/, "") : plain;
+        };
+
         const textLine = (n) => {
             const id = fid(n);
             const name = fnm(n);
-            const value = sri.getFieldValueString(n);
+            const value = inputText(n);
             const check = validate(n.parent);
             const pattern = check.v.regexp ? { pattern: check.v.regexp, "data-msg-pattern": check.v.message || L("Invalid format") } : {};
             const type = at(n, "input-type") || (check.email ? "email" : check.url ? "url" : "text");

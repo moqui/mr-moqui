@@ -351,7 +351,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValidationJsRules",
-        [Node],
+        [Node, OptBool],
         Keep,
         get_field_validation_js_rules
     ),
@@ -1095,13 +1095,20 @@ fn get_field_validation(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(object)))
 }
 
-/// `getFieldValidationJsRules(sub)`: `[{expr, message}]`, the browser checks of a field's validation.
+/// `getFieldValidationJsRules(sub, numberInput)`: `[{expr, message}]`, the browser checks of a field's validation, of the
+/// value of an `<input type="number">` when `numberInput`.
 fn get_field_validation_js_rules(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let sub = node(call, 0)?;
+    let number_input = call.bool(1).unwrap_or(false);
     let rules = in_render(|_| logic::field_validation_rules(&sub))?;
     let out = rules
         .into_iter()
-        .map(|(rule, message)| map([("expr", text(rule.js())), ("message", Value::String(message))]))
+        .map(|(rule, message)| {
+            map([
+                ("expr", text(rule.js(number_input))),
+                ("message", Value::String(message)),
+            ])
+        })
         .collect();
     Ok(Ret::Value(Value::List(out)))
 }
