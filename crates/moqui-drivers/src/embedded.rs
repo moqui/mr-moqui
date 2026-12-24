@@ -65,6 +65,93 @@ mod cluster {
     /// own directory never has one.
     pub const SCRATCH_MARK: &str = "scratch-cluster";
 
+    /// The file in a cluster directory that is locked while a command works on the cluster of a stopped server
+    /// ([`lock_offline`]). The system lets go of the lock when the process that holds it ends, however it ends, so the
+    /// file itself says nothing and stays.
+    const OFFLINE_FILE: &str = ".snapshot-lock";
+
+    /// The cluster directories this process holds an [`OfflineLock`] of, whose own starts go on.
+    static OFFLINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    /// A stopped cluster kept to this process: until it drops, another process starts no cluster on the directory.
+    #[derive(Debug)]
+    pub struct OfflineLock {
+        dir: PathBuf,
+        _file: std::fs::File,
+    }
+
+    impl Drop for OfflineLock {
+        fn drop(&mut self) {
+            moqui_lib::sync::lock(&OFFLINE).retain(|held| *held != self.dir);
+        }
+    }
+
+    /// Keep the cluster in `dir`, whose server is stopped, to this process (`moqui operator end-links`, `moqui
+    /// import-snapshot`). Look for a `postmaster.pid` once it is held: a cluster that is starting holds the same file
+    /// until that is written.
+    ///
+    /// # Errors
+    ///
+    /// Another process holds it or starts the cluster, or the file cannot be locked.
+    pub fn lock_offline(dir: &Path) -> Result<OfflineLock, Error> {
+        let dir = super::plain_path(
+            std::fs::canonicalize(dir)
+                .map_err(|err| Error::new(format!("could not read {}", dir.display())).with_source(err))?,
+        );
+        let file = offline_file(&dir)?;
+        file.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => Error::new(format!(
+                "another command or a start works on the database in {}",
+                dir.display()
+            )),
+            std::fs::TryLockError::Error(err) => {
+                Error::new(format!("could not lock the database in {}", dir.display())).with_source(err)
+            }
+        })?;
+        moqui_lib::sync::lock(&OFFLINE).push(dir.clone());
+        Ok(OfflineLock { dir, _file: file })
+    }
+
+    fn offline_file(dir: &Path) -> Result<std::fs::File, Error> {
+        let path = dir.join(OFFLINE_FILE);
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|err| Error::new(format!("could not open {}", path.display())).with_source(err))
+    }
+
+    /// Held by a start of the cluster in `dir` until its postmaster is there: refused while another process works on the
+    /// stopped cluster ([`lock_offline`]). None in the process that does, and, logged, where the file cannot be locked:
+    /// that alone keeps no server from starting.
+    fn starting(dir: &Path) -> Result<Option<std::fs::File>, Error> {
+        if moqui_lib::sync::lock(&OFFLINE).iter().any(|held| held == dir) {
+            return Ok(None);
+        }
+        let locked = offline_file(dir).and_then(|file| match file.try_lock_shared() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(err)) => Err(Error::new("the lock failed").with_source(err)),
+        });
+        match locked {
+            Ok(Some(file)) => Ok(Some(file)),
+            Ok(None) => Err(Error::new(format!(
+                "a command works on the stopped database in {} (moqui operator end-links or import-snapshot): start again \
+                 once it has ended",
+                dir.display()
+            ))),
+            Err(err) => {
+                tracing::warn!(
+                    "could not check whether a command works on the database in {}: {err}",
+                    dir.display()
+                );
+                Ok(None)
+            }
+        }
+    }
+
     struct PostmasterLock {
         pid: u32,
         port: u16,
@@ -145,7 +232,8 @@ mod cluster {
         ///
         /// # Errors
         ///
-        /// Returns an error when setup, start, the version check, or `CREATE DATABASE` fails.
+        /// Returns an error when setup, start, the version check, or `CREATE DATABASE` fails, or while another process
+        /// works on the stopped cluster ([`lock_offline`]).
         pub fn start(dir: impl AsRef<Path>, max_connections: u32) -> Result<(Self, PostgresDriver), Error> {
             Self::start_with(dir, &StartOptions::new(max_connections))
         }
@@ -166,6 +254,7 @@ mod cluster {
                 std::fs::canonicalize(dir).map_err(|err| Error::new("resolve embedded dir").with_source(err))?,
             );
             let data_dir = dir.join("data");
+            let _starting = starting(&dir)?;
             let started = match postmaster_lock(&data_dir)? {
                 Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
@@ -1943,8 +2032,9 @@ pub use cluster::remove_scratch_socket;
 pub use cluster::{archive, pgvector, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
-    database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,
-    EmbeddedCluster, StartOptions, SuperuserPassword, ToolTarget, SCRATCH_MARK,
+    database_dump_path, load_save, load_save_with, lock_offline, save_db, save_db_to, shared_install_dir,
+    sibling_dumps, ClusterRole, EmbeddedCluster, OfflineLock, StartOptions, SuperuserPassword, ToolTarget,
+    SCRATCH_MARK,
 };
 
 /// Without embedded Postgres there is no archive.
@@ -2017,6 +2107,21 @@ pub fn install_root(runtime_dir: &std::path::Path) -> std::path::PathBuf {
             .unwrap_or_else(|_| runtime_dir.to_path_buf())
             .join("install"),
     }
+}
+
+/// Without embedded Postgres there is no cluster to keep to this process.
+#[cfg(not(feature = "embedded-postgres"))]
+#[derive(Debug)]
+pub struct OfflineLock;
+
+/// Without embedded Postgres there is no cluster to keep to this process.
+///
+/// # Errors
+///
+/// Always: this build has no embedded Postgres.
+#[cfg(not(feature = "embedded-postgres"))]
+pub fn lock_offline(_dir: &std::path::Path) -> Result<OfflineLock, moqui_lib::error::Error> {
+    Err(moqui_lib::error::Error::new("embedded postgres is not in this build"))
 }
 
 /// Without embedded Postgres there is no install: the path is passed along and never used.

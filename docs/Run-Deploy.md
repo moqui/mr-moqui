@@ -2052,8 +2052,8 @@ was made. Each ends them for everybody, also those that were never revoked, so t
 - **On a running server** it goes over the operator socket and runs there.
 - **With the server stopped**, as after `moqui load-save`, run it in the runtime's directory as the user who owns
   `runtime/db`. It starts what it needs in its own process: no listener, no job, no search, and nothing is sent out. The
-  seal must open: by itself, or with the passphrase or shares given at the terminal. Do not start the server until it
-  ends.
+  seal must open: by itself, or with the passphrase or shares given at the terminal. On the embedded database a server
+  that is started meanwhile refuses to start and says why; start it again when the command has ended.
 - **It never opens a database that is in use.** The embedded database must be stopped with its server. A database of its own
   server (Postgres or MySQL) is refused while anything else is connected to it as the same user, or while a server has
   said within the last three minutes that it lives.

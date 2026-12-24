@@ -201,10 +201,11 @@ fn on_database(
     end(factory, ask, uid)
 }
 
-/// The embedded cluster of a stopped server, locked against another such run and against `moqui import-snapshot`. A cluster
-/// that is not there is not made, and one with a `postmaster.pid` is not opened, also when its process seems gone: which
-/// processes live is not known for sure from another container.
-fn stopped_cluster(cluster: &Path) -> Result<std::fs::File, Error> {
+/// The embedded cluster of a stopped server, kept to this process while it works on it: a server started meanwhile, another
+/// such command and `moqui import-snapshot` are refused. A cluster that is not there is not made, and one with a
+/// `postmaster.pid` is not opened, also when its process seems gone: which processes live is not known for sure from
+/// another container.
+fn stopped_cluster(cluster: &Path) -> Result<embedded::OfflineLock, Error> {
     let data = cluster.join("data");
     if !data.join("PG_VERSION").is_file() {
         return Err(Error::new(format!(
@@ -212,27 +213,14 @@ fn stopped_cluster(cluster: &Path) -> Result<std::fs::File, Error> {
             data.display()
         )));
     }
-    let pid = data.join("postmaster.pid");
-    if pid.try_exists().unwrap_or(true) {
+    let lock = embedded::lock_offline(cluster)?;
+    if data.join("postmaster.pid").try_exists().unwrap_or(true) {
         return Err(Error::new(format!(
-            "the database in {} is in use: send the command to its server (--socket), or stop the server first. If none runs \
-             (it ended without stopping its database), start and stop it once",
+            "the database in {} is in use: send the command to its server (--socket), or stop the server first. If none \
+             runs (it ended without stopping its database), start and stop it once",
             data.display()
         )));
     }
-    let lock = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(cluster.join(".snapshot-lock"))
-        .map_err(|err| Error::new(format!("could not lock {}", cluster.display())).with_source(err))?;
-    lock.try_lock().map_err(|_| {
-        Error::new(format!(
-            "another command works on the database in {}",
-            cluster.display()
-        ))
-    })?;
     Ok(lock)
 }
 

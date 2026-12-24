@@ -1089,8 +1089,8 @@ moqui operator <command> [--socket PATH | --files]
                              its counts and reason, and on the security log with its counts; a kind that fails
                              is named, the others go on, and the exit status is 1.
                              With the server stopped it works on the database itself, with no listener, no job
-                             and nothing sent out, and is refused while anything else uses that database: do not
-                             start the server before it ends
+                             and nothing sent out, and is refused while anything else uses that database; on the
+                             embedded one a server that is started meanwhile refuses to start
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user

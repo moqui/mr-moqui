@@ -55,7 +55,7 @@ fn only_a_stopped_database_that_is_there_is_worked_on_by_one_command_at_a_time()
 
     std::fs::remove_file(data.join("postmaster.pid")).unwrap();
     let held = stopped_cluster(&cluster).unwrap();
-    assert!(refusal().contains("another command works on"));
+    assert!(refusal().contains("another command or a start works on"));
     drop(held);
     assert!(stopped_cluster(&cluster).is_ok());
     let _ = std::fs::remove_dir_all(cluster);
