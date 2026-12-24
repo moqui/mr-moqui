@@ -185,6 +185,12 @@
         return `.nearest(${literalOrExpand(attr(near, "field"))}, { ${options}})`;
     };
 
+    const formFields = (node) => {
+        const always = jsString(attr(node, "form-select-fields") || "");
+        // the fields with a hide expression, each its name or ""
+        return has(node, "form-select-shown") ? `[${always}, ${attr(node, "form-select-shown")}].join(",")` : always;
+    };
+
     const findPrefix = (node) => {
         const cached = attr(node, "cache") === "true";
         return joinPresent([
@@ -193,7 +199,8 @@
             has(node, "limit") && `.limit(${countExpr(attr(node, "limit"))})`,
             childrenNamed(node, "select-field").map((kid) => `.selectField(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
             // The fields a form-list shows, set by the screen on the copy of its entity-find (not a schema attribute).
-            has(node, "form-select-fields") && `.selectFormFields(${jsString(attr(node, "form-select-fields"))})`,
+            (has(node, "form-select-fields") || has(node, "form-select-shown")) &&
+                `.selectFormFields(${formFields(node)})`,
             childrenNamed(node, "order-by").map((kid) => `.orderBy(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
             node.children.map((kid) => findCondition(kid, cached)).join(""),
             node.name === "entity-find" && nearestCall(node)
