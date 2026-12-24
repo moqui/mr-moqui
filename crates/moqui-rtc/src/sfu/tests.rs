@@ -774,6 +774,52 @@ fn rtp_that_fails_its_srtp_authentication_is_dropped_at_the_sfu() {
     assert!(net.now - after < Duration::from_millis(100), "B still hears A");
 }
 
+/// OWASP ASVS 17.2.5: what a leg sends past its allowance is dropped before it is decrypted, the others hear one another
+/// meanwhile, and the leg is heard again once it stops. A relay link has no allowance of its own: it is another node's.
+/// Does not prove that the socket's buffer has room for the others: the driver empties it (`rtc/driver.rs` `UDP_A_TURN`).
+#[test]
+fn a_leg_that_floods_is_held_to_its_allowance_and_the_others_go_on() {
+    use super::Proto;
+
+    assert_eq!(super::SfuConfig::default().leg_packets_per_second, 5_000);
+    let mut net = Net::new();
+    net.sfu = super::Sfu::new(super::SfuConfig {
+        leg_packets_per_second: 500,
+        ..net.sfu.config().clone()
+    });
+    for leg in ["A", "B", "C"] {
+        net.join(leg, false);
+    }
+    net.run(secs(2));
+    assert_eq!(net.sfu.stats().over_allowance, 0, "what a browser sends is within it");
+    let (source, to) = (net.client("A").public, net.sfu_addr);
+    let mut packet = [0u8; 60];
+    (packet[0], packet[1]) = (0x80, net.opus_pt("A"));
+    let heard = net.received("C", "B", MediaKind::Audio);
+    let accepted = net.sfu.stats().accepted;
+    // five times the allowance, for a second
+    for _ in 0..50 {
+        for _ in 0..50 {
+            let now = net.now;
+            assert!(
+                net.sfu.handle_receive(now, Proto::Udp, source, to, &packet),
+                "A's ICE session takes it"
+            );
+        }
+        net.run(Duration::from_millis(20));
+    }
+    let stats = net.sfu.stats();
+    assert!(stats.over_allowance >= 1_400, "{stats:?}");
+    assert!(stats.accepted - accepted < 2_500, "{stats:?}");
+    let heard = net.received("C", "B", MediaKind::Audio) - heard;
+    assert!(heard >= 48, "C heard {heard} of B's 50 frames");
+    net.run(secs(1));
+    let before = net.received("C", "A", MediaKind::Audio);
+    net.run(secs(1));
+    let heard = net.received("C", "A", MediaKind::Audio) - before;
+    assert!(heard >= 48, "C heard {heard} of A's 50 frames");
+}
+
 /// The extensions of a DTLS 1.2 ClientHello or ServerHello `body` from `at` (the extensions' length), by type.
 fn hello_extensions(body: &[u8], mut at: usize) -> Vec<(u16, Vec<u8>)> {
     let read16 = |at: usize| usize::from(u16::from_be_bytes([body[at], body[at + 1]]));

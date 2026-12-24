@@ -34,6 +34,7 @@ use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
 use super::relay::{Relay, RelayMessage, RelayTrack};
 use super::{Layer, LegKey, PeerId, Proto, SfuConfig, SfuError, SfuEvent, SfuOutput, Source, Transmit};
+use crate::allowance::Allowance;
 use crate::tap::Kind;
 
 /// A keyframe is asked of a publisher's layer at most this often.
@@ -255,6 +256,8 @@ pub(super) struct Peer {
     loudness: HashMap<Arc<str>, (f32, Instant)>,
     /// A relay link to another media node, not a leg (W7).
     pub relay: Option<Relay>,
+    /// What is left of the datagrams it may send ([`SfuConfig::leg_packets_per_second`]).
+    pub allowance: Allowance,
 }
 
 impl Peer {
@@ -282,6 +285,7 @@ impl Peer {
             events: Vec::new(),
             loudness: HashMap::new(),
             relay: None,
+            allowance: Allowance::default(),
         }
     }
 

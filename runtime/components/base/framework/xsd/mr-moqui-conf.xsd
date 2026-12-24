@@ -3263,6 +3263,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether call media is on (plans/archive/Runtime-Config.md 3.2).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port" default="10000"><xs:annotation><xs:documentation>The UDP port of the browser legs' media; 0 is a free port. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="127.0.0.1"/>
+            <xs:attribute name="leg-packets-per-second" type="non-neg-int-expandable" default="5000"><xs:annotation><xs:documentation>The packets taken of one leg of a call in a second; more are dropped, so a participant that floods does not take the others' turns. 5000 is about 45 Mbit/s, several times a 4K screen share. 0 is no limit. Read when the media server starts.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tcp-port" type="port-optional"><xs:annotation><xs:documentation>ICE-TCP; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-address" type="xs:string"/>
             <xs:attribute name="cascade-enabled" type="xs:string" default="false"/>

@@ -27,6 +27,7 @@ between its browsers:
 | `media-server@public-address` | empty: the bound address | What browsers are told: an IP, or IP:port, for a server behind 1:1 NAT. Required when `media-server@host` binds every address |
 | `calls@ring-seconds` | `45` | How long a call rings before it is missed |
 | `calls@guest-joins-per-minute` | `20` | The most guests who join by one call link in a minute, whatever their client |
+| `media-server@leg-packets-per-second` | `5000` | The packets taken of one leg in a second, about 45 Mbit/s; more are dropped (`moqui.rtc.sfu.over_allowance` counts them), so a participant that floods does not hold up the others. `0` is no limit |
 | `media-server@cascade-enabled` | `false` | Cascading media nodes ([Cluster](#cluster)): a leg's media goes to the node of its own socket, which relays to the call's node |
 | `calls@direct-path` | `true` | One-to-one calls of two users go peer to peer first ([The direct path](#the-direct-path)); `false` keeps every call on the media server |
 
