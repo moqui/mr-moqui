@@ -1075,6 +1075,7 @@ function buttonOps(extension, outline, spec, insertAt, node) {
     if (first.position === "before" && first.at.length === 1 && path[0] >= first.at[0]) path[0]++
     return [first].concat(insertAt(linkXml(spec)).map(op => Object.assign({}, op, {at: path})))
 }
+// a link that posts: the transition Add button makes takes a POST alone
 function rowActionXml(spec) {
     return plainXml(
         "field",
@@ -1085,7 +1086,7 @@ function rowActionXml(spec) {
             plainXml("link", [
                 ["url", spec.transition],
                 ["text", spec.text],
-                ["link-type", "anchor"],
+                ["link-type", "hidden-form-link"],
                 ["parameter-map", spec.keyField ? "{" + spec.keyField + ": " + spec.keyField + "}" : ""]
             ])
         )
