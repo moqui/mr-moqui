@@ -211,6 +211,11 @@ feature("who gives access is asked, whatever writes it, and who ends it is not",
         const ended = update(ec.user.nowTimestamp)
         const reopened = update(null)
         const removed = service("delete#moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP})
+        // a grant that starts later is shorter, one that starts sooner is longer
+        const start = at => service("update#" + GRANT, {userGroupPermissionId: sys(() => ec.entity.find(GRANT)
+            .condition({userGroupId: GROUP, userPermissionId: PERMISSION}).one()).userGroupPermissionId, fromDate: at})
+        const later = start(fromDate + 1000)
+        const sooner = start(fromDate)
         // a rule's own write, and work with authorization off
         const byRule = sys(() => {
             const row = ec.entity.makeValue(GRANT)
@@ -218,13 +223,14 @@ feature("who gives access is asked, whatever writes it, and who ends it is not",
             row.create()
             return row.isMutable()
         })
-        return Object.assign(found, {ended, reopened, removed, byRule, given: rows(GRANT, {userGroupId: GROUP})})
+        return Object.assign(found, {ended, reopened, removed, later, sooner, byRule, given: rows(GRANT, {userGroupId: GROUP})})
     },
-    then({stale, recent, ended, reopened, removed, byRule, given}) {
+    then({stale, recent, ended, reopened, removed, later, sooner, byRule, given}) {
         assert(named(stale, true) === "", named(stale, true))
         assert(Object.values(recent).every(found => found.told === ""), JSON.stringify(recent))
         assert(ended.told === "" && removed.told === "", ended.told + removed.told)
         assert(reopened.asked, "an ended membership was given again: " + reopened.told)
+        assert(later.told === "" && sooner.asked, "a later start: " + later.told + "; a sooner one: " + sooner.told)
         assert(byRule && given === 2)
     }
 })

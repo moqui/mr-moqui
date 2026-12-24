@@ -93,7 +93,7 @@ agent's tool and a script meet the same check:
 | The command line (`js` is code on the server, as Moqui Java's Groovy shell), its lines sent by chat, and an expression in an ETL mapping | when it is opened | each line after that; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
 | Components: `load#Component`, `load#ComponentData`, `deploy#Component`, `update#Component`, `remove#Component` | each | a preview, a scan, discarding a staged one; the command line's own commands, a start, an attested deploy |
 | Conf: `save#ConfFile` | each save, when the text can be saved | `reload#Conf`, which reads the files the server has |
-| Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, or ending it earlier; what a rule gives |
+| Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, ending it earlier or starting it later; what a rule gives |
 
 **A tool that is opened** (`require_opened_tool`): the session keeps that its user opened it after a recent sign-in, and
 every use keeps it open, until an hour with no use, a sign-out or another user's sign-in. A run in a session that never
