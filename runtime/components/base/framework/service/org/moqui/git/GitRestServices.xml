@@ -195,8 +195,9 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="submit" noun="MergeRequestReview" type="rust" location="moqui_git::service::rest::submit_merge_request_review">
-        <description>submit#MergeRequestReview (approve, request_changes or comment, with a note), once the application
-            that keeps the repository allows it (mergeRequest.review). Line comments and threads are the application's
+        <description>submit#MergeRequestReview (approve, request_changes or comment, with a note; an approval with
+            expectedHeadCommitId, the head its reviewer read), once the application that keeps the repository allows it
+            (mergeRequest.review). Line comments and threads are the application's
             (Mantle's review threads), not the framework's.</description>
         <implements service="org.moqui.git.GitReviewServices.submit#MergeRequestReview"/>
         <in-parameters>

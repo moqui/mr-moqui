@@ -229,6 +229,8 @@ Flags:
   disableAuditLog=true|false      Turn off the entity audit log.
   disableFkCreate=true|false      Do not create foreign keys.
   disableDataFeed=true|false      Turn off the entity data feed.
+  confirmDemoData=true|false      Load demo data into an instance whose purpose is production. Without
+                                  it such a load names the demo accounts and loads nothing.
 
 Booleans accept true/false, yes/no, y/n, and 1/0.
 ";

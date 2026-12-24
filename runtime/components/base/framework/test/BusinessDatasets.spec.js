@@ -797,6 +797,17 @@ feature("a steward changes a document only when it is theirs: one their groups r
             conditions: [{conditionSeqId: mine?.conditionSeqId, remove: true}]
         })
         const left = conditions().map(row => row.conditionSeqId + ":" + row.fieldNameAlias + ":" + (row.operator || "equals")).join(",")
+        // what a dataset added stays its own through a new title: the condition added before it is removed after it
+        const again = asSteward(R + "store#BusinessDatasetConditions", {
+            datasetId: "bds-sales",
+            conditions: [{fieldNameAlias: "enumCode", operator: "not-equals", fieldValue: "BDS_AGAIN"}]
+        })
+        const titled = asSteward(R + "store#BusinessDataset", {datasetId: "bds-sales", title: "Sales again"})
+        const kept2 = conditions().find(row => row.fieldValue === "BDS_AGAIN")
+        const removedAfter = asSteward(R + "store#BusinessDatasetConditions", {
+            datasetId: "bds-sales",
+            conditions: [{conditionSeqId: kept2?.conditionSeqId, remove: true}]
+        })
         // a dataset made under the id of an admission row left behind owns none of what that row listed
         sys(() => {
             make("moqui.report.BusinessDataset", {datasetId: "bds-left", versionNumber: 1})
@@ -828,10 +839,11 @@ feature("a steward changes a document only when it is theirs: one their groups r
             mine: !!mine,
             removed: removed.error || "",
             left,
+            titled: [again, titled, removedAfter].map(done => done.error || "").join(""),
             inherited: inherited.error || ""
         }
     },
-    then({unread, built, shared, kept, seededField, addedField, ownField, removedField, seeded, removeSeeded, added, mine, removed, left, inherited}) {
+    then({unread, built, shared, kept, seededField, addedField, ownField, removedField, seeded, removeSeeded, added, mine, removed, left, titled, inherited}) {
         unread.includes("is not one your groups read")
         built == ""
         shared.includes("other dataset(s) you do not steward")
@@ -847,6 +859,7 @@ feature("a steward changes a document only when it is theirs: one their groups r
         mine
         removed == ""
         left == "01:enumTypeId:equals"
+        titled == ""
         inherited.includes("was not added by dataset bds-left")
     }
 })

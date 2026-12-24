@@ -176,6 +176,41 @@ archive_excludes() {
     done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
 }
 
+# Whether archive-excludes.txt leaves out the path $1, relative to its component's directory (or to conf/).
+archive_leaves_out() {
+    local path=$1 line
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            '' | '#'*) ;;
+            */) case $path/ in "$line"*) return 0 ;; esac ;;
+            '*'*) case $path in *"${line#\*}") return 0 ;; esac ;;
+            *) case /$path/ in */"$line"/*) return 0 ;; esac ;;
+        esac
+    done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
+    return 1
+}
+
+# archive-excludes.txt as rsync's exclude patterns for a copy of components/ (or of conf/), one a line.
+archive_rsync_excludes() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            '' | '#'*) ;;
+            */) printf '%s\n' "/*/*/$line" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
+}
+
+# The entries of runtime/ that ./moq archive --no-data takes: the program's, with the downloads and save/ as their own
+# options say. A directory nobody listed stays out, and is named, unless --with-dir names it.
+archive_program_entry() {
+    case $1 in
+        components | conf | README.md | opensearch* | chromium* | save) return 0 ;;
+    esac
+    return 1
+}
+
 # The SHA-256 of the file $1, in sha256sum's format with the file's base name.
 sha256_line() {
     local sum
@@ -613,6 +648,7 @@ task_archive() {
     local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev='' no_downloads=''
     local no_gpl_helper='' ml_downloads=''
     local binary='' conf_given='' took
+    local -a with_dirs=()
     ARCHIVE_CPU_ML_HELPER=
     ARCHIVE_ML_NOTICES=
     ARCHIVE_ML_CUDA_TOOLKIT=
@@ -653,6 +689,12 @@ task_archive() {
             --cpu-ml-helper) ARCHIVE_CPU_ML_HELPER=1 ;;
             --ml-helper-downloads) ml_downloads=1 ;;
             --no-data) no_data=1 ;;
+            --with-dir)
+                [ $# -ge 2 ] || die "--with-dir needs the name of an entry of $(rel "$RUNTIME_DIR")"
+                with_dirs+=("$2")
+                shift
+                ;;
+            --with-dir=*) with_dirs+=("${1#--with-dir=}") ;;
             --no-downloads) no_downloads=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
@@ -665,8 +707,8 @@ task_archive() {
         shift
     done
     if [ -n "$binary" ]; then
-        [ -z "$tgz$with_save$no_data$no_downloads$conf_given" ] ||
-            die "--binary writes the binary alone; --tgz, --with-save, --no-data, --no-downloads and --conf are for a runtime archive"
+        [ -z "$tgz$with_save$no_data$no_downloads$conf_given" ] && [ ${#with_dirs[@]} -eq 0 ] ||
+            die "--binary writes the binary alone; --tgz, --with-save, --no-data, --with-dir, --no-downloads and --conf are for a runtime archive"
         if [ -n "$with_tests$with_dev" ]; then
             [ -z "$OPT_EMBED" ] || [ "$OPT_EMBED" = all ] || die "--with-tests and --with-dev build in --embed all"
             OPT_EMBED=all
@@ -674,7 +716,16 @@ task_archive() {
         archive_binary "$file" "$force" "$no_gpl_helper" "$ml_downloads"
         return
     fi
-    local out name
+    local out name dir
+    for dir in ${with_dirs[@]+"${with_dirs[@]}"}; do
+        [ -n "$no_data" ] || die "--with-dir is for --no-data: without it all of $(rel "$RUNTIME_DIR") goes in"
+        case $dir in
+            '' | . | .. | */*) die "--with-dir takes the name of an entry of $(rel "$RUNTIME_DIR"), not '$dir'" ;;
+            db | txlog | .env* | cert | log | tmp | install) die "--no-data leaves out $dir, and --with-dir does not put it in" ;;
+            save) die "--with-save puts in save/" ;;
+        esac
+        [ -e "$RUNTIME_DIR/$dir" ] || die "--with-dir $dir: no $(rel "$RUNTIME_DIR/$dir")"
+    done
     if [ -n "$tgz" ]; then
         out=$(archive_path "$file" .tgz)
     else
@@ -735,7 +786,7 @@ task_archive() {
     fi
 
     # The archive's own files take the place of runtime entries with their names.
-    local entry base
+    local entry base left=''
     local -a entries excludes
     entries=()
     for entry in "$RUNTIME_DIR"/* "$RUNTIME_DIR"/.[!.]*; do
@@ -745,26 +796,35 @@ task_archive() {
             log | tmp | install | .git | moqui | moqui-ml-helper | moqui-gpl-helper | moqui-gpl-helper.exe | \
                 moqui-gpl-helper-SOURCE-OFFER.txt | MoquiConf.xml | README.txt | LICENSE.md) continue ;;
             save) [ -n "$with_save" ] || continue ;;
-            db | txlog | .env | cert | sftp | drive-export | git-export | worktrees) [ -z "$no_data" ] || continue ;;
-            # the built-in engine's models: tens of GB an instance downloads as it needs them
-            models) [ -z "$no_data$no_downloads" ] || continue ;;
-            opensearch* | chromium*) [ -z "$no_downloads" ] || continue ;;
+            # models: the built-in engine's, tens of GB an instance downloads as it needs them
+            opensearch* | chromium* | models) [ -z "$no_downloads" ] || continue ;;
         esac
+        if [ -n "$no_data" ] && ! archive_program_entry "$base"; then
+            case " ${with_dirs[*]-} " in
+                *" $base "*) ;;
+                *)
+                    left="$left${left:+, }$base"
+                    continue
+                    ;;
+            esac
+        fi
         entries+=("$name/$base")
     done
     excludes=("$name/cert/dev-ca/signer" "$name/cert/dev-ca/signer/*" "$name/cert/dev-ca/*.key" "$name/cert/dev-ca/.*" "$name/db/install" "$name/db/install/*" "$name/opensearch/logs/*" "$name/opensearch/pid")
     while IFS= read -r entry; do excludes+=("$entry"); done < <(archive_excludes "$name")
-    [ -z "$no_data" ] || excludes+=("$name/opensearch/data/*")
+    # a copy of .env beside a conf or in a component is an instance's secrets too
+    [ -z "$no_data" ] || excludes+=("$name/opensearch/data/*" "$name/*/.env" "$name/*/.env.*")
     # A production archive carries no tests, plans and dev set unless asked (plans/archive/Components-Dir.md 3.6): each
     # component's test/ (its suites, agent replays and load scripts), plan/, plans/ and hemp/, the test set, and the dev set.
     # Named one by one, since a wildcard would also take a directory of that name deeper in a component.
-    local set component part dir
+    local set component part
     ARCHIVE_LEFT_OUT=
     if [ -n "$no_downloads" ]; then
         ARCHIVE_LEFT_OUT=" the downloads (OpenSearch, Chromium and the local models: --no-downloads),"
     elif [ -n "$no_data" ]; then
         ARCHIVE_LEFT_OUT=" the local models (models: --no-data),"
     fi
+    [ -z "$no_data" ] || ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the instance's data and secrets (--no-data),"
     if [ -z "$with_dev" ]; then
         excludes+=("$name/$DEV_SET" "$name/$DEV_SET/*")
         ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the dev set ($DEV_SET; --with-dev keeps it),"
@@ -793,6 +853,14 @@ task_archive() {
         if [ -e "$RUNTIME_DIR/db/seal.json" ]; then
             seal_left=1
         fi
+    fi
+
+    if [ -n "$no_data" ]; then
+        [ -z "$left" ] || info "Left out as data of this instance (--no-data; --with-dir NAME puts one in): $left"
+        # conf/ goes in whole, as an instance's own conf is kept there: what is not the program's is named
+        local own
+        own=$(git -C "$RUNTIME_DIR" ls-files --others -- conf 2>/dev/null | grep -Ev '(^|/)\.env' | tr '\n' ' ')
+        [ -z "$own" ] || warn "the archive holds these files of conf/, which the repository does not have: $own"
     fi
 
     # Beside the archive, so the binary is linked or copied onto the disk the archive goes to.
@@ -986,9 +1054,12 @@ $EMBED_OPTIONS_HELP
       --with-tests     Keep each component's test/, plan/, plans/ and hemp/, and the test set (an archive for a
                        staging server that runs moqui test or client specs against itself)
       --with-dev       Keep the dev set (the dev tools still load only on a dev instance)
-      --no-data        Leave out the instance data and secrets: runtime/db, the OpenSearch data,
-                       runtime/txlog, runtime/.env, runtime/cert, the local models (runtime/models),
-                       runtime/sftp, the exports and the Dev AIDE's worktrees
+      --no-data        Leave out the instance data and secrets: of runtime/ only components/, conf/ and
+                       the programs downloaded there (OpenSearch without its data, Chromium) go in, and
+                       every other entry (db, .env, cert, git, terminal, models, sftp, the exports and
+                       any other directory) is left out and named, as is a .env or .env.* file deeper in
+      --with-dir NAME  With --no-data, put in this entry of runtime/ too, such as a directory of the
+                       site's own; may be given more than once
       --no-downloads   Leave out what this machine downloaded into the runtime: OpenSearch, Chromium
                        and the local models (a release's archive, the same whoever makes it)
       --no-gpl-helper  Leave the GPL helper and its source offer out, and do not build it; also

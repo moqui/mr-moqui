@@ -47,7 +47,7 @@ fn empty_db_startup_persists_audit_artifact_stack() {
     std::fs::create_dir_all(runtime.join("conf")).unwrap();
     std::fs::write(
         runtime.join("conf/MoquiDevConf.xml"),
-        r#"<moqui-conf><tools empty-db-load="seed,seed-initial,install,demo"/></moqui-conf>"#,
+        r#"<moqui-conf><tools empty-db-load="seed,seed-initial,install,demo" demo-data-confirmed="true"/></moqui-conf>"#,
     )
     .unwrap();
     let base =
@@ -118,6 +118,7 @@ fn rest_enum_types_login_and_session_survive_restart() {
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     let demo_report = load_data(&runtime, &framework, &cluster_dir, &demo_flags);

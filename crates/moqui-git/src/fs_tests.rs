@@ -15,6 +15,8 @@
 //! A fetch that denies internal addresses (SEC-TLS-08): its https client resolves through `PublicOnly`, and its ssh
 //! command is pinned to the address checked, the host's name kept for its host key.
 
+use std::time::{Duration, Instant};
+
 use super::{
     deny_internal, fetch, fetched_from, guarded_options, network_scheme, operator_ssh, pin_ssh, pinned_ssh_command,
     remote_of, ssh_command_of, Credentials, FsStore, DENY_INTERNAL,
@@ -54,13 +56,13 @@ fn remote(url: &str) -> moqui_lib::remote_url::RemoteUrl {
 #[test]
 fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() {
     let (dir, mut repo) = repo("pins");
-    let https = guarded_options(&repo, "https://git.example.com/r.git", true).unwrap();
+    let https = guarded_options(&repo, "https://git.example.com/r.git", true, None).unwrap();
     let options = https
         .expect("options for an https remote")
         .downcast::<gix::protocol::transport::client::blocking_io::http::Options>()
         .expect("http options");
     assert!(options.backend.is_some(), "the client is configured");
-    assert!(guarded_options(&repo, "git@git.example.com:org/r.git", true)
+    assert!(guarded_options(&repo, "git@git.example.com:org/r.git", true, None)
         .unwrap()
         .is_none());
 
@@ -591,4 +593,38 @@ fn answering(status: &'static str) -> u16 {
         }
     });
     port
+}
+
+/// A fetch goes on as long as it keeps within its limits, and one past them is told to stop, with the setting that says so.
+#[test]
+fn a_fetch_past_its_time_or_size_is_told_to_stop() {
+    let dir = std::env::temp_dir().join(format!("moqui-git-fetch-limits-{}", std::process::id()));
+    let packs = dir.join("objects").join("pack");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("old.pack"), vec![0; 100]).unwrap();
+    let limits = super::FetchLimits {
+        time: None,
+        bytes: Some(50),
+    };
+    let stopped = |interrupt: &std::sync::atomic::AtomicBool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !interrupt.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        interrupt.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    // the packs that were there do not count
+    let (out, passed) = super::within_limits(&dir, None, limits, |interrupt| {
+        std::fs::write(packs.join("new.pack"), vec![0; 50]).unwrap();
+        interrupt.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    assert!(!out && passed.is_none());
+    let (out, passed) = super::within_limits(&dir, None, limits, |interrupt| {
+        std::fs::write(packs.join("newer.pack"), vec![0; 51]).unwrap();
+        stopped(interrupt)
+    });
+    assert!(out && passed.unwrap().contains("remote-fetch-max-bytes"));
+    let (out, passed) = super::within_limits(&dir, Some(Instant::now()), limits, stopped);
+    assert!(out && passed.unwrap().contains("remote-fetch-max-seconds"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

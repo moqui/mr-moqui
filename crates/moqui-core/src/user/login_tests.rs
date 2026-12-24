@@ -1434,10 +1434,12 @@ fn a_strong_sign_in_is_a_second_factor_sso_or_a_devices_key_and_recent() {
     assert!(recent_auth(300_000));
     assert!(!strong_recent_auth(300_000));
     logout().unwrap();
-    // nor is the caller's word with no password checked first
-    internal_login_user_verified("bob", true).unwrap();
-    assert!(!strong_recent_auth(300_000));
-    logout().unwrap();
+    // the caller's word with no password checked first signs nobody in
+    assert_eq!(
+        internal_login_user_verified("bob", true).unwrap_err().to_string(),
+        INVALID_LOGIN
+    );
+    assert_eq!(session::current_username().unwrap(), None);
     awaits_code(&facade, "bob");
     internal_login_user_verified("bob", true).unwrap();
     assert!(strong_recent_auth(300_000));
@@ -1626,6 +1628,27 @@ fn change_password_stores_argon2_and_rejects_history() {
     assert!(current.to_string().contains("current"), "{current}");
     let reused = change_password("ada", "Secret1!").unwrap_err();
     assert!(reused.to_string().contains("last"), "{reused}");
+    session::reset_session();
+}
+
+/// A service that sets a password and signs its user in does both in one transaction: the sign-in finds the password
+/// that transaction holds.
+#[test]
+fn a_sign_in_in_the_transaction_that_set_the_password_stands() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    let tx = facade.transactions_for(USER_ACCOUNT).unwrap();
+    tx.run(crate::transaction::TransactionAttribute::ForceCache, None, || {
+        change_password("ada", "Secret2!").unwrap();
+        login_user("ada", "Secret2!").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(session::current_user_id().unwrap().as_deref(), Some("ada"));
+    logout().unwrap();
+    login_user("ada", "Secret2!").unwrap();
+    logout().unwrap();
     session::reset_session();
 }
 
@@ -2085,7 +2108,7 @@ fn create_user(facade: &EntityFacade, username: &str, password: &str, fill: impl
 /// The session as the password step of `username`'s sign-in leaves it when a code is asked next.
 fn awaits_code(facade: &EntityFacade, username: &str) {
     let account = load_user(facade, username);
-    pre_authc::note(&account, &text_field(&account, "currentPassword"), Proof::SignIn).unwrap();
+    pre_authc::note(&account, Proof::SignIn).unwrap();
     session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
 }
 

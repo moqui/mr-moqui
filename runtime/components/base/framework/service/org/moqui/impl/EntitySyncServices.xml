@@ -57,8 +57,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/SyncEntities -->
     <service verb="put" noun="EntitySyncData" type="rust" location="moqui_core::service::system_sync::entity_sync::put_data"
             transaction="ignore" allow-remote="true">
-        <description>Load entity-facade-xml text, refusing the identity-admin and secret-config entities as the
-            restrictSensitiveEntities option of the Java data loader does.</description>
+        <description>Load entity-facade-xml text, refusing the entities no generic write takes and a password, as the
+            restrictSensitiveEntities option of the data loader does. With entity-facade@sync-account-identity off an account
+            that is here keeps its identity fields (username, address, flags and dates), logged, and the rest is stored.</description>
         <in-parameters>
             <parameter name="entityData" required="true" allow-html="any"/><!-- this is XML coming in, don't validate as HTML -->
             <parameter name="timeout" type="Integer" default="600"/>

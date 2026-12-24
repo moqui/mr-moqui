@@ -1014,6 +1014,7 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &[
             ("mergeRequestId", s(&mr_id)),
             ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
             ("note", s("Looks good")),
         ],
     );
@@ -1044,7 +1045,11 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let (_, errors) = call(
         &fixture,
@@ -1124,7 +1129,11 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let detail = ok(
         &fixture,

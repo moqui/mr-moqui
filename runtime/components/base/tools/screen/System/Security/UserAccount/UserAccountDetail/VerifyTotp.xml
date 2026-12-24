@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="qrLabel" from="null"/><set field="qrIssuer" from="null"/><set field="qrSecret" from="null"/>
         <set field="qrUri" from="null"/><set field="needsValidation" from="null"/>
         <service-call name="org.moqui.impl.UserServices.setup#UserAuthcFactorTotp" in-map="{userId:userId, factorId:factorId}" out-map="context"/>
-        <set field="qrSvg" from="qrUri ? ec.resource.barcodeSvg('QR', qrUri, {}) : null"/>
+        <set field="qrSvg" from="qrUri ? ec.resource.barcodeSvg('QR', qrUri, {moduleWidth: 1, quietZone: 4}) : null"/>
     </actions>
 
     <widgets>
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="TotpQr" condition="qrSvg"><widgets>
                     <container type="li"><label text="Scan this QR Code"/></container>
                     <render-mode>
-                        <text type="qvt">&lt;div class="bg-white q-pa-xs" style="max-width:200px"&gt;${qrSvg}&lt;/div&gt;</text>
+                        <text type="qvt">&lt;div class="bg-white q-pa-xs" style="display:inline-block"&gt;${qrSvg}&lt;/div&gt;</text>
                         <text type="html">${qrSvg}</text>
                     </render-mode>
                 </widgets></section>

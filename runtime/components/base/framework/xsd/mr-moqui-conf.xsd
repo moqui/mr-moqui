@@ -102,6 +102,12 @@ along with this software (see the LICENSE.md file). If not, see
                 table for moqui.basic.Enumeration). Empty or 'none' means load nothing, use 'all' to load all found
                 data files regardless of type.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="demo-data-confirmed" type="xs:string" default="false"><xs:annotation><xs:documentation>
+                True for a server made to be a demo, whose instance@purpose is production: demo data, whose accounts have
+                published passwords, loads there without a confirmation, by empty-db-load too. False, the default: a load
+                with demo data on a production instance names those accounts and waits for a confirmation, and
+                empty-db-load leaves the demo data out.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="on-start-load-types" type="xs:string"><xs:annotation><xs:documentation>
                 Comma-separated list of data file types to load on start. Empty or 'none' means load nothing.
                 Does not run if empty-db-load runs.</xs:documentation></xs:annotation>
@@ -2342,6 +2348,12 @@ along with this software (see the LICENSE.md file). If not, see
                 counterpart.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="query-stats" default="false" type="boolean-expandable"/>
+            <xs:attribute name="sync-account-identity" default="false" type="boolean-expandable"><xs:annotation><xs:documentation>
+                True lets an entity sync (put#EntitySyncData, a push received here or a pull made here) change who an
+                account that is here is: its username, email address, external id, end date, disabled flag and the rest.
+                Only for a replica that follows the accounts of its source, which then decides who signs in here too.
+                False, an account here keeps its own, which the log says, and the rest of the sync is stored. A password is never taken. No Java counterpart.
+            </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rest-max-page-size" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>
                 The most rows a page returns: of the entity and service REST APIs, and of a find whose page a request names
                 (a screen's pageSize, search-form-inputs). No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
@@ -2683,6 +2695,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-mirrors" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>The most push mirrors a repository has; store#GitRepositoryMirror refuses one more. 0: no cap.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue-pass-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>How long one pass of retry#GitWebhookDeliveries or run#GitRepositoryMirrors starts sends; the rest wait for the next run of its job. 0: no bound.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue-pass-gap-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>How long after a pass of retry#GitWebhookDeliveries or run#GitRepositoryMirrors (all due mirrors; a push's own mirror is not held) starts the next pass on the same node may; the job runs each minute and skips a run before then. 0: no gap.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="remote-fetch-max-seconds" type="non-neg-int-expandable" default="7200"><xs:annotation><xs:documentation>How long a fetch from another server (a mirror's, an import) may take; past it the fetch ends with an error and what it had brought is removed. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="remote-fetch-max-bytes" type="non-neg-int-expandable" default="8589934592"><xs:annotation><xs:documentation>The most bytes of the pack such a fetch may bring; past it the fetch ends as after remote-fetch-max-seconds. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="merge-requests-max-page" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>The most merge requests one page of the REST find#MergeRequests gives.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="merge-requests-max-repositories" type="non-neg-int-expandable" default="500"><xs:annotation><xs:documentation>A REST find#MergeRequests that names no repository looks in the first this many repositories the caller may view, by id.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="webhook-private-network" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Deliver repository webhooks to loopback and private addresses too, never to link-local ones (a CI server on the same network). Off by default: a webhook URL is a user's.</xs:documentation></xs:annotation></xs:attribute>

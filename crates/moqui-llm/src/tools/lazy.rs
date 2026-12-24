@@ -1465,7 +1465,11 @@ fn call_service(service: &ToolService, cleaned: &BTreeMap<String, Value>) -> Res
     let ran = moqui_core::service::call::sync_checked(
         service.name(),
         cleaned,
-        &moqui_core::service::call::CallOptions::default(),
+        &moqui_core::service::call::CallOptions {
+            // the tool names the service: a stored row or a proposal, as a generic tool does
+            generic: true,
+            ..Default::default()
+        },
     );
     // the errors are the result's; the run's later calls do not see them
     if let Some(mark) = mark {

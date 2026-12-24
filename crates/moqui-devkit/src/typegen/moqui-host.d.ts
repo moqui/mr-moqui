@@ -632,6 +632,10 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
+    /** On an instance whose purpose is production: load demo data, whose accounts have published passwords, after all. */
+    confirmDemoData(flag: boolean): EntityDataLoader;
+    /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
+    demoDataWarning(): string | null;
     /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
     load(messages?: string[], failures?: DataLoadFailure[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */
@@ -872,7 +876,10 @@ interface MoquiResourceFacade {
     getChildChanges(location: string): (MoquiResourceChange & { name: string })[];
     /** The versions under a location, newest first; on git:// each commit under the path with the paths it changed. */
     getChangeLog(location: string, limit?: number | null): { versionName: string; previousVersionName: string | null; versionDate: unknown; userId: string | null; note: string | null; paths: string[] }[];
+    /** The bytes of every file under a location; more files than are counted (a million) throw. */
     getTreeSize(location: string): number;
+    /** The same for a page that shows it: null when they were not counted in maxMillis, or are too many. */
+    getTreeSize(location: string, maxMillis: number | null): number | null;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
      * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
@@ -2627,6 +2634,7 @@ interface MoquiMlGlimmer {
     readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
+    image_tokens(bytes: Uint8Array): number;
     encode(bytes: Uint8Array): MoquiTensor;
     readonly contexts: number;
     tokenizer(): MoquiMlTokenizer;

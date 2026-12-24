@@ -20,6 +20,7 @@ use moqui_report as _;
 use std::path::{Path, PathBuf};
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use gix::objs::Kind;
 
@@ -191,6 +192,27 @@ fn scenario(resources: &ResourceFacade, id: &str) -> String {
         Some(page(0).as_str())
     );
     first
+}
+
+/// A directory with the same files at two paths is one object in git: it counts at each path, and a walk that may not
+/// count every file and directory says so rather than answer with a part.
+#[test]
+fn a_size_counts_a_directory_at_each_of_its_paths_or_is_not_known() {
+    let fixture = fixture("size");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "sizes", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    for path in ["one/notes/a.txt", "two/notes/a.txt"] {
+        resources.write_bytes(&format!("git://sizes/{path}"), b"12345").unwrap();
+    }
+    resources.write_bytes("git://sizes/two/b.txt", b"123").unwrap();
+    assert_eq!(resources.tree_size("git://sizes/").unwrap(), 13);
+    assert_eq!(resources.tree_size("git://sizes/two").unwrap(), 8);
+    assert_eq!(resources.tree_size("git://sizes/two/b.txt").unwrap(), 3);
+    assert_eq!(resources.tree_size("git://sizes/three").unwrap(), 0);
+    let mut walk = SizeWalk::new(3, None);
+    assert!(resources.tree_size_within("git://sizes/", &mut walk).is_err());
+    assert!(walk.stopped());
 }
 
 #[test]

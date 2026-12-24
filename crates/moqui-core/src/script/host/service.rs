@@ -51,7 +51,7 @@ pub(super) static SERVICE_FACADE: HostClass = HostClass {
         method!(
             "ec.service",
             "callXml",
-            [Text, Int, Value, Parameters, Value],
+            [Text, Int, Value, Parameters, Value, OptText],
             Release,
             call_xml
         ),
@@ -533,13 +533,16 @@ const XML_SETS_CACHE: i32 = 16;
 const XML_CACHE: i32 = 32;
 /// `optional="true"`: an optional call ([`crate::service::optional`]); the result is `{out, failure}`.
 const XML_OPTIONAL: i32 = 64;
+/// `ignore-error="true"`: the actions go on after a call that failed.
+const XML_IGNORE_ERROR: i32 = 128;
 
-/// `ec.service.callXml(name, flags, timeout, inMap, fields)`: a generated `<service-call>` in one crossing, where the
-/// builder chain (`sync().name(..)`, an option each, `.parameters(..)`, a `.parameter(..)` each, `.call()`) was five or
-/// more (plans/archive/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds
+/// `ec.service.callXml(name, flags, timeout, inMap, fields, outMap)`: a generated `<service-call>` in one crossing, where
+/// the builder chain (`sync().name(..)`, an option each, `.parameters(..)`, a `.parameter(..)` each, `.call()`) was five
+/// or more (plans/archive/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds
 /// or null, `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields`
-/// the field-maps as an object or null, over the in-map. The result is `call()`'s, or with `optional="true"` an optional
-/// call's `{out, failure}`.
+/// the field-maps as an object or null, over the in-map. `outMap` is the name of the out-map, `context` for the context
+/// itself: what the request sent under a name the results are to set is dropped ([`drop_request`]). The result is
+/// `call()`'s, or with `optional="true"` an optional call's `{out, failure}`.
 fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let flags = call.int(1).unwrap_or(0);
@@ -596,15 +599,23 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 "a multi call cannot be optional: its rows run in the caller's transaction",
             ));
         }
-        return Ok(Ret::Value(
-            crate::service::optional::call(&name, parameters, &options).to_value(),
-        ));
+        let answer = crate::service::optional::call(&name, parameters, &options);
+        // with errors standing it did not run, and the actions return
+        if !crate::service::util::has_error() {
+            drop_request(call, &name, answer.out.as_ref())?;
+        }
+        return Ok(Ret::Value(answer.to_value()));
     }
     let called = if options.multi {
         crate::service::call::sync_multi(&name, &parameters, &options)
     } else {
         crate::service::call::sync_with_owned(&name, parameters, &options)
     };
+    // after a plain call that failed the actions return, and the answer to the error may pass on what was sent
+    let goes_on = on(XML_IGNORE_ERROR) || (called.is_ok() && !crate::service::util::has_error());
+    if goes_on {
+        drop_request(call, &name, called.as_ref().ok())?;
+    }
     match called {
         Ok(results) => Ok(Ret::Value(Value::Map(results.into_iter().collect()))),
         Err(err) if err.denied().is_some() => Err(HostError::Context(err)),
@@ -615,6 +626,20 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Ok(Ret::Value(Value::Null))
         }
     }
+}
+
+/// [`crate::script::drop_request_values`] for a generated call of `service` that gave `results` (none when it
+/// failed and the actions go on).
+fn drop_request(call: &Call<'_>, service: &str, results: Option<&BTreeMap<String, Value>>) -> Result<(), HostError> {
+    let Some(out_map) = call.text(5).filter(|name| !name.is_empty()) else {
+        return Ok(());
+    };
+    crate::script::drop_request_values(out_map, |names| {
+        crate::service::call::left_out(service, names, |name| {
+            results.is_some_and(|results| results.contains_key(name))
+        })
+    })
+    .map_err(HostError::Context)
 }
 
 /// A job run builder's state: the job, the parameters over its own, and whether the run takes the job's lock.

@@ -59,10 +59,11 @@ Both only answer about the caller's session, so a call of either needs no grant 
 from a service an app's own request calls.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
-on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress` or `externalUserId`
-(a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
-and `create#UserAppPassword`; `MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code
-(`/qapps/meshLinkCode`) is checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
+on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress`, or as an account
+administrator the `externalUserId` or `externalAuthFlowId` (a cleared value counts); `user_keys.rs` calls
+`require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken` and `create#UserAppPassword`;
+`MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code (`/qapps/meshLinkCode`) is
+checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
 account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes, adding
