@@ -43,7 +43,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.sso.AuthFlow authFlowId="GATE_FLOW" authFlowTypeEnumId="AftOauth" description="Gate sign-in" disabled="Y"/>
     <moqui.basic.email.EmailServer emailServerId="GATE_RELAY" smtpHost="smtp.gate.example.test" smtpPort="465" smtpSsl="Y"/>
     <moqui.entity.sync.EntitySync entitySyncId="GATE_SYNC" description="Gate sync" statusId="EsNotStarted" forPull="N"/>
-    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
+    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" statusId="TbsPartial"
         filename="gate-translations.csv" fileHash="0000" rowCount="1" stagedDate="2026-01-02 03:04:05"
         requestJson="{&quot;headers&quot;:[&quot;original&quot;,&quot;locale&quot;,&quot;localized&quot;]}"/>
     <moqui.server.TransferItem transferBatchId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" lastError="Gate row reason"

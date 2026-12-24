@@ -27,11 +27,14 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <widgets>
-        <!-- sri is the server's: a screen the browser draws (server-static) has none, and is no terminal -->
-        <section name="ConfirmSignIn" condition="sri?.getRenderMode() === 'tui'"><actions>
-            <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="signInCheck"/>
+        <!-- the actions tell a terminal, not a condition: sri is the server's, which a screen the browser draws (server-static) has not -->
+        <section name="ConfirmSignIn"><actions>
+            <set field="signInCheck" from="null"/>
+            <if condition="sri.getRenderMode() === 'tui'">
+                <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="signInCheck"/>
+            </if>
         </actions><widgets>
-            <section name="ConfirmSignInAsked" condition="!signInCheck.recent"><widgets>
+            <section name="ConfirmSignInAsked" condition="signInCheck &amp;&amp; !signInCheck.recent"><widgets>
                 <label condition="signInCheck.method !== 'password'" type="p" style="m-muted"
                         text="Confirm it is you: your account signs in through its provider, so do this in a browser."/>
                 <container-dialog id="ConfirmSignInDialog" button-text="Confirm it is you" condition="signInCheck.method === 'password'">
