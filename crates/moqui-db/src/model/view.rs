@@ -172,6 +172,13 @@ impl FieldAlias {
         self.field.as_deref().unwrap_or(self.name.as_str())
     }
 
+    /// An alias of a `type="json"` field, whose value is a map ([`crate::json_field`]).
+    pub fn is_json(&self) -> bool {
+        self.function.is_none()
+            && self.expr == AliasExpr::Column
+            && self.field_type.as_deref() == Some(crate::json_field::JSON_TYPE)
+    }
+
     /// `is-aggregate`, or a `function` in [`AGGREGATE_FUNCTIONS`].
     pub fn aggregates(&self) -> bool {
         self.is_aggregate.unwrap_or_else(|| {
@@ -513,7 +520,12 @@ impl EntityModel {
             })?;
             let member_entity = self.entity(&member.entity_name)?;
             for field_name in member_entity.field_names() {
-                if field_name == "lastUpdatedStamp" || alias_all.exclude.iter().any(|name| name == field_name) {
+                // The custom fields are left out as the update stamp is: their column would split the groups of an
+                // aggregate view, be the first member's only where two have one, and be shown wherever the view is. A
+                // view that finds by them names an alias of the field, or of a key.
+                if matches!(field_name, "lastUpdatedStamp" | crate::json_field::CUSTOM_FIELDS)
+                    || alias_all.exclude.iter().any(|name| name == field_name)
+                {
                     continue;
                 }
                 let name = match alias_all.prefix.as_deref() {
@@ -559,8 +571,23 @@ impl EntityModel {
             if alias.expr == AliasExpr::Column {
                 let entity_alias = alias.entity_alias.clone().unwrap_or_default();
                 let member = member_of(&entity_alias)?;
-                let field_name = alias.field_name().to_string();
-                let Some(source) = member.view_field(&field_name) else {
+                let mut field_name = alias.field_name().to_string();
+                if let Some(key) = member.json_key(&field_name)? {
+                    let declared = alias.field_type.as_deref().unwrap_or(key.type_name());
+                    if field_name.contains(':') {
+                        if declared != key.type_name() {
+                            return Err(Error::new(format!(
+                                "in view-entity {full_name} alias {} has type {declared} and reads {field_name}",
+                                alias.name
+                            )));
+                        }
+                    } else {
+                        // the alias's type is what the key compares as
+                        field_name = format!("{field_name}:{declared}");
+                        alias.field = Some(field_name.clone());
+                    }
+                }
+                let Some(source) = member.view_field(&field_name)? else {
                     return Err(Error::new(format!(
                         "in view-entity {full_name} alias {} referred to field {field_name} that does not exist on entity {}",
                         alias.name, member.full_name

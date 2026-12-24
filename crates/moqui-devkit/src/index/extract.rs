@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use moqui_db::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
 use moqui_lib::node::MNode;
 use regex::Regex;
 
@@ -715,6 +716,20 @@ impl Reader<'_> {
         }
     }
 
+    /// The field an entity's `custom-fields="true"` adds.
+    fn custom_fields(&mut self, node: &MNode, entity: &str) {
+        if node.attribute_is("custom-fields", "true") {
+            self.artifact(
+                format!("field:{entity}.{CUSTOM_FIELDS}"),
+                "field",
+                &format!("{entity}.{CUSTOM_FIELDS}"),
+                Some(node),
+                JSON_TYPE.to_string(),
+                Some(format!("entity:{entity}")),
+            );
+        }
+    }
+
     /// The artifact `node` defines, when it defines one, recorded; answers its id, which the references inside it
     /// are made from.
     fn definition(
@@ -740,6 +755,7 @@ impl Reader<'_> {
                 if element == "view-entity" {
                     self.mark_last(&view_marks(node));
                 }
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "extend-entity") => {
@@ -753,6 +769,7 @@ impl Reader<'_> {
                     format!("extends {full}"),
                     None,
                 );
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "field" | "alias") => {
@@ -1581,6 +1598,8 @@ impl Reader<'_> {
                 RefKind::FindField => {
                     if let Some(entity) = refs::find_entity_of(node).filter(|name| refs::is_literal(name)) {
                         for field in refs::field_names(value) {
+                            // a key of a json field (`customFields.severity`) is a reference to the field
+                            let field = JsonKey::split(field).map_or(field, |(field, _)| field);
                             found.push((ToKind::Field, field.to_string(), entity.clone(), ref_type));
                         }
                     }

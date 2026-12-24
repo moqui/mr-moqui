@@ -59,6 +59,7 @@ use super::util::{field_text, now_stamp, reserve};
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::transaction::{TransactionAttribute, TransactionManager};
+use crate::user::session::Narrowing;
 
 /// Marks a `ServiceJob` that is a queued fire-and-forget call, not a scheduled job.
 pub(crate) const QUEUE_PREFIX: &str = "ASYNC_QUEUE_";
@@ -836,6 +837,17 @@ fn call_json(parameters: &BTreeMap<String, Value>, caller: &Caller, rules: Optio
             root.insert("agentFloorScope".into(), scope.clone().into());
         }
     }
+    if !caller.narrowed.is_empty() {
+        let narrowed = caller.narrowed.iter().map(|(user_id, narrowing)| {
+            let (withheld, floor_scope) = narrowing.carried();
+            serde_json::json!({
+                "userId": user_id,
+                "withheld": withheld.map(|withheld| withheld_json(withheld)),
+                "floorScope": floor_scope,
+            })
+        });
+        root.insert("narrowedCallers".into(), narrowed.collect::<Vec<_>>().into());
+    }
     if let Some(rules) = rules {
         root.insert("when".into(), rules.when.into());
         if let Some(results) = rules.results {
@@ -883,6 +895,29 @@ fn withheld_from_json(json: Option<&serde_json::Value>) -> Result<Option<Arc<cra
     Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
+/// The users before the caller and their narrowing as [`call_json`] wrote them (`narrowedCallers`): none when missing.
+/// One that does not read is an error, as for [`withheld_from_json`].
+fn narrowed_from_json(json: Option<&serde_json::Value>) -> Result<Vec<(String, Narrowing)>, Error> {
+    let Some(json) = json else {
+        return Ok(Vec::new());
+    };
+    let malformed = || Error::new(format!("queued call has malformed narrowedCallers: {json}"));
+    let given = |entry: &serde_json::Value, name: &str| entry.get(name).filter(|value| !value.is_null()).cloned();
+    let text = |value: serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string);
+    json.as_array()
+        .ok_or_else(malformed)?
+        .iter()
+        .map(|entry| {
+            let user_id = given(entry, "userId").and_then(text).ok_or_else(malformed)?;
+            let withheld = withheld_from_json(given(entry, "withheld").as_ref())?;
+            let floor_scope = given(entry, "floorScope")
+                .map(|scope| text(scope).ok_or_else(malformed))
+                .transpose()?;
+            Ok((user_id, Narrowing::of(withheld, floor_scope)))
+        })
+        .collect()
+}
+
 /// The tx rules and their caller, as a queued call's JSON, which
 /// [`QueuedCall::parse`] reads back (the outbox's `queuedCall`, HL-025).
 pub(crate) fn rules_json(rules: &super::pool::TxRules) -> String {
@@ -917,6 +952,9 @@ impl QueuedCall {
         let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
             tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
         })?;
+        let narrowed = narrowed_from_json(json.get("narrowedCallers")).inspect_err(|err| {
+            tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
+        })?;
         for key in ["agentFloorScope", "userName", "when"] {
             if json.get(key).is_some() && field(key).is_none_or(|value| value.is_empty()) {
                 return Err(Error::new(format!("invalid queued {key}")));
@@ -941,7 +979,7 @@ impl QueuedCall {
                 false,
             ),
             (None, Some(serde_json::Value::String(kind)))
-                if kind == "install" && user_name.is_none() && origin.is_none() =>
+                if kind == "install" && user_name.is_none() && origin.is_none() && narrowed.is_empty() =>
             {
                 (None, true)
             }
@@ -954,6 +992,7 @@ impl QueuedCall {
             caller: Caller {
                 user_name,
                 origin,
+                narrowed,
                 proof,
                 install,
             },
@@ -1106,6 +1145,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         } else {
             Caller {
                 origin: super::pool::current_origin(),
+                narrowed: ExecutionContext::with_current(super::queued_authz::narrowed_before).unwrap_or_default(),
                 ..Caller::default()
             }
         };
