@@ -876,7 +876,10 @@
             try { const at = new URL(url, root.location.href); return at.pathname.length + at.search.length > max; } catch (_) { return url.length > max; }
         },
 
-        // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
+        // The header that says which tab of the browser a request to this server is of (WebrootWatch.js), for a fetch of one's own.
+        tabHeaders: () => (moqui.watch ? moqui.watch.headers() : {}),
+
+        // load (options): the act that this request is made for. watch: the part of the page it loads (WebrootWatch.js). fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         request: (url, options) => {
             const opts = options || {};
@@ -915,6 +918,7 @@
                 return Promise.reject({ ok: false, status: 414, statusText: "URI Too Long", headers: new root.Headers(), text: "",
                     error: new Error("The address is longer than the server takes") });
             }
+            const watched = moqui.watch ? moqui.watch.asks(target, method, opts, headers) : null;
             const load = opts.load || moqui.actLoad;
             return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {
                 let json;
@@ -930,9 +934,14 @@
                 if (preferences && moqui.onPreferences) {
                     try { moqui.onPreferences(JSON.parse(decodeURIComponent(preferences))); } catch (err) { console.info("X-Moqui-Preferences not read", err); }
                 }
-                if (!response.ok) throw result;
+                if (!response.ok) {
+                    if (watched) moqui.watch.failed(watched);
+                    throw result;
+                }
+                if (watched) moqui.watch.answered(watched, result);
                 return result;
             }), (error) => {
+                if (watched) moqui.watch.failed(watched);
                 if (error && error.name === "AbortError") throw { aborted: true, status: 0, error };
                 moqui.noteAnswer(0, null);
                 throw { ok: false, status: 0, error, text: "" };
@@ -1138,12 +1147,14 @@
                     this.initWebSocket();
                 }
             };
-            // back online: a socket that was made and closed opens now, with its six tries again
-            if (root.addEventListener) root.addEventListener("online", () => {
+            // a socket that was made and closed opens now, with its six tries again: the browser is back online, or the user is
+            // back at the page (WebrootWatch.js)
+            this.wake = () => {
                 if (!this.webSocket) return;
                 this.tryReopenCount = 0;
                 this.tryReopen();
-            });
+            };
+            if (root.addEventListener) root.addEventListener("online", this.wake);
             this.displayNotify = (jsonObj) => {
                 if (!this.displayEnable) return;
                 if (jsonObj.title && jsonObj.showAlert === true) moqui.notifyNotification(jsonObj, moqui.notifyGrowl);

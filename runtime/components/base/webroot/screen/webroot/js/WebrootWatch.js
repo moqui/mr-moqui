@@ -1,0 +1,878 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/*
+ * Entity Watch in the /qapps page (docs/logic/Entity-Watch.md, plans/Entity-Watch.md): the user is told when what the page
+ * shows was changed elsewhere, and may take the changes in without losing what they typed.
+ *
+ *   - The page is a tab with a random id. Each request says which tab it is of (X-Moqui-Tab), and the load of a part of the
+ *     page says which part, so the server knows the records the part shows. The parts are the levels of the screen, the
+ *     containers and dialogs that load a screen, the data and the lists of a server-static screen, and what a .qvue that
+ *     asked to be told (follow) loads of its own.
+ *   - Over the notification socket the page says what it shows (live), and is told which parts to look at again (hold, news).
+ *   - A part told of is checked: the same request again, marked as a check. Only when its answer differs from what is shown
+ *     is anything said: a window that moves and never takes the focus (notice), or a chip when only rows of a list changed.
+ *   - Apply puts the checked answer in the part's place. What was typed stays: a field only the user changed keeps the typed
+ *     value, one that both changed is asked about (conflicts), and a list's row is found by its record, never by its place.
+ *
+ * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml), which registers its components and calls begin and start.
+ * Its tests are test/client/WebrootWatch.spec.js.
+ */
+(function (root) {
+    "use strict";
+
+    const moqui = root.moqui;
+    const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
+    const raw = (obj) => (root.Vue && root.Vue.markRaw ? root.Vue.markRaw(obj) : obj);
+
+    const TAB = "X-Moqui-Tab";
+    const CHECK = "X-Moqui-Watch-Check";
+    const WATCHED = "X-Moqui-Watch";
+    const KIND = "watch";
+    const SECOND = 1000;
+    const MINUTE = 60 * SECOND;
+    // the parts the server takes from one tab
+    const MAX_PARTS = 64;
+    // the wait before a part is looked at again while changes to it go on
+    const WAITS = [0, 5 * SECOND, 15 * SECOND, MINUTE];
+    // what was typed and has not found its field by now has none
+    const KEPT_FOR = 4 * SECOND;
+
+    const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    const nameOf = (form) => String((form.$attrs && (form.$attrs.name || form.$attrs.id)) || form.action || "");
+    const same = (a, b) => !moqui.fieldChanged({ v: a }, { v: b }, "v");
+    const copy = (value) => (Array.isArray(value) ? value.slice() : value);
+
+    const watch = {
+        on: false,
+        tab: "",
+        // the cluster member that holds the tab's socket, as it said
+        member: "",
+        // how long the server keeps what a load registered
+        expireMs: 15 * MINUTE,
+        parts: new Map(),
+        follows: [],
+        // what was typed in forms that are being made again (keep)
+        kept: [],
+        loadNo: 0,
+        flying: new Set(),
+        partNo: 0,
+        heard: null,
+        client: null,
+        usedAt: Date.now(),
+        loose: new Set(),
+        // tests set these
+        now: () => Date.now(),
+        random: () => Math.random(),
+        state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], conflictShow: false, overDialog: false }),
+
+        // ---- the tab ----
+
+        // The page begins: before its first request, for a signed-in user with the socket, unless the user turned it off.
+        begin(config) {
+            if (!config || !config.userId || !config.notificationEndpoint || config.entityWatch === false || moqui.previewToken) return;
+            watch.timeZone = config.timeZone || undefined;
+            const bytes = root.crypto.getRandomValues(new Uint8Array(12));
+            watch.tab = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+            watch.on = true;
+            watch.state.on = true;
+        },
+        // The page is there and has its socket.
+        start(vm) {
+            watch.client = vm.notificationClient || watch.client;
+            if (!watch.on || !watch.client || watch.started) return;
+            watch.started = true;
+            watch.client.registerListener("ALL", watch.hear);
+            watch.client.onState((state) => { if (state === "open") watch.say(true); });
+            const doc = root.document;
+            doc.addEventListener("visibilitychange", watch.used);
+            doc.addEventListener("input", watch.typed, true);
+            ["pointerdown", "keydown"].forEach((name) => doc.addEventListener(name, watch.used, { capture: true, passive: true }));
+            watch.renewTimer = setInterval(watch.renew, MINUTE / 2);
+            watch.registerNotice();
+            watch.say(true);
+        },
+        // The preference turned off or on. On takes a page made anew, as what is shown was not registered.
+        stop() {
+            if (!watch.on) return;
+            watch.parts.clear();
+            watch.sendLive();
+            watch.on = false;
+            watch.state.on = false;
+            watch.showNotice();
+        },
+        visible: () => !root.document || root.document.visibilityState !== "hidden",
+
+        // The page is used: what lapsed meanwhile is read again, and a socket that gave up is tried again.
+        used() {
+            const now = watch.now();
+            const back = watch.wasVisible === false || now - watch.usedAt > 5 * MINUTE;
+            if (watch.wasVisible !== watch.visible()) { watch.wasVisible = watch.visible(); watch.say(); }
+            if (!watch.visible()) return;
+            watch.usedAt = now;
+            if (watch.client && !watch.client.isOpen() && watch.client.wake && now - (watch.wokeAt || 0) > 10 * SECOND) {
+                watch.wokeAt = now;
+                watch.client.wake();
+            }
+            if (back) watch.pump();
+        },
+        typed(event) {
+            const el = event && event.target;
+            // what is typed outside the forms has no name to be put back by
+            if (el && el.closest && !watch.formOf(el)) watch.loose.add(el);
+            watch.used();
+            clearTimeout(watch.editTimer);
+            watch.editTimer = setTimeout(() => {
+                const editing = watch.editing();
+                if (editing !== watch.wasEditing) { watch.wasEditing = editing; watch.say(); }
+            }, SECOND);
+        },
+        formOf(el) {
+            const at = el.closest("form");
+            return at ? watch.forms().find((form) => form.$el === at) || null : null;
+        },
+        forms: () => (moqui.screenForms || []).filter((form) => form.fields && form.fieldsOriginal),
+        editing: () => watch.forms().some((form) => watch.typedNames(form).length > 0),
+
+        // ---- requests ----
+
+        // The header every request to the server's own address has; of a part's load with the part and the load's number.
+        header(part, load) { return watch.tab + ";" + watch.member + ";" + (part ? part.id : "") + ";" + (part ? load : ""); },
+        headers() { return watch.on ? { [TAB]: watch.header() } : {}; },
+
+        // The part a component that loads a piece of the page is (vm: kept with it, and gone with it). kind: screen (a merged
+        // screen), package or list (the data of a server-static screen or list), data (a .qvue's own).
+        part(vm, kind) {
+            if (!watch.on || !vm) return null;
+            const had = vm.watchPart_;
+            if (had && watch.parts.get(had.id) === had) return had;
+            const part = raw({ id: "p" + (++watch.partNo), vm, kind, load: 0, live: false, once: false, text: null, ask: null, told: null, pending: null,
+                due: 0, checkedAt: 0, step: 0, at: 0 });
+            vm.watchPart_ = part;
+            watch.parts.set(part.id, part);
+            if (vm.$ && !vm.watchHooked_ && root.Vue && root.Vue.onBeforeUnmount) {
+                vm.watchHooked_ = true;
+                root.Vue.onBeforeUnmount(() => watch.drop(vm.watchPart_), vm.$);
+            }
+            return part;
+        },
+        drop(part) {
+            if (!part || !watch.parts.delete(part.id)) return;
+            if (part.vm.watchPart_ === part) part.vm.watchPart_ = null;
+            watch.showNotice();
+            watch.say();
+        },
+        // The part shows something no request answered, or nothing.
+        clear(vm) { watch.drop(vm && vm.watchPart_); },
+
+        // A .qvue that is told of changes: what it loads by GET from its own path (moqui.request) is watched, and changed(info)
+        // is called to take the changes in. info: {paths} of the requests whose answer is another now.
+        //     created() { if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, () => this.load()); }
+        follow(vm, path, changed) {
+            if (!watch.on || !vm || !path) return;
+            const follow = { vm, path: String(path).replace(/\/+$/, "") + "/", changed, parts: new Map() };
+            watch.follows.push(follow);
+            if (vm.$ && root.Vue && root.Vue.onBeforeUnmount) root.Vue.onBeforeUnmount(() => {
+                watch.follows.splice(watch.follows.indexOf(follow), 1);
+                follow.parts.forEach(watch.drop);
+            }, vm.$);
+        },
+        followed(path) {
+            let found = null;
+            watch.follows.forEach((follow) => { if (path.startsWith(follow.path) && (!found || follow.path.length > found.path.length)) found = follow; });
+            if (!found) return null;
+            let part = found.parts.get(path);
+            if (!part || watch.parts.get(part.id) !== part) {
+                part = watch.part({ watchPart_: null }, "data");
+                part.follow = found;
+                part.path = path;
+                found.parts.set(path, part);
+            }
+            return part;
+        },
+
+        // moqui.request is about to ask: the headers are added, and what is answered to (answered, failed). opts.watch: the part
+        // the request loads; false for one that says itself.
+        asks(target, method, opts, headers) {
+            if (!watch.on || opts.watch === false) return null;
+            let url;
+            try { url = new URL(target, root.location.href); } catch (_) { return null; }
+            if (url.origin !== root.location.origin) return null;
+            const part = opts.watch || (method === "GET" ? watch.followed(url.pathname) : null);
+            if (!part) { headers[TAB] = watch.header(); return null; }
+            const load = ++watch.loadNo;
+            watch.flying.add(load);
+            headers[TAB] = watch.header(part, load);
+            const kept = Object.assign({}, opts.headers);
+            return { part, load, ask: { url: target, method, body: method === "GET" ? undefined : opts.params, accept: headers.Accept, headers: kept } };
+        },
+        answered(asked, result) {
+            const { part, load } = asked;
+            watch.flying.delete(load);
+            if (watch.parts.get(part.id) !== part || load < part.load) return;
+            const mark = result.headers.get(WATCHED);
+            Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, at: watch.now() });
+            part.text = part.live && !part.once ? result.text : null;
+            part.textAt = watch.madeAt(result);
+            watch.showNotice();
+            watch.say();
+        },
+        failed(asked) { watch.flying.delete(asked.load); },
+
+        // ---- the socket ----
+
+        // Say what the page shows, soon and once for changes that come together.
+        say(force) {
+            if (!watch.on) return;
+            watch.force = watch.force || !!force;
+            clearTimeout(watch.sayTimer);
+            watch.sayTimer = setTimeout(watch.sendLive, force ? 0 : 150);
+        },
+        sendLive() {
+            const client = watch.client;
+            if (!watch.on || !client || !client.isOpen()) return;
+            const live = Array.from(watch.parts.values()).filter((part) => part.live).sort((a, b) => b.load - a.load).slice(0, MAX_PARTS);
+            const message = { watch: "live", tab: watch.tab, visible: watch.visible(), editing: watch.editing(), scopes: live.map((part) => [part.id, part.load]),
+                // a load still on its way is not to be taken for one that was given up
+                upTo: watch.flying.size ? Math.min(...watch.flying) - 1 : watch.loadNo };
+            if (watch.heard !== null) message.heard = watch.heard;
+            const text = JSON.stringify(message);
+            if (text === watch.lastLive && !watch.force) return;
+            watch.force = false;
+            watch.lastLive = text;
+            client.send(message);
+        },
+        hear(message) {
+            if (!watch.on || !message || typeof message.watch !== "string") return;
+            if (message.watch === "off") { watch.stop(); return; }
+            if (message.tab !== watch.tab) return;
+            if (message.watch === "hold") {
+                watch.member = String(message.member || "");
+                if (message.expire > 0) watch.expireMs = message.expire * MINUTE;
+                // what the server has nothing for: after its restart every tab asks, so not all at once
+                (message.missing || []).forEach((id) => watch.tell(watch.parts.get(id), { changed: true }, 5 * SECOND));
+            } else if (message.watch === "news") {
+                watch.heard = message.number;
+                (message.scopes || []).forEach((news) => {
+                    const part = watch.parts.get(news.scope);
+                    if (part && news.load >= part.load) watch.tell(part, news, 1.5 * SECOND);
+                });
+            }
+        },
+
+        // ---- checks ----
+
+        // A part was told of: it is looked at within spread, later when changes to it go on.
+        tell(part, news, spread) {
+            if (!part || !part.live) return;
+            const told = part.told || { changed: false, own: false, records: [] };
+            // the saves of a document edited here together are of what the user sees as it is written
+            const elsewhere = (news.documents || []).some((document) => !(moqui.coedit && moqui.coedit.open && moqui.coedit.open.has(document)));
+            told.changed = told.changed || !!news.changed || elsewhere;
+            told.own = told.own || (!elsewhere && (news.documents || []).length > 0);
+            told.own = told.own || !!news.own;
+            told.records = told.records.concat(news.records || []).slice(-20);
+            if (news.lapsed) part.lapsed = true;
+            part.told = told;
+            const now = watch.now();
+            if (now - part.checkedAt > 2 * MINUTE) part.step = 0;
+            const due = Math.max(now, part.checkedAt + WAITS[part.step]) + 200 + Math.round(watch.random() * (spread || 0));
+            part.due = part.due ? Math.min(part.due, due) : due;
+            watch.pump();
+        },
+        // What is shown by a page in use is registered again before the server lets it go.
+        renew() {
+            const now = watch.now();
+            if (!watch.visible() || now - watch.usedAt > 5 * MINUTE) return;
+            watch.parts.forEach((part) => {
+                if (part.live && !part.due && now - part.at > watch.expireMs - 2 * MINUTE) part.due = now;
+            });
+            watch.pump();
+        },
+        // One check at a time, of a page that is looked at.
+        pump() {
+            clearTimeout(watch.pumpTimer);
+            if (!watch.on || watch.checking || !watch.visible()) return;
+            // an idle page does not ask for what only ran out; it does when it is used again
+            const idle = watch.now() - watch.usedAt > 5 * MINUTE;
+            let next = null;
+            watch.parts.forEach((part) => {
+                if (!part.live || !part.due || (idle && part.lapsed && !(part.told && part.told.changed))) return;
+                if (!next || part.due < next.due) next = part;
+            });
+            if (!next) return;
+            const wait = next.due - watch.now();
+            if (wait > 0) { watch.pumpTimer = setTimeout(watch.pump, Math.min(wait, MINUTE)); return; }
+            watch.checking = watch.check(next).catch((err) => console.error("Entity Watch: a check failed", err)).then(() => { watch.checking = null; watch.pump(); });
+        },
+        async check(part) {
+            const told = part.told || { changed: false, own: false, records: [] };
+            const { load: shown, ask, text, textAt } = part;
+            Object.assign(part, { told: null, due: 0, lapsed: false, checkedAt: watch.now(), step: Math.min(part.step + 1, WAITS.length - 1) });
+            // a page of live readings reads itself again (m-page-refresh)
+            if (told.changed && text && text.includes("<m-page-refresh")) return;
+            if (part.once) { if (told.changed) watch.pend(part, { told, reload: true }); return; }
+            const load = ++watch.loadNo;
+            watch.flying.add(load);
+            let result = null;
+            let failed = null;
+            try {
+                result = await moqui.request(ask.url, { method: ask.method, params: ask.body, accept: ask.accept, watch: false,
+                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: "1" }) });
+            } catch (err) { failed = err || {}; }
+            watch.flying.delete(load);
+            // loaded again or gone meanwhile
+            if (watch.parts.get(part.id) !== part || part.load !== shown) { watch.say(); return; }
+            // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
+            // own (signed out, no access any more), which the next use of it says.
+            if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
+                part.told = part.told ? { changed: part.told.changed || told.changed, own: part.told.own || told.own, records: told.records.concat(part.told.records).slice(-20) } : told;
+                part.due = watch.now() + Math.max(WAITS[part.step], 15 * SECOND);
+                watch.say();
+                return;
+            }
+            const mark = result && result.status === 200 ? result.headers.get(WATCHED) : null;
+            if (mark !== "1") {
+                // a page that cannot be looked at quietly: the user loads it again or not
+                if (told.changed && result) watch.pend(part, { told, reload: true });
+                return;
+            }
+            Object.assign(part, { load, at: watch.now() });
+            watch.say();
+            const base = part.pending ? part.pending.text : text;
+            const madeAt = watch.madeAt(result);
+            const alike = (one, two) => watch.alike(one, part.pending ? part.pending.textAt : textAt, two, madeAt);
+            const was = part.kind === "screen" ? watch.read(base) : null;
+            const now = part.kind === "screen" ? watch.read(result.text) : null;
+            const what = part.kind !== "screen" ? (alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page")
+                : alike(was.all, now.all) ? "" : alike(was.page, now.page) ? "list" : "page";
+            if (!what) {
+                if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
+                else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
+                return;
+            }
+            // the user's own save in this tab: what it answered with is what they saw
+            if (told.own && !told.changed && !part.pending) { Object.assign(part, { text: result.text, textAt: madeAt }); return; }
+            const before = part.pending;
+            watch.pend(part, { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result });
+        },
+
+        // ---- what a page says ----
+
+        // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
+        // made anew for a save. In a page's text and in the data of a server-static screen.
+        CLOCKS: /("|&quot;)(?:from|thru)\1:\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2:\2[^"&]*\2|\basOfDate=\d{12,14}/g,
+        // The text without these, and without the words for how long ago something was, in the viewer's language too.
+        timeless(text) {
+            if (!watch.ago) {
+                const units = ["min ago", "h ago", "d ago", "minutes ago", "minute ago", "hours ago", "hour ago", "days ago", "day ago", "seconds ago", "s ago"];
+                const words = new Set(units.concat(units.map((unit) => moqui.t(unit))));
+                const escaped = Array.from(words, (word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length);
+                watch.ago = new RegExp("\\d+\\s*(?:" + escaped.join("|") + ")|" + ["just now", moqui.t("just now")].join("|"), "gi");
+            }
+            return String(text || "").replace(watch.CLOCKS, "~").replace(watch.ago, "~");
+        },
+        // When an answer was made, by the server's clock.
+        madeAt(result) {
+            const at = Date.parse(result.headers.get("Date") || "");
+            return Number.isFinite(at) ? at : watch.now();
+        },
+        // The minute of the day of an instant, where the user is.
+        minuteOf(at) {
+            const parts = {};
+            new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: watch.timeZone }).formatToParts(new Date(at)).forEach((one) => { parts[one.type] = Number(one.value); });
+            return parts.hour * 60 + parts.minute;
+        },
+        // also in an ISO text, and in a link
+        CLOCK: /(?:%20|T|\b)(\d{1,2})(?::|%3A)([0-5]\d)(?:(?::|%3A)[0-5]\d)?(?:\s*([AP])M\b)?/gi,
+        // Whether two texts are the same but for the time each was made at: "as of 7:04", a date and time a form starts with.
+        alike(one, oneAt, two, twoAt) {
+            if (one === two) return true;
+            const cut = (text) => {
+                const times = [];
+                const rest = text.replace(watch.CLOCK, (all, hour, minute, half) => {
+                    times.push({ all, minute: (Number(hour) % (half ? 12 : 24) + (/p/i.test(half || "") ? 12 : 0)) * 60 + Number(minute) });
+                    return "\u0001";
+                });
+                return { rest, times };
+            };
+            const a = cut(one);
+            const b = cut(two);
+            if (a.rest !== b.rest) return false;
+            const madeA = watch.minuteOf(oneAt);
+            const madeB = watch.minuteOf(twoAt);
+            const near = (minute, made) => [0, 1, 1439].includes(Math.abs(minute - made));
+            return a.times.every((time, at) => time.all === b.times[at].all || (near(time.minute, madeA) && near(b.times[at].minute, madeB)));
+        },
+        // The entries of a literal the server writes in :fields-initial ({'name':value, ...}), the values as written.
+        entries(literal) {
+            const out = [];
+            const text = String(literal || "").trim();
+            let at = 1;
+            const value = () => {
+                const from = at;
+                let depth = 0;
+                for (; at < text.length; at++) {
+                    const ch = text[at];
+                    if (ch === "'") { at++; while (at < text.length && text[at] !== "'") at += text[at] === "\\" ? 2 : 1; }
+                    else if (ch === "[" || ch === "{" || ch === "(") depth++;
+                    else if ((ch === "]" || ch === "}" || ch === ")") && depth) depth--;
+                    else if (!depth && (ch === "," || ch === ":" || ch === "}")) break;
+                }
+                return text.slice(from, at);
+            };
+            while (at < text.length - 1) {
+                const name = value();
+                at++;
+                out.push([watch.literal(name), value()]);
+                at++;
+            }
+            return out;
+        },
+        // a string literal's text, else null
+        literal(text) {
+            if (text[0] !== "'") return null;
+            return text.slice(1, -1).replace(/\\(u[0-9a-f]{4}|.)/gi, (match, ch) => (ch === "n" ? "\n" : ch === "r" ? "\r" : ch.length > 1 ? String.fromCharCode(parseInt(ch.slice(1), 16)) : ch));
+        },
+        // A merged screen's text as what the user can see of it: without the values of the fields no control shows (stamps, keys made
+        // anew), without what is marked data-volatile or m-volatile. all: with its lists, page: without; hidden: those values by form and field.
+        read(text) {
+            // the browser keeps a template's content apart
+            const doc = new root.DOMParser().parseFromString("<body>" + String(text || "").replace(/<(\/?)template\b/g, "<$1m-template"), "text/html");
+            const hidden = {};
+            doc.querySelectorAll("m-form, m-form-link").forEach((form) => {
+                const shown = new Set();
+                const inner = form.innerHTML;
+                const names = /\bfields(?:\.([\w$]+)|\[(?:'|&quot;)([^'&\]]+)(?:'|&quot;)\])/g;
+                for (let match = names.exec(inner); match; match = names.exec(inner)) shown.add(match[1] || match[2]);
+                const entries = watch.entries(form.getAttribute(":fields-initial"));
+                const values = {};
+                form.setAttribute(":fields-initial", JSON.stringify(entries.filter(([name, value]) => shown.has(name) || (values[name] = value, false))));
+                hidden[form.getAttribute("name") || ""] = values;
+            });
+            doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
+            const all = watch.timeless(doc.body.innerHTML);
+            doc.querySelectorAll(".q-table__container").forEach((el) => el.remove());
+            return { all, page: watch.timeless(doc.body.innerHTML), hidden };
+        },
+        // Nothing the user sees changed, but a stamp or a key a form will send did.
+        takeHidden(part, was, now) {
+            watch.formsIn(part).forEach((form) => {
+                const before = was.hidden[nameOf(form)];
+                const after = now.hidden[nameOf(form)];
+                if (!before || !after) return;
+                Object.keys(after).forEach((name) => {
+                    const value = watch.literal(after[name]);
+                    if (after[name] === before[name] || value === null || !same(form.fields[name], form.fieldsOriginal[name])) return;
+                    form.fields[name] = value;
+                    form.fieldsOriginal[name] = value;
+                });
+            });
+        },
+
+        // ---- the notice ----
+
+        pend(part, change) {
+            part.pending = change;
+            if (change.what !== "list") watch.state.postponed = watch.state.postponed && !change.told.records.length;
+            watch.showNotice();
+        },
+        pendingParts: () => Array.from(watch.parts.values()).filter((part) => part.pending),
+        // the nearest dialog a component is in that is open
+        dialogOf(vm) {
+            for (let at = vm; at; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if ((name === "mDynamicDialog" || name === "mContainerDialog") && at.isShown) return at;
+            }
+            return null;
+        },
+        ownerOf: (part) => (part.follow ? part.follow.vm : part.vm),
+        // The open dialogs of a kind (the root knows them by their ids): mDynamicDialog loads a screen of its own, the content of
+        // an mContainerDialog is the page's.
+        openDialogs(name) {
+            const vm = moqui.webrootVue;
+            return Object.values((vm && vm.activeContainers) || {}).filter((one) => one && one.isShown && one.$options && one.$options.name === name);
+        },
+        dialogsIn: (part) => (part.kind === "screen" ? watch.openDialogs("mContainerDialog").filter((dialog) => watch.within(dialog, part.vm)) : []),
+        // The parts an Apply takes now: those behind an open dialog wait until it is closed.
+        applicable() {
+            const over = watch.openDialogs("mDynamicDialog");
+            return watch.pendingParts().filter((part) => over.every((dialog) => watch.within(watch.ownerOf(part), dialog)));
+        },
+        // Inside a screen that is made anew, so it loads by itself
+        inside: (part, screens) => screens.some((outer) => outer !== part && watch.within(watch.ownerOf(part), outer.vm)),
+        showNotice() {
+            const state = watch.state;
+            const parts = watch.on ? watch.applicable() : [];
+            const pages = parts.filter((part) => part.pending.what !== "list");
+            const anew = pages.filter((part) => part.kind === "screen");
+            const dialog = pages.some((part) => watch.dialogOf(watch.ownerOf(part)));
+            state.lists = parts.filter((part) => part.pending.what === "list" && !watch.inside(part, anew)).length;
+            state.overDialog = dialog || pages.some((part) => watch.dialogsIn(part).length > 0);
+            if (!pages.length) { state.notice = null; state.postponed = false; }
+            else {
+                const by = new Set();
+                pages.forEach((part) => (part.pending.told.records || []).forEach((record) => by.add(record.by)));
+                const reload = pages.every((part) => part.pending.reload);
+                state.notice = { by: by.has("user") ? "user" : by.has("you") ? "you" : by.has("system") ? "system" : "", dialog, reload,
+                    typed: pages.some((part) => watch.formsIn(part).some((form) => watch.typedNames(form).length > 0)), blocked: null };
+            }
+            watch.drawNotice();
+        },
+        registerNotice() {
+            const floats = moqui.floats;
+            if (!floats || !floats.register) return;
+            floats.register(KIND, { title: () => moqui.t("Changed"), icon: "sym_o_sync", defaultSize: { w: 360, h: 200 }, minSize: { w: 260, h: 160 }, place: "right",
+                dock: () => { if (!watch.drawing) watch.later(); },
+                overModal: () => !!watch.state.overDialog && !!watch.state.notice && !watch.state.postponed,
+                // the keys stay where the user has them
+                focus: () => true });
+        },
+        // The window is opened and closed with the notice; its content follows the state and nothing takes the focus.
+        drawNotice() {
+            const floats = moqui.floats;
+            if (!floats || !floats.find || !floats.kinds || !floats.kinds[KIND]) return;
+            const wanted = !!watch.state.notice && !watch.state.postponed;
+            const open = floats.find(KIND, "");
+            watch.drawing = true;
+            try {
+                if (wanted && !open) floats.open(KIND, "");
+                else if (!wanted && open) floats.end(open.id, false);
+            } finally { watch.drawing = false; }
+        },
+        // Later: a chip keeps it, and the next change of a record the page is about opens the window again.
+        later() { watch.state.postponed = !!watch.state.notice; watch.drawNotice(); },
+        again() { watch.state.postponed = false; watch.showNotice(); },
+
+        // ---- apply ----
+
+        within(vm, outer) {
+            for (let at = vm; at; at = at.$parent) if (at === outer) return true;
+            return false;
+        },
+        formsIn(part) {
+            const owner = watch.ownerOf(part);
+            return watch.forms().filter((form) => watch.within(form, owner));
+        },
+        // The fields of a form the user changed: not those a control filled in itself as it was drawn, nor those saved since.
+        typedNames(form) {
+            const saved = form.watchSaved_ || {};
+            const auto = form.watchAuto_ || {};
+            return Object.keys(form.fields).filter((name) => {
+                const base = own(saved, name) ? saved : form.fieldsOriginal;
+                return moqui.fieldChanged(form.fields, base, name) && !(own(auto, name) && same(auto[name], form.fields[name]));
+            });
+        },
+        // m-form: its fields changed. Until the user touches the form it is its controls that change them.
+        fieldsSet(form) {
+            if (!watch.on || form.watchTouched_) return;
+            const auto = form.watchAuto_ = form.watchAuto_ || {};
+            const carried = form.watchCarried_ || {};
+            Object.keys(form.fields).forEach((name) => { if (!own(carried, name) && moqui.fieldChanged(form.fields, form.fieldsOriginal, name)) auto[name] = copy(form.fields[name]); });
+        },
+        touch(form) { form.watchTouched_ = true; },
+        // m-form: these values were saved and the form stays
+        saved(form, values) {
+            if (!watch.on) return;
+            form.watchSaved_ = Object.assign({}, form.watchSaved_);
+            Object.keys(values).forEach((name) => { form.watchSaved_[name] = copy(values[name]); });
+        },
+
+        // The control of a field, its label and the text it shows.
+        control(form, name) {
+            const el = form.$el;
+            return el && el.querySelector ? el.querySelector('[name="' + String(name).replace(/["\\]/g, "\\$&") + '"]') : null;
+        },
+        labelOf(form, name) {
+            const control = watch.control(form, name);
+            const field = control && control.closest(".q-field, .q-checkbox, .q-toggle, .m-field-text");
+            const label = field && field.querySelector(".q-field__label, .q-checkbox__label, .q-toggle__label, .m-field-text-label");
+            const text = label ? label.textContent.trim() : "";
+            return text || String(name).replace(/_\d+$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (ch) => ch.toUpperCase());
+        },
+        textOf(form, name) {
+            const value = form.fields[name];
+            const control = watch.control(form, name);
+            const field = control && control.closest(".q-select");
+            const shown = field ? Array.from(field.querySelectorAll(".q-field__native > span, .q-chip__content")).map((el) => el.textContent.trim()).filter((text) => text).join(", ") : "";
+            return shown || (value === null || value === undefined ? "" : Array.isArray(value) ? value.join(", ") : value && value.name ? value.name : String(value));
+        },
+        isText(form, name) {
+            const control = watch.control(form, name);
+            return !!control && !control.closest(".q-select") && (control.tagName === "TEXTAREA" || (control.tagName === "INPUT" && ["", "text", "number", "date", "time", "datetime-local", "email", "url", "tel"].includes(control.getAttribute("type") || "")));
+        },
+        // The values of a row (or of a form of one) that no control shows are what its save finds the record by. A stamp is not.
+        rowKey(form, suffix) {
+            const key = {};
+            Object.keys(form.fieldsOriginal).forEach((name) => {
+                if (suffix && !name.endsWith(suffix)) return;
+                const bare = suffix ? name.slice(0, -suffix.length) : name;
+                if (/stamp$|operationKey|version$|^moqui|^pageIndex$|^orderByField$|^_/i.test(bare) || watch.control(form, name)) return;
+                const value = form.fieldsOriginal[name];
+                if (value !== null && value !== undefined && value !== "") key[bare] = String(value);
+            });
+            return Object.keys(key).length ? key : null;
+        },
+        // What the user typed in the forms of a part, to be put in the forms made in their place.
+        keepOf(part) {
+            const out = [];
+            watch.formsIn(part).forEach((form) => {
+                const names = watch.typedNames(form);
+                if (!names.length) return;
+                const multi = form.fields._isMulti === "true";
+                const row = !multi && /_\d+$/.test(nameOf(form));
+                names.forEach((name) => {
+                    const at = multi ? /_\d+$/.exec(name) : null;
+                    out.push({ form, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(form.fieldsOriginal[name]), mine: copy(form.fields[name]),
+                        label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
+                });
+            });
+            return out;
+        },
+        // What Apply cannot keep: text outside the forms, and what was typed in a row that cannot be told from another.
+        cannotKeep(parts, kept) {
+            const out = kept.filter((item) => (item.row || item.inRow) && !item.key).map((item) => item.mineText);
+            Array.from(watch.loose).forEach((el) => {
+                if (!el.isConnected) { watch.loose.delete(el); return; }
+                const text = String(el.value !== undefined ? el.value : el.textContent || "").trim();
+                if (!text) return;
+                const inside = parts.some((part) => {
+                    if (part.follow && part.follow.changed) return false;
+                    const vm = watch.ownerOf(part);
+                    return (vm.$el && vm.$el.contains && vm.$el.contains(el)) || (el.closest(".q-popup-edit") && !watch.dialogOf(vm));
+                });
+                if (inside) out.push(text);
+            });
+            return out;
+        },
+
+        // Put the changes in. anyway: also what cannot be kept is given up. lists: the lists alone.
+        apply(options) {
+            const opts = options || {};
+            let parts = watch.applicable().filter((part) => !opts.lists || part.pending.what === "list");
+            if (!parts.length) return false;
+            // what is inside a screen made anew loads by itself
+            const anew = parts.filter((part) => part.kind === "screen");
+            parts = parts.filter((part) => !watch.inside(part, anew));
+            const kept = parts.reduce((all, part) => all.concat(watch.keepOf(part)), []);
+            const blocked = opts.anyway ? [] : watch.cannotKeep(parts, kept);
+            if (blocked.length) {
+                if (watch.state.notice) watch.state.notice.blocked = blocked.map((text) => (text.length > 80 ? text.slice(0, 80) + "…" : text));
+                else { watch.state.notice = { by: "", typed: true, blocked, lists: true }; watch.state.postponed = false; watch.drawNotice(); }
+                return false;
+            }
+            const place = watch.place();
+            watch.kept = kept.filter((item) => !(item.row || item.inRow) || item.key);
+            watch.keptUntil = watch.now() + KEPT_FOR;
+            watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
+            const followed = new Map();
+            parts.forEach((part) => {
+                const { text, textAt, result, reload } = part.pending;
+                part.pending = null;
+                if (part.follow) {
+                    Object.assign(part, { text, textAt });
+                    followed.set(part.follow, (followed.get(part.follow) || []).concat(part.path));
+                } else if (reload) part.vm.watchReload();
+                else {
+                    Object.assign(part, { text, textAt });
+                    part.vm.watchTake(part.kind === "screen" ? { text, headers: result.headers } : result.json);
+                }
+            });
+            followed.forEach((paths, follow) => {
+                try { follow.changed({ paths }); } catch (err) { console.error("Entity Watch: a screen did not take the changes", err); }
+            });
+            watch.showNotice();
+            watch.putBack(place);
+            clearTimeout(watch.lostTimer);
+            watch.lostTimer = setTimeout(watch.settle, KEPT_FOR);
+            return true;
+        },
+        // An m-container-dialog is made: whether it was open in the page it was made anew with.
+        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(vm.id); },
+        // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
+        carry(form, now) {
+            if (!watch.on || !watch.kept.length || watch.now() > watch.keptUntil) return;
+            const name = nameOf(form);
+            const values = form.fieldsOriginal;
+            watch.kept = watch.kept.filter((item) => {
+                if (now && item.form !== form) return true;
+                const row = item.row && /_\d+$/.test(name);
+                if ((row ? name.replace(/_\d+$/, "") : name) !== item.formName) return true;
+                let at = item.name;
+                const holds = (suffix) => Object.keys(item.key).every((key) => String(values[key + suffix]) === item.key[key]);
+                if (item.row && !holds("")) return true;
+                if (item.inRow) {
+                    const rows = Object.keys(values).filter((one) => one.startsWith(item.name + "_") && /^\d+$/.test(one.slice(item.name.length + 1)))
+                        .map((one) => one.slice(item.name.length)).filter(holds);
+                    if (rows.length !== 1) return true;
+                    at = item.name + rows[0];
+                }
+                if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
+                form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
+                const theirs = copy(values[at]);
+                if (same(theirs, item.base) || same(theirs, item.mine)) form.fields[at] = item.mine;
+                else watch.state.conflicts.push({ form: raw({ vm: form }), name: at, label: item.label, mine: raw({ value: item.mine }), theirs: raw({ value: theirs }),
+                    mineText: item.mineText, theirsText: "", text: item.text, choice: "", edited: item.text ? String(item.mine === null || item.mine === undefined ? "" : item.mine) : "" });
+                return false;
+            });
+            if (watch.state.conflicts.length) {
+                clearTimeout(watch.conflictTimer);
+                watch.conflictTimer = setTimeout(watch.ask, 150);
+            }
+        },
+        // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
+        merge(form, now) {
+            if (!watch.on || watch.now() > (watch.mergeUntil || 0)) return;
+            const typed = new Set(watch.typedNames(form));
+            Object.keys(now || {}).forEach((name) => {
+                if (!typed.has(name)) form.fields[name] = copy(now[name]);
+                form.fieldsOriginal[name] = copy(now[name]);
+            });
+            typed.forEach((name) => { if (own(now || {}, name)) form.fields[name] = copy(now[name]); });
+            form.watchSaved_ = null;
+            watch.carry(form, true);
+        },
+        // a server-static screen is about to take other data in place
+        merging() { watch.mergeUntil = watch.now() + SECOND; },
+        // The fields both changed show the others' values now: ask.
+        ask() {
+            watch.state.conflicts.forEach((item) => { if (!item.theirsText) item.theirsText = watch.textOf(item.form.vm, item.name); });
+            watch.asking = true;
+            watch.state.conflictShow = true;
+        },
+        choose(all) { watch.state.conflicts.forEach((item) => { item.choice = all; }); },
+        // Each field gets what was chosen for it; one nothing was chosen for keeps what the user typed.
+        resolve() {
+            watch.asking = false;
+            watch.state.conflicts.forEach((item) => {
+                const fields = item.form.vm.fields;
+                if (item.choice === "edit") fields[item.name] = item.edited;
+                else if (item.choice !== "theirs") fields[item.name] = item.mine.value;
+                watch.touch(item.form.vm);
+            });
+            watch.state.conflicts = [];
+            watch.state.lost = [];
+            watch.state.conflictShow = false;
+        },
+        // What was typed and has no field any more is shown, to be copied.
+        settle() {
+            const lost = watch.kept;
+            watch.kept = [];
+            if (!lost.length) return;
+            watch.state.lost = lost.map((item) => ({ label: item.label, text: item.mineText }));
+            watch.ask();
+        },
+
+        // Where the page is scrolled to and where the cursor is, put back once the changes are drawn.
+        place() {
+            const doc = root.document;
+            const el = doc.activeElement;
+            const form = el && el.closest ? watch.formOf(el) : null;
+            const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", field: form ? el.getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
+            try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
+            return at;
+        },
+        putBack(at) {
+            const next = moqui.webrootVue && moqui.webrootVue.$nextTick ? (fn) => moqui.webrootVue.$nextTick(() => setTimeout(fn, 0)) : (fn) => setTimeout(fn, 0);
+            // the form of a dialog that opens again is there a little later, and the dialog gives its first field the focus then
+            const again = at.dialog;
+            let held = 0;
+            const focus = (tries) => {
+                const form = watch.forms().find((one) => nameOf(one) === at.form);
+                const el = form && watch.control(form, at.field);
+                const now = root.document.activeElement;
+                const later = () => { if (tries) setTimeout(() => focus(tries - 1), 50); };
+                if (!el || !el.focus) { later(); return; }
+                if (el === now) { if (again && ++held < 4) later(); return; }
+                const free = !now || now === root.document.body || !now.isConnected || now.closest("[data-float-body]") || (again && el.closest(".q-dialog") === now.closest(".q-dialog"));
+                if (!free) return;
+                el.focus({ preventScroll: true });
+                if (typeof at.from === "number") try { el.setSelectionRange(at.from, at.to); } catch (_) { /* as above */ }
+                if (again) later();
+            };
+            next(() => {
+                if (root.scrollX !== at.x || root.scrollY !== at.y) root.scrollTo(at.x, at.y);
+                if (at.field) focus(20);
+            });
+        }
+    };
+    moqui.watch = watch;
+
+    // ---- the components (registered by WebrootVue.qvt.js) ----
+
+    const components = {};
+
+    // What the notice says, in its window, or on a screen where nothing floats in a bar at the bottom.
+    components["m-watch-notice"] = {
+        name: "mWatchNotice",
+        data() { return { s: watch.state }; },
+        template:
+            '<div v-if="s.notice" class="m-watch-notice" role="status">' +
+                '<div v-text="who"></div>' +
+                '<div v-if="s.notice.typed && !s.notice.blocked && !s.notice.reload" class="text-caption m-muted" v-text="t(\'What you typed stays. You are asked about a field you both changed.\')"></div>' +
+                '<div v-if="s.notice.reload" class="text-caption m-muted" v-text="t(\'This page has to be loaded again to show it.\')"></div>' +
+                '<div v-if="s.notice.blocked" class="m-watch-blocked"><div v-text="t(\'This would be lost. Finish or clear it first:\')"></div>' +
+                    '<div v-for="(text, index) in s.notice.blocked" :key="index" class="m-watch-text ellipsis" v-text="text"></div></div>' +
+                '<div class="row items-center q-gutter-x-sm m-watch-buttons">' +
+                    '<q-btn v-if="!s.notice.blocked" dense unelevated no-caps color="primary" data-watch="apply" :label="s.notice.reload ? t(\'Reload\') : t(\'Apply\')" @click="apply()"></q-btn>' +
+                    '<q-btn v-else dense flat no-caps color="negative" data-watch="anyway" :label="t(\'Apply anyway\')" @click="apply({ anyway: true })"></q-btn>' +
+                    '<q-btn dense flat no-caps data-watch="later" :label="t(\'Later\')" @click="later"></q-btn></div>' +
+            '</div>',
+        computed: {
+            who() {
+                const { by, dialog } = this.s.notice;
+                if (by === "you") return dialog ? this.t("You changed what this dialog shows in another tab.") : this.t("You changed what this page shows in another tab.");
+                if (by === "user") return dialog ? this.t("Someone else changed what this dialog shows.") : this.t("Someone else changed what this page shows.");
+                return dialog ? this.t("What this dialog shows has changed.") : this.t("What this page shows has changed.");
+            }
+        },
+        methods: { t(text) { return moqui.t(text); }, apply(options) { watch.apply(options); }, later() { watch.later(); } }
+    };
+
+    // The notice in its window, the chips, and the dialog that asks about fields both changed. In the shell's root.
+    components["m-watch-layer"] = {
+        name: "mWatchLayer",
+        data() { return { s: watch.state }; },
+        computed: {
+            target() { return moqui.floats && moqui.floats.target ? moqui.floats.target(KIND, "") : null; },
+            // in its window once that is there; a bar where nothing floats
+            bar() { return !(moqui.floats && moqui.floats.canFloat && moqui.floats.canFloat()); },
+            shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
+            decided() { return this.s.conflicts.every((item) => item.choice); }
+        },
+        template:
+            '<div class="m-watch-layer">' +
+                '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
+                '<div v-if="s.lists || (s.notice && s.postponed)" class="m-watch-chips" role="status">' +
+                    '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
+                    '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
+                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="t(\'Changed by you and someone else\')" width="720" @on-hide="closed">' +
+                    '<div class="q-gutter-y-md">' +
+                        '<div v-if="s.conflicts.length > 1" class="row q-gutter-x-sm"><q-btn dense flat no-caps color="primary" data-watch="all-mine" :label="t(\'All mine\')" @click="choose(\'mine\')"></q-btn>' +
+                            '<q-btn dense flat no-caps color="primary" data-watch="all-theirs" :label="t(\'All theirs\')" @click="choose(\'theirs\')"></q-btn></div>' +
+                        '<div v-for="item in s.conflicts" :key="item.name" role="radiogroup" :aria-label="item.label" class="m-watch-conflict" :data-conflict="item.name">' +
+                            '<div class="text-weight-medium" v-text="item.label"></div>' +
+                            '<div><q-radio dense v-model="item.choice" val="mine" :label="t(\'Mine\') + \': \' + (item.mineText || t(\'(empty)\'))"></q-radio></div>' +
+                            '<div><q-radio dense v-model="item.choice" val="theirs" :label="t(\'Theirs\') + \': \' + (item.theirsText || t(\'(empty)\'))"></q-radio></div>' +
+                            '<div v-if="item.text"><q-radio dense v-model="item.choice" val="edit" :label="t(\'Edit\')"></q-radio>' +
+                                '<q-input v-if="item.choice === \'edit\'" v-model="item.edited" type="textarea" autogrow dense outlined :aria-label="item.label"></q-input></div></div>' +
+                        '<div v-if="s.lost.length"><div v-text="t(\'What you typed here is no longer on the page. Copy what you need:\')"></div>' +
+                            '<div v-for="(item, index) in s.lost" :key="index" class="m-watch-text"><span class="text-weight-medium">{{item.label}}:</span> {{item.text}}</div></div>' +
+                        '<div class="row justify-end"><q-btn unelevated no-caps color="primary" data-watch="resolve" :disable="!decided" :label="s.conflicts.length ? t(\'Use these\') : t(\'Close\')" @click="resolve"></q-btn></div>' +
+                    '</div></m-dialog>' +
+            '</div>',
+        methods: {
+            t(text) { return moqui.t(text); },
+            again() { watch.again(); },
+            refresh() { watch.apply({ lists: true }); },
+            choose(all) { watch.choose(all); },
+            resolve() { watch.resolve(); },
+            // closed by the user; the end of a dialog that was answered may come when the next question waits
+            closed() { if (watch.asking) watch.resolve(); }
+        }
+    };
+
+    const registry = moqui.qvtComponents = moqui.qvtComponents || {};
+    Object.keys(components).forEach((name) => { registry[name] = components[name]; });
+    watch.components = components;
+})(globalThis);

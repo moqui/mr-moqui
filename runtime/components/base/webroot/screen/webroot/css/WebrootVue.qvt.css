@@ -328,6 +328,16 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 /* a drag at the window's home docks it at the drop (plans/archive/Terminal-Fancy.md §15): a dashed outline of where it goes, labelled */
 .m-float-snap--home { border-style:dashed; display:flex; align-items:center; justify-content:center; }
 .m-float-snap-label { padding:2px 10px; border-radius:12px; background:var(--q-primary); color:#fff; font-size:13px; font-weight:500; }
+/* Entity Watch (js/WebrootWatch.js): the notice in its window, or as a bar where nothing floats; the chips; the dialog of conflicts */
+.m-watch-notice { flex:1 1 0; min-height:0; overflow:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
+.m-watch-buttons { margin-top:auto; }
+.m-watch-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.m-watch-text.ellipsis { white-space:nowrap; }
+.m-watch-bar { position:fixed; left:0; right:0; bottom:0; z-index:2051; max-height:50vh; background:var(--m-panel-bg); color:var(--m-text);
+    border-top:1px solid var(--m-border); box-shadow:0 -4px 16px rgba(0,0,0,.18); }
+.m-watch-bar--over { z-index:6001; }
+.m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px)); z-index:2049; display:flex; gap:8px; }
+.m-watch-conflict { border-bottom:1px solid var(--m-divider); padding-bottom:12px; }
 /* the strip at the bottom: Arrange and the minimized windows */
 .m-float-strip { position:absolute; left:8px; bottom:calc(8px + var(--m-layout-bottom, 0px)); max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
 .m-float-strip > * { pointer-events:auto; }

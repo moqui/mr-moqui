@@ -346,6 +346,14 @@
         QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
+        // Entity Watch: on, the screens loaded from now on are watched
+        ENTITY_WATCH: (value) => {
+            const config = qvt.config || moqui.config || {};
+            config.entityWatch = value !== "false" && !!config.entityWatchOffered;
+            if (!moqui.watch) return;
+            if (!config.entityWatch) moqui.watch.stop();
+            else if (!moqui.watch.on && moqui.webrootVue) { moqui.watch.begin(config); moqui.watch.start(moqui.webrootVue); }
+        },
         // the whole app's screen security, on or off at once (plans/archive/Comms-Messaging.md §18.3 phase 21; WebrootChat.js)
         CHAT_SCREEN_SECURITY: (value) => { if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(value || "off"); }
     };
@@ -1233,8 +1241,9 @@
         set();
         vm.$nextTick(() => { load.mounting--; });
     };
-    // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go.
-    moqui.loadComponent = (urlInfo, callback, divId, load) => {
+    // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go. part: the component that
+    // shows it, which Entity Watch tells of changes (WebrootWatch.js) and which takes them by watchTake and watchReload.
+    moqui.loadComponent = (urlInfo, callback, divId, load, part) => {
         const jsExt = moqui.urlExtensions.js;
         const vueExt = moqui.urlExtensions.vue;
         const qvtExt = moqui.urlExtensions.qvt;
@@ -1269,6 +1278,8 @@
         const failed = err => {
             console.error(err); moqui.notifyMessages(null, err.message); callback(null);
         };
+        // what is given with no request shows no records of its own
+        if (part && moqui.watch) moqui.watch.clear(part);
         const entry = moqui.qvtBundled && moqui.qvtBundled[String(path).replace(/\.(qvue|qjs|qvt)$/, "")];
         if (entry && entry.libraries && entry.libraries.length) {
             moqui.loadClientLibraries(entry.libraries).then(() => give(moqui.bundledComponent(path)), failed);
@@ -1320,6 +1331,7 @@
         const controller = new root.AbortController();
         const hasBody = bodyParameters && !moqui.isEmptyObject(bodyParameters);
         const options = { signal: controller.signal, accept: "text/html,application/javascript,*/*", load };
+        if (part && moqui.watch) options.watch = moqui.watch.part(part, "screen");
         if (negotiate) options.headers = { "X-Moqui-Client-Modes": moqui.clientModesHeader };
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
@@ -1808,13 +1820,17 @@
             methods: {
                 loadPackage() {
                     const load = moqui.loadFor(this);
-                    moqui.request(key + "/actions", { params: parameters, load }).then((result) => { moqui.drawFor(load, this, () => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }); }, (err) => {
+                    const watch = moqui.watch ? moqui.watch.part(this, "package") : undefined;
+                    moqui.request(key + "/actions", { params: parameters, load, watch }).then((result) => { moqui.drawFor(load, this, () => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }); }, (err) => {
                         // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
                         moqui.handleLoadError(err);
                     });
-                }
+                },
+                // changes made elsewhere (WebrootWatch.js): the screen stays, and each m-form takes its new first values
+                watchTake(json) { moqui.watch.merging(); this.pkg = json; },
+                watchReload() { this.loadPackage(); }
             },
             render() {
                 const h = root.Vue.h;
@@ -1908,13 +1924,17 @@
                 const screen = this.mqScreen || { path: this.$root.currentPath, parameters: {} };
                 this.loading = true;
                 const params = Object.assign({}, screen.parameters, this.searchObj);
-                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this) }).then((result) => {
+                const watch = moqui.watch ? moqui.watch.part(this, "list") : undefined;
+                moqui.request(screen.path + "/actions/" + encodeURIComponent(this.name), { params, load: moqui.loadFor(this), watch }).then((result) => {
                     this.loading = false;
                     this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {};
                     // the rows of another page or order are new: an m-form copies its fields-initial once, so a row is not patched in place
                     this.generation++;
                 }, (err) => { this.loading = false; moqui.handleLoadError(err); });
             },
+            // changes made elsewhere (WebrootWatch.js): the page and order shown stay
+            watchTake(json) { this.pkg = json; this.generation++; },
+            watchReload() { this.fetchRows(); },
             screen() { return this.mqScreen || { path: this.$root.currentPath, parameters: {} }; },
             // The parameters of the current find: the screen's and the list's own, without the ones that only move through the pages.
             findParameters() {
@@ -2592,6 +2612,8 @@
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
+            // the page took changes made elsewhere while the dialog was open (Entity Watch)
+            if (moqui.watch && moqui.watch.reopens(this)) { this.reopened = true; this.isShown = true; return; }
             if (moqui.openDialogNow(this)) this.isShown = true;
         },
         beforeUnmount() {
@@ -2636,8 +2658,11 @@
                     if (comp !== this.curComponent) { moqui.drawFor(load, this, () => { this.curComponent = comp; }); return; }
                     this.curComponent = moqui.EmptyComponent;
                     this.$nextTick(() => moqui.drawFor(load, this, () => { this.curComponent = comp; }));
-                }, this.id, load);
+                }, this.id, load, this);
             },
+            // changes made elsewhere (WebrootWatch.js)
+            watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
+            watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again
             load(url, method) {
@@ -2652,12 +2677,17 @@
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.shownUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) {
+                    this.curComponent = moqui.EmptyComponent;
+                    this.shownUrl = "";
+                    if (moqui.watch) moqui.watch.clear(this);
+                    return;
+                }
                 const load = moqui.loadFor(this);
                 moqui.loadComponent(newUrl, (comp) => {
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
-                }, this.id, load);
+                }, this.id, load, this);
             }
         },
         created() { this.load_ = moqui.loadFor(this); },
@@ -2682,11 +2712,20 @@
         methods: {
             reload() { if (this.isShown) { this.isShown = false; this.$nextTick(() => { this.isShown = true; }); } },
             load(url) { this.curUrl = url; },
-            hide() { this.isShown = false; }
+            hide() { this.isShown = false; },
+            // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
+            watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
+            watchReload() { this.reload(); }
         },
         watch: {
             curUrl(newUrl) {
-                if (!newUrl || newUrl.length === 0) { this.curComponent = moqui.EmptyComponent; this.loadedUrl = ""; this.shownUrl = ""; return; }
+                if (!newUrl || newUrl.length === 0) {
+                    this.curComponent = moqui.EmptyComponent;
+                    this.loadedUrl = "";
+                    this.shownUrl = "";
+                    if (moqui.watch) moqui.watch.clear(this);
+                    return;
+                }
                 // values of other fields on the page, by element id, are added to the URL
                 if (moqui.isPlainObject(this.dynamicParams)) {
                     const parts = [];
@@ -2703,7 +2742,7 @@
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
-                }, this.id, load);
+                }, this.id, load, this);
             },
             isShown(newShown) {
                 this.curUrl = newShown ? this.url : "";
@@ -3312,8 +3351,11 @@
                     Object.keys(this.fieldErrors).forEach((name) => {
                         if (this.fields[name] !== this.fieldErrorValues[name]) delete this.fieldErrors[name];
                     });
+                    if (moqui.watch) moqui.watch.fieldsSet(this);
                 }
-            }
+            },
+            // a server-static screen took changes made elsewhere (WebrootWatch.js); else its first values stay what they were
+            fieldsInitial(now) { if (moqui.watch) moqui.watch.merge(this, now); }
         },
         created() {
             if (this.validationErrorsInitial && this.validationErrorsInitial.length) moqui.placeFieldErrors(this, { validationErrors: this.validationErrorsInitial });
@@ -3327,6 +3369,8 @@
             // and what the user typed while the screen loaded again, as typed
             const typed = this.mKeepOpen && this.mKeepOpen.keptTyped;
             if (typed) Object.keys(typed).forEach((name) => { if (name in this.fields) this.fields[name] = typed[name]; });
+            // what was typed in the form this one takes the place of
+            if (moqui.watch) moqui.watch.carry(this);
         },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
@@ -3386,6 +3430,7 @@
                 }
                 const formData = Object.keys(this.fields).length ? new root.FormData() : new root.FormData(formEl);
                 Object.keys(this.fields).forEach((key) => appendFormValue(formData, key, this.fields[key], true));
+                const sent = Object.assign({}, this.fields);
                 const remove = [];
                 Array.from(formData.entries()).forEach(([fieldName, fieldValue]) => {
                     // an unfilled mask (underscores) is empty
@@ -3408,7 +3453,7 @@
                 let arrived = false;
                 const method = this.method.toUpperCase();
                 let target = this.$root.appRootPath + this.action;
-                const init = { method, credentials: "same-origin", headers: { Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken } };
+                const init = { method, credentials: "same-origin", headers: Object.assign({ Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken }, moqui.tabHeaders()) };
                 if (method === "GET") {
                     // the session's token goes in the header alone: an address is kept in logs and the history
                     formData.delete("moquiSessionToken");
@@ -3443,7 +3488,7 @@
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
                         if (acknowledgeDraft) acknowledgeDraft(answer);
-                        this.handleResponse(answer);
+                        this.handleResponse(answer, sent);
                     });
                 }).catch((err) => {
                     if (!arrived) root_.loading--;
@@ -3464,7 +3509,8 @@
                 moqui.handleLoadError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
                 if (this.mWizard) this.mWizard.stepRefused(this);
             },
-            handleResponse(resp) {
+            // sent: the values the form was submitted with
+            handleResponse(resp, sent) {
                 let rest = null;
                 // the step form of a wizard: the wizard goes where the answer says (docs/ui/Qvt-Client.md, Wizard and stack panels)
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
@@ -3483,6 +3529,7 @@
                 else if (this.mSubmitHide && !keep && !moqui.responseHasErrors(resp)) hidden = this.mSubmitHide.hide();
                 if (this.submitReloadId && this.submitReloadId.length > 0) this.$root.reloadContainer(this.submitReloadId);
                 if (keep) keepOpen.submitted(keep, this, !(this.submitReloadId && this.submitReloadId.length > 0));
+                else if (sent && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.saved(this, sent);
                 const showMessages = () => {
                     const notified = rest && moqui.notifyMessages(rest.messageInfos, rest.errors, rest.validationErrors);
                     if (this.submitMessage && this.submitMessage.length) {
@@ -3501,6 +3548,8 @@
         mounted() {
             if (this.mWizard) this.mWizard.addForm(this);
             const el = this.$refs.qForm.$el;
+            // from now on it is the user who changes the fields, and not a control as it is drawn (WebrootWatch.js)
+            if (moqui.watch) ["pointerdown", "keydown", "input"].forEach((name) => el.addEventListener(name, () => moqui.watch.touch(this), true));
             // the focus-field is the dialog's default focus (m-dialog.focusFirst) and takes the cursor as formFocus says
             const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
             if (target) {
@@ -3541,6 +3590,7 @@
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, focusField: String, noValidate: Boolean, bodyParameterNames: Array, target: String },
         data() { return { fields: Object.assign({}, this.fieldsInitial), fieldsOriginal: Object.assign({}, this.fieldsInitial), buttonClicked: null }; },
         provide() { return { mForm: this }; },
+        created() { if (moqui.watch) moqui.watch.carry(this); },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
                 '<fieldset :disabled="disable" style="border:0;padding:0;margin:0;min-width:0"><slot :clearForm="clearForm" :fields="fields" :hasFieldsChanged="hasFieldsChanged" :fieldChanged="fieldChanged"></slot></fieldset></q-form>',
@@ -6194,6 +6244,8 @@
     const coeditColors = ["#1e88e5", "#e53935", "#43a047", "#8e24aa", "#fb8c00", "#00897b", "#d81b60", "#3949ab", "#6d4c41",
         "#00acc1", "#7cb342", "#f4511e"];
     moqui.coedit = {
+        // the documents open for editing together in this page, by key: how many editors of each
+        open: new Map(),
         toBase64(bytes) {
             if (typeof root.btoa !== "function") return Buffer.from(bytes).toString("base64");
             let binary = "";
@@ -6329,6 +6381,7 @@
             };
         }
         start() {
+            moqui.coedit.open.set(this.docKey, (moqui.coedit.open.get(this.docKey) || 0) + 1);
             this.listenerOff = this.client.registerListener("collab:" + this.docKey, this.onMessage);
             this.stateOff = this.client.onState((state) => { if (state === "open") this.join(); else this.closed(); });
             this.doc.on("update", this.onDocUpdate);
@@ -6517,6 +6570,8 @@
             if (this.destroyed) return;
             if (this.queue.length) { clearTimeout(this.batchTimer); this.flush(); }
             this.destroyed = true;
+            const editors = (moqui.coedit.open.get(this.docKey) || 1) - 1;
+            if (editors) moqui.coedit.open.set(this.docKey, editors); else moqui.coedit.open.delete(this.docKey);
             clearTimeout(this.joinTimer);
             clearTimeout(this.awarenessTimer);
             this.dropQueue();
@@ -6722,6 +6777,7 @@
                 this.searchUsed = searchNow;
                 if (!newPath || newPath.length === 0) {
                     this.activeComponent = moqui.EmptyComponent;
+                    if (moqui.watch) moqui.watch.clear(this);
                     return true;
                 }
                 const fullPath = rootVm_.basePath + "/" + curPathList.slice(0, pathIndex + 1).join("/");
@@ -6755,10 +6811,17 @@
                     this.load_ = load;
                     moqui.drawFor(load, this, () => { this.activeComponent = comp; this.useKey++; });
                     rootVm_.loading--;
-                }, undefined, load);
+                }, undefined, load, this);
                 if (!given) rootVm_.currentLoadRequest = request;
                 return true;
-            }
+            },
+            // changes made elsewhere (WebrootWatch.js): the levels below register and load again
+            watchTake(answer) {
+                this.$root.activeSubscreens.splice(this.pathIndex + 1);
+                this.activeComponent = moqui.mergedFragmentComponent(answer.text);
+                this.useKey++;
+            },
+            watchReload() { this.$root.reloadTarget = true; this.$root.reloadSubscreens(); }
         },
         created() { this.load_ = null; },
         mounted() { this.$root.addSubscreen(this); }
@@ -11909,6 +11972,9 @@
                             '<template v-if="allowed(\'THEME_LINE_HEIGHT\')"><q-toggle dense :label="labels.lineRelaxed" :model-value="value(\'THEME_LINE_HEIGHT\') === \'relaxed\'" @update:model-value="set(\'THEME_LINE_HEIGHT\', $event ? \'relaxed\' : \'\')"></q-toggle><br></template>' +
                             '<q-toggle v-if="allowed(\'THEME_LINKS_UNDERLINE\')" dense :label="labels.linksUnderline" :model-value="value(\'THEME_LINKS_UNDERLINE\') === \'true\'" @update:model-value="set(\'THEME_LINKS_UNDERLINE\', $event ? \'true\' : \'\')"></q-toggle></div>' +
                     '</div>' +
+                    '<div v-if="watchOffered"><div class="text-subtitle2 q-mb-xs">{{labels.watch}}</div>' +
+                        '<q-toggle dense :label="labels.watchTell" :model-value="watching" @update:model-value="setWatching" data-watch="preference"></q-toggle>' +
+                        '<div class="text-caption m-muted q-mt-xs">{{labels.watchHint}}</div></div>' +
                     // the terminal client's keys (docs/ui/TUI.md, Keys): TUI_KEYS, which the TUI palette's Keys row sets too
                     '<div v-if="allowed(\'TUI_KEYS\')" id="m-appearance-terminal-keys"><div class="text-subtitle2 q-mb-xs">{{labels.terminalKeys}}</div>' +
                         '<q-btn-toggle :model-value="terminalKeys" @update:model-value="setTerminalKeys" dense no-caps unelevated toggle-color="primary" ' +
@@ -11925,6 +11991,9 @@
             fonts() { return this.appearance.fonts; },
             schemeId() { this.version; const scheme = moqui.appearanceScheme(); return (scheme && scheme.id) || (this.schemes[0] && this.schemes[0].id) || ""; },
             darkMode() { this.version; return this.$q.dark.mode; },
+            // Entity Watch (ENTITY_WATCH), where the server has it on
+            watchOffered() { return !!(moqui.watch && (qvt.config || moqui.config || {}).entityWatchOffered); },
+            watching() { this.version; return (qvt.config || moqui.config || {}).entityWatch !== false; },
             density() { this.version; const config = qvt.config || moqui.config || {}; return config.density === "compact" ? "compact" : "comfortable"; },
             // the light and dark accent colors the policy allows
             accentRoles() {
@@ -11978,6 +12047,7 @@
                 this.version++;
             },
             setDensity(value) { this.set("SHELL_DENSITY", value); },
+            setWatching(on) { this.set("ENTITY_WATCH", on ? "true" : "false"); },
             setTerminalKeys(value) {
                 this.$root.setPreference("TUI_KEYS", value);
                 if (this.$root.shellData) this.$root.shellData.tui = Object.assign({}, this.$root.shellData.tui, { keyScheme: value });
@@ -12225,6 +12295,8 @@
         // the layout, below the dialogs, menus and notices; what floats is its owner's content, moved into a window's
         // body
         "<m-float-layer v-if=\"floatsOn\"></m-float-layer>\n" +
+        // what others changed of what the page shows (WebrootWatch.js)
+        "<m-watch-layer v-if=\"watchOn\"></m-watch-layer>\n" +
         // the screens in windows (WebrootFloats.js m-float-screens, Terminal-Fancy2 §4.8): each in its window's body
         "<m-float-screens v-if=\"floatsOn\"></m-float-screens>\n" +
         // the copy a terminal's program made that the browser refused, to copy by hand (WebrootTerminal.js)
@@ -12284,7 +12356,8 @@
         density: "Density", densityComfortable: "Comfortable", densityCompact: "Compact", motion: "Motion", motionAuto: "Follow the system",
         motionReduce: "Reduce", motionFull: "Full", readability: "Readability", lineRelaxed: "Relaxed line spacing", linksUnderline: "Underline links",
         corners: "Corners", cornersDefault: "Rounded", cornersSquare: "Square", cornersRound: "More rounded", resetDefaults: "Reset to defaults", done: "Done",
-        terminalKeys: "Terminal keys", keysModern: "Modern", keysClassic: "Classic (green screen)", terminalKeysHint: "For the terminal client: moqui tui, and over SSH" };
+        terminalKeys: "Terminal keys", keysModern: "Modern", keysClassic: "Classic (green screen)", terminalKeysHint: "For the terminal client: moqui tui, and over SSH",
+        watch: "Changes by others", watchTell: "Tell me when what I have open is changed", watchHint: "Off, others do not see what you have open either" };
 
     const rootOptions = (config) => ({
         data() {
@@ -13484,6 +13557,7 @@
             callsOn() { return !!(moqui.call && this.userId && moqui.config && moqui.config.calls); },
             // floats (WebrootFloats.js): the layer, on any page that loads the store
             floatsOn() { return !!moqui.floats; },
+            watchOn() { return !!(moqui.watch && moqui.watch.state.on); },
             terminalOn() { return !!(moqui.terminal && this.userId); },
             // an Assist canvas covers the page (the page under it stays mounted)
             assistCanvasShown() { return !!(this.assistOn && moqui.assist.canvasShown && moqui.assist.canvasShown()); },
@@ -13570,6 +13644,8 @@
                 this.notificationClient = new moqui.NotificationClient(wsScheme + this.appHost + this.appRootPath + config.notificationEndpoint);
                 // a request to verify this browser's device reaches it before Chat opens its store (WebrootCrypto.js)
                 if (moqui.crypto && moqui.crypto.listenForWakes) moqui.crypto.listenForWakes();
+                // before the first request, which says the tab it is of
+                if (moqui.watch) moqui.watch.begin(config);
             }
             // the session token is shared between the tabs and windows of the site
             if (root.BroadcastChannel) {
@@ -13612,6 +13688,7 @@
                     if (opened) this.loadShellIndicators();
                     opened = true;
                 });
+                if (moqui.watch) moqui.watch.start(this);
             }
             // the chat store: presence, status, heartbeat, the chat pushes (WebrootChat.js)
             if (moqui.chat) moqui.chat.start(this);

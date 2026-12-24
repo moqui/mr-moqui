@@ -50,6 +50,7 @@ inline script and no inline event handler, and the settings are a data block:
 | `appearance` | what `org.moqui.ui.ShellServices.get#Appearance` builds (see Appearance): the theme's color schemes (`{id, description, light, dark, custom, version, fonts}`), the fonts (`{id, description, kind, family, stylesheet}`), the themes the user may choose (`themes`, `{id, description}`; see Themes), `screenThemeId` (the theme shown), `defaultSchemeId`, `schemeId` (the scheme shown), `policy`, the user's `THEME_*` values the policy allows, `keys`, `tokens` and the style sheets the page links (`links`) |
 | `density`, `startApp` | `SHELL_DENSITY` (`comfortable` or `compact`) and `SHELL_START_APP`, the app the user may open that `/qapps` with no path opens (empty for the app list) |
 | `notificationEndpoint` | the path of the notification WebSocket, from `webapp_notification_endpoint`. Empty means no socket is opened. |
+| `entityWatchOffered`, `entityWatch` | whether the server watches records (`entity-watch@enabled`), and whether the user has it on (the preference `ENTITY_WATCH` is not `false`); see [Changes made elsewhere](#changes-made-elsewhere) |
 | `navPlugins`, `accountPlugins` | theme values `STRT_HEADER_NAVBAR_COMP` and `STRT_HEADER_ACCOUNT_COMP`: URLs of components for the header |
 | `assist` | whether Assist is on for the user (the `llm` feature built and enabled, and `AgentUse`); without it the drawer makes no request |
 | `qvt` | `{build, handles}`: the Vue build this page loaded (`compiler`, or `runtime` with `moqui_conf__webapp_list__webapp__WEBROOT__qvt_static_only=true`) and the `X-Moqui-Qvt` responses it handles (`merged-fragment`, `static-template`, and `bundled-qvue`: a `.qvue` loaded compiled, below) |
@@ -872,6 +873,7 @@ user's tokens change, so a switch between two schemes of one mode recolors it.
 | `TUI_KEYS` | `modern`, `classic` | not in the browser: the terminal client's key scheme ([TUI](TUI.md#keys)). **Terminal keys** shows it from the shell data's `tui.keyScheme` (the user's, else the theme's `STRT_TUI_KEY_SCHEME`, else Modern); a theme's `lockedKeys` may name it. Reset to defaults leaves it |
 | `THEME_RADIUS` | `square`, `round` | the body class `m-radius-square` or `m-radius-round` |
 | `SHELL_DENSITY` | `comfortable`, `compact` | see Preferences |
+| `ENTITY_WATCH` | `true`, `false` | whether the user is told of [changes made elsewhere](#changes-made-elsewhere); off takes effect at once, on when the page is loaded again |
 
 **Tokens.** `../css/WebrootVue.qvt.css` starts with them. The fonts, sizes and line height are on `:root`. The colors are on the
 body for light (`body:not(.body--dark)`) and dark (`body.body--dark`):
@@ -1550,12 +1552,44 @@ unmounted() { if (this.stopListening) this.stopListening(); },
 | `unregisterListener(topic, callback)` | Removes that listener (the same function; none is the alert display): true when it was there. With the topic's last listener gone the socket sends `unsubscribe:<topic>`, and a reconnect no longer asks for it |
 | `disableDisplay()`, `enableDisplay()` | Alerts off and on (do not disturb); the listeners still get every message |
 | `onState(fn)` | `fn(state, client)` as the socket opens (`"open"`) and closes (`"closed"`); returns a function that removes it. The chat store sends what waited and reads what it missed on `"open"`. `isOpen()` says whether it is open now |
+| `wake()` | Opens a socket that is closed or gave up, at once and with its six tries again |
 | `send(message)` | The object as a JSON text frame: true when it went now, false when it waits for the next open (the last 200 wait, and go after that open's subscribe). Without a socket it opens one. `m-coedit` sends its frames this way |
 
 A closed socket tries again after 30 seconds, six times; the browser coming back online (the window's `online` event) reopens it at once,
 with its six tries again.
 
 A listener may unregister itself, or another, while it is called: the other listeners of that message still get it.
+
+## Changes made elsewhere
+
+`moqui.watch` (`WebrootWatch.js`) tells the user when a record the page shows was changed elsewhere, and puts the change in
+without losing what they typed. What the user sees and how the server knows is in [Entity-Watch](../logic/Entity-Watch.md).
+Screens drawn by the macros need nothing: each level of the screen, `m-dynamic-container`, `m-dynamic-dialog` and list of a
+server-static screen is a part of the page the server knows the records of.
+
+A `.qvue` that loads its own data asks to be told, in `created()`:
+
+```js
+created() {
+    // what the screen loads by GET (moqui.request) from below its own path is watched
+    if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, ({ paths }) => {
+        if (paths.some((path) => path.endsWith("/orders"))) this.loadOrders();
+    });
+},
+```
+
+The callback runs when the user applies the changes, with the paths whose answers are others now. It loads them again and
+keeps what the user is writing. A screen that asks nothing is left alone, as one with live updates of its own (Chat) should be.
+
+- The class `m-volatile` (`style="m-volatile"` in screen XML), or the attribute `data-volatile`, on an element leaves it out
+  when two answers are compared: a text that is another each time and says nothing changed, such as a count of what the
+  server does now. "As of 7:04" and "5 min ago", the range of a report that ends now, and the values of fields no control
+  shows need no mark.
+- A page with an `m-page-refresh` reads itself again, so it is not told.
+- `moqui.tabHeaders()` gives the header that names the tab, for a `fetch` that does not go through `moqui.request`. Without
+  it a save made there is told to its own tab as one made elsewhere. Send it to the page's own server alone.
+- `m-watch-layer` in the shell's root draws the chips, the question about fields both changed and, where nothing floats (a
+  phone), the notice as a bar; `m-watch-notice` is the notice in its floating window.
 
 ## Declared actions and panels
 

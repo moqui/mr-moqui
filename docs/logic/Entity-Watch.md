@@ -16,6 +16,28 @@ The design and what is still to come are in [plans/Entity-Watch.md](../../plans/
 The registry holds a 64-bit hash of the entity's name and the key values, not the values: about 48 bytes for each record
 of each tab. With no tab open a write costs one atomic load.
 
+### What the user sees
+
+In the `/qapps` client a change that alters what a page shows opens a small window that can be moved and never takes the
+keys: who changed it (someone else, the user in another tab, or neither), with **Apply** and **Later**. A change that only
+alters rows of a list, and one left for later, is a chip at the bottom. A change that alters nothing the user can see says
+nothing; the stamps the forms send are renewed without a word.
+
+Apply shows the page as it is now and keeps what was typed:
+
+- A field only the user changed keeps the typed value, one only the others changed gets theirs.
+- A field both changed is asked about: mine, theirs or another text. Closing the question keeps what was typed.
+- What was typed in a row of a list goes with the row's record, wherever the row is now. When the record is gone the text
+  is shown, to be copied.
+- Text that Apply cannot keep (outside the forms, or in a row that cannot be told from another) is named first, and is
+  given up only with **Apply anyway**.
+- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
+
+A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
+what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
+default may set too): their tabs are then not watched. How a screen of its own data takes changes is in
+[Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere).
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds

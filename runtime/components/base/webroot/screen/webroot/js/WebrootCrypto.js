@@ -131,7 +131,7 @@
 
     /** A JSON post to a /ChatKeys transition; rejects with {reasonCode, errors} on a refusal. */
     function call(name, body, method) {
-        const headers = { Accept: "application/json" };
+        const headers = Object.assign({ Accept: "application/json" }, moqui.tabHeaders && moqui.tabHeaders());
         const init = { method: method || "POST", headers, credentials: "same-origin" };
         if (init.method !== "GET") {
             headers["Content-Type"] = "application/json";

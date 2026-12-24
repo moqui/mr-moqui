@@ -86,7 +86,7 @@ counts as changed; a frame opened before any tab was open reports its entities a
 
 - **Check:** the tab repeats the scope's GET and compares. It is marked as a check: it runs in the firm read fence Assist's requests use (`screen/mod.rs:500`), reads one-time session values without
   taking them, reads the primary database, and does not count at the tarpit but has a limit per user of its own. A render that took a one-time value (recovery codes) is never checked or applied.
-- **Compare** leaves out hidden field values (stamps, random operation keys) and elements marked volatile. The "5 min ago" texts move to a client widget, with a lint for new ones.
+- **Compare** leaves out hidden field values (stamps, random operation keys) and elements marked volatile. Texts of how long ago something was are left out by their words, in the viewer's language too, so no lint is needed.
 - **Load:** one check at a time per tab, spread by the number of tabs told, slowing to 5, 15 and 60 seconds per scope while changes go on, only while visible and in use.
 - **Notice:** a `WebrootFloats.js` window updated in place (never `open` or `focus` again), a bottom banner where `canFloat()` is false, a strip inside a dialog. `role="status"`.
 - **Apply** uses the checked answer and merges in `m-form.created()`:
@@ -94,7 +94,8 @@ counts as changed; a frame opened before any tab was open reports its entities a
   - Untouched and hidden fields take the new value. Both changed: a dialog with mine, theirs or edit.
   - Rows are matched by record key, never by position; a typed row that is gone is shown, not merged. List page, sort, focus and caret are kept.
   - While a dialog opened from the scope is up, the page's Apply waits for it. Typed text that cannot be carried (an open in-place editor, a chatter note) is named, and Apply waits.
-- `.qvue` screens may define `entityChanged()`; Knowledge, Notes and Chatter get one with P4.
+- A `.qvue` screen asks to be told with `moqui.watch.follow` (in place of an `entityChanged()` the shell would call); Knowledge, Notes and Chatter do.
+- Worked out in the client, with no change of the markup: which fields no control shows (none is bound to them), and a row's record (its values no control shows, without the stamps).
 - **Preference** `ENTITY_WATCH`: on by default, a switch in the Appearance dialog, settable per group. Off: no tab id, so no notices and not shown to others.
 
 ### 6. Who else is here
@@ -139,7 +140,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P1 Registry | `entity/watch/`, the conf element (default, `mr-moqui-conf.xsd`, `conf_schema.rs`, merge in `conf.rs`), the entity attribute, an opt-in `watch_scale` test (`moqui-entity`) | Done 2026-12-24 |
 | P2 Read and write hooks | `find.rs`, `query_rest.rs`, `cache.rs`, `value.rs`, `hooks.rs`, `render.rs`; the entity and service speed tests before and after | Done 2026-12-24 |
 | P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Done 2026-12-24 |
-| P4 Notices | `WebrootWatch.js`, scopes, check, notice, merge, conflict dialog, preference, the volatile texts and lint | Open |
+| P4 Notices | `WebrootWatch.js`: parts, check, notice, merge, conflict dialog, preference; what is another at each load is left out of the comparison | Done 2026-12-24 |
 | P5 People | viewers, names and the hook in mr-mantle, `viewers` on `<context>`, chat | Open |
 | P6 Forms together | form keys (`ScreenQvt.js`, `ScreenQvtStatic.js`, `statics.rs`), the room, the client, the declared forms | Open |
 | P7 Documents and text areas | Knowledge, `m-coeditors`, `Y.Text` in text areas | Open |
@@ -165,6 +166,9 @@ P2, `entity_speed` and `service_speed` before and after, release builds on the s
 - **Times:** with no tab open and with one, the rows differ by up to about 10% both ways, with no direction; two runs of the same program differ as much. The 2% of the target cannot be told apart on this machine.
 
 P3, over a real server and socket on one machine: a save elsewhere reaches the tab within the half second its news are joined for.
+
+P4, on the BOSS demo data with a debug build: 683 screens loaded twice, about a minute apart, with nothing changed. 675 compare as the same. The other 8 are 6 that show what did change (recent records,
+sessions, job times, logs) and 2 with the time in a form handled since.
 
 ## Verification
 

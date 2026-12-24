@@ -71,6 +71,7 @@ function build(ec, sri, options) {
     const forcedMode = ['light', 'dark', 'auto'].includes(policyMode) ? policyMode : ''
     const darkPref = forcedMode ? (forcedMode === 'dark' ? 'true' : forcedMode === 'auto' ? 'auto' : 'false')
             : lockedKeys.includes('QUASAR_DARK') ? null : ec.user.getPreference('QUASAR_DARK')
+    const watchOffered = !!ec.user.userId && ec.factory.getConfValue('entity-facade/entity-watch@enabled') === 'true'
     const density = (ec.user.userId && !lockedKeys.includes('SHELL_DENSITY') && ec.user.getPreference('SHELL_DENSITY')) === 'compact' ? 'compact' : 'comfortable'
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
@@ -80,6 +81,8 @@ function build(ec, sri, options) {
         darkMode: darkPref == 'auto' ? 'auto' : darkPref == 'true', leftOpen: ec.user.getPreference('QUASAR_LEFT_OPEN') == 'true',
         leftMini: ec.user.getPreference('QUASAR_LEFT_MINI') == 'true', leftWidth: Number(ec.user.getPreference('QUASAR_LEFT_WIDTH')) || 0,
         density: density, startApp: startApp,
+        // Entity Watch (js/WebrootWatch.js): whether this server has it on, and whether the user (or a group of theirs) left it on
+        entityWatchOffered: watchOffered, entityWatch: watchOffered && ec.user.getPreference('ENTITY_WATCH') !== 'false',
         notificationEndpoint: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) || '',
         // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket
         calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? { appRoot: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') } : null,
@@ -144,6 +147,8 @@ function build(ec, sri, options) {
             cornersSquare: ec.l10n.localize('Square'), cornersRound: ec.l10n.localize('More rounded'), resetDefaults: ec.l10n.localize('Reset to defaults'),
             done: ec.l10n.localize('Done'), terminalKeys: ec.l10n.localize('Terminal keys'), keysModern: ec.l10n.localize('Modern'),
             keysClassic: ec.l10n.localize('Classic (green screen)'), terminalKeysHint: ec.l10n.localize('For the terminal client: moqui tui, and over SSH'),
+            watch: ec.l10n.localize('Changes by others'), watchTell: ec.l10n.localize('Tell me when what I have open is changed'),
+            watchHint: ec.l10n.localize('Off, others do not see what you have open either'),
             // the account menu's Notifications on this device (js/WebrootPush.js)
             pushNotifications: ec.l10n.localize('Notifications on this device'), pushBlocked: ec.l10n.localize("Blocked in the browser's site settings"),
             pushBlockedHelp: ec.l10n.localize("Notifications are blocked for this site; allow them in the browser's site settings"),

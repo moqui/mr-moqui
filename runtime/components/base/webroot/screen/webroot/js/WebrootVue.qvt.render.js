@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-appearance-dialog": { hash: "f6f93a17", make: function (Vue) {
+        "m-appearance-dialog": { hash: "413e91cc", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass, createBlock: _createBlock, createTextVNode: _createTextVNode, withCtx: _withCtx, mergeProps: _mergeProps, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -257,9 +257,22 @@
                           ]))
                         : _createCommentVNode("", true)
                     ]),
+                    (_ctx.watchOffered)
+                      ? (_openBlock(), _createElementBlock("div", { key: 5 }, [
+                          _createElementVNode("div", { class: "text-subtitle2 q-mb-xs" }, _toDisplayString(_ctx.labels.watch), 1),
+                          _createVNode(_component_q_toggle, {
+                            dense: "",
+                            label: _ctx.labels.watchTell,
+                            "model-value": _ctx.watching,
+                            "onUpdate:modelValue": _ctx.setWatching,
+                            "data-watch": "preference"
+                          }, null, 8, ["label", "model-value", "onUpdate:modelValue"]),
+                          _createElementVNode("div", { class: "text-caption m-muted q-mt-xs" }, _toDisplayString(_ctx.labels.watchHint), 1)
+                        ]))
+                      : _createCommentVNode("", true),
                     (_ctx.allowed('TUI_KEYS'))
                       ? (_openBlock(), _createElementBlock("div", {
-                          key: 5,
+                          key: 6,
                           id: "m-appearance-terminal-keys"
                         }, [
                           _createElementVNode("div", { class: "text-subtitle2 q-mb-xs" }, _toDisplayString(_ctx.labels.terminalKeys), 1),
@@ -12964,7 +12977,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "33469fe5", make: function (Vue) {
+        "m-qapps-root": { hash: "92cbf5d9", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -13005,6 +13018,7 @@
               const _component_q_page_container = _resolveComponent("q-page-container")
               const _component_q_layout = _resolveComponent("q-layout")
               const _component_m_float_layer = _resolveComponent("m-float-layer")
+              const _component_m_watch_layer = _resolveComponent("m-watch-layer")
               const _component_m_float_screens = _resolveComponent("m-float-screens")
               const _component_m_terminal_copy = _resolveComponent("m-terminal-copy")
               const _component_m_terminal_floats = _resolveComponent("m-terminal-floats")
@@ -14154,14 +14168,17 @@
                 (_ctx.floatsOn)
                   ? (_openBlock(), _createBlock(_component_m_float_layer, { key: 0 }))
                   : _createCommentVNode("", true),
+                (_ctx.watchOn)
+                  ? (_openBlock(), _createBlock(_component_m_watch_layer, { key: 1 }))
+                  : _createCommentVNode("", true),
                 (_ctx.floatsOn)
-                  ? (_openBlock(), _createBlock(_component_m_float_screens, { key: 1 }))
+                  ? (_openBlock(), _createBlock(_component_m_float_screens, { key: 2 }))
                   : _createCommentVNode("", true),
                 (_ctx.terminalOn)
-                  ? (_openBlock(), _createBlock(_component_m_terminal_copy, { key: 2 }))
+                  ? (_openBlock(), _createBlock(_component_m_terminal_copy, { key: 3 }))
                   : _createCommentVNode("", true),
                 (_ctx.terminalOn && _ctx.floatsOn)
-                  ? (_openBlock(), _createBlock(_component_m_terminal_floats, { key: 3 }))
+                  ? (_openBlock(), _createBlock(_component_m_terminal_floats, { key: 4 }))
                   : _createCommentVNode("", true),
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.reLoginShow,
@@ -14265,7 +14282,7 @@
                 _createVNode(_component_m_shell_keys),
                 _createVNode(_component_m_appearance_dialog),
                 (_ctx.chatStatus)
-                  ? (_openBlock(), _createBlock(_component_m_user_status_dialog, { key: 4 }))
+                  ? (_openBlock(), _createBlock(_component_m_user_status_dialog, { key: 5 }))
                   : _createCommentVNode("", true)
               ], 64))
             }
@@ -18317,6 +18334,271 @@
                   ])
                 }), 128))
               ]))
+            }
+        } },
+        "m-watch-layer": { hash: "122ac435", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_m_watch_notice = _resolveComponent("m-watch-notice")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_radio = _resolveComponent("q-radio")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_m_dialog = _resolveComponent("m-dialog")
+
+              return (_openBlock(), _createElementBlock("div", { class: "m-watch-layer" }, [
+                (_openBlock(), _createBlock(_Teleport, {
+                  to: _ctx.target || 'body',
+                  disabled: !_ctx.target
+                }, [
+                  (_ctx.shown)
+                    ? (_openBlock(), _createBlock(_component_m_watch_notice, {
+                        key: 0,
+                        class: _normalizeClass({ 'm-watch-bar': !_ctx.target, 'm-watch-bar--over': _ctx.s.overDialog })
+                      }, null, 8, ["class"]))
+                    : _createCommentVNode("", true)
+                ], 8, ["to", "disabled"])),
+                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed))
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 0,
+                      class: "m-watch-chips",
+                      role: "status"
+                    }, [
+                      (_ctx.s.notice && _ctx.s.postponed)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 0,
+                            dense: "",
+                            rounded: "",
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            icon: "sym_o_sync",
+                            class: "q-px-sm",
+                            "data-watch": "again",
+                            label: _ctx.t('Page changed'),
+                            onClick: _ctx.again
+                          }, null, 8, ["label", "onClick"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.s.lists)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            dense: "",
+                            rounded: "",
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            icon: "refresh",
+                            class: "q-px-sm",
+                            "data-watch": "lists",
+                            label: _ctx.t('List changed: refresh'),
+                            onClick: _ctx.refresh
+                          }, null, 8, ["label", "onClick"]))
+                        : _createCommentVNode("", true)
+                    ]))
+                  : _createCommentVNode("", true),
+                _createVNode(_component_m_dialog, {
+                  modelValue: _ctx.s.conflictShow,
+                  "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),
+                  id: "m-watch-conflicts",
+                  title: _ctx.t('Changed by you and someone else'),
+                  width: "720",
+                  onOnHide: _ctx.closed
+                }, {
+                  default: _withCtx(() => [
+                    _createElementVNode("div", { class: "q-gutter-y-md" }, [
+                      (_ctx.s.conflicts.length > 1)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 0,
+                            class: "row q-gutter-x-sm"
+                          }, [
+                            _createVNode(_component_q_btn, {
+                              dense: "",
+                              flat: "",
+                              "no-caps": "",
+                              color: "primary",
+                              "data-watch": "all-mine",
+                              label: _ctx.t('All mine'),
+                              onClick: $event => (_ctx.choose('mine'))
+                            }, null, 8, ["label", "onClick"]),
+                            _createVNode(_component_q_btn, {
+                              dense: "",
+                              flat: "",
+                              "no-caps": "",
+                              color: "primary",
+                              "data-watch": "all-theirs",
+                              label: _ctx.t('All theirs'),
+                              onClick: $event => (_ctx.choose('theirs'))
+                            }, null, 8, ["label", "onClick"])
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.conflicts, (item) => {
+                        return (_openBlock(), _createElementBlock("div", {
+                          key: item.name,
+                          role: "radiogroup",
+                          "aria-label": item.label,
+                          class: "m-watch-conflict",
+                          "data-conflict": item.name
+                        }, [
+                          _createElementVNode("div", {
+                            class: "text-weight-medium",
+                            textContent: _toDisplayString(item.label)
+                          }, null, 8, ["textContent"]),
+                          _createElementVNode("div", null, [
+                            _createVNode(_component_q_radio, {
+                              dense: "",
+                              modelValue: item.choice,
+                              "onUpdate:modelValue": $event => ((item.choice) = $event),
+                              val: "mine",
+                              label: _ctx.t('Mine') + ': ' + (item.mineText || _ctx.t('(empty)'))
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                          ]),
+                          _createElementVNode("div", null, [
+                            _createVNode(_component_q_radio, {
+                              dense: "",
+                              modelValue: item.choice,
+                              "onUpdate:modelValue": $event => ((item.choice) = $event),
+                              val: "theirs",
+                              label: _ctx.t('Theirs') + ': ' + (item.theirsText || _ctx.t('(empty)'))
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                          ]),
+                          (item.text)
+                            ? (_openBlock(), _createElementBlock("div", { key: 0 }, [
+                                _createVNode(_component_q_radio, {
+                                  dense: "",
+                                  modelValue: item.choice,
+                                  "onUpdate:modelValue": $event => ((item.choice) = $event),
+                                  val: "edit",
+                                  label: _ctx.t('Edit')
+                                }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                (item.choice === 'edit')
+                                  ? (_openBlock(), _createBlock(_component_q_input, {
+                                      key: 0,
+                                      modelValue: item.edited,
+                                      "onUpdate:modelValue": $event => ((item.edited) = $event),
+                                      type: "textarea",
+                                      autogrow: "",
+                                      dense: "",
+                                      outlined: "",
+                                      "aria-label": item.label
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "aria-label"]))
+                                  : _createCommentVNode("", true)
+                              ]))
+                            : _createCommentVNode("", true)
+                        ], 8, ["aria-label", "data-conflict"]))
+                      }), 128)),
+                      (_ctx.s.lost.length)
+                        ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
+                            _createElementVNode("div", {
+                              textContent: _toDisplayString(_ctx.t('What you typed here is no longer on the page. Copy what you need:'))
+                            }, null, 8, ["textContent"]),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.lost, (item, index) => {
+                              return (_openBlock(), _createElementBlock("div", {
+                                key: index,
+                                class: "m-watch-text"
+                              }, [
+                                _createElementVNode("span", { class: "text-weight-medium" }, _toDisplayString(item.label) + ":", 1),
+                                _createTextVNode(" " + _toDisplayString(item.text), 1)
+                              ]))
+                            }), 128))
+                          ]))
+                        : _createCommentVNode("", true),
+                      _createElementVNode("div", { class: "row justify-end" }, [
+                        _createVNode(_component_q_btn, {
+                          unelevated: "",
+                          "no-caps": "",
+                          color: "primary",
+                          "data-watch": "resolve",
+                          disable: !_ctx.decided,
+                          label: _ctx.s.conflicts.length ? _ctx.t('Use these') : _ctx.t('Close'),
+                          onClick: _ctx.resolve
+                        }, null, 8, ["disable", "label", "onClick"])
+                      ])
+                    ])
+                  ]),
+                  _: 1
+                }, 8, ["modelValue", "onUpdate:modelValue", "title", "onOnHide"])
+              ]))
+            }
+        } },
+        "m-watch-notice": { hash: "572db23", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_ctx.s.notice)
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: "m-watch-notice",
+                    role: "status"
+                  }, [
+                    _createElementVNode("div", {
+                      textContent: _toDisplayString(_ctx.who)
+                    }, null, 8, ["textContent"]),
+                    (_ctx.s.notice.typed && !_ctx.s.notice.blocked && !_ctx.s.notice.reload)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 0,
+                          class: "text-caption m-muted",
+                          textContent: _toDisplayString(_ctx.t('What you typed stays. You are asked about a field you both changed.'))
+                        }, null, 8, ["textContent"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.s.notice.reload)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 1,
+                          class: "text-caption m-muted",
+                          textContent: _toDisplayString(_ctx.t('This page has to be loaded again to show it.'))
+                        }, null, 8, ["textContent"]))
+                      : _createCommentVNode("", true),
+                    (_ctx.s.notice.blocked)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 2,
+                          class: "m-watch-blocked"
+                        }, [
+                          _createElementVNode("div", {
+                            textContent: _toDisplayString(_ctx.t('This would be lost. Finish or clear it first:'))
+                          }, null, 8, ["textContent"]),
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.notice.blocked, (text, index) => {
+                            return (_openBlock(), _createElementBlock("div", {
+                              key: index,
+                              class: "m-watch-text ellipsis",
+                              textContent: _toDisplayString(text)
+                            }, null, 8, ["textContent"]))
+                          }), 128))
+                        ]))
+                      : _createCommentVNode("", true),
+                    _createElementVNode("div", { class: "row items-center q-gutter-x-sm m-watch-buttons" }, [
+                      (!_ctx.s.notice.blocked)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 0,
+                            dense: "",
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            "data-watch": "apply",
+                            label: _ctx.s.notice.reload ? _ctx.t('Reload') : _ctx.t('Apply'),
+                            onClick: $event => (_ctx.apply())
+                          }, null, 8, ["label", "onClick"]))
+                        : (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 1,
+                            dense: "",
+                            flat: "",
+                            "no-caps": "",
+                            color: "negative",
+                            "data-watch": "anyway",
+                            label: _ctx.t('Apply anyway'),
+                            onClick: $event => (_ctx.apply({ anyway: true }))
+                          }, null, 8, ["label", "onClick"])),
+                      _createVNode(_component_q_btn, {
+                        dense: "",
+                        flat: "",
+                        "no-caps": "",
+                        "data-watch": "later",
+                        label: _ctx.t('Later'),
+                        onClick: _ctx.later
+                      }, null, 8, ["label", "onClick"])
+                    ])
+                  ]))
+                : _createCommentVNode("", true)
             }
         } }
     });
