@@ -1819,7 +1819,7 @@
 
         const selectedRowCard = (cfg) => {
             if (!cfg.rowSelection) return;
-            w('<q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<q-card flat><q-card-section class="row q-pa-sm">');
             cfg.rowSelection.actions.forEach((action) => {
                 if (action.dialog) {
                     const d = action.dialog;

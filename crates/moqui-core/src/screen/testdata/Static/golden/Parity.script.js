@@ -585,10 +585,7 @@ return function render(_ctx, _cache) {
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {
           default: _withCtx(() => [
-            _createVNode(_component_q_card_section, {
-              horizontal: "",
-              class: "q-pa-sm"
-            }, {
+            _createVNode(_component_q_card_section, { class: "row q-pa-sm" }, {
               default: _withCtx(() => [
                 _createElementVNode("span", { class: "q-my-md" }, [
                   _createElementVNode("div", { class: "q-ma-sm" }, [
