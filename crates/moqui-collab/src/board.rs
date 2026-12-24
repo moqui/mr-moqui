@@ -2,10 +2,12 @@
 //! use distinct map keys so that Excalidraw's version order survives Yjs map conflict resolution.
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
+use yrs::types::EntryChange;
 use yrs::updates::decoder::Decode;
-use yrs::{Any, Doc, Map, Out, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, Doc, Map, Observable, Out, ReadTxn, StateVector, Transact, Update};
 
 pub(crate) fn limit(selector: &str, default: usize) -> usize {
     moqui_core::context::conf_env::setting(selector)
@@ -126,9 +128,7 @@ fn any(value: &Value) -> Any {
         Value::String(s) => Any::from(s.as_str()),
         Value::Number(n) => Any::from(n.as_f64().unwrap_or_default()),
         Value::Array(items) => Any::Array(items.iter().map(any).collect()),
-        Value::Object(obj) => Any::Map(std::sync::Arc::new(
-            obj.iter().map(|(k, v)| (k.clone(), any(v))).collect(),
-        )),
+        Value::Object(obj) => Any::Map(Arc::new(obj.iter().map(|(k, v)| (k.clone(), any(v))).collect())),
     }
 }
 
@@ -161,28 +161,30 @@ pub(crate) fn validate_update(doc: &Doc, shadow: &mut Option<Doc>, bytes: &[u8])
     });
     let result = (|| {
         let update = Update::decode_v1(bytes).map_err(|e| super::Refusal::new(400, e.to_string()))?;
-        candidate
-            .transact_mut()
-            .apply_update(update)
-            .map_err(|e| super::Refusal::new(400, e.to_string()))?;
-        let tx = candidate.transact();
-        // the revisions this update adds: each revision has a key of its own, so they are the keys the board lacks
-        let known = doc.transact();
-        if let Some(after) = tx.get_map("elements") {
-            let before = known.get_map("elements");
-            for (key, value) in after.iter(&tx) {
-                if before.as_ref().is_some_and(|before| before.contains_key(&known, key)) {
-                    continue;
-                }
-                let element = match value {
-                    Out::Any(ref value) => serde_json::to_value(value).unwrap_or_default(),
-                    _ => Value::Null,
-                };
-                if !allowed_element(&element) || !element["version"].is_number() {
-                    return Err(super::Refusal::new(422, "board elements must be drawing elements"));
-                }
+        // the revisions this update adds, each under a key of its own, and any it gives another value
+        let revisions = candidate.get_or_insert_map("elements");
+        let changed = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&changed);
+        revisions.observe("board validation", move |tx, event| {
+            let values = event.keys(tx).values().filter_map(|change| match change {
+                EntryChange::Inserted(value) | EntryChange::Updated(_, value) => Some(value.clone()),
+                EntryChange::Removed(_) => None,
+            });
+            seen.lock().unwrap_or_else(PoisonError::into_inner).extend(values);
+        });
+        let applied = candidate.transact_mut().apply_update(update);
+        revisions.unobserve("board validation");
+        applied.map_err(|e| super::Refusal::new(400, e.to_string()))?;
+        for value in changed.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
+            let element = match value {
+                Out::Any(ref value) => serde_json::to_value(value).unwrap_or_default(),
+                _ => Value::Null,
+            };
+            if !allowed_element(&element) || !element["version"].is_number() {
+                return Err(super::Refusal::new(422, "board elements must be drawing elements"));
             }
         }
+        let tx = candidate.transact();
         if let Some(app) = tx.get_map("app") {
             if app.keys(&tx).any(|key| !board_setting(key)) {
                 return Err(super::Refusal::new(
@@ -665,6 +667,38 @@ mod tests {
                 .insert(&mut d.transact_mut(), "gridModeEnabled", true);
         };
         assert!(edit(&grid).is_ok());
+    }
+
+    /// A revision may be given another value under the key it has, when that is a drawing element too; the board's other
+    /// elements stay as they are.
+    #[test]
+    fn a_changed_revision_of_a_drawing_element_is_taken() {
+        let doc = Doc::new();
+        let scene = json!({"type":"excalidraw","elements":[
+            {"id":"title","type":"text","text":"Draft","index":"a0","version":1},
+            {"id":"box","type":"rectangle","index":"a1","version":1}
+        ]});
+        seed(&doc, &scene.to_string()).unwrap();
+        let other = Doc::new();
+        let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+        other
+            .transact_mut()
+            .apply_update(Update::decode_v1(&state).unwrap())
+            .unwrap();
+        let before = other.transact().state_vector();
+        let title = json!({"id":"title","type":"text","text":"Final","index":"a0","version":1});
+        other.get_or_insert_map("elements").insert(
+            &mut other.transact_mut(),
+            json!(["title", 1, 0]).to_string(),
+            any(&title),
+        );
+        let update = other.transact().encode_state_as_update_v1(&before);
+        validate_update(&doc, &mut None, &update).unwrap();
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
+        assert_eq!(search_text(&doc), "Final");
+        assert_eq!(elements(&doc.transact()).len(), 2);
     }
 
     /// A saved scene keeps only the images its elements show, and tombstones for 30 days; an image entry left in the
