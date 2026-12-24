@@ -19,6 +19,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_db::model::GenericUse;
 use moqui_lib::object::Value;
 
 /// `UserAccount` fields that are password material. Left out of REST JSON and not taken on generic entity writes.
@@ -35,7 +36,8 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
 /// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
 /// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
-/// §3.6). No generic write takes them,
+/// §3.6), and the party an application puts the account on (Mantle's `partyId`), whose organizations decide the records
+/// the user works with. No generic write takes them,
 /// a Service REST entity resource's included, an ADMIN's too: `update#UserAccount` changes them, with its rules.
 pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "disabled",
@@ -55,6 +57,7 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "displayAccount",
     "passwordHint",
     "resetPasswordSetDate",
+    "partyId",
 ];
 
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
@@ -103,8 +106,12 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "namedlock",
     // A generic delete would reset an account or messaging limit.
     "bucketcounter",
+    // the recovery of a lost second factor: a generic write could make one usable, or read the new factor's secret
+    "factorrecovery",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
+    // the files the malware scan refused, named as their people named them: find#MalwareFindings reads it
+    "malwarefinding",
     // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
     "operationreceipt",
     "backuprequestledger",
@@ -308,6 +315,87 @@ pub fn is_secret_config_entity(entity_name: &str) -> bool {
 /// reads, writes or loads.
 pub fn is_audit_entity(entity_name: &str) -> bool {
     AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str())
+}
+
+/// The audit entities ([`AUDIT_ENTITY_KEYS`]) the import of a data snapshot does load: the stored content, the evidence
+/// and the ETL mappings of the instance it was taken from, which nothing else would bring back. Every other one is left
+/// out ([`snapshot_left_out`]), one added to the list later among them.
+const SNAPSHOT_AUDIT_ENTITY_KEYS: &[&str] = &[
+    "authzhistory",
+    "backuprequestledger",
+    "contentblob",
+    "contentblobchunk",
+    "contentblobupload",
+    "databaseaudit",
+    "etlmapping",
+    "etlmappingfield",
+    "etlvaluemap",
+    "etlvaluemapentry",
+    "secretaccesslog",
+];
+
+/// The history and evidence entities not marked so by their definition (`use="logging"`, [`snapshot_keeps_row`]): the
+/// changes of authorization, vault events and earlier revisions, who read whose conversations and wrote which source
+/// files, who ran what in a terminal and from where, consents withdrawn and given again, an incident's timeline, what was
+/// done to managed instances and deployed components, earlier passwords, page and file versions; the bytes of stored content, named by their hash; and the
+/// counts that hold a limit or a block (backup requests, failed phone sign-ins).
+pub(crate) const SNAPSHOT_KEPT_ENTITY_KEYS: &[&str] = &[
+    "authzhistory",
+    "vaultevent",
+    "vaultitemhistory",
+    "agentauditlog",
+    "devaideaudit",
+    "terminalsession",
+    "callnoticeconsenthistory",
+    "monitorincidentevidence",
+    "recoveryaction",
+    "instanceaction",
+    "deployedcomponentattestation",
+    "deployedcomponenthistory",
+    "entitysynchistory",
+    "userpasswordhistory",
+    "dbresourcefilehistory",
+    "wikipagehistory",
+    "contentblob",
+    "contentblobchunk",
+    "backuprequestledger",
+    "voiceauthfailure",
+    "voicemailpinfailure",
+    "chatbridgewebhookrefused",
+];
+
+/// Whether a record of `entity_name` that is here stays as it is when the import of a data snapshot brings another with
+/// its key: a history or evidence, which nothing may rewrite. An entity whose definition says `use="logging"` (sign-ins,
+/// refused uses, visits, secret accesses, SQL run, model calls, job runs, the audit log) or
+/// [`SNAPSHOT_KEPT_ENTITY_KEYS`]; an entity or field that is immutable is refused by every update besides.
+#[must_use]
+pub fn snapshot_keeps_row(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    SNAPSHOT_KEPT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str())
+        || facade
+            .with_entity(entity_name, |entity, _, _| Ok(entity.entity_use == "logging"))
+            .unwrap_or(false)
+}
+
+/// Why the import of a data snapshot leaves out the records of `entity_name`, or `None` for an entity it loads.
+///
+/// The import is an administrator's whole-database operation, so it loads what a generic write may not (accounts,
+/// permissions, service jobs), but not the entities whose own service is what makes a record good: an external
+/// database's connection, whose host is sent its password; the SQL of a database job; the use a protected version of a
+/// file is kept for; the receipt of an operation; a run and its owner's outputs; who sees a person's location, and the
+/// trail of it, whose share is not there. Nor the
+/// running state (`runtime="true"`) of the instance the snapshot was taken from: its sessions, locks, counters and
+/// cluster members, which would be taken for this one's.
+#[must_use]
+pub fn snapshot_left_out(facade: &crate::entity::EntityFacade, entity_name: &str) -> Option<&'static str> {
+    if facade
+        .with_entity(entity_name, |entity, _, _| Ok(entity.runtime))
+        .unwrap_or(false)
+    {
+        return Some("it is the running state of the instance the snapshot was taken from");
+    }
+    let refused =
+        is_audit_entity(entity_name) && !SNAPSHOT_AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str());
+    refused.then_some("only its own services write it")
 }
 
 /// Entities the generic tools and loads do not take from a request entity name: identity-admin, secret-config and
@@ -670,12 +758,10 @@ impl GenericAccess {
 /// [`GenericAccess`] of `entity_name`.
 #[must_use]
 pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -> GenericAccess {
-    let full_name =
-        definition_of(facade, entity_name).map_or_else(|| entity_name.to_string(), |entity| entity.full_name);
     let read = !is_restricted_entity_or_view(facade, entity_name);
     GenericAccess {
         read,
-        write: read && !is_generic_write_refused(entity_name) && !is_generic_write_refused(&full_name),
+        write: read && !is_write_refused(facade, entity_name),
         secret: secret_fields(facade, entity_name),
         encrypted: encrypted_fields(facade, entity_name),
         custom: super::custom_fields::CustomFieldLimits::of(facade, entity_name),
@@ -713,7 +799,10 @@ fn restricted_definition(
     entity: &moqui_db::model::EntityDefinition,
     depth: u32,
 ) -> bool {
-    if is_restricted_generic_entity(&entity.full_name) || is_restricted_generic_entity(&entity.entity_name) {
+    if is_restricted_generic_entity(&entity.full_name)
+        || is_restricted_generic_entity(&entity.entity_name)
+        || entity.generic_access == Some(GenericUse::Closed)
+    {
         return true;
     }
     if !entity.is_view {
@@ -727,6 +816,69 @@ fn restricted_definition(
             || definition_of(facade, &member.entity_name)
                 .is_some_and(|definition| restricted_definition(facade, &definition, depth + 1))
     })
+}
+
+/// Whether no generic write takes the entity: by its name ([`is_generic_write_refused`]), or by its definition's
+/// `generic-access` ([`GenericUse`]). Every generic way to write asks this one, by whatever name it was given.
+#[must_use]
+pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_generic_write_refused(entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(is_generic_write_refused(&entity.full_name)
+                    || entity.generic_access.unwrap_or_default() != GenericUse::Any)
+            })
+            .unwrap_or(false)
+}
+
+/// What a generic write takes and a sync partner's data does not write: a package (its name ends in a dot) or an entity.
+/// The service jobs, which run with authorization off; the records a grant shows, and what a bundle of grants gives and
+/// who may give it; the services that a sign-in flow, a payment or a price calls by a register's row.
+const REPLICA_REFUSED: &[&str] = &[
+    "moqui.service.job.",
+    "moqui.service.ServiceRegister",
+    "moqui.security.ArtifactAuthzFilter",
+    "moqui.security.EntityFilterSet",
+    "moqui.security.EntityFilter",
+    "moqui.security.CapabilityBundle",
+    "moqui.security.CapabilityBundlePermission",
+    "moqui.security.CapabilityBundleArtifact",
+    "moqui.security.CapabilityBundleArtifactFilter",
+];
+
+/// Whether a replica takes no row of the entity from an entity sync: no generic write does ([`is_write_refused`]), or it
+/// is one of [`REPLICA_REFUSED`]. Asked by the server that sends, so it sends none, and by the one that loads.
+#[must_use]
+pub fn is_replica_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_write_refused(facade, entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(REPLICA_REFUSED.iter().any(|name| {
+                    entity.full_name == *name || (name.ends_with('.') && entity.full_name.starts_with(name))
+                }))
+            })
+            .unwrap_or(false)
+}
+
+/// Whether the definition of the entity, or of a member of a view, closes it to generic reads (`generic-access`
+/// `none`). [`is_restricted_entity_or_view`] asks this and the names.
+#[must_use]
+pub fn is_closed_by_definition(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    fn closed(facade: &crate::entity::EntityFacade, name: &str, depth: u32) -> bool {
+        let read = facade.with_entity(name, |entity, _, _| {
+            let members: Vec<String> = entity
+                .member_entities
+                .iter()
+                .map(|member| member.entity_name.clone())
+                .collect();
+            Ok((entity.generic_access == Some(GenericUse::Closed), members))
+        });
+        read.is_ok_and(|(said, members)| {
+            said || (!members.is_empty()
+                && (depth > MAX_VIEW_DEPTH || members.iter().any(|member| closed(facade, member, depth + 1))))
+        })
+    }
+    closed(facade, entity_name, 0)
 }
 
 /// [`is_restricted_generic_entity`], and a view any of whose members (through views of views) is restricted: a view
@@ -840,7 +992,12 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
-        for name in ["moqui.service.OperationReceipt", "moqui.server.BackupRequestLedger"] {
+        assert!(is_audit_entity("moqui.security.MalwareFinding"));
+        for name in [
+            "moqui.service.OperationReceipt",
+            "moqui.server.BackupRequestLedger",
+            "moqui.security.FactorRecovery",
+        ] {
             assert!(is_restricted_generic_entity(name));
             assert!(is_generic_write_refused(name));
         }

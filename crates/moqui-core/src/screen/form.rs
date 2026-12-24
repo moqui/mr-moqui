@@ -106,7 +106,11 @@ impl FormInstance {
             Some(find) if list => {
                 let copy = find.deep_copy();
                 copy.set_attribute("list", list_name.clone());
-                copy.set_attribute("form-select-fields", form_select_fields(node).join(","));
+                let (selected, shown) = select_attributes(node);
+                copy.set_attribute("form-select-fields", selected);
+                if !shown.is_empty() {
+                    copy.set_attribute("form-select-shown", shown);
+                }
                 let actions = MNode::new("actions");
                 actions.append_node(copy.clone());
                 let whole = Actions::from_xml(actions.write_string(), &format!("{label} entity-find"))?;
@@ -166,6 +170,29 @@ impl FormInstance {
             field_from,
         })
     }
+}
+
+/// What a form-list's find selects: the names of [`form_select_fields`], and as script expressions, each a name or an
+/// empty text, those of the fields a `hide` expression may leave out. A field that is hidden is not selected, so a view
+/// that groups its rows does not group them by what the user does not see.
+fn select_attributes(form: &MNode) -> (String, String) {
+    let fields = form.children_named("field");
+    let hide_of = |name: &str| {
+        fields
+            .iter()
+            .find(|field| field.attribute_is("name", name))
+            .and_then(|field| field.attribute("hide"))
+            .filter(|hide| !hide.trim().is_empty() && hide != "true" && hide != "false")
+    };
+    let mut selected = Vec::new();
+    let mut shown = Vec::new();
+    for name in form_select_fields(form) {
+        match hide_of(&name) {
+            Some(hide) => shown.push(format!("(({hide}) ? \"\" : \"{name}\")")),
+            None => selected.push(name),
+        }
+    }
+    (selected.join(","), shown.join(", "))
 }
 
 /// The fields a form-list's `entity-find` selects, as Java's `FormListRenderInfo`: the fields of the

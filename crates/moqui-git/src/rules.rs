@@ -39,7 +39,8 @@ pub(crate) struct BranchRule {
     pub required_contexts: Vec<String>,
     /// Merge method enumIds (`GmmMerge`, ...); any when empty.
     pub allowed_methods: Vec<String>,
-    /// Only members of this group push directly, when set.
+    /// Only members of this group push directly, when set, and merge where no rule asks for an approval
+    /// ([`check_merger`]).
     pub push_group: Option<String>,
 }
 
@@ -217,6 +218,30 @@ pub(crate) fn check_merge(
     Ok(())
 }
 
+/// Whether the current user may merge into a ref with `rules`, whatever the merge request has; why not. A push group
+/// keeps the ref to its members, so where no rule asks for an approval, which another person gives, only they merge: any
+/// other's merge would bring in what neither a member nor a reviewer passed.
+pub(crate) fn check_merger(
+    rules: &[BranchRule],
+    ref_name: &str,
+    in_group: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if rules.iter().any(|rule| rule.required_approvals >= 1) {
+        return Ok(());
+    }
+    match rules
+        .iter()
+        .filter_map(|rule| rule.push_group.as_deref())
+        .find(|group| !in_group(group))
+    {
+        Some(group) => Err(format!(
+            "protected branch: only {group} may merge into {}, as its rules ask for no approval",
+            super::browse::short_name(ref_name)
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Whether the current user is in `group`; a failure to read the memberships reads as no.
 pub(crate) fn current_user_in(group: &str) -> bool {
     moqui_core::user::is_in_group(group).unwrap_or_else(|err| {
@@ -272,6 +297,17 @@ mod tests {
         assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &releaser).is_ok());
         assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &none).is_err());
         assert!(check_direct(&[], "refs/heads/main", RefChangeKind::Force, &none).is_ok());
+
+        // a push group's members merge; others once a rule asks for an approval; anyone where there is no group
+        let main = "refs/heads/main";
+        assert!(check_merger(&pushers, main, &releaser).is_ok());
+        assert!(check_merger(&pushers, main, &none).unwrap_err().contains("RELEASERS"));
+        let reviewed = vec![BranchRule {
+            required_approvals: 1,
+            ..pushers[0].clone()
+        }];
+        assert!(check_merger(&reviewed, main, &none).is_ok());
+        assert!(check_merger(&rules, main, &none).is_ok());
 
         let merge_rules = vec![BranchRule {
             required_approvals: 2,

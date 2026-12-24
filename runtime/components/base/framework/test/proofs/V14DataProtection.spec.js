@@ -71,8 +71,8 @@ feature("v5.0.0-14.2.3: the signed-in shell and app pages load nothing from anot
 
 // A user name and password are credentials of a body or a header: in the address they would stay in histories and in the
 // logs of proxies. The same request signs in with them in its form.
-// Does not prove: the terminal socket's ticket (/termws), which is in its address and good for minutes,
-// nor the links of mails and shares, whose token is the address.
+// Does not prove: the links of mails and shares, whose token is the address. A terminal's ticket in the address opens
+// nothing: moqui-host's tests/it/termws.rs.
 feature("v5.0.0-14.2.1: a password in the query string signs nobody in; in the body it does", {
     given() { needsFixtures("the user john.doe") },
     when() {
@@ -139,5 +139,32 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
         asked.includes("signing out removes them: 2")
         after.unsent == []
         after.keys == 1
+    },
+})
+
+// The shell answers any path under /qapps, for the screens there, and menuData the user's menu for it; a path that ends in a
+// file's name and is no screen's is not found, so neither a browser nor a cache takes the answer for the file. Also when the
+// name is written another way that a cache may read as the file's: escaped, with a path parameter or with a slash at its end.
+// Does not prove: a screen that takes extra path of its own (a wiki page, a file of a repository), which answers for it.
+feature("v5.0.0-14.2.5: a missing file is a 404 that no cache keeps, not the shell's page", {
+    when() {
+        const { username, password } = account()
+        const s = session({ user: username, password })
+        const names = ["none.css", "AppList/none.js", "none%2Ecss", "none.css;x", "none.css%3Bx", "none.css/", "none.css%2F", "none.css%3Fx",
+            "none.css%23x", "none.css%3Fa/b", "none.css%00", "AppList;none.css"]
+        // one script decides for the page and for menuData, so menuData is asked with a few
+        const menu = ["none.css", "none.css;x", "none.css%3Fx"].map((name) => "/menuData/qapps/" + name)
+        const missing = ["/js/none.js", "/none.png", ...names.map((name) => "/qapps/" + name), ...menu].map((path) => s.get(path))
+        return {
+            missing: missing.map((res) => `${res.url} ${res.status}`),
+            kept: missing.filter((res) => /public|max-age=[1-9]/i.test(res.header("Cache-Control") ?? "")).map((res) => res.url),
+            shell: ["/qapps", "/qapps/AppList", "/qapps/AppList/", "/menuData/qapps", "/menuData/qapps/AppList"].map((path) => s.get(path).status),
+        }
+    },
+    then({ missing, kept, shell }) {
+        missing.filter((line) => !line.endsWith(" 404")) == []
+        kept == []
+        // the control: the shell and a screen in it
+        shell.every((status) => status == 200)
     },
 })

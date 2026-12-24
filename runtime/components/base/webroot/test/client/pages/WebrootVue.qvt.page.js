@@ -356,6 +356,22 @@ test("loadComponent picks the handler from X-Moqui-Qvt and caches by Cache-Contr
     moqui.request = original;
 });
 
+// v5.0.0-4.2.5
+test("loadComponent sends a query longer than the server takes in an address as the body", async () => {
+    const original = moqui.request, asked = [];
+    moqui.request = (url, options) => { asked.push([url, options.method, options.params]); return answer("<p/>", { "X-Moqui-Qvt": "merged-fragment", "Cache-Control": "no-store" }); };
+    const load = (info) => new Promise((resolve) => moqui.loadComponent(info, resolve, "id1"));
+    const long = "ids=" + "1".repeat(moqui.maxUriLength());
+    try {
+        await load({ path: "/apps/Long", search: "a=1" });
+        await load({ path: "/apps/Long", search: long });
+        await load({ path: "/apps/Long", search: long, bodyParameters: { b: "2 3" } });
+    } finally { moqui.request = original; }
+    assert.deepEqual(asked[0], ["/apps/Long.qvt?a=1", undefined, undefined]);
+    assert.deepEqual(asked[1], ["/apps/Long.qvt", "POST", long]);
+    assert.deepEqual(asked[2], ["/apps/Long.qvt", "POST", long + "&b=2%203"]);
+});
+
 test("a qvt answer that begins with define( is a template, never a script; only a qjs answer is run", async () => {
     const original = moqui.request;
     const ran = [];

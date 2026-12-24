@@ -1,0 +1,151 @@
+// The links, codes and tokens that were given out, ended all at once (docs/security/Credentials.md, "Ending access"):
+// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds factorRecoveries, issuedAccess, otherLinks and mcpTokens and with countOnly, and the
+// same for `moqui operator end-links`, which has no signed-in user and must say why. The runs are in transactions the spec
+// rolls back, so the other specs' codes and links are as they were.
+// Run: ./moq test framework --spec EndLinks
+const USER = "SPEC_ENL_USER"
+const LINK_KINDS = ["factorRecoveries", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
+const later = Date.now() + 86400000
+
+const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
+const one = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz().one()
+const millis = value => (value == null ? null : Number(value))
+const byOperator = parameters =>
+    ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
+        .execute("endAccessByOperator", Object.assign({uid: "0", reason: "Spec restore"}, parameters))
+
+// What each of the spec's rows says of its own end.
+const state = () => ({
+    resetPassword: one("moqui.security.UserAccount", {userId: USER}).resetPassword,
+    earlierReset: one("moqui.security.UserResetPassword", {userResetPasswordId: "SPEC_ENL_RESET"}) != null,
+    sentCode: millis(one("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_SENT"}).thruDate),
+    printedCode: millis(one("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_PRINTED"}).thruDate),
+    appCode: one("moqui.security.UserAppCode", {codeHash: "spec-enl"}) != null,
+    edgeCode: millis(one("moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE"}).expireDate),
+    registration: millis(one("moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG"}).expireDate),
+    locationLink: one("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "01"}).revokedDate != null,
+    locationUser: one("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "02"}).revokedDate != null,
+    fileAddress: one("moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD"}).tokenHash === "spec-enl",
+    turn: one("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}).closedDate != null,
+    callback: one("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}) != null,
+    recovery: one("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY"}).statusId
+})
+const auditRows = () => ec.entity.find("moqui.entity.EntityAuditLog").condition({pkPrimaryValue: "_NA_", changedFieldName: "allAccess"}).disableAuthz().list()
+
+function rolledBack(action) {
+    const began = ec.transaction.begin(null)
+    try {
+        return action()
+    } finally {
+        ec.transaction.rollback(began, "Spec links rolled back", null)
+    }
+}
+function refusal(action) {
+    try {
+        action()
+        return ""
+    } catch (error) {
+        return String(error.message || error)
+    } finally {
+        ec.message.clearErrors()
+    }
+}
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        const now = ec.user.nowTimestamp
+        make("moqui.security.UserAccount", {userId: USER, username: "spec.endlinks", userFullName: "Spec end links",
+            resetPassword: "spec-enl", resetPasswordSetDate: now})
+        make("moqui.security.UserResetPassword", {userResetPasswordId: "SPEC_ENL_RESET", userId: USER, resetPassword: "spec-enl", fromDate: now})
+        make("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_SENT", userId: USER, factorTypeEnumId: "UafSingleUse",
+            fromFactorId: "UserAccountEmail", fromDate: now, thruDate: later})
+        make("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_PRINTED", userId: USER, factorTypeEnumId: "UafSingleUse",
+            fromDate: now, thruDate: later})
+        make("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY", userId: USER, statusId: "FrecRequested",
+            requestedDate: now, expireDate: later})
+        make("moqui.security.UserAppCode", {codeHash: "spec-enl", userId: USER, expireDate: later})
+        make("moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE", codeHash: "spec-enl", createdDate: now, expireDate: later})
+        make("moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG", tokenHash: "spec-enl", expireDate: later})
+        make("moqui.maps.LocationShare", {locationShareId: "SPEC_ENL_SHARE", ownerUserId: USER, fromDate: now, thruDate: later})
+        make("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "01", audienceTypeEnumId: "LsaLink",
+            tokenHash: "spec-enl", tokenSelector: "SPEC_ENL", fromDate: now})
+        make("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "02", audienceTypeEnumId: "LsaUser",
+            userId: USER, fromDate: now})
+        make("moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD", tokenHash: "spec-enl", userId: USER, fileName: "spec.txt",
+            createdDate: now, completedDate: now})
+        make("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN", tokenHash: "spec-enl", createdDate: now, expireDate: later})
+        make("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH", userId: USER, url: "https://example.org/spec", createdDate: now})
+    },
+    cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const [entityName, conditions] of [
+            ["moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}],
+            ["moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}],
+            ["moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD"}],
+            ["moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE"}],
+            ["moqui.maps.LocationShare", {locationShareId: "SPEC_ENL_SHARE"}],
+            ["moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG"}],
+            ["moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE"}],
+            ["moqui.security.UserAppCode", {codeHash: "spec-enl"}],
+            ["moqui.security.FactorRecovery", {userId: USER}],
+            ["moqui.security.UserAuthcFactor", {userId: USER}],
+            ["moqui.security.UserResetPassword", {userId: USER}],
+            ["moqui.security.UserAccount", {userId: USER}]
+        ])
+            ec.entity.find(entityName).condition(conditions).disableAuthz().deleteAll()
+    }
+})
+
+feature("The operator's run counts each kind and writes nothing, then ends them and says who asked and why", {
+    when() {
+        const before = state()
+        ec.user.logoutUser()
+        ec.artifactExecution.disableAuthz()
+        const counted = byOperator({kindList: LINK_KINDS, countOnly: true})
+        const afterCount = state()
+        const auditedByCount = auditRows().length
+        const ended = rolledBack(() => {
+            const answer = byOperator({kindList: LINK_KINDS})
+            return {answer, state: state(), again: byOperator({kindList: LINK_KINDS, countOnly: true}),
+                audit: auditRows().map(row => ({by: row.changedByUserId, reason: row.changeReason, summary: row.newValueText}))}
+        })
+        return {before, counted, afterCount, auditedByCount, ended, now: Date.now() + 1000}
+    },
+    then({before, counted, afterCount, auditedByCount, ended, now}) {
+        counted.failedKinds.length == 0 && LINK_KINDS.every(kind => counted.revokedCounts[kind] >= 0)
+        counted.revokedCounts.issuedAccess >= 6 && counted.revokedCounts.otherLinks >= 2 && counted.revokedCounts.mcpTokens >= 2
+        counted.revokedCounts.factorRecoveries >= 1 && before.recovery == "FrecRequested"
+        JSON.stringify(afterCount) == JSON.stringify(before) && auditedByCount == 0
+        ended.answer.failedKinds.length == 0
+        LINK_KINDS.every(kind => ended.answer.revokedCounts[kind] == counted.revokedCounts[kind])
+        LINK_KINDS.every(kind => ended.again.revokedCounts[kind] == 0)
+        ended.state.resetPassword == null && !ended.state.earlierReset
+        ended.state.sentCode <= now && ended.state.printedCode == later
+        !ended.state.appCode && ended.state.edgeCode <= now && ended.state.registration <= now
+        ended.state.locationLink && !ended.state.locationUser && !ended.state.fileAddress
+        ended.state.turn && !ended.state.callback && ended.state.recovery == "FrecCancelled"
+        ended.audit.length == 1 && ended.audit[0].by == null
+        ended.audit[0].reason == "moqui operator (uid 0): Spec restore" && ended.audit[0].summary.includes("issuedAccess: ")
+    }
+})
+
+feature("The operator's run needs a reason and known kinds, and is not for a signed-in user", {
+    when() {
+        ec.user.logoutUser()
+        ec.artifactExecution.disableAuthz()
+        const noReason = refusal(() => byOperator({kindList: LINK_KINDS, reason: " "}))
+        const unknown = refusal(() => byOperator({kindList: ["issuedAccess", "spec"]}))
+        ec.user.internalLoginUser("john.doe")
+        const signedIn = refusal(() => byOperator({kindList: LINK_KINDS}))
+        return {noReason, unknown, signedIn, state: state()}
+    },
+    then({noReason, unknown, signedIn, state}) {
+        noReason.includes("Give the reason")
+        unknown.includes("Unknown kinds: spec")
+        signedIn.includes("use revoke#AllAccess")
+        state.resetPassword == "spec-enl" && !state.locationLink && state.callback
+    }
+})

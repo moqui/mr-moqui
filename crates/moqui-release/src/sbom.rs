@@ -15,7 +15,10 @@
 //! The inventory of the third-party components of a release (`moqui-release sbom`, `./moq sbom`), as CycloneDX 1.6 JSON:
 //! the crates each build links (`cargo tree`, from Cargo.lock, with the lock's checksum), the crates that only run while
 //! building (scope `excluded`), the libraries of each component's `MANIFEST.json`, the packages of its JavaScript locks
-//! that those libraries bundle or are built with, and the programs `.cargo/config.toml` pins by version. It is written here, with no tool to download (docs/security/proofs/V15-Secure-Coding-and-Architecture.md, 15.1.2).
+//! that those libraries bundle or are built with, the programs `.cargo/config.toml` pins by version, and what is built
+//! outside the workspace: the crates of the apps' and the GPL helper's own locks, and the archives a build script pins
+//! (the GPL helper's FFmpeg). It is written here, with no tool to download
+//! (docs/security/proofs/V15-Secure-Coding-and-Architecture.md, 15.1.2).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -45,6 +48,10 @@ pub struct Options {
     pub builds: Vec<(String, String)>,
     /// The target triples the binaries are built for, comma separated, else the host's.
     pub target: Option<String>,
+    /// The Cargo.lock of each program built outside the workspace, from the root: every crate it locks, linked or not.
+    pub locks: Vec<String>,
+    /// The build scripts that pin the archives they build from ([`pinned`]), from the root.
+    pub pins: Vec<String>,
 }
 
 /// A crate of Cargo.lock.
@@ -94,10 +101,65 @@ pub fn run(opts: &Options) -> Result<String, String> {
         );
     }
     components.extend(programs(&read(".cargo/config.toml")?)?);
+    for rel in &opts.locks {
+        let lock = locked(&read(rel)?);
+        let all = lock.iter().map(|l| (l.name.clone(), l.version.clone())).collect();
+        add(&mut components, crates(&lock, &all, &all, &packages)?, rel);
+    }
+    for rel in &opts.pins {
+        add(&mut components, pinned(rel, &read(rel)?)?, rel);
+    }
     let document = document(&opts.version, components);
     serde_json::to_string_pretty(&document)
         .map(|text| text + "\n")
         .map_err(|e| e.to_string())
+}
+
+/// Adds to `components` those of `more` that are not in it, each naming the file `rel` it is from.
+fn add(components: &mut Vec<Value>, more: Vec<Value>, rel: &str) {
+    let mut listed: BTreeSet<String> = components.iter().map(reference).collect();
+    for mut component in more {
+        if listed.insert(reference(&component)) {
+            component["properties"] = json!([{"name": "moqui:from", "value": rel}]);
+            components.push(component);
+        }
+    }
+}
+
+/// A component for each archive the build script `rel` pins: a line `NAME_VERSION=`, one `NAME_URL=`, which may hold
+/// `$NAME_VERSION`, and one `NAME_SHA256=`.
+fn pinned(rel: &str, script: &str) -> Result<Vec<Value>, String> {
+    let set = |variable: String| {
+        let value = script
+            .lines()
+            .find_map(|line| line.strip_prefix(&variable)?.strip_prefix('='))?;
+        value.split_whitespace().next()
+    };
+    let mut found = Vec::new();
+    for name in script
+        .lines()
+        .filter_map(|line| line.split_once("_URL=").map(|(name, _)| name))
+    {
+        let part = |suffix: &str| set(format!("{name}{suffix}")).ok_or_else(|| format!("{rel} has no {name}{suffix}"));
+        let (version, url, sum) = (part("_VERSION")?, part("_URL")?, part("_SHA256")?);
+        let name = name.to_lowercase();
+        found.push(json!({
+            "type": "library",
+            "bom-ref": format!("{name}@{version}"),
+            "name": name,
+            "version": version,
+            "scope": "optional",
+            "externalReferences": [{
+                "type": "distribution",
+                "url": url.replace(&format!("${}_VERSION", name.to_uppercase()), version),
+            }],
+            "hashes": [{"alg": "SHA-256", "content": sum}],
+        }));
+    }
+    if found.is_empty() {
+        return Err(format!("{rel} pins no archive"));
+    }
+    Ok(found)
 }
 
 /// The crates of a build of `package` along the `edges` cargo tree follows.

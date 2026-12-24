@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" default-menu-include="false" default-menu-title="Call" render-modes="vue,qvue,tui" server-static="vue,qvue">
 
     <!-- the guest's name: in the call, or in its lobby; the credential for this page -->
-    <transition name="joinGuest" require-session-token="false">
+    <transition name="joinGuest" method="post" require-session-token="false">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.join#AsGuest').parameters({token: token || '',
                 displayName: displayName || ''}).requireNewTransaction(true).call() || {}
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the lobby's question: let in yet, and who is in the call -->
-    <transition name="guestState" require-session-token="false" read-only="true">
+    <transition name="guestState" method="post" require-session-token="false" read-only="true">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallServices.get#GuestState').parameter('credential', credential || '')
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the guest's ICE servers (TURN), once admitted -->
-    <transition name="iceServers" require-session-token="false" read-only="true">
+    <transition name="iceServers" method="post" require-session-token="false" read-only="true">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallServices.get#GuestIceServers').parameter('credential', credential || '')
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- recording (W5): the call's recording and this guest's notice, and the guest's acknowledgement or withdrawal, by
         the credential (org.moqui.call.CallRecordingServices) -->
-    <transition name="recordingState" require-session-token="false" read-only="true">
+    <transition name="recordingState" method="post" require-session-token="false" read-only="true">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallRecordingServices.get#RecordingState').parameter('credential', credential || '')
@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="ackRecording" require-session-token="false">
+    <transition name="ackRecording" method="post" require-session-token="false">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#RecordingNotice').parameter('credential', credential || '')
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="withdrawRecording" require-session-token="false">
+    <transition name="withdrawRecording" method="post" require-session-token="false">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallRecordingServices.withdraw#RecordingConsent').parameter('credential', credential || '')
@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): the guest acknowledges its notice or withdraws, by the credential -->
-    <transition name="ackTranscript" require-session-token="false">
+    <transition name="ackTranscript" method="post" require-session-token="false">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameter('credential', credential || '')
@@ -105,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="withdrawTranscript" require-session-token="false">
+    <transition name="withdrawTranscript" method="post" require-session-token="false">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallCaptionServices.withdraw#TranscriptConsent').parameter('credential', credential || '')
@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="leaveGuest" require-session-token="false">
+    <transition name="leaveGuest" method="post" require-session-token="false">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.leave#AsGuest').parameter('credential', credential || '').requireNewTransaction(true).call()
             ec.message.clearErrors()

@@ -17,6 +17,7 @@ const PAGE = 1000
 const TABLES = [
     {parameter: "signInDays", entityName: SIGN_IN},
     {parameter: "refusalDays", entityName: "moqui.security.ArtifactAuthzFailure", dateField: "failureDate"},
+    {parameter: "refusalDays", entityName: "moqui.security.MalwareFinding", dateField: "foundDate"},
     {parameter: "authorizationDays", entityName: "moqui.security.AuthzHistory", dateField: "changeDate"},
     {parameter: "vaultDays", entityName: "moqui.security.vault.VaultEvent", dateField: "eventDate"}
 ]

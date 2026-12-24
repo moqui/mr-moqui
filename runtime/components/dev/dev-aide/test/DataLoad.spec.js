@@ -123,6 +123,7 @@ spec({
             ec.entity.find("moqui.basic.Enumeration").condition("enumTypeId", TYPE).deleteAll()
             ec.entity.find("moqui.basic.EnumerationType").condition("enumTypeId", TYPE).deleteAll()
             ec.entity.find("moqui.dev.DevAideTaskSource").condition("taskSourceId", id("TS")).deleteAll()
+            ec.entity.find("moqui.maps.MapProvider").condition("providerId", id("MP")).deleteAll()
             ec.entity.find("moqui.dev.DevDataLoadBaseline").condition("rootId", ROOT).deleteAll()
             ec.entity.find("moqui.test.TestEntity").condition("testId", id("T")).deleteAll()
         })
@@ -242,29 +243,43 @@ const SOURCE = (label, token) =>
     )
 const sourceOf = plan => (plan.records || []).find(record => record.entity == "moqui.dev.DevAideTaskSource") || {}
 
+// a record with an encrypted field that generic access reads, but for that field
+const PROVIDER = (name, key) =>
+    V2.replace(
+        "</entity-facade-xml>",
+        `    <moqui.maps.MapProvider providerId="${id("MP")}" providerName="${name}" apiKey="${key}"/>\n</entity-facade-xml>`
+    )
+const providerOf = plan => (plan.records || []).find(record => record.entity == "moqui.maps.MapProvider") || {}
+
 feature("an encrypted field is neither compared nor shown, so a plan confirms no guess of it", {
     when() {
         asSystem(() => {
-            const row = ec.entity.makeValue("moqui.dev.DevAideTaskSource")
-            row.setFields({taskSourceId: id("TS"), kind: "moqui-rest", label: "Spec", token: "db-token-" + RUN}, true, null, null)
-            row.createOrUpdate()
+            for (const [entity, fields] of [
+                ["moqui.maps.MapProvider", {providerId: id("MP"), providerName: "Spec", apiKey: "db-token-" + RUN}],
+                ["moqui.dev.DevAideTaskSource", {taskSourceId: id("TS"), kind: "moqui-rest", label: "Spec", token: "db-token-" + RUN}]
+            ])
+                ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate()
         })
         // the token right or wrong: the same answer
-        const wrong = call("plan#DataLoad", {text: SOURCE("Spec", "guess-token-" + RUN)}).out
-        const right = call("plan#DataLoad", {text: SOURCE("Spec", "db-token-" + RUN)}).out
-        const relabelled = call("plan#DataLoad", {text: SOURCE("Other", "guess-token-" + RUN)}).out
+        const wrong = call("plan#DataLoad", {text: PROVIDER("Spec", "guess-token-" + RUN)}).out
+        const right = call("plan#DataLoad", {text: PROVIDER("Spec", "db-token-" + RUN)}).out
+        const relabelled = call("plan#DataLoad", {text: PROVIDER("Other", "guess-token-" + RUN)}).out
+        // an entity closed to generic access only differs, for an administrator too
+        const closed = ["guess-token-", "db-token-"].map(token => call("plan#DataLoad", {text: SOURCE("Spec", token + RUN)}).out)
         return {
-            wrong: sourceOf(wrong),
-            right: sourceOf(right),
-            relabelled: sourceOf(relabelled),
-            shown: JSON.stringify([wrong, right, relabelled])
+            wrong: providerOf(wrong),
+            right: providerOf(right),
+            relabelled: providerOf(relabelled),
+            closed: closed.map(plan => sourceOf(plan)),
+            shown: JSON.stringify([wrong, right, relabelled, closed])
         }
     },
-    then({wrong, right, relabelled, shown}) {
+    then({wrong, right, relabelled, closed, shown}) {
         wrong.action == "applied"
         right.action == "applied"
         relabelled.action == "conflict"
-        relabelled.fields.map(field => field.name).join(",") == "label"
+        relabelled.fields.map(field => field.name).join(",") == "providerName"
+        closed.every(record => record.action === "differs" && record.fields.length === 0)
         !shown.includes("token-" + RUN)
     }
 })

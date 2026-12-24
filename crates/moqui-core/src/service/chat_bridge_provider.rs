@@ -141,7 +141,7 @@ fn send_bridge_typing(
                 continue;
             }
         };
-        if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+        if super::is_stopped(&factory, facade, &row) {
             continue;
         }
         let info = bridge_info(&row);
@@ -276,7 +276,7 @@ fn send_bridge_read(
                 continue;
             }
         };
-        if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+        if super::is_stopped(&factory, facade, &row) {
             continue;
         }
         let info = bridge_info(&row);

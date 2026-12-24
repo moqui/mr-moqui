@@ -165,6 +165,18 @@ along with this software (see the LICENSE.md file). If not, see
             description="1 also takes an authenticator app's code of the 30 seconds before and after; 0 only the present one" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@authenticator-drift-steps" sequenceNum="2126"
             operatorNote="Set authenticator-drift-steps on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.recoveryWaitHours" title="Hours a customer waits for a lost factor's recovery" settingGroup="Sign-in policy"
+            description="Between the request on a PASS site and the mail with the code, 24 at least; the owner can cancel meanwhile" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/factor-recovery/@customer-wait-hours" sequenceNum="2127"
+            operatorNote="Set customer-wait-hours on user-facade factor-recovery in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.recoveryCustomers" title="Customers recover a lost factor themselves" settingGroup="Sign-in policy"
+            description="Whether a customer may start one on a PASS site; else an administrator does" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/factor-recovery/@customer-enabled" sequenceNum="2128"
+            operatorNote="Set customer-enabled on user-facade factor-recovery in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.recoveryCodeMinutes" title="Minutes a staff recovery code is good for" settingGroup="Sign-in policy"
+            description="The code an administrator hands to a user whose identity they verified, 5 to 1440" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/factor-recovery/@staff-code-minutes" sequenceNum="2129"
+            operatorNote="Set staff-code-minutes on user-facade factor-recovery in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.historyStore" title="Sign-in history kept" settingGroup="Sign-in policy"
             description="Whether each sign-in leaves a history row, which Sessions and the new-device notice read" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@history-store" sequenceNum="2130"
@@ -673,6 +685,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.ReadinessProvider providerKey="admin.reportMail" version="1" ownerApp="System" title="Report mail"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="emailTemplates" sequenceNum="30"/>
+    <moqui.server.ReadinessProvider providerKey="admin.recoveryMail" version="1" ownerApp="System" title="Second factor recovery mail"
+            healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="emailTemplates" sequenceNum="32"/>
     <moqui.server.ReadinessProvider providerKey="admin.protocols" version="1" ownerApp="System" title="Protocols"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_CONNECTION_VIEW" fixRoute="adminProtocols" sequenceNum="35"/>
@@ -713,6 +728,18 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroupMember artifactGroupId="MediaReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
             artifactName="org.moqui.media.MediaServices.check#MediaReadiness"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MediaReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MediaReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- The malware scanner (resource-facade/malware-scan), org.moqui.resource.MalwareServices.check#ScannerReadiness
+        (crates/moqui-core/src/resource/malware/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: failed when a scanner
+        is set and does not answer, as every file given to the server is then refused -->
+    <moqui.server.ReadinessProvider providerKey="admin.malwareScan" version="1" ownerApp="System" title="Malware scanner"
+            description="With a malware scanner set, it answers"
+            healthGroupEnumId="AdmHgStorage" scopeEnumId="AdmScInstance" serviceName="org.moqui.resource.MalwareServices.check#ScannerReadiness"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" sequenceNum="25"/>
+    <moqui.security.ArtifactGroup artifactGroupId="MalwareScanReadiness" description="Malware scanner: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MalwareScanReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.resource.MalwareServices.check#ScannerReadiness"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MalwareScanReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MalwareScanReadiness"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"

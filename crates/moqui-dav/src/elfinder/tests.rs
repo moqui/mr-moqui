@@ -585,3 +585,38 @@ fn a_file_change_runs_only_from_the_file_managers_own_request() {
         "another site, whatever the credential"
     );
 }
+
+/// A text saved in the editor may be any kind of file, by its name: the malware scan has its say as at an upload.
+#[test]
+fn a_text_put_that_the_malware_scan_refuses_is_not_written() {
+    use moqui_core::resource::malware::stand_in::{eicar, StandIn};
+    let setup = setup();
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    install();
+    let root = "dbresource://scanned";
+    let made = response(&command(
+        root,
+        "upload",
+        "db_cm9vdA",
+        vec![("_fileUploadList", Value::List(vec![upload("run.bat", b"rem")]))],
+    ));
+    assert_eq!(names(&made["added"]), vec!["run.bat"], "{made}");
+    let scanner = StandIn::start().unwrap();
+    let address = scanner.address();
+    let factory = setup.context.factory();
+    factory
+        .set_conf_value("resource-facade/malware-scan@address", Some(&address), false)
+        .unwrap();
+    let file = hash("run.bat");
+    let put = |text: &str| response(&command(root, "put", &file, vec![("content", Value::string(text))]));
+    let refused = put(&eicar());
+    let told = refused["error"].as_str().unwrap_or_default();
+    assert!(
+        told.contains("the check for malware found something in it"),
+        "{refused}"
+    );
+    assert_eq!(response(&command(root, "get", &file, vec![]))["content"], "rem");
+    let kept = put("rem two");
+    assert_eq!(kept["changed"][0]["size"], 7, "{kept}");
+}

@@ -84,6 +84,19 @@ pub(super) fn load(facade: &EntityFacade, file: &str) {
     });
 }
 
+/// How many notifications of `topic` are stored.
+pub(super) fn notices_of(facade: &EntityFacade, topic: &str) -> usize {
+    sys(|| {
+        facade
+            .find("moqui.security.user.NotificationMessage")
+            .unwrap()
+            .eq("topic", Value::string(topic))
+            .list()
+            .unwrap()
+            .len()
+    })
+}
+
 pub(super) fn sys<T>(work: impl FnOnce() -> T) -> T {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     work()

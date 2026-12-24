@@ -572,7 +572,7 @@ impl EntityValue {
             let stored = self.fields.get(field).and_then(Value::as_str).unwrap_or_default();
             match sealed.facade.upgrade() {
                 Some(inner) => field_rw::open_sealed(&EntityFacade { inner }, &sealed.entity, field, stored, pk),
-                None => Value::string(field_rw::DECRYPT_FAILED),
+                None => Value::string(field_rw::decrypt_failed()),
             }
         };
         match slots.get(field) {
@@ -609,6 +609,39 @@ impl EntityValue {
             Some(pk) => Some(self.open(sealed, field, pk)),
             None => Some(value),
         }
+    }
+
+    /// Whether `field` is encrypted and its stored value did not open, so [`Self::get`] answers the placeholder
+    /// ([`field_rw::is_decrypt_failed`]): not a value to check anything against, sign with, or send.
+    pub fn is_unreadable(&self, field: &str) -> bool {
+        self.get(field)
+            .and_then(Value::as_str)
+            .is_some_and(field_rw::is_decrypt_failed)
+    }
+
+    /// The text of `field`, a secret about to be used (compared with, signed with, sent to another system); `None` when
+    /// the row has none, or an empty one. Every use of a secret reads it here, so one that did not open is never used
+    /// in its place.
+    ///
+    /// # Errors
+    ///
+    /// The stored value did not open ([`Self::is_unreadable`]). The error names the field, the entity and the row (by
+    /// the primary key a `v2` value is bound to), never the value.
+    pub fn secret_text(&self, field: &str) -> Result<Option<String>, Error> {
+        let text = self.get(field).map(to_plain_string).unwrap_or_default();
+        if !field_rw::is_decrypt_failed(&text) {
+            return Ok((!text.is_empty()).then_some(text));
+        }
+        let pk = self
+            .sealed
+            .as_deref()
+            .and_then(|sealed| sealed.fields.get(field))
+            .map(|pk| format!(" {}", pk.join("::")))
+            .unwrap_or_default();
+        Err(Error::new(format!(
+            "the {field} of {}{pk} could not be decrypted, so it is not used; the server's log says why",
+            self.entity_name
+        )))
     }
 
     /// Java's `get`: `field` in the user's locale when it is a localized field, the value of its expression when it is a
@@ -2955,7 +2988,7 @@ fn is_changed(old: &Value, value: &Value) -> bool {
 
 /// Whether an update leaves a field as stored: both null, or the same value (a number by value, so `10.0` and
 /// `10.000000` are the same). Two documents of a json field are the same when each key is, a null one as an absent one.
-fn same_field_value(old: &Value, new: &Value) -> bool {
+pub(crate) fn same_field_value(old: &Value, new: &Value) -> bool {
     if matches!(old, Value::Map(_)) || matches!(new, Value::Map(_)) {
         return json_field::merge(None, old) == json_field::merge(None, new);
     }

@@ -52,8 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <service-call name="org.moqui.impl.UserServices.validate#ExternalUserAuthcCode"
                             in-map="{code:code}" out-map="validateOut"/>
                     <if condition="validateOut.verified"><then>
-                        <script>ec.user.internalLoginUser(validateOut.username, true)</script>
-                        <script>ec.web.sendJsonResponse({loggedIn:true})</script>
+                        <script>
+                            if (ec.user.internalLoginUser(validateOut.username, true)) ec.web.sendJsonResponse({loggedIn:true})
+                            else ec.web.sendJsonError(401, ec.message.errorsString, null)
+                        </script>
                         <return/>
                     </then><else>
                         <message type="danger" public="true">Authentication code is not valid</message>
@@ -94,14 +96,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError() || !validateOut?.verified"><then>
                 <script>ec.web.sendJsonError(403, (ec.message.hasError() ? ec.message.errorsString : ec.l10n.localize("Authentication code is not valid")), null)</script>
             </then><else>
-                <set field="loggedIn" from="ec.user.internalLoginUser(validateOut.username, true)"/>
-                <script>ec.web.sendJsonResponse({loggedIn:loggedIn})</script>
+                <script>
+                    if (ec.user.internalLoginUser(validateOut.username, true)) ec.web.sendJsonResponse({loggedIn:true})
+                    else ec.web.sendJsonError(401, ec.message.errorsString, null)
+                </script>
             </else></if>
         </actions>
         <default-response type="none"/>
     </transition>
-    <!-- logout: REST API calls from a browser or session aware client will have an active session, use this for explicit logout and terminate session -->
-    <transition name="logout" begin-transaction="false">
+    <!-- logout: REST API calls from a browser or session aware client will have an active session, use this for explicit logout and terminate session;
+        any: programs get it or post it (the client apps post it), and a GET another site started is refused -->
+    <transition name="logout" method="any" begin-transaction="false">
         <!-- revokeLoginKey=true also ends the login key in the request's login_key header: a device signing out -->
         <parameter name="revokeLoginKey"/>
         <actions><script>
@@ -244,16 +249,18 @@ along with this software (see the LICENSE.md file). If not, see
     curl -X GET -u john.doe:moqui -i https://localhost:8443/rest/e1/examples/TEST2?dependentLevels=1
     -->
     <!-- NOTE: read-only=true to disable check for URL parameters for transitions with actions -->
-    <transition name="e1" read-only="true">
+    <!-- method=any on e1, m1, v1 and s1: they dispatch by the method themselves, PUT, PATCH and DELETE too, which a
+        transition with no method does not take -->
+    <transition name="e1" method="any" read-only="true">
         <actions><script>ec.web.handleEntityRestCall(sri.screenUrlInfo.extraPathNameList, false)</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="m1" read-only="true">
+    <transition name="m1" method="any" read-only="true">
         <actions><script>ec.web.handleEntityRestCall(sri.screenUrlInfo.extraPathNameList, true)</script></actions>
         <default-response type="none"/>
     </transition>
     <!-- DEPRECATED: v1 is the same as e1, was the original Entity REST API; e1 is preferred to distinguish from m1, s1; v1 should be considered deprecated -->
-    <transition name="v1" read-only="true">
+    <transition name="v1" method="any" read-only="true">
         <actions><script>ec.web.handleEntityRestCall(sri.screenUrlInfo.extraPathNameList, false)</script></actions>
         <default-response type="none"/>
     </transition>
@@ -374,7 +381,7 @@ along with this software (see the LICENSE.md file). If not, see
     Example from mr-mantle to delete with wildcard ID:
     curl -X DELETE -u john.doe:moqui https://localhost:8443/rest/s1/mantle/products/DEMO_1_1/categories/PopcAllProducts/*
     -->
-    <transition name="s1" read-only="true">
+    <transition name="s1" method="any" read-only="true">
         <actions><script>ec.web.handleServiceRestCall(sri.screenUrlInfo.extraPathNameList)</script></actions>
         <default-response type="none"/>
     </transition>
@@ -408,7 +415,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     curl -X POST -u john.doe:moqui -H "Content-Type: application/json" -d '{ "test1":"foo", "test2":"bar" }' https://localhost:8443/rest/sm/ExampleMessage/Example1Local/12345
     -->
-    <transition name="sm" read-only="true" require-session-token="false" begin-transaction="false">
+    <transition name="sm" method="post" read-only="true" require-session-token="false" begin-transaction="false">
         <actions><script>ec.web.handleSystemMessage(sri.screenUrlInfo.extraPathNameList)</script></actions>
         <default-response type="none"/>
     </transition>

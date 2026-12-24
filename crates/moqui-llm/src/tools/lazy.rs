@@ -1474,7 +1474,7 @@ pub(super) fn refuse_approved(
 /// Run the service now, as the user, with what it reports as errors an error.
 fn call_service(service: &ToolService, cleaned: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, String> {
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
-    let ran = moqui_core::service::call::sync_checked(service.name(), cleaned, &of_the_agent());
+    let ran = moqui_core::service::call::sync_checked(service.name(), cleaned, &of_a_tool());
     // the errors are the result's; the run's later calls do not see them
     if let Some(mark) = mark {
         ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark));
@@ -1488,6 +1488,15 @@ pub(crate) fn of_the_agent() -> CallOptions {
     CallOptions {
         on_behalf: true,
         ..CallOptions::default()
+    }
+}
+
+/// The same for a service tool, which a stored row or a proposal names: as a generic tool's, its entity-auto write also
+/// refuses an entity no generic write takes ([`CallOptions::generic`]).
+pub(crate) fn of_a_tool() -> CallOptions {
+    CallOptions {
+        generic: true,
+        ..of_the_agent()
     }
 }
 

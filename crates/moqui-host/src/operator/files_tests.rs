@@ -73,6 +73,15 @@ fn the_seal_commands_run_on_the_files_and_the_server_ones_say_they_need_it() {
             "{refused}"
         );
     }
+    // end-links works on the runtime's database, which this runtime has none of, and makes none
+    let refused = files
+        .call(json!({"command": "end-links", "kinds": ["sessions"], "dry_run": true, "reason": "a restore"}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !refused.contains("acts on a running server") && !dir.join("db/embedded/data").exists(),
+        "{refused}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

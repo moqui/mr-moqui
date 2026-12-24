@@ -418,6 +418,10 @@ pub(crate) async fn listen(
         refuse_on_site_host,
     ));
     let app = app.fallback(dispatch_screen);
+    // the members of a cluster share the session cookie key, so with one ratio they keep the same traces
+    if let Ok(key) = moqui_core::user::derived_cookie_key("moqui trace sampling v1") {
+        moqui_core::telemetry::share_sampling_key(&key);
+    }
     // Every request owns its SERVER span across the asynchronous response.
     let request_telemetry = RequestTelemetry {
         telemetry: moqui_core::telemetry::for_factory(&factory),
@@ -439,7 +443,18 @@ pub(crate) async fn listen(
     let app = app
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible))
         .with_state(state);
+    let otlp = {
+        let factory = Arc::clone(&link_factory);
+        let switches = carried::switches(&link_factory);
+        move |host: &str, grpc: bool| {
+            let which = if grpc { Carried::OtlpGrpc } else { Carried::Otlp };
+            which.built()
+                && switches.serves(&factory, which)
+                && !moqui_core::screen::info::host_refuses_framework_routes(&factory, host)
+        }
+    };
     let web = WebApp {
+        otlp: Some(Arc::new(otlp)),
         allowed_hosts: serve::allowed_hosts_property(),
         security_headers: Some(security_headers(&factory)),
         ..WebApp::new(app, limits, Arc::clone(&guard))
@@ -1424,7 +1439,7 @@ async fn dispatch_screen(
             Ok(slot) => slot,
             Err(refused) => return refused.response(),
         };
-        match read_multipart(&state, body, limit, &content_type, slot).await {
+        match read_multipart(&state, body, limit, &content_type, client, slot).await {
             Ok(parsed) => web.multipart = Some(Arc::new(parsed)),
             Err(refused) => return refused.response(),
         }
@@ -1649,8 +1664,7 @@ fn security_headers(factory: &Arc<ExecutionContextFactory>) -> serve::SecurityHe
             })
             .collect();
         let status = response.status().as_u16();
-        let (added, policy) =
-            moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
+        let (added, policy) = moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
         let headers = response.headers_mut();
         for (name, value) in added {
             if let (Ok(name), Ok(value)) = (

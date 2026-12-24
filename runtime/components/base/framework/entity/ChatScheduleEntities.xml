@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
     <!-- hemp: framework:data-statement/ChatRoomRecord#d5gsa -->
-    <entity entity-name="ChatScheduledMessage" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatScheduledMessage" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A message its sender scheduled for sendDate. statusId: CsmScheduled (waiting), CsmSent (sentEventSeq is
             the message it made), CsmFailed (not sent: reasonCode and lastError, kept for the sender to see, with Send now and
             Cancel), CsmCancelled. In a plain room the server holds it (body, bodyText, the reply, the thread and the record

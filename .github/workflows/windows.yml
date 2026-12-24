@@ -40,6 +40,9 @@ jobs:
       - name: Postgres archive
         shell: bash
         run: scripts/pg-payload.sh strip
+      # fails when Cargo.lock does not name every dependency of the manifests, as ci.xml's jobs do
+      - name: Dependencies as locked
+        run: cargo fetch --locked
       - name: cargo lint
         run: cargo lint
       - name: test_cmd

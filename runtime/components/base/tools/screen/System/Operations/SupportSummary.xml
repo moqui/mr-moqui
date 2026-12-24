@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Support summary" default-menu-include="false">
 
-    <transition name="summaryJson" read-only="true">
+    <transition name="summaryJson" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.admin.ReadinessServices.get#SupportSummary" out-map="found" in-map="{redacted:true}"/>
             <script>ec.web.sendTextResponse(JSON.stringify(found.summary, null, 2), 'application/json',

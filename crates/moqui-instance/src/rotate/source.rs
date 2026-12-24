@@ -35,7 +35,7 @@ use zeroize::Zeroizing;
 
 use crate::common::fail;
 use crate::database::{self, AdminLogin, OneShot, Server, Whose};
-use crate::plan::{DatabaseUse, Reach};
+use crate::plan::{DatabaseUse, Destination, Reach, RunImage};
 use crate::provision::{leased_admin, leased_login, run_one_shot};
 
 /// Where a credential's value is set and checked.
@@ -58,7 +58,7 @@ pub struct Network {
     /// The `InstanceHost` row of its host.
     pub host: moqui_core::entity::EntityValue,
     pub network: String,
-    pub image: String,
+    pub image: RunImage,
     /// Its container's name on the network.
     pub server: String,
     pub port: String,
@@ -66,6 +66,13 @@ pub struct Network {
     pub conf_name: String,
     /// The instance the one-shot is for (its name's prefix).
     pub instance_id: String,
+}
+
+impl Network {
+    /// Where the login that signs in to the server goes: a one-shot client of the image the server runs, on its host.
+    pub(super) fn destination(&self, binding: &str) -> Destination {
+        Destination::by_client(binding, &self.server, &self.port, &self.host, &self.image)
+    }
 }
 
 /// The login a rotated item holds: its user name (none for an OpenSearch admin, whose user is `admin`) with `password`.
@@ -81,7 +88,7 @@ fn shot(network: &Network, shot: OneShot, what: &str) -> Result<Vec<String>, Lib
     let (exit, lines) = run_one_shot(
         &network.host,
         &network.network,
-        &network.image,
+        &network.image.reference,
         &network.instance_id,
         shot,
     )?;
@@ -113,7 +120,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                     port,
                 } => shot(
                     &Network {
-                        host: host.clone(),
+                        host: host.as_ref().clone(),
                         network: network.clone(),
                         image: image.clone(),
                         server: server.clone(),
@@ -178,7 +185,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                 port,
             } => shot(
                 &Network {
-                    host: host.clone(),
+                    host: host.as_ref().clone(),
                     network: network.clone(),
                     image: image.clone(),
                     server: server.clone(),

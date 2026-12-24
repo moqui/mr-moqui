@@ -64,17 +64,20 @@ enum Caller {
     Token { from: Arc<Session> },
 }
 
+/// The request's header `name`; empty for none, and with no request.
+fn request_header(name: &str) -> String {
+    moqui_core::web::current_request()
+        .and_then(|request| request.header(name).map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// The request's caller: a session's token when the request carries one, else the signed-in user.
 fn caller(registry: &Registry) -> Result<Caller, Out> {
     let request = moqui_core::web::current_request();
-    let header = |name: &str| {
-        request
-            .as_ref()
-            .and_then(|request| request.header(name))
-            .unwrap_or_default()
-            .to_string()
-    };
-    let (session_id, token) = (header(super::token::SESSION_HEADER), header(super::token::TOKEN_HEADER));
+    let (session_id, token) = (
+        request_header(super::token::SESSION_HEADER),
+        request_header(super::token::TOKEN_HEADER),
+    );
     if token.is_empty() {
         // with no request, the server's own code calls (an agent's tool, behind its approval): this machine; a GET, which
         // only reads and which a page of another site cannot read the answer of, carries no Origin of its own and is
@@ -105,7 +108,7 @@ fn caller(registry: &Registry) -> Result<Caller, Out> {
 
 /// The session `id` the caller may drive: its own command line or shell, checked as an attach is (the kind's
 /// permission and switch, the place, a recent sign-in from another machine), or one its token reaches.
-fn target(registry: &Registry, caller: &Caller, id: &str, ticket: &str, write: bool) -> Result<Arc<Session>, Out> {
+fn target(registry: &Registry, caller: &Caller, id: &str, write: bool) -> Result<Arc<Session>, Out> {
     let not_found = || refuse("notFound", "No such terminal session");
     let session = match caller {
         Caller::Token { from } => registry
@@ -124,8 +127,9 @@ fn target(registry: &Registry, caller: &Caller, id: &str, ticket: &str, write: b
                 ));
             }
             let factory = factory().map_err(Err)?;
+            let ticket = request_header(super::token::TICKET_HEADER);
             let recent =
-                |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(ticket, username, millis);
+                |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, username, millis);
             // another's session shared to read needs the place's rules alone; typing needs the kind's permission (D3)
             let watching = !write && session.username != *username;
             let allowed = |permission: &str| watching || permitted(permission);
@@ -152,13 +156,7 @@ pub(super) fn caller_and_target(
     super::services::adopt_held(&factory);
     let registry = Registry::of(&factory);
     let caller = caller(&registry)?;
-    let session = target(
-        &registry,
-        &caller,
-        &text(parameters, "sessionId"),
-        &text(parameters, "ticket"),
-        write,
-    )?;
+    let session = target(&registry, &caller, &text(parameters, "sessionId"), write)?;
     Ok((registry, session))
 }
 

@@ -20,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="aen" required="true"/><!-- Auto Entity Name -->
     <parameter name="den"/><!-- Detail Entity Name -->
 
-    <transition name="list"><default-response url="../../MainEntityList"/></transition>
-    <transition name="find"><default-response url="../../AutoFind"/></transition>
-    <transition name="edit"><default-response url="."/></transition>
-    <transition name="update">
+    <transition name="list" method="post"><default-response url="../../MainEntityList"/></transition>
+    <transition name="find" method="post"><default-response url="../../AutoFind"/></transition>
+    <transition name="edit" method="get"><default-response url="."/></transition>
+    <transition name="update" method="post">
         <actions>
             <set field="entityName" from="aen"/><if condition="WebUtilities.isGenericWriteRefused(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
             <script><![CDATA[
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="ec.entity.getEntityDefinition(aen).getPrimaryKeys(context)"/>
     </transition>
     <!-- not read-only: output file writes on the server, so it takes a POST with the session token (SEC-TLS-01) -->
-    <transition name="export" authz-action="update">
+    <transition name="export" method="post" authz-action="update">
         <actions>
             <!-- as update: the parent's check is in its actions, which a transition does not run (SEC-TLS-05) -->
             <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
             <condition><expression>!noResponse</expression></condition></conditional-response>
         <default-response type="none"/>
     </transition>
-    <transition name="getFormXml" read-only="true">
+    <transition name="getFormXml" method="get" read-only="true">
         <actions><script><![CDATA[
             let xmlText = '<?xml version="1.0" encoding="UTF-8"?>\n'
 

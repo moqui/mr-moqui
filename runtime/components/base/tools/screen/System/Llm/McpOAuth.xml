@@ -19,9 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP OAuth" default-menu-index="15">
 
-    <transition name="revokeGrant"><service-call name="org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
+    <transition name="revokeGrant" method="post"><service-call name="org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
         <default-response url="."/></transition>
-    <transition name="deleteClient"><service-call name="org.moqui.agent.McpOAuthServices.delete#McpOAuthClient"/>
+    <transition name="deleteClient" method="post"><service-call name="org.moqui.agent.McpOAuthServices.delete#McpOAuthClient"/>
         <default-response url="."/></transition>
 
     <widgets>

@@ -40,6 +40,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
+use moqui_core::resource::malware;
 use moqui_core::rust_service;
 use moqui_core::web::multipart::UploadedFile;
 
@@ -47,6 +48,20 @@ use moqui_core::web::multipart::UploadedFile;
 fn not_fenced(location: &str) -> Result<(), LibError> {
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Resource, location)
         .map_err(|err| LibError::new(err.to_string()))
+}
+
+/// Refuse to write or name a script page (`.fancy`) in the database, where a wiki space may hold such pages and run them
+/// for whoever views them, to a user without `DATABASE_ADMIN`, as the wiki does (WikiServices `check#WikiPageType`).
+fn may_write(location: &str) -> Result<(), LibError> {
+    let script_page = location.starts_with("dbresource:") && location.to_ascii_lowercase().ends_with(".fancy");
+    if script_page
+        && !moqui_core::user::has_permission("DATABASE_ADMIN").map_err(|err| LibError::new(err.to_string()))?
+    {
+        return Err(LibError::new(
+            "A .fancy file runs as script on the server for whoever views its page: it needs the DATABASE_ADMIN permission",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -524,6 +539,7 @@ impl Connector {
     fn make_file(&self, dir: &Entry, name: &str) -> Result<Entry, LibError> {
         not_fenced(&dir.location)?;
         let entry = self.child(dir, name);
+        may_write(&entry.location)?;
         match &entry.store {
             Store::File(path) => {
                 std::fs::OpenOptions::new()
@@ -539,6 +555,7 @@ impl Connector {
 
     fn put_bytes(&self, entry: &Entry, bytes: &[u8]) -> Result<(), LibError> {
         not_fenced(&entry.location)?;
+        may_write(&entry.location)?;
         match &entry.store {
             Store::File(path) => std::fs::write(path, bytes).map_err(|err| io_error(&entry.location, &err)),
             Store::Facade => with_resources(|resources| resources.write_bytes(&entry.location, bytes)),
@@ -548,6 +565,7 @@ impl Connector {
     /// An uploaded file, streamed to storage that takes it as it is read.
     fn put_upload(&self, entry: &Entry, file: &UploadedFile) -> Result<(), LibError> {
         not_fenced(&entry.location)?;
+        may_write(&entry.location)?;
         match &entry.store {
             Store::Facade => with_resources(|resources| {
                 resources.write_from(&entry.location, &mut file.reader()?, Some(file.size()))
@@ -579,6 +597,7 @@ impl Connector {
 
     fn move_to(&self, entry: &Entry, new_location: &str) -> Result<(), LibError> {
         not_fenced(&entry.location)?;
+        may_write(new_location)?;
         match &entry.store {
             Store::File(path) => {
                 let Store::File(new_path) = self.entry(new_location)?.store else {
@@ -819,8 +838,20 @@ impl Connector {
                     fail(&mut response, ROOT_REFUSED);
                     break 'put;
                 }
+                let content = other_text("content");
+                // the file's name may be any, so its text is scanned as an uploaded file was as it arrived; before the
+                // file is looked up, which may take a database connection
+                let file = malware::Incoming {
+                    name: location.rsplit('/').next().unwrap_or_default(),
+                    place: "elFinder",
+                    giver: malware::Giver::Caller,
+                };
+                if let Err(refused) = malware::take(&file, content.len() as u64, &mut content.as_bytes()) {
+                    fail(&mut response, refused.message());
+                    break 'put;
+                }
                 let entry = self.entry(&location)?;
-                self.put_bytes(&entry, other_text("content").as_bytes())?;
+                self.put_bytes(&entry, content.as_bytes())?;
                 response.insert("changed".to_string(), Value::List(vec![self.info(&entry)?]));
             }
             _ => {}

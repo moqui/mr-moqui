@@ -990,8 +990,9 @@ impl Connection {
 
     /// Read the user's SSH permissions again ([`permissions_of`]) before a channel is opened or a request on it
     /// answered: false, with none kept, when the account may no longer sign in, what it logged in with (a key, a
-    /// password or an app password) has ended, or the read fails; a login by app password or in the dialog keeps no
-    /// permission either way. A connection with no user, or the cluster's, has none to read.
+    /// password or an app password) has ended, or the read fails; a login by app password or in the dialog, whose
+    /// connection has `apps` only, keeps no permission either way. A connection with no user, or the cluster's, has none
+    /// to read.
     async fn refresh_permissions(&mut self) -> bool {
         let Some((username, credential)) = self.slot.signed_in() else {
             return true;
@@ -1513,6 +1514,7 @@ impl russh::server::Handler for Connection {
             live.limits.max_file,
             held,
         )
+        .with_peer(self.peer.ip().to_string())
         .counted(OpenChannel::new(&self.sftp_open));
         russh_sftp::server::run(open.into_stream(), fs).await;
         Ok(())

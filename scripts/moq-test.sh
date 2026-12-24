@@ -1562,13 +1562,13 @@ check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all ap
 check "help release-audit names its report" 0 'release-audit-<version>.md' -- "$M" help release-audit
 check "release-audit needs a version without a workspace" 1 'give --version' -- dry "$M" release-audit
 check "release-audit runs the audit with the apps, writing here" 0 \
-    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=aarch64-apple-darwin$' -- \
     dry "$M" release-audit --version 9.9.9
 check "sbom lists the release's binaries for its targets" 0 \
-    'moqui-release -- sbom --root .* --version 9.9.9 --build moqui=maximal.+devtools --build moqui-ml-helper=vulkan --target x86_64-unknown-linux-gnu.+aarch64-apple-darwin --out .*/out.cdx.json$' -- \
+    'moqui-release -- sbom --root .* --version 9.9.9 --build moqui=maximal.+devtools --build moqui-ml-helper=vulkan --target x86_64-unknown-linux-gnu.+aarch64-apple-darwin --lock crates/moqui-client-tauri/Cargo.lock --lock crates/moqui-mobile/Cargo.lock .*--out .*/out.cdx.json$' -- \
     dry "$M" sbom --version 9.9.9 out.cdx.json
-check "advisories checks the workspace and the apps" 0 \
-    'moqui-release -- advisories --root .* --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+check "advisories checks the workspace, the apps and the GPL helper" 0 \
+    'moqui-release -- advisories --root .* --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu .*--app target/mr-gpl-helper=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=aarch64-apple-darwin$' -- \
     dry "$M" advisories
 check "advisories --release fails on any" 0 'moqui-release -- advisories --root .* --release --app' -- dry "$M" advisories --release
 check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
@@ -1852,7 +1852,7 @@ EOF
     # The GPL helper's clone, helpers/mr-gpl-helper: a repository of its own that the git tasks include, and that a
     # build builds (the cargo stub) with its tracked lock put back.
     mkdir -p "$FIX/src/mr-gpl-helper"
-    printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
+    printf '[package]\nname = "mr-gpl-helper"\n\n[features]\nmedia = []\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
     {
         printf '# tracked lock\n'
         printf '[[package]]\nname = "%s"\nversion = "0.1.0"\nsource = "git+https://github.com/moqui/mr-moqui?rev=1#1"\n\n' \
@@ -1863,6 +1863,16 @@ EOF
     git clone -q --bare "$FIX/src/mr-gpl-helper" "$FIX/repos/mr-gpl-helper.git"
     git clone -q "$FIX/repos/mr-gpl-helper.git" "$R/helpers/mr-gpl-helper"
     check "git includes the helper repos" 0 '== helpers/mr-gpl-helper \(master\)' -- "$M" git rev-parse HEAD
+    # the crates that cargo deny reads for it: with media on, and the mr-moqui crates this checkout's
+    printf '[workspace.package]\nversion = "0.1.1"\n' >"$R/Cargo.toml"
+    check "the GPL helper's crates are written for cargo deny" 0 '' -- \
+        bash -c 'ROOT=$1; cd "$ROOT" || exit 1; toml_path() { printf "%s\n" "$1"; }; for part in scripts/moq/*.sh; do . "$part"; done; deny_app_ready target/mr-gpl-helper' _ "$R"
+    check "their manifest patches the mesh crate" 0 \
+        "^patch.\"https://github.com/moqui/mr-moqui\".moqui-mesh.path=\"$R/crates/moqui-mesh\"\$" -- cat "$R/target/mr-gpl-helper/Cargo.toml"
+    check "their manifest turns media on" 0 '^default = \["media"\]$' -- cat "$R/target/mr-gpl-helper/Cargo.toml"
+    check "their lock has this checkout's version" 0 '^2$' -- grep -c '^version = "0.1.1"$' "$R/target/mr-gpl-helper/Cargo.lock"
+    check "the GPL helper's clone stays as it is" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    rm -rf "$R/Cargo.toml" "$R/target/mr-gpl-helper"
     check "git-status includes the helper repos" 0 '== helpers/mr-gpl-helper  master' -- "$M" git-status
     check "build builds the GPL helper beside moqui" 0 'The GPL helper is at target/debug/moqui-gpl-helper' -- \
         env MOQ_GPL_HELPER= "$M" build --debug
@@ -2234,6 +2244,19 @@ if have zip && have unzip && have tar && have gzip; then
     for part in models worktrees sftp cert '\.env' db opensearch/data/nodes; do
         lacks "archive --no-data leaves out $part" " nodata/$part" -- unzip -l "$O/nodata.zip"
     done
+    # a directory of the site's own is named and left out, and goes in when it is asked for
+    mkdir -p "$R/runtime/site-files"
+    : >"$R/runtime/site-files/x"
+    check "archive --no-data names what it leaves out" 0 'Left out as data of this instance .*db, .*site-files' -- \
+        "$M" archive --no-data "$O/named.zip"
+    check "archive --no-data keeps the components and the confs" 0 ' named/conf/MoquiDevConf.xml' -- unzip -l "$O/named.zip"
+    lacks "archive --no-data has no directory nobody asked for" ' named/site-files' -- unzip -l "$O/named.zip"
+    check "archive --no-data --with-dir puts one in" 0 ' site/site-files/x' -- \
+        sh -c "'$M' archive --no-data --with-dir site-files '$O/site.zip' && unzip -l '$O/site.zip'"
+    check "archive --with-dir wants an entry that is there" 1 '--with-dir none: no ' -- "$M" archive --no-data --with-dir none "$O/none.zip"
+    check "archive without --no-data has it anyway" 0 ' whole/site-files/x' -- \
+        sh -c "'$M' archive '$O/whole.zip' && unzip -l '$O/whole.zip'"
+    rm -rf "$R/runtime/site-files"
     check "archive --no-downloads" 0 'Created' -- "$M" archive --no-downloads "$O/nodl.zip"
     for part in models opensearch chromium; do
         lacks "archive --no-downloads leaves out $part" " nodl/$part" -- unzip -l "$O/nodl.zip"
@@ -2549,6 +2572,28 @@ case $(uname -s)-$(uname -m) in
             rm -rf "$R/helpers"
             check "nor a GPL helper that is not cloned" 1 'helpers/mr-gpl-helper is no git clone' -- rel999 --dir "$FIX/made"
             rm -rf "$R/addons.xml" "$R/runtime/components/addon/zipped"
+            # a release from clean clones, the build's output beside them, and a rehearsal with a component of one's own
+            L=$FIX/release
+            mkdir -p "$L/scripts" "$L/docs" "$L/crates/moqui-embedded" "$L/runtime/conf" "$L/runtime/components/base/fw" "$L/helpers"
+            cp "$R/moq" "$L/" && cp -R "$R/scripts/moq" "$L/scripts/"
+            cp "$SRC/crates/moqui-embedded/archive-excludes.txt" "$L/crates/moqui-embedded/"
+            cp "$SRC/.gitignore" "$L/" && cp "$SRC/docs/Downloads.md" "$L/docs/"
+            echo '<addons><component name="ours" group="g" version="9.9.9"/></addons>' >"$L/addons.xml"
+            echo '<component name="fw"/>' >"$L/runtime/components/base/fw/component.xml"
+            echo '<moqui-conf/>' >"$L/runtime/conf/MoquiProductionConf.xml"
+            for repo in "$L" "$L/runtime/components/addon/ours" "$L/helpers/mr-gpl-helper"; do
+                mkdir -p "$repo"
+                [ "$repo" = "$L" ] || echo '<component name="ours"/>' >"$repo/component.xml"
+                (cd "$repo" && git init -q && git add . && git commit -qm init && git tag v9.9.9)
+            done
+            mkdir -p "$L/runtime/components/base/webroot/screen/webroot/libs/vue" "$L/runtime/components/addon/ours/target"
+            : >"$L/runtime/components/base/webroot/screen/webroot/libs/vue/vue.js"
+            rehearse() { "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made" "$@"; }
+            check "release-archives takes clean clones at the tag, built" 0 'release-archives 9.9.9, made here' -- rehearse
+            mkdir -p "$L/runtime/components/addon/mine"
+            echo '<component name="mine"/>' >"$L/runtime/components/addon/mine/component.xml"
+            check "a rehearsal names a component that is not of the release, and goes on" 0 '^  runtime/components/addon/mine$' -- \
+                rehearse --untagged
         fi
         ;;
 esac
@@ -2563,6 +2608,15 @@ check "unit keeps the binary, its helpers and the conf read-only" 0 '' -- \
 # SEC-OUT-203: the browser worker's socket is plain ws, so its unit does not publish it on every address
 check "the browser worker is published on this machine alone" 0 '^PublishPort=127\.0\.0\.1:9480:9480$' -- \
     grep '^PublishPort=' "$SRC/podman/quadlet/moqui-browser-worker.container"
+# ASVS 13.2.2: the postgres image makes POSTGRES_USER its superuser, so no stack gives it the server's role, and each
+# makes that role with the init script
+for stack in "$SRC"/podman/*postgres*-compose.yml; do
+    lacks "the server is no superuser in $(basename "$stack")" 'POSTGRES_USER:' -- cat "$stack"
+    check "$(basename "$stack") makes the server's role" 0 '^1$' -- \
+        grep -c 'postgres-init\.sh:/docker-entrypoint-initdb\.d/' "$stack"
+done
+check "the init script's role is no superuser" 0 '^1$' -- \
+    grep -c '^CREATE ROLE :"owner" .*NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;$' "$SRC/podman/postgres-init.sh"
 # SEC-SUP-202: a pipeline names the components it gets (with no names a clean checkout has no list to take), and the
 # release's are at its tag
 lacks "ci.xml names the components it gets" 'component-get"' -- cat "$SRC/ci.xml"

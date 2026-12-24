@@ -42,10 +42,10 @@
             } catch (error) { ec.message.addError(ec.l10n.localize('Check {0} could not run').replace('{0}',checkId)+': '+String(error)) }
         ]]></script></actions><default-response url="."/>
     </transition>
-    <transition name="traceDetail"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
-    <transition name="traces"><default-response url="//apps/system/Monitor/Traces"/></transition>
-    <transition name="metrics"><default-response url="//apps/system/Monitor/Metrics"/></transition>
-    <transition name="dashboard"><default-response url="//apps/dashboards/Dashboard"/></transition>
+    <transition name="traceDetail" method="get"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
+    <transition name="traces" method="get"><default-response url="//apps/system/Monitor/Traces"/></transition>
+    <transition name="metrics" method="get"><default-response url="//apps/system/Monitor/Metrics"/></transition>
+    <transition name="dashboard" method="get"><default-response url="//apps/dashboards/Dashboard"/></transition>
     <actions>
         <entity-find entity-name="moqui.monitor.ScrapeTarget" list="targetList"><order-by field-name="scrapeTargetId"/></entity-find>
         <entity-find entity-name="moqui.monitor.SyntheticCheck" list="checkList"><order-by field-name="syntheticCheckId"/></entity-find>

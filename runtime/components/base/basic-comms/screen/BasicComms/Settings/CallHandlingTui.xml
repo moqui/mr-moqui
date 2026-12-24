@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Call handling" default-menu-include="false">
 
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="saveSettings">
+    <transition name="saveSettings" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallHandlingServices.update#CallHandlingSetting').parameters({dnd: dnd === 'Y',
                 callWaiting: callWaiting === 'Y', hideCallerId: hideCallerId === 'Y', ringMobile: ringMobile === 'Y', mobileNumber: mobileNumber || '',
@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="blockNumber">
+    <transition name="blockNumber" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallHandlingServices.block#PhoneNumber').parameter('phoneNumber', phoneNumber || '').requireNewTransaction(true).disableAuthz().call()
             if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('Blocked'), 'success')
@@ -38,17 +38,17 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unblockNumber">
+    <transition name="unblockNumber" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.unblock#PhoneNumber').parameter('phoneNumber', phoneNumber || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="saveSpamFilter">
+    <transition name="saveSpamFilter" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.update#CallHandlingSetting').parameters({spamFilter: spamFilter === 'Y', silenceUnknown: ec.web.parameters.silenceUnknown == null ? null : ec.web.parameters.silenceUnknown === 'Y'}).requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeRule">
+    <transition name="storeRule" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallHandlingServices.store#CallHandlingRule').parameters({kindEnumId: kindEnumId || '',
                 targetTypeEnumId: targetTypeEnumId || '', targetId: (targetTypeEnumId === 'ChtUser' ? targetUserId : targetTypeEnumId === 'ChtGroup' ? targetGroupId : targetNumber) || '',
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="toggleRule">
+    <transition name="toggleRule" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallHandlingServices.store#CallHandlingRule').parameters({callHandlingRuleId: callHandlingRuleId || '',
                 disabled: disabled === 'Y'}).requireNewTransaction(true).disableAuthz().call()
@@ -67,27 +67,27 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteRule">
+    <transition name="deleteRule" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.delete#CallHandlingRule').parameter('callHandlingRuleId', callHandlingRuleId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeList">
+    <transition name="storeList" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.store#CallerList').parameter('name', name || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteList">
+    <transition name="deleteList" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.delete#CallerList').parameter('callerListId', callerListId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addEntry">
+    <transition name="addEntry" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.add#CallerListEntry').parameters({callerListId: callerListId || '', phoneNumber: phoneNumber || ''}).requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeEntry">
+    <transition name="removeEntry" method="post">
         <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.remove#CallerListEntry').parameters({callerListId: callerListId || '', phoneNumber: phoneNumber || ''}).requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>

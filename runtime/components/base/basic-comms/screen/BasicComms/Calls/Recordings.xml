@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="exportRecording">
+    <transition name="exportRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.export#Recording').parameters({
                 callRecordingId: callRecordingId || '', exportKind: exportKind === 'audio' ? 'audio' : 'video',
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- Transcribe (plans/archive/Machine-Learning.md §2.9): a job of the transcripts' drain, each leg's track to text by the batch
         binding, merged by time, its state and progress polled; then the save dialog's transitions, as the call screen's -->
-    <transition name="transcribeRecording">
+    <transition name="transcribeRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.transcribe#Recording').parameter('callRecordingId', callRecordingId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -136,7 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveTranscript">
+    <transition name="saveTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.save#Transcript').parameters({
                 callSessionId: callSessionId || null, callRecordingId: callRecordingId || null, target: target === 'files' ? 'files' : 'knowledge',
@@ -148,7 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="deleteRecording">
+    <transition name="deleteRecording" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallRecordingServices.delete#Recording').parameter('callRecordingId', callRecordingId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}

@@ -38,6 +38,10 @@ impl Idle {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Wake the worker idle most recently, if one is.
     pub(crate) fn wake_one(&mut self) {
         if let Some(waiter) = self.0.pop() {

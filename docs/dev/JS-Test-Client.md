@@ -108,8 +108,9 @@ Against `./moq run` (the dev conf) the specs that pass on any conf pass, and two
   `MOQUI_CONF`.
 
 From another machine, copy the binary and the component's `test/client` directory (a checkout is simplest) and pass
-`--server https://<host>`, with `--insecure` for a self-signed certificate. The specs read only their own component's
-files.
+`--server https://<host>`, with `--insecure` for a self-signed certificate. A server on the dev or the load test conf
+listens on its own machine only until
+[`http-bind` opens it](../Run-Deploy.md#develop-on-your-machine). The specs read only their own component's files.
 
 ### `--serve`
 
@@ -124,12 +125,14 @@ suite(["SecurityAccess", "SecurityHeaders", "SecurityAuthn", "SecurityScreens", 
 `components` are what the server loads (the suite's own component when empty), `specs` the server specs that run first
 as fixtures (with their `dependsOn`, looked up across the named components), `conf` the runtime conf, relative to
 the runtime as `MOQUI_CONF` is, and `properties` conf properties set in the server's environment (mr-boss's walks
-send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). The file is read as
-literals, not run.
+send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). With `scanner: true` a stand-in for a
+malware scanner runs beside the server, which scans with it ([Run-Deploy](../Run-Deploy.md#malware-scan)): it finds the
+EICAR test string, which a spec writes in two halves so that no scanner takes the repository for infected. The file is
+read as literals, not run.
 
 `moqui test-client --serve` groups the selected components by their declaration: components with the same one, or
 with the same `conf` and `properties` and named `specs` on both, share a server, which loads the components of all of
-them and runs all of their specs (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
+them, runs all of their specs and has a scanner when one of them wants it (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
 127.0.0.1:0 --ready-file <file>`, with `MOQUI_CONF` set to the conf, the properties in its environment and a pipe on
 the child's standard input. The
 child's output goes to `server-<n>.log` in the output directory. Once the ready file names the URL, the group's specs

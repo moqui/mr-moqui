@@ -29,6 +29,21 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.email.EmailTemplate emailTemplateId="EMAIL_AUTHC_FACTOR_SENT" description="Email Authentication Code Sent" emailServerId="SYSTEM"
             emailTypeEnumId="EMT_EMAIL_AUTHC_FACTOR_SENT" bodyScreenLocation="classpath://screen/EmailAuthcFActorSent.xml" webappName="webroot"
             fromAddress="" ccAddresses="" bccAddresses="" subject="Email Authentication Code Sent" sendPartial="Y"/>
+    <!-- The recovery of a lost second factor (org.moqui.impl.FactorRecoveryServices, docs/security/Factor-Recovery.md). The
+        Cancel link of an administrator's recovery starts with FACTOR_RECOVERY_NOTICE's webHostName, else the link base URL of
+        its mail server, else the webroot webapp's own. -->
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_LINK" description="Second factor recovery: the link that asks for it" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="Replace your second factor" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_NOTICE" description="Second factor recovery: notice with the Cancel link" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="The second factor of your account is to be replaced" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_CODE" description="Second factor recovery: the code" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="Your code to replace your second factor" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_DONE" description="Second factor recovery: it was replaced" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="The second factor of your account was replaced" sendPartial="Y"/>
 
     <!-- EmailTemplate for general notifications -->
     <moqui.basic.email.EmailTemplate emailTemplateId="NOTIFICATION" description="Default Notification" emailServerId="SYSTEM"
@@ -319,4 +334,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.user.NotificationTopic topic="AccountSignIn" inboxEnumId="NinNotifications" description="Sign-in from a new device"
             titleTemplate="New sign-in to your account from ${clientSummary}" typeString="warning" showAlert="Y" persistOnSend="Y"
             receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_SIGN_IN"/>
+    <!-- to the apps the account is signed in to; the mails are the recovery's own (FactorRecovery.js notify) -->
+    <moqui.security.user.NotificationTopic topic="FactorRecovery" inboxEnumId="NinNotifications" description="Second factor recovery"
+            titleTemplate="${noticeText}" typeString="warning" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"/>
 </entity-facade-xml>

@@ -879,7 +879,7 @@ pub fn run_sql(facade: &EntityFacade, group: &str, sql: &str, limit: usize) -> R
 /// A read-only run is a transaction of its own on a connection that is closed after it, not returned to the pool:
 /// a statement may change its session (`SET search_path`, `set_config(…, false)`, a temporary table, a prepared
 /// statement, an advisory lock), and no later borrower gets that session. Only a query runs read only, without the
-/// calls that reach past the tables, and on Postgres a superuser's run is the reader role's
+/// calls that reach past the tables, and on Postgres it is the reader role's where the connection may take that role
 /// ([`super::sql_read_only`], SEC-TLS-86): on MySQL and MariaDB DDL and a `CALL` that commits end the read-only
 /// transaction before they run, and on Postgres a superuser's `COPY … TO PROGRAM` runs in one.
 ///

@@ -90,12 +90,14 @@ function build(ec, sri, options) {
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),
         userAccount: { partyId: account.partyId || '', emailAddress: account.emailAddress || '', userFullName: account.userFullName || '' },
         appearance: appearance,
-        preferences: preferences, moquiVersion: ec.factory.moquiVersion, quasar: quasarConfig,
+        preferences: preferences, moquiVersion: shownVersion(ec), quasar: quasarConfig,
+        // the longest path and query the server takes: the client sends a longer screen query as a body (moqui.uriTooLong)
+        maxUriLength: Number(ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection/requests@max-uri-length')) || 8192,
         avatarUrl: avatarList.length ? String(avatarList[0]) : '',
         qvt: { build: staticOnly ? 'runtime' : 'compiler', handles: staticOnly ? ['static-template'] : ['merged-fragment', 'static-template'] },
         // the shell (m-qapps-root): the theme's logo, title and attribution, the logout URL, and its labels in the user's language
         shell: { logoUrl: logoList.length ? sri.buildUrl(logoList[0]).url : '', title: titleList.length ? ec.resource.expand(titleList[0], '') : '',
-            logoutUrl: sri.buildUrl('/Login/logout').url, builtOn: ec.resource.expand('Built on MR Moqui ${ec.factory.moquiVersion}', '') },
+            logoutUrl: sri.buildUrl('/Login/logout').url, builtOn: ('Built on MR Moqui ' + shownVersion(ec)).trim() },
         labels: { sendCodeTo: ec.l10n.localize('Send code to'), documentation: ec.l10n.localize('Documentation'), notifyHistory: ec.l10n.localize('Notify History'),
             screenHistory: ec.l10n.localize('Screen History'), account: ec.l10n.localize('Account'), welcome: ec.l10n.localize('Welcome'),
             logout: ec.l10n.localize('Logout'), switchDarkLight: ec.l10n.localize('Switch Dark/Light'), reLogin: ec.l10n.localize('Re-Login'),
@@ -168,6 +170,11 @@ function findByMeaning(ec) {
     }
 }
 
+// The version of MR Moqui a page may show (the account menu), empty with webapp@show-version="false" (OWASP ASVS 13.4.6).
+function shownVersion(ec) {
+    return ec.factory.getConfValue('webapp-list/webapp[webroot]@show-version') === 'false' ? '' : ec.factory.moquiVersion
+}
+
 // The Quasar language pack of the user's locale, one of those vendored, else the first of the language, else en-US.
 function quasarLangOf(localeTag) {
     const quasarLangs = ['en-US', 'de', 'es', 'fr', 'it', 'pt-BR', 'ja', 'zh-CN', 'ru', 'nl']
@@ -175,4 +182,4 @@ function quasarLangOf(localeTag) {
     return quasarLangs.includes(localeTag) ? localeTag : quasarLangs.find((tag) => tag.split('-')[0] === language) || 'en-US'
 }
 
-;({ build: build, quasarLangOf: quasarLangOf, findByMeaning: findByMeaning })
+;({ build: build, quasarLangOf: quasarLangOf, findByMeaning: findByMeaning, shownVersion: shownVersion })

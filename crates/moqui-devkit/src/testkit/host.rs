@@ -81,6 +81,13 @@ pub(super) static TEST_HOST: HostClass = HostClass {
         ),
         host_method!(
             "__moquiTestHost",
+            "operatorCall",
+            [Text, Text, OptNumber],
+            None,
+            operator_call
+        ),
+        host_method!(
+            "__moquiTestHost",
             "sandboxBody",
             [Text, Texts],
             None,
@@ -235,6 +242,26 @@ fn set_conf(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .set_conf_value(&selector, value.as_deref(), false)
         .map(Ret::from)
         .map_err(|err| HostError::message(err.message()))
+}
+
+/// `operatorCall(name, parameters, uid)` of the prelude: a service as a `moqui operator` command runs it
+/// ([`moqui_core::service::call_as_operator`]), its parameters and results as JSON. A script outside the test runner has
+/// no such call.
+fn operator_call(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let failed = |err: &dyn std::fmt::Display| HostError::message(err.to_string());
+    let factory = entered_factory("operatorCall")?;
+    let given: serde_json::Value = serde_json::from_str(call.text(1).unwrap_or("{}")).map_err(|err| failed(&err))?;
+    let parameters = given
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), moqui_lib::json::from_json(value)))
+        .collect();
+    let uid = u32::try_from(call.int(2).unwrap_or(0)).unwrap_or(0);
+    let out = moqui_core::service::call_as_operator(&factory, uid, call.text(0).unwrap_or_default(), &parameters)
+        .map_err(|err| failed(&err.message()))?;
+    let out = moqui_lib::object::Value::Map(out.into_iter().collect());
+    Ok(moqui_lib::json::to_json(&out).to_string().into())
 }
 
 /// `agentTools(path)`: what the screen at `path` (from the webroot, its query the page's parameters) offers agents, for the

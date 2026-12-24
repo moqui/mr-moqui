@@ -19,7 +19,7 @@
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'create#ChatDevice', names: ['displayName', 'automatic']})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="devices" read-only="true" begin-transaction="false">
+    <transition name="devices" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'find#ChatDevices', names: ['includeRevoked']})</script></actions>
         <default-response type="none"/>
     </transition>
@@ -31,7 +31,7 @@
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'revoke#ChatDevice', names: ['deviceId']})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="whoami" read-only="true" begin-transaction="false">
+    <transition name="whoami" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'get#ChatKeyIdentity', names: []})</script></actions>
         <default-response type="none"/>
     </transition>
@@ -71,7 +71,7 @@
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'create#KeyBackupVersion', names: ['algorithm', 'auth_data']})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="backupVersion" read-only="true" begin-transaction="false">
+    <transition name="backupVersion" method="post" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'get#KeyBackupVersion', names: ['version']})</script></actions>
         <default-response type="none"/>
     </transition>
@@ -87,7 +87,7 @@
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'store#BackupKeys', names: ['version', 'rooms']})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="backupKeys" read-only="true" begin-transaction="false">
+    <transition name="backupKeys" method="post" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'get#BackupKeys', names: ['version', 'roomId', 'sessionId', 'offset']})</script></actions>
         <default-response type="none"/>
     </transition>
@@ -95,11 +95,11 @@
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'delete#BackupKeys', names: ['version', 'roomId', 'sessionId']})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="backupVersions" read-only="true" begin-transaction="false">
+    <transition name="backupVersions" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'find#KeyBackupVersions', names: []})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="settings" read-only="true" begin-transaction="false">
+    <transition name="settings" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('web', {verb: 'get#ChatKeySettings', names: ['chatRoomId']})</script></actions>
         <default-response type="none"/>
     </transition>

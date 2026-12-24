@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Discover" default-menu-index="3" menu-image="sym_o_travel_explore" menu-image-type="icon">
 
-    <transition name="chooseSetup">
+    <transition name="chooseSetup" method="post">
         <actions><script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             // a check list posts one value, several, or none

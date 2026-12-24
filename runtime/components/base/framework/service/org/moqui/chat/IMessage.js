@@ -33,6 +33,7 @@ const GUID = /^[A-Za-z0-9_.-]{1,100}$/
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {disabledByAdmin, recentAuth} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
 
 function configOf(bridge) {
@@ -88,21 +89,8 @@ function keptFor(kept, serverUrl, key) {
   return same && !blank(kept[key]) ? String(kept[key]) : null
 }
 
-/**
- * Whether the caller signed in or confirmed who they are in the last five minutes (require#RecentAuth, with authorization
- * on: refused, it adds its error and the X-Moqui-Reauth header, so the page asks the user to confirm and sends again). A
- * caller that disabled authorization itself (a job, an internal call) answers for the action and passes.
- */
+/** Whether execute's caller had authorization off (a job, a setup service), and answers for the change (PersonalBridge.js). */
 let callerAuthzOff = false
-function recentAuth() {
-  if (callerAuthzOff) return true
-  ec.artifactExecution.enableAuthz()
-  try {
-    return (ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call() || {}).recent === true
-  } finally {
-    ec.artifactExecution.disableAuthz()
-  }
-}
 
 /** Whether host is a private or loopback address written out (never link-local or a cloud's metadata). */
 function privateLiteral(host) {
@@ -304,6 +292,7 @@ function errorTextOf(lastError) {
     noPassword: 'Enter your BlueBubbles Server\'s password to connect.',
     notHttps: 'The Mac\'s address is not https.',
     roomLimit: 'The room limit is reached: new chats are not brought in.',
+    disabled: 'An administrator turned this connection off.',
     disconnected: 'Disconnected by you. Your iMessage rooms keep their history and no longer sync.',
   }
   return texts[code] ? L(texts[code]) : String(lastError)
@@ -362,7 +351,8 @@ function checkServer(serverUrl, password, lanHttp) {
  * Connect the current user's own iMessage (Settings, Chat, iMessage): their Mac's BlueBubbles Server at serverUrl (https,
  * public) with its password, checked first. Makes their iMessage bridge, or replaces its address and password; an empty
  * password keeps the one kept only for the same Mac (scheme, host and port), so a kept password never goes to a new
- * address. Needs a sign-in in the last five minutes (reauthRequired). Refused without the adapter (notAvailable), when
+ * address. Needs a sign-in in the last five minutes (reauthRequired). Refused without the adapter (notAvailable), for a
+ * bridge an administrator disabled (disabledByAdmin), when
  * chat@imessage-self-service is false (selfServiceOff), for a private or plain-http address (an administrator adds a Mac
  * on this server's network), and with the Mac's answer when it refuses.
  */
@@ -379,12 +369,13 @@ function connectMine(p) {
   // one iMessage bridge per user: two first connects at once make one (the user's row lock)
   find('moqui.security.UserAccount').condition('userId', me).selectField('userId').forUpdate(true).one()
   let bridge = bridgesOf(me)[0]
+  if (disabledByAdmin(bridge)) return refuse('disabledByAdmin', 'An administrator turned your iMessage connection off: ask them')
   const kept = bridge ? configOf(bridge) : {}
   // the kept password goes only to the Mac it was given for: a new address needs it typed again
   const password = String(p.password || '').trim() || keptFor(kept, serverUrl, 'password') || ''
   if (!password) return refuse('passwordRequired', 'Enter your BlueBubbles Server\'s password')
   // a password that reads every message of the Apple ID: set only by one who signed in just now
-  if (!recentAuth()) return { reasonCode: 'reauthRequired' }
+  if (!recentAuth(callerAuthzOff)) return { reasonCode: 'reauthRequired' }
   const check = checkServer(serverUrl, password, false)
   if (check.ok !== true) {
     const reason = String(check.reason || '')
@@ -428,7 +419,8 @@ function disconnectMine() {
   const config = configOf(bridge)
   delete config.password
   bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null,
-    lastError: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with iMessage' }, true, null, null)
+    lastError: disabledByAdmin(bridge) ? bridge.lastError
+      : 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with iMessage' }, true, null, null)
   bridge.update()
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
   return { chatBridgeId: bridge.chatBridgeId }

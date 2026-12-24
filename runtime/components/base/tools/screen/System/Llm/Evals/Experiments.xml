@@ -10,8 +10,8 @@
         <default-response url="../ExperimentDetail"><parameter name="experimentId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="experimentDetail"><default-response url="../ExperimentDetail"/></transition>
-    <transition name="compare"><default-response url="../Compare"/></transition>
+    <transition name="experimentDetail" method="get"><default-response url="../ExperimentDetail"/></transition>
+    <transition name="compare" method="get"><default-response url="../Compare"/></transition>
     <actions>
         <entity-find entity-name="moqui.agent.AgentExperiment" list="experimentList">
             <econdition field-name="agentDatasetId" from="datasetId" ignore-if-empty="true"/><order-by field-name="-startedDate"/></entity-find>

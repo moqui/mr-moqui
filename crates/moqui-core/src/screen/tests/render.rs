@@ -840,6 +840,61 @@ fn a_page_asked_for_before_login_is_where_screen_last_goes_back_to() {
     assert_eq!(location_of_response(&response), Some("/".to_string()));
 }
 
+/// A form's action asked for with no sign-in is not where the sign-in goes back to: the browser would GET it, which it
+/// does not take. The page asked for before it still is.
+#[test]
+fn a_form_action_asked_for_before_login_is_not_where_screen_last_goes_back_to() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-last-post-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="goLast" require-session-token="false"><default-response type="screen-last"/></transition>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Form.xml"),
+        r#"<screen>
+            <transition name="save" method="post"><actions><script>1</script></actions><default-response url="."/></transition>
+            <transition name="open" method="get"><default-response url="."/></transition>
+            <widgets><label text="form"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    let back_from = |asked: &[(&str, &str)]| {
+        let mut session: Option<String> = None;
+        for (method, path) in asked.iter().chain(&[("POST", "/goLast")]) {
+            let mut next = request(method, path);
+            next.session_cookie = session.clone();
+            let response = serve_at(&world.factory, next, &root);
+            if *path == "/goLast" {
+                return location_of_response(&response);
+            }
+            assert!(
+                matches!(response.status, 302 | 401),
+                "{method} {path}: {}",
+                response.status
+            );
+            // the first answer sets the session's cookie
+            session = session.or_else(|| {
+                let cookie = super::header_value(&response, "Set-Cookie")?;
+                Some(cookie.split(';').next()?.split_once('=')?.1.to_string())
+            });
+        }
+        None
+    };
+    assert_eq!(
+        back_from(&[("GET", "/Form"), ("POST", "/Form/save")]).as_deref(),
+        Some("/Form")
+    );
+    assert_eq!(back_from(&[("POST", "/Form/save")]).as_deref(), Some("/"));
+    assert_eq!(back_from(&[("GET", "/Form/open")]).as_deref(), Some("/Form/open"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `save-parameters` keeps the request's parameters for the session's next request, as the shell's own `menuData` fetch
 /// does with what it took: they pass through it to the page's next request, once.
 #[test]
@@ -1281,6 +1336,93 @@ fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_e
     assert_eq!(
         location_of(&run("/go", false, false)),
         Some("/Ok?order=service-then-actions")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a service-call's out-map gives the actions of a request: the answer's values; a value the actions set before it
+/// that the answer has none for; a declared parameter and an in-parameter that is also a result; and the members of a map
+/// the actions filled, also when the call is one that may fail.
+#[test]
+fn an_out_map_keeps_what_the_actions_and_the_parameters_set() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-out-map-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("OutMap")).unwrap();
+    let services = dir.join("OutMapServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services>
+            <service verb="get" noun="Offer" authenticate="false">
+                <in-parameters><parameter name="offerId"/><parameter name="unit"/></in-parameters>
+                <out-parameters>
+                    <parameter name="unit"/><parameter name="price"/><parameter name="note"/><parameter name="itemId"/>
+                </out-parameters>
+                <actions><script>ec.context.remove('unit')</script><set field="price" value="12"/></actions>
+            </service>
+            <service verb="get" noun="Refused" authenticate="false">
+                <out-parameters><parameter name="note"/></out-parameters>
+                <actions><return error="true" message="not now"/></actions>
+            </service>
+        </services>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap.xml"),
+        r#"<screen require-authentication="false">
+            <parameter name="itemId"/>
+            <transition name="offer"><actions>
+                <set field="note" from="note || 'none'"/>
+                <service-call name="get#Offer" in-map="context" out-map="context"/>
+                <set field="offer" from="{label:'Spring'}"/>
+                <service-call name="get#Offer" in-map="context" out-map="offer"/>
+                <service-call name="get#Refused" out-map="offer" transaction="force-new" ignore-error="true"/>
+                <service-call name="get#Refused" out-map="context" transaction="force-new" ignore-error="true"/>
+            </actions>
+            <default-response url="Ok">
+                <parameter name="itemId"/><parameter name="unit"/><parameter name="price"/><parameter name="note"/>
+                <parameter name="offered" from="offer.label + ' ' + offer.price"/>
+            </default-response></transition>
+            <widgets/>
+        </screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap/Ok.xml"),
+        r#"<screen require-authentication="false"><widgets/></screen>"#,
+    )
+    .unwrap();
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let root = dir.join("OutMap.xml").to_string_lossy().into_owned();
+    let run = |sent: &[(&str, &str)]| {
+        make_render(&world.factory)
+            .root_screen(root.clone())
+            .screen_path("/offer")
+            .parameters(
+                sent.iter()
+                    .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .render()
+            .unwrap()
+    };
+    assert_eq!(
+        location_of(&run(&[
+            ("itemId", "I1"),
+            ("offerId", "O1"),
+            ("unit", "kg"),
+            ("note", "mine")
+        ])),
+        Some("/Ok?itemId=I1&note=mine&offered=Spring%2012&price=12&unit=kg")
+    );
+    assert_eq!(
+        location_of(&run(&[("offerId", "O1")])),
+        Some("/Ok?note=none&offered=Spring%2012&price=12")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2100,7 +2242,12 @@ fn only_a_page_read_over_http_is_redirected_to_https() {
     let page = serve_at(&world.factory, request("GET", "/Sub"), &root);
     assert_eq!(page.status, 302, "{}", page.body_text());
     assert_eq!(location_of_response(&page).as_deref(), Some("https://erp.example/Sub"));
-    for (method, path) in [("POST", "/Sub"), ("GET", "/goUrl"), ("GET", "/byId/7"), ("POST", "/okTx")] {
+    for (method, path) in [
+        ("POST", "/Sub"),
+        ("GET", "/goUrl"),
+        ("GET", "/byId/7"),
+        ("POST", "/okTx"),
+    ] {
         let refused = serve_at(&world.factory, request(method, path), &root);
         assert_eq!(refused.status, 403, "{method} {path}: {}", refused.body_text());
         assert!(refused.header("Location").is_none(), "{method} {path}");

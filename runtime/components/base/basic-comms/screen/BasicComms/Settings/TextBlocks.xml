@@ -23,13 +23,13 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="searchText"/>
 
-    <transition name="storeTextBlock">
+    <transition name="storeTextBlock" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.store#TextBlock" in-map="{emailTextBlockId:emailTextBlockId, title:title, shortcut:shortcut,
                 bodyHtml:bodyHtml, userGroupId:userGroupId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Text block saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteTextBlock">
+    <transition name="deleteTextBlock" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.delete#EmailTextBlock" in-map="{emailTextBlockId:emailTextBlockId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Text block deleted</message></if></actions>
         <default-response url="."/>

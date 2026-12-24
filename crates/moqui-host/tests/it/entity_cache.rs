@@ -413,6 +413,7 @@ fn a_find_of_stored_rows_is_sealed_in_a_sim() {
         "moqui.test.Foo",
         SECRET,
         keyring::ENTITY,
+        keyring::ACK_ENTITY,
         "moqui.entity.EntityAuditLog",
         "moqui.entity.SequenceValueItem",
     ];

@@ -40,6 +40,8 @@ fn the_inventory_lists_the_crates_the_libraries_and_the_programs() {
             ("moqui-ml-helper".to_string(), "vulkan".to_string()),
         ],
         target: Some("x86_64-unknown-linux-gnu,aarch64-apple-darwin".to_string()),
+        locks: vec!["crates/moqui-client-tauri/Cargo.lock".to_string()],
+        pins: Vec::new(),
     })
     .unwrap();
     let document: Value = serde_json::from_str(&text).unwrap();
@@ -103,6 +105,11 @@ fn the_inventory_lists_the_crates_the_libraries_and_the_programs() {
     assert_eq!(fonts["hashes"][0]["alg"], "SHA-512");
     assert_eq!(fonts["hashes"][0]["content"].as_str().unwrap().len(), 128);
 
+    // a crate the apps have and the server does not, from their own lock
+    let tauri = named("tauri");
+    assert_eq!(tauri["properties"][0]["value"], "crates/moqui-client-tauri/Cargo.lock");
+    assert_eq!(tauri["hashes"][0]["alg"], "SHA-256");
+
     for program in ["postgresql", "pgvector", "opensearch"] {
         let version = named(program)["version"].as_str().unwrap();
         assert!(version.starts_with(|c: char| c.is_ascii_digit()), "{program} {version}");
@@ -113,6 +120,24 @@ fn the_inventory_lists_the_crates_the_libraries_and_the_programs() {
     references.sort_unstable();
     references.dedup();
     assert_eq!((references.len(), count), (components.len(), components.len()));
+}
+
+/// The archives a build script pins (the GPL helper's `scripts/build-ffmpeg.sh`), with version, address and sum; a pin with
+/// no sum is an error, not left out.
+#[test]
+fn a_build_scripts_pinned_archives_are_listed() {
+    let script = "set -e\nFFMPEG_VERSION=8.0\nFFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz\n\
+                  FFMPEG_SHA256=4ac0\nOPUS_VERSION=1.6 # BSD\nOPUS_URL=https://example.org/opus.tar.gz\n";
+    let refused = pinned("build.sh", script).unwrap_err();
+    assert_eq!(refused, "build.sh has no OPUS_SHA256");
+    let found = pinned("build.sh", &format!("{script}OPUS_SHA256=6ffc\n")).unwrap();
+    assert_eq!(strings(&found, "bom-ref"), ["ffmpeg@8.0", "opus@1.6"]);
+    assert_eq!(
+        found[0]["externalReferences"][0]["url"],
+        "https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz"
+    );
+    assert_eq!(found[0]["hashes"][0]["content"], "4ac0");
+    assert!(pinned("empty.sh", "echo\n").is_err());
 }
 
 /// A crate taken from git names its repository and commit, and a crate cargo tree lists with no entry in the lock is an

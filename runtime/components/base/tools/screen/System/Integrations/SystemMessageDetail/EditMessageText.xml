@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Edit message text" default-menu-include="false" standalone="true">
     <parameter name="systemMessageId" required="true"/>
 
-    <transition name="updateMessage">
+    <transition name="updateMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.message.SystemMessage"/>
         <default-response url=".."/>

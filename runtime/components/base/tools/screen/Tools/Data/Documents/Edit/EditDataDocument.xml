@@ -18,32 +18,32 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="dataDocumentId" required="true"/>
 
-    <transition name="updateDataDocument"><service-call name="update#moqui.entity.document.DataDocument"/>
+    <transition name="updateDataDocument" method="post"><service-call name="update#moqui.entity.document.DataDocument"/>
         <default-response url="."/></transition>
-    <transition name="cloneDataDocument"><service-call name="org.moqui.impl.EntityServices.clone#DataDocument"/>
-        <default-response url="."/></transition>
-
-    <transition name="createDataDocumentUserGroup"><service-call name="create#moqui.entity.document.DataDocumentUserGroup"/>
-        <default-response url="."/></transition>
-    <transition name="deleteDataDocumentUserGroup"><service-call name="delete#moqui.entity.document.DataDocumentUserGroup"/>
-        <default-response url="."/></transition>
-    <transition name="createDataFeedDocument"><service-call name="create#moqui.entity.feed.DataFeedDocument"/>
-        <default-response url="."/></transition>
-    <transition name="deleteDataFeedDocument"><service-call name="delete#moqui.entity.feed.DataFeedDocument"/>
+    <transition name="cloneDataDocument" method="post"><service-call name="org.moqui.impl.EntityServices.clone#DataDocument"/>
         <default-response url="."/></transition>
 
-    <transition name="createDataDocumentLink"><service-call name="create#moqui.entity.document.DataDocumentLink"/>
+    <transition name="createDataDocumentUserGroup" method="post"><service-call name="create#moqui.entity.document.DataDocumentUserGroup"/>
         <default-response url="."/></transition>
-    <transition name="updateDataDocumentLink"><service-call name="update#moqui.entity.document.DataDocumentLink"/>
+    <transition name="deleteDataDocumentUserGroup" method="post"><service-call name="delete#moqui.entity.document.DataDocumentUserGroup"/>
         <default-response url="."/></transition>
-    <transition name="deleteDataDocumentLink"><service-call name="delete#moqui.entity.document.DataDocumentLink"/>
+    <transition name="createDataFeedDocument" method="post"><service-call name="create#moqui.entity.feed.DataFeedDocument"/>
+        <default-response url="."/></transition>
+    <transition name="deleteDataFeedDocument" method="post"><service-call name="delete#moqui.entity.feed.DataFeedDocument"/>
+        <default-response url="."/></transition>
+
+    <transition name="createDataDocumentLink" method="post"><service-call name="create#moqui.entity.document.DataDocumentLink"/>
+        <default-response url="."/></transition>
+    <transition name="updateDataDocumentLink" method="post"><service-call name="update#moqui.entity.document.DataDocumentLink"/>
+        <default-response url="."/></transition>
+    <transition name="deleteDataDocumentLink" method="post"><service-call name="delete#moqui.entity.document.DataDocumentLink"/>
         <default-response url="."/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.entity.document.DataDocument" value-field="dataDocument"/>
 
         <set field="entityInfoList" from="ec.entity.getAllEntitiesInfo('entityName', null, false, true).filter(info => !info.deprecated)"/>
-        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !info.fullEntityName.match(new RegExp('^(?:' + excludeFilter + ')$')))"/></if>
+        <if condition="excludeFilter"><set field="entityInfoList" from="entityInfoList.filter(info => !StringUtilities.regexTest('^(?:' + excludeFilter + ')$', info.fullEntityName, false))"/></if>
     </actions>
     <widgets>
         <container-row><row-col lg="5">

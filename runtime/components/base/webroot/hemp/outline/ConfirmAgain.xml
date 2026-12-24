@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the app gets a key of its own, which the user can end</response>
             <link type="designs" ref="story/EnterApplications#as9lv"/>
             <link type="designs" ref="framework:story/ClientsAndEdge#aw2ga"/>
-            <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCode:any"/>
+            <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCode:get"/>
             <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCodeConfirm:post"/>
         </element>
     </section>

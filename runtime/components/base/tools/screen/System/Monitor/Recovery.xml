@@ -7,11 +7,11 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Recovery" default-menu-index="16" default-menu-group="Health" menu-image="sym_o_healing" menu-image-type="icon">
     <parameter name="editPolicyId"/>
     <parameter name="editAdapterId"/>
-    <transition name="setStop">
+    <transition name="setStop" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.set#RecoveryStop"/>
         <default-response url="."/>
     </transition>
-    <transition name="storePolicy">
+    <transition name="storePolicy" method="post">
         <actions>
             <script><![CDATA[
                 // The explicit New form must not silently update an existing ID. Other callers retain upsert behavior. Only
@@ -26,7 +26,7 @@
         <error-response url="." parameter-map="{editPolicyId:editPolicyId || '',editAdapterId:editAdapterId || '',_openDialog:'PolicyDialog'}"/>
         <default-response url="." parameter-map="{editPolicyId:'',editAdapterId:'',_openDialog:''}"/>
     </transition>
-    <transition name="storeAdapter">
+    <transition name="storeAdapter" method="post">
         <actions>
             <script><![CDATA[
                 // As for policies: an explicit New form does not update an existing adapter, and only an administrator learns it exists.
@@ -40,7 +40,7 @@
         <error-response url="." parameter-map="{editPolicyId:editPolicyId || '',editAdapterId:editAdapterId || '',_openDialog:'AdapterDialog'}"/>
         <default-response url="." parameter-map="{editPolicyId:'',editAdapterId:'',_openDialog:''}"/>
     </transition>
-    <transition name="incident"><default-response url="../IncidentDetail"/></transition>
+    <transition name="incident" method="get"><default-response url="../IncidentDetail"/></transition>
     <actions><script><![CDATA[
         incidentAllowed = ec.user.hasPermission('MONITOR_INCIDENT')
         adminAllowed = ec.user.hasPermission('MONITOR_RECOVER_ADMIN')

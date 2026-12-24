@@ -223,6 +223,10 @@ pub struct SfuConfig {
     /// packets (300 ms) had come behind it, str0m's default; a packet later than this is dropped, as one lost, and the
     /// subscribers' browsers conceal it (plans/archive/Comms-Messaging.md §8.4, `network_tests.rs`).
     pub audio_reorder_wait: Duration,
+    /// The datagrams of one leg taken in a second, and at once after a quiet one; more are dropped before they are
+    /// decrypted, so a participant that floods does not take the others' turns. 0 is no limit. A relay link, which carries a
+    /// room's legs from another node of this server, has none.
+    pub leg_packets_per_second: u32,
 }
 
 impl Default for SfuConfig {
@@ -240,6 +244,7 @@ impl Default for SfuConfig {
             max_relays: 64,
             red: true,
             audio_reorder_wait: Duration::from_millis(120),
+            leg_packets_per_second: 5_000,
         }
     }
 }
@@ -422,6 +427,8 @@ pub struct SfuStats {
     pub received: u64,
     /// Datagrams a peer accepted.
     pub accepted: u64,
+    /// Datagrams dropped because their leg had sent as many as it may ([`SfuConfig::leg_packets_per_second`]).
+    pub over_allowance: u64,
     /// Peers asked whether they accept a datagram (`Rtc::accepts`), over all datagrams.
     pub accept_checks: u64,
     /// Calls of the all-peer drive.
@@ -932,6 +939,7 @@ impl Sfu {
         let inj = r.injected.iter().find(|i| &*i.leg == leg).ok_or(SfuError::UnknownLeg)?;
         let track = inj.track.clone();
         r.tap(&TapFrame {
+            at: now,
             leg: &track.leg,
             kind: Kind::Audio,
             source: Source::Phone,
@@ -997,8 +1005,12 @@ impl Sfu {
         let Some(id) = self.accepting_peer(proto, source, destination, &input) else {
             return false;
         };
-        self.stats.accepted += 1;
         if let Some(peer) = self.peers.get_mut(&id) {
+            if peer.relay.is_none() && !peer.allowance.take(self.config.leg_packets_per_second, now) {
+                self.stats.over_allowance += 1;
+                return true;
+            }
+            self.stats.accepted += 1;
             peer.handle_input(input);
         }
         self.pending.insert(id);
@@ -1285,6 +1297,7 @@ impl Sfu {
                 let codec = data.params.spec().codec;
                 let rid = data.rid.as_ref().map(|r| r.to_string());
                 room.tap(&TapFrame {
+                    at: now,
                     leg: &track.leg,
                     kind: track.kind(),
                     source: track.source(),

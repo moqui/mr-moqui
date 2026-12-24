@@ -61,6 +61,9 @@ pub struct RunRequest {
     pub retry_of_run_id: Option<String>,
     /// A schedule run of the default branch or a protected one ([`trust::Origin::schedule_own_ref`]).
     pub schedule_own_ref: bool,
+    /// A run made again whose protected ref does not vouch for its commit ([`trust::vouched_for`]): it is run with no
+    /// secrets.
+    pub outside_ref: bool,
 }
 
 impl RunRequest {
@@ -81,6 +84,7 @@ impl RunRequest {
             environment_id: None,
             retry_of_run_id: None,
             schedule_own_ref: false,
+            outside_ref: false,
         }
     }
 }
@@ -119,6 +123,53 @@ pub fn enabled(entity: &EntityFacade) -> bool {
                 .is_ok_and(|rows| !rows.is_empty())
         }
     }
+}
+
+/// Whether pipelines run for `repository_id`: `GitRepository.pipelinesEnabled`, and when that is empty, unless the
+/// repository is the storage of a drive or a wiki space ([`is_storage`]). Whoever edits files there has the update
+/// right, which in a repository of code is what makes a run trusted, so an operator of the pools turns them on for one
+/// (`update#GitRepository`).
+pub fn on_for(entity: &EntityFacade, repository_id: &str) -> Result<bool, Error> {
+    let _rows = crate::rows_guard();
+    let row = entity
+        .find("moqui.resource.GitRepository")?
+        .eq("repositoryId", Value::string(repository_id))
+        .one()?;
+    match row.and_then(|row| field(&row, "pipelinesEnabled")).as_deref() {
+        Some("Y") => Ok(true),
+        Some("N") => Ok(false),
+        _ => Ok(!is_storage(entity, repository_id)?),
+    }
+}
+
+/// Whether the repository is the storage a drive (`ResourceDrive.repositoryId`) or a wiki space (`WIKI_<wikiSpaceId>`,
+/// `make#WikiSpaceStorage`) was made with. A space whose pages are kept in a repository that was there before, a
+/// project's, does not make it one.
+pub(crate) fn is_storage(entity: &EntityFacade, repository_id: &str) -> Result<bool, Error> {
+    let _rows = crate::rows_guard();
+    let drives = entity
+        .find("moqui.resource.ResourceDrive")?
+        .eq("repositoryId", Value::string(repository_id))
+        .limit(1)
+        .list()?;
+    if !drives.is_empty() {
+        return Ok(true);
+    }
+    let Some(space_id) = repository_id.strip_prefix("WIKI_") else {
+        return Ok(false);
+    };
+    let space = entity
+        .find("moqui.resource.wiki.WikiSpace")?
+        .eq("wikiSpaceId", Value::string(space_id))
+        .one()?;
+    Ok(space
+        .and_then(|space| field(&space, "rootPageLocation"))
+        .is_some_and(|location| location.starts_with(&format!("git://{repository_id}/"))))
+}
+
+/// Why no pipeline runs in a repository they are off for.
+pub(crate) fn off_for(repository_id: &str) -> String {
+    format!("pipelines are off in repository {repository_id}")
 }
 
 /// A file of the repository's root at `commit_id`, as text.
@@ -284,8 +335,14 @@ fn decide(request: &RunRequest, pipeline: &str, trusted: bool, job_count: usize)
 
 /// Whether an ended run may run a job again: not one that was refused or never approved, and not one the
 /// application's check (`git-ci` `run-check-service`) would now refuse, hold for approval, or trust less. Why not.
-pub(crate) fn check_again(run: &EntityValue) -> Result<(), String> {
+pub(crate) fn check_again(entity: &EntityFacade, run: &EntityValue) -> Result<(), String> {
     let run_id = field(run, "pipelineRunId").unwrap_or_default();
+    let repository_id = field(run, "repositoryId").unwrap_or_default();
+    match on_for(entity, &repository_id) {
+        Ok(true) => {}
+        Ok(false) => return Err(off_for(&repository_id)),
+        Err(err) => return Err(err.message().to_string()),
+    }
     match field(run, "approvalState").as_deref() {
         Some("refused") => return Err(format!("pipeline run {run_id} was refused and is not run again")),
         Some("waiting") => return Err(format!("pipeline run {run_id} was never approved")),
@@ -293,7 +350,7 @@ pub(crate) fn check_again(run: &EntityValue) -> Result<(), String> {
     }
     let event = Event::parse(&field(run, "event").unwrap_or_default()).unwrap_or(Event::Manual);
     let mut request = RunRequest::new(
-        &field(run, "repositoryId").unwrap_or_default(),
+        &repository_id,
         event,
         &field(run, "refName").unwrap_or_default(),
         &field(run, "commitId").unwrap_or_default(),
@@ -376,6 +433,7 @@ fn create_run(entity: &EntityFacade, request: &RunRequest, new: &NewRun<'_>) -> 
         run.set("ownerId", opt(new.owner_id.clone()));
         run.set("trusted", yes_no(new.trusted));
         run.set("protectedRef", yes_no(new.protected));
+        run.set("outsideRef", yes_no(request.outside_ref));
         run.set("hidden", yes_no(request.hidden));
         run.set("approvalState", Value::string(new.approval));
         run.set("statusId", status_value(PIPELINE_RUN, new.status));
@@ -512,8 +570,9 @@ fn queue_pipeline(
     if decided.decision == "skip" {
         return Ok(None);
     }
-    let protected =
-        decided.trusted && trust::is_protected(entity, &request.repository_id, request.event, &request.ref_name)?;
+    let protected = decided.trusted
+        && !request.outside_ref
+        && trust::is_protected(entity, &request.repository_id, request.event, &request.ref_name)?;
     // a job in an environment that requires approval holds the whole run for a maintainer's (§8.6), trusted or not:
     // an untrusted run gets no secrets, but its job still deploys to the environment
     let approval_needed = if decided.decision == "allow" {
@@ -600,10 +659,10 @@ fn queue_pipeline(
     }))
 }
 
-/// Queue the runs of an event: each pipeline of the commit's file that applies. Nothing when the engine is off here,
-/// or the commit has no pipelines. A file that is not valid makes one `error` run that says why.
+/// Queue the runs of an event: each pipeline of the commit's file that applies. Nothing when the engine is off here or
+/// for the repository ([`on_for`]), or the commit has no pipelines. A file that is not valid makes one `error` run that says why.
 pub fn queue(provider: &GitProvider, entity: &EntityFacade, request: &RunRequest) -> Result<Vec<Queued>, Error> {
-    if !enabled(entity) {
+    if !enabled(entity) || !on_for(entity, &request.repository_id)? {
         return Ok(Vec::new());
     }
     let _rows = crate::rows_guard();

@@ -170,6 +170,44 @@ test("a kept session attaches with what it drew, acknowledges what it draws, and
     }
 })
 
+test("an app's ticket of a recent sign-in is in the socket's first message, never in its address", async () => {
+    const store = moqui.terminal
+    const kept = {openSocket: moqui.openSocket, desktop: globalThis.moquiDesktop, vue: moqui.webrootVue, fetch: globalThis.fetch}
+    const sockets = []
+    moqui.openSocket = url => {
+        const socket = {url, readyState: 1, sent: [], send(message) { this.sent.push(message) }, close() { this.readyState = 3 }}
+        sockets.push(socket)
+        return socket
+    }
+    // as an app has it: a host's socket, a dialog that takes the password, and the server's answer to it
+    const dialog = {onOk(take) { take("a password"); return dialog }, onCancel() { return dialog }}
+    globalThis.moquiDesktop = {socket() {}}
+    moqui.webrootVue = {$q: {dialog: () => dialog}}
+    globalThis.fetch = async () => new Response(JSON.stringify({ticket: "T-1"}), {headers: {"Content-Type": "application/json"}})
+    const screen = document.createElement("div")
+    screen.style.cssText = "width:800px;height:320px"
+    document.body.appendChild(screen)
+    const key = "kept-" + (++made)
+    try {
+        store.create(key, {kind: "command", connect: false})
+        store.attach(key, screen)
+        moqui.qvtComponents["m-terminal-view"].methods.reconnect.call({shown: {reauth: true}, sessionKey: key})
+        await new Promise(resolve => setTimeout(resolve, 50))
+        assert.ok(sockets[0].url.endsWith("/termws?session=" + key), sockets[0].url)
+        sockets[0].onopen()
+        const attach = JSON.parse(sockets[0].sent.find(message => typeof message === "string" && message.includes('"attach"')))
+        assert.equal(attach.ticket, "T-1")
+    } finally {
+        moqui.openSocket = kept.openSocket
+        moqui.webrootVue = kept.vue
+        globalThis.fetch = kept.fetch
+        if (kept.desktop) globalThis.moquiDesktop = kept.desktop
+        else delete globalThis.moquiDesktop
+        store.end(key)
+        screen.remove()
+    }
+})
+
 test("the terminal's own keys pass over xterm.js, and copy and paste stay its own", () => {
     const key = (key, extra) => Object.assign({key, ctrlKey: true, shiftKey: true, altKey: false, metaKey: false}, extra)
     assert.ok(moqui.terminal.isOwnKey(key("D")))

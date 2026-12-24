@@ -171,6 +171,8 @@ pub struct Inner {
     progress: Mutex<HashMap<String, Progress>>,
     /// Each radio's airtime meter, by bridge (CM4): kept across its sessions.
     meters: Mutex<HashMap<String, Arc<budget::Meter>>>,
+    /// Held while a channel's message is posted, so two of this node's radios that hear one packet post it once.
+    pub(crate) channel_post: Mutex<()>,
 }
 
 /// The rest of a cut message, when it was cut, and its room (none for the radio's own answer).
@@ -623,9 +625,10 @@ impl MeshAdapter {
 
     /// A channel's message: `Sender: text`, its parts each taken by the radio (no acknowledgement on a channel).
     fn to_channel(&self, bridge: &BridgeInfo, radio: &Radio, request: &DeliveryRequest) -> DeliveryOutcome {
-        let Some(slot) = radio.slot_of(&request.external_room_id) else {
-            return retry("The channel is not set on the radio yet", false);
-        };
+        let not_set = || retry("The channel is not set on the radio yet", false);
+        if radio.slot_of(&request.external_room_id).is_none() {
+            return not_set();
+        }
         let classified = match self.classify(bridge, radio, request, None) {
             Ok(classified) => classified,
             Err(outcome) => return outcome,
@@ -672,10 +675,12 @@ impl MeshAdapter {
         };
         for (at, part) in progress.parts.iter().enumerate().skip(progress.done) {
             let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-            match radio.send_channel(&slot, part, sent_at) {
-                Ok(()) => self.inner.note_part(id, at + 1),
-                Err(MeshError::NotConnected) => return retry("The radio is not connected", true),
-                Err(error) => return retry(format!("The radio did not take it: {error}"), false),
+            // looked up for each part, as the channels may have been set again since the one before
+            match radio.send_to_room(&request.external_room_id, part, sent_at) {
+                None => return not_set(),
+                Some(Ok(())) => self.inner.note_part(id, at + 1),
+                Some(Err(MeshError::NotConnected)) => return retry("The radio is not connected", true),
+                Some(Err(error)) => return retry(format!("The radio did not take it: {error}"), false),
             }
         }
         DeliveryOutcome::Accepted {

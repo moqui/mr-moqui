@@ -157,13 +157,13 @@ an error in the message facade, as for any service.
 
 | Service | |
 |---|---|
-| `fetch#GitRepository(repositoryId)` | Fetch a `remote` repository now. Needs the delete right on it, or authorization disabled |
+| `fetch#GitRepository(repositoryId)` | Fetch a `remote` repository now. Needs the delete right on it, or authorization disabled. A fetch from another server, an import's too, ends with an error after `git-server` `remote-fetch-max-seconds` (7200) or once its pack passes `remote-fetch-max-bytes` (8 GiB); 0 is no limit. It has no transaction, as the network and a malware scan take their time, but for the one that records its outcome; a second fetch while one runs is refused at once |
 | `fetch#AllGitRepositories` | Fetch each `remote` repository whose `fetchIntervalMinutes` has passed; a failure is recorded on that row and logged, and the others are still fetched. The `fetch_AllGitRepositories_frequent` ServiceJob runs it every 5 minutes |
 | `init#GitRepository(repositoryId, contentRepository)` | Create a `local` bare repository; fetch a `remote` one; nothing for `db`. With `contentRepository`, `setup#GitLfs` too, with its update right |
 | `setup#GitLfs(repositoryId, patterns)` | Keep files matching `patterns` (images, video, audio, PDFs and archives when empty) in Git LFS: a commit of `.gitattributes`. A `git://` write of such a file stores it as a content blob behind an LFS pointer, and reads give the content ([Git-Hosting](../interfaces/Git-Hosting.md#large-files-git-lfs)) |
 | `gc#GitRepositories(repositoryId, dryRun)`, `fsck#GitRepository(repositoryId)` | Collect and repack `db` repositories; check every object ([Git-Hosting](../interfaces/Git-Hosting.md#storage-of-db-repositories)) |
 | `export#GitRepository(repositoryId, targetPath)` | Write a `db` repository as a bare repository on disk, with its branch and `HEAD`. Needs the delete right on it, or authorization disabled; with authorization on, `targetPath` is a relative path under `runtime/git-export` |
-| `import#GitRepository(repositoryId, source)` | Copy a branch with its history into a `db` repository, replacing its branch. `source` is `git://otherRepositoryId`, a repository directory (bare or not), or a URL; the row's `remoteUrl` when empty |
+| `import#GitRepository(repositoryId, source)` | Copy a branch with its history into a `db` repository, replacing its branch. `source` is `git://otherRepositoryId`, a repository directory (bare or not), or a URL; the row's `remoteUrl` when empty. An http(s) address must be public unless `git-server@webhook-private-network`. A call with authorization disabled takes only an https URL, unless it sets `trustedSource` |
 
 ### Wiki spaces on git
 
@@ -250,7 +250,7 @@ still apply. A lone delete of a directory that still has files is still refused;
 | `ec.resource.getLastChange(location)` | `{isFile, size, versionName, date, userId, note}` of a file or directory, null when nothing is there: on `git://` from the path index (a directory: its last commit under it), on `dbresource://` a file's current version |
 | `ec.resource.getChildChanges(location)` | The same for each entry of a directory, with `name`, in name order (on `dbresource://` four queries for the whole folder) |
 | `ec.resource.getChangeLog(location, limit)` | The versions under a location, newest first: on `git://` each commit under the path with the `paths` it changed; on `dbresource://` a file's versions, or a directory's files' versions merged by date |
-| `ec.resource.getTreeSize(location)` | The bytes of every file under a location, for a quota |
+| `ec.resource.getTreeSize(location, maxMillis)` | The bytes of every file under a location, for a quota: an error past a million files and directories (on `git://` a directory that is there under many paths is read once and counts at each). With `maxMillis` null when they were not counted in that time, for a page that shows the size |
 | `ec.resource.getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's): `{kind, id, size, tag}`, an LFS object's oid, a git object's id, a content blob's or a small `dbresource://` file's SHA-256, and the strong `tag` the content is sent with; what a reader records to pin a revision (`ec.web.sendPinnedResourceResponse`) |
 | `ec.resource.contentTypeOf(filename)` | The content type of a file name |
 
@@ -279,8 +279,9 @@ rule (below) holds for every caller.
 
 **Services.** Drives: `create#Drive`, `update#Drive`, `archive#Drive`, `add#DriveMember`, `remove#DriveMember`,
 `get#DriveMembers`, `get#UserDrives` (the bytes used only with `includeUsage`, and a records drive's only with
-`includeRecordsUsage` too, as sizing reads every file under a drive), `get#DriveUsage` (the bytes of one drive or a list,
-for a quota bar shown when it is needed; a records drive's for its managers), `export#Drive` (a `db` repository as a bare
+`includeRecordsUsage` too, as sizing reads every file under a drive; null for the drives not sized in the three seconds the
+list may take), `get#DriveUsage` (the bytes of one drive or a list, for a quota bar shown when it is needed, null when not
+known within ten seconds; a records drive's for its managers), `export#Drive` (a `db` repository as a bare
 repository on disk, a folder drive as a zip), `find#OwnedDrives` and `transfer#DriveOwner` (a shared drive's owner changed
 by its owner, or with `DRIVE_OWNER_CHANGE` when the owner leaves; the new owner an enabled internal account). Files: `list#Folder` (size, modified and modified by from the last change,
 version and note, shared, favorite, tags, content and file type; a video or audio file's duration and size once a probe
@@ -288,7 +289,8 @@ of its version is kept, never a media job while listing), `get#ResourceInfo`, `f
 search document when search is available, else a walk), `find#Recent`, `upload#Resource` (one change set, a version note,
 conflicts replace, keepBoth or skip, the quota; with `media@variants-at-upload`, its video and audio probed and given a
 web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `save#Text` (the quota too), `create#Folder`, `rename#Resource`, `move#Resource` and
-`copy#Resource` (within a drive one change set; a move across drives is a copy and a trash), `download#Zip`,
+`copy#Resource` (within a drive one change set; a move across drives is a copy and a trash; at most 100,000 files and
+folders, 32 folders deep and 4 GB at once, and what is left of the quota, else nothing is copied), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
 engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt; a video's poster,

@@ -83,6 +83,7 @@ pub(super) const ENTITY_METHODS: &[&str] = &[
     "isFieldSet",
     "isModified",
     "isMutable",
+    "isUnreadable",
     "mapMatches",
     "refresh",
     "resolveEntityName",

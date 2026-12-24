@@ -866,6 +866,16 @@
             return media === "application/json" || media === "text/json" || media.endsWith("+json");
         },
 
+        // The most characters of a path and query the server takes (its max-uri-length, which the page's config gives); a
+        // longer one is answered 414.
+        maxUriLength: () => Number(moqui.config && moqui.config.maxUriLength) || 8192,
+        uriTooLong: (url) => {
+            const max = moqui.maxUriLength();
+            // a character is at most nine once it is percent-encoded
+            if (url.length * 9 <= max) return false;
+            try { const at = new URL(url, root.location.href); return at.pathname.length + at.search.length > max; } catch (_) { return url.length > max; }
+        },
+
         // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         request: (url, options) => {
@@ -899,6 +909,11 @@
                     init.body = search;
                     headers["Content-Type"] = "application/x-www-form-urlencoded";
                 }
+            }
+            // not sent only to be refused (OWASP ASVS 4.2.5); a caller handles it as the server's own 414
+            if (moqui.uriTooLong(target)) {
+                return Promise.reject({ ok: false, status: 414, statusText: "URI Too Long", headers: new root.Headers(), text: "",
+                    error: new Error("The address is longer than the server takes") });
             }
             const load = opts.load || moqui.actLoad;
             return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {

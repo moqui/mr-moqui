@@ -452,7 +452,10 @@ fn a_local_node_federates_through_its_edge_node_which_keeps_what_waits_and_refus
             assert_eq!(returned.attr("type"), Some("error"));
             break;
         }
-        assert!(Instant::now() < deadline, "the edge node still takes the blocked server's messages");
+        assert!(
+            Instant::now() < deadline,
+            "the edge node still takes the blocked server's messages"
+        );
     }
 
     dialer.stop();

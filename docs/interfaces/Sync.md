@@ -165,6 +165,10 @@ password of its own (plans/archive/Comms-Messaging2.md §4; the phone's side is 
   only a `carddav` password of this device key: `{revoked}`.
 - The password is listed with the user's others and revoked there on its own; the phone's next sync gets 401. It ends with
   its device key (above).
+- An address book the server no longer lists is asked for itself before the phone takes it away. When the server answers
+  that it is not there (404), its group and contacts leave the phone, but for a contact edited on the phone and not sent
+  yet, which goes up as a new card in the user's first writable book. On any other answer everything stays for the next
+  sync.
 - A change: `org.moqui.ui.NotificationServices.send#WebPush` with `kind` contactsChanged, `userIdList` and `loginKeyList`
   (the device keys that sync the book; required for this kind) pushes a data message of `kind` and `pushId` alone, sealed
   to the device's push keys as a notification is (`enc`), by FCM and UnifiedPush only (no browser), normal priority, an

@@ -16,16 +16,19 @@ along with this software (see the LICENSE.md file). If not, see
     are Rust: crates/moqui-git/src/service/mod.rs over crates/moqui-git. Guide:
     docs/data/Revision-Management.md. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
-    <service verb="fetch" noun="GitRepository" type="rust" location="moqui_git::service::fetch_repository">
+    <service verb="fetch" noun="GitRepository" type="rust" location="moqui_git::service::fetch_repository" transaction="ignore">
         <description>Fetch the branch of a remote kind repository from its remoteUrl into its bare mirror, created by
             the first fetch. The local branch is replaced by the remote one. Records lastFetchDate, lastFetchError and
-            headCommitId on the repository. Refused in sim mode. Needs the delete right on the repository (it reaches
+            headCommitId on the repository, in a transaction of its own: the network and the malware scan take as long as
+            they take, so call it with no transaction in place. Refused while another fetch of the repository runs here, and
+            in sim mode. Needs the delete right on the repository (it reaches
             out of the server with the repository's credential), and for a remoteUrl that is not https or http (file,
             ssh, a path: the server's files, its ssh keys) GIT_REPOSITORY_ADMIN too, or authorization disabled.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="headCommitId"/></out-parameters>
     </service>
-    <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories">
+    <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories"
+            transaction="ignore">
         <description>Fetch every remote kind repository whose fetchIntervalMinutes has passed since its lastFetchDate
             (for the fetch_AllGitRepositories_frequent ServiceJob). A repository that fails has its error recorded and
             logged, and the others are still fetched.</description>
@@ -191,6 +194,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a
                 URL to fetch (HTTPS; file and ssh run the system git and ssh); the repository's remoteUrl when
                 empty (one that is not https or http needs GIT_REPOSITORY_ADMIN)</description></parameter>
+            <parameter name="trustedSource" type="Boolean" default="false"><description>For a call with authorization
+                disabled: the source is the caller's own and not an address it was given, so it may be another repository,
+                a directory or a URL that is not HTTPS. Ignored with authorization on, where the user's rights are
+                asked.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="headCommitId"/>
@@ -831,12 +838,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="update" noun="GitRepository" type="rust" location="moqui_git::service::hosting::update_repository">
         <description>A repository's description, default branch (an existing branch) and default merge method (GmmMerge
-            or GmmSquash). Needs delete. Its path is set#GitRepositoryPath's.</description>
+            or GmmSquash), and whether its pipelines run. Needs delete. Its path is set#GitRepositoryPath's.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="description"/>
             <parameter name="branch"/>
             <parameter name="defaultMergeMethodEnumId"/>
+            <parameter name="pipelinesEnabled"><description>Y, N, or empty for the default (GitRepository.pipelinesEnabled).
+                Y for the storage of a drive or a wiki space needs GIT_CI_ADMIN too, or authorization disabled</description></parameter>
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"
@@ -1065,6 +1074,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
+            <parameter name="mayMerge" type="Boolean"><description>False for a user outside the ref's push group while
+                no rule asks for an approval: only its members merge there</description></parameter>
         </out-parameters>
     </service>
     <!-- hemp: framework:process/ProcessPush -->

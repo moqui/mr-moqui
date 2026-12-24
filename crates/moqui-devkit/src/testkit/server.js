@@ -17,6 +17,11 @@
         return out;
     });
 
+    // A service as a `moqui operator` command of the system user uid runs it: in a context of its own, with nobody signed
+    // in, authorization off and the operator's mark (ec.user.operatorUid()). Throws the service's errors.
+    define("operatorCall", (name, params, uid = 0) =>
+        JSON.parse(__moquiTestHost.operatorCall(String(name), JSON.stringify(params || {}), uid)));
+
     // Compare entity XML with the database; the messages of what did not match, which a failure also shows.
     define("checkData", (xml) => {
         const errors = ec.entity.makeDataLoader().xmlText(xml).check();

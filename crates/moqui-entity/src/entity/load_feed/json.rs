@@ -24,11 +24,13 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
+use super::demo::takes_type;
 use super::loader::{
     apply_default_parameters, apply_default_values, apply_key_pairs, call_data_file_service, data_service_name,
-    decode_binary, entity_defined, inherit_pk_fields, shape_of, shared_pks, skip_type, store_record, Record,
+    decode_binary, entity_defined, inherit_pk_fields, record_label, shape_of, shared_pks, store_record, Record,
 };
 use super::pull::Pull;
+use super::restore;
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 use crate::entity::FieldMap;
@@ -77,8 +79,15 @@ pub(super) fn load_json_reader(
                         }
                     }
                 }
-                if !marker && !skip_type(file_type.as_deref(), &options.data_types) {
-                    total = total.saturating_add(load_json_document(facade, location, value, options)?);
+                if !marker && takes_type(location, file_type.as_deref(), options)? {
+                    let loaded = match load_json_document(facade, location, value, options) {
+                        Err(err) if restore::restoring() => {
+                            restore::not_a_record(&err);
+                            0
+                        }
+                        loaded => loaded?,
+                    };
+                    total = total.saturating_add(loaded);
                 }
                 let end = input.take_with(json_after_value, "json separator")?;
                 if end {
@@ -98,7 +107,7 @@ fn load_json_text_value(
 ) -> Result<u64, Error> {
     let root = parse_json(text)?;
     let (file_type, values) = json_documents(root)?;
-    if skip_type(file_type.as_deref(), &options.data_types) {
+    if !takes_type(location, file_type.as_deref(), options)? {
         return Ok(0);
     }
     let mut total = 0_u64;
@@ -116,7 +125,15 @@ fn load_json_document(facade: &EntityFacade, location: &str, value: Json, option
     let entity_name =
         json_object_string(&pairs, "_entity").ok_or_else(|| Error::new(format!("json {location} has no _entity")))?;
     if entity_defined(facade, &entity_name) {
-        let mut record = json_record(facade, &entity_name, &pairs)?;
+        let mut refused = None;
+        let mut record = json_record_in(facade, &entity_name, &pairs, &BTreeMap::new(), &mut refused)?;
+        if let Some(err) = refused {
+            if restore::restoring() {
+                restore::refuse_record(facade, record, &err);
+                return Ok(0);
+            }
+            return Err(err);
+        }
         apply_default_values(facade, options, &mut record);
         store_record(facade, options, record)
     } else if let Some(name) = data_service_name(&entity_name) {
@@ -159,17 +176,17 @@ pub(super) fn json_documents(root: Json) -> Result<(Option<String>, Vec<Json>), 
     }
 }
 
-fn json_record(facade: &EntityFacade, entity_name: &str, pairs: &[(String, Json)]) -> Result<Record, Error> {
-    json_record_in(facade, entity_name, pairs, &BTreeMap::new())
-}
-
+/// The record `pairs` has, with the ones nested in it. A value that cannot be read is left out of it, and the first one is
+/// `refused`, with its field and record named: the record is read to its end, so its key and what is nested are known.
 fn json_record_in(
     facade: &EntityFacade,
     entity_name: &str,
     pairs: &[(String, Json)],
     ancestor: &FieldMap,
+    refused: &mut Option<Error>,
 ) -> Result<Record, Error> {
     let shape = shape_of(facade, entity_name)?;
+    let mut unread: Option<(&str, Error)> = None;
     let mut fields = BTreeMap::new();
     let mut nested_values = Vec::new();
     for (key, value) in pairs {
@@ -187,20 +204,30 @@ fn json_record_in(
                     tracing::warn!(entity = %shape.full_name, field = %key, "json field is not on the entity");
                     continue;
                 }
-                if let Some(converted) =
-                    json_field_value(shape.fields.get(key.as_str()).map(String::as_str).unwrap_or(""), value)?
-                {
-                    fields.insert(shape.name(key), converted);
+                match json_field_value(shape.fields.get(key.as_str()).map(String::as_str).unwrap_or(""), value) {
+                    Ok(Some(converted)) => {
+                        fields.insert(shape.name(key), converted);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        unread.get_or_insert((key, err));
+                    }
                 }
             }
         }
+    }
+    if let Some((key, err)) = unread {
+        refused.get_or_insert_with(|| {
+            Error::new(format!("Could not read {}", record_label(&shape, &fields)))
+                .with_source(Error::new(key.to_string()).with_source(err))
+        });
     }
     let shared = shared_pks(&shape, &fields, ancestor);
     let mut children = Vec::new();
     for (key, value) in nested_values {
         let Some(rel) = shape.relations.get(key) else {
             if entity_defined(facade, key) {
-                let mut nested = json_children(facade, key, value, &shared)?;
+                let mut nested = json_children(facade, key, value, &shared, refused)?;
                 for child in &mut nested {
                     inherit_pk_fields(facade, &child.entity, &shared, &mut child.fields)?;
                 }
@@ -210,7 +237,7 @@ fn json_record_in(
             }
             continue;
         };
-        let mut nested = json_children(facade, &rel.related, value, &shared)?;
+        let mut nested = json_children(facade, &rel.related, value, &shared, refused)?;
         for child in &mut nested {
             apply_key_pairs(&fields, rel, &mut child.fields);
             inherit_pk_fields(facade, &child.entity, &shared, &mut child.fields)?;
@@ -229,16 +256,17 @@ fn json_children(
     entity_name: &str,
     value: &Json,
     ancestor: &FieldMap,
+    refused: &mut Option<Error>,
 ) -> Result<Vec<Record>, Error> {
     match value {
-        Json::Object(pairs) => Ok(vec![json_record_in(facade, entity_name, pairs, ancestor)?]),
+        Json::Object(pairs) => Ok(vec![json_record_in(facade, entity_name, pairs, ancestor, refused)?]),
         Json::Array(values) => {
             let mut records = Vec::new();
             for value in values {
                 let Json::Object(pairs) = value else {
                     return Err(Error::new(format!("nested {entity_name} value is not an object")));
                 };
-                records.push(json_record_in(facade, entity_name, pairs, ancestor)?);
+                records.push(json_record_in(facade, entity_name, pairs, ancestor, refused)?);
             }
             Ok(records)
         }

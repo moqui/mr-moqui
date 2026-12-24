@@ -19,12 +19,12 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Caller IDs" default-menu-index="4">
 
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="grantCallerId">
+    <transition name="grantCallerId" method="post">
         <service-call name="org.moqui.call.VoiceServices.grant#CallerId" in-map="{phoneNumber:phoneNumber, userId:userId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Caller ID granted</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="revokeCallerId">
+    <transition name="revokeCallerId" method="post">
         <service-call name="org.moqui.call.VoiceServices.revoke#CallerId" in-map="{phoneNumber:phoneNumber, userId:userId, phoneNumberUserId:phoneNumberUserId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Caller ID revoked</message></if></actions>
         <default-response url="."/>

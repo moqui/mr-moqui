@@ -16,10 +16,10 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data View Entity List" default-menu-index="1">
 
-    <transition name="edit"><default-response url="../EditDbView"/></transition>
+    <transition name="edit" method="get"><default-response url="../EditDbView"/></transition>
     <!-- View opens the data grid on the DbViewEntity (plans/archive/Tools-Database.md §2.1) -->
-    <transition name="view"><default-response url="../../Grid"><parameter name="entityName" from="dbViewEntityName"/></default-response></transition>
-    <transition name="create"><service-call name="org.moqui.impl.EntityServices.create#DbViewEntity"/>
+    <transition name="view" method="get"><default-response url="../../Grid"><parameter name="entityName" from="dbViewEntityName"/></default-response></transition>
+    <transition name="create" method="post"><service-call name="org.moqui.impl.EntityServices.create#DbViewEntity"/>
         <default-response url="."/></transition>
 
     <actions>

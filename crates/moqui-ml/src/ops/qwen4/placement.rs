@@ -513,6 +513,21 @@ impl ContextsLimit {
 }
 
 impl PlacementConfig {
+    /// The settings as asked, but no larger than a plan can add up in 64 bits: far past what any machine holds, so such a
+    /// plan does not fit, where a sum that wrapped could seem to.
+    pub(crate) fn bounded(mut self) -> Self {
+        const TOKENS: usize = 1 << 30;
+        const CONTEXTS: usize = 1 << 10;
+        const BYTES: u64 = 1 << 50;
+        self.context = self.context.min(TOKENS);
+        self.prefill_chunk = self.prefill_chunk.min(TOKENS);
+        self.contexts = self.contexts.map(|n| n.min(CONTEXTS));
+        self.engram_cache = self.engram_cache.min(BYTES);
+        self.reserve = self.reserve.min(BYTES);
+        self.reserve_others = self.reserve_others.min(BYTES);
+        self
+    }
+
     /// What the other models ([`Self::others`]) leave of `free` bytes on the GPU `name`.
     pub fn left_of(&self, name: &str, free: u64) -> u64 {
         let on = |(gpu, _): &&(String, i64)| gpu == name;

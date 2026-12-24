@@ -259,6 +259,12 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
   (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
   record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
+- **An entity whose row lets someone in says so.** Where a row signs someone in, grants something or has something done
+  as a user (a link's or an invitation's token hash, a one-use code, a member of a shared thing, an approval, a
+  `runAsUserId`), its definition has `generic-access="read"`: the generic tools read it and only its services write it.
+  `none` keeps its reads from them too, for a session, a PIN or a key. The entity lint refuses a credential field in an
+  entity that says neither; `any` says that it was looked at and lets nobody in. A record of such an entity is not
+  written nested in another's: its service writes it.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a
@@ -524,8 +530,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
 - **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
-  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). Choose it by who calls it, not by its
-  name:
+  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). A `get` one takes a HEAD too. One that
+  names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and DELETE, which the REST transitions dispatch by. Choose
+  it by who calls it, not by its name:
 
   | The transition | Declare | Because |
   |---|---|---|
@@ -536,9 +543,12 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   | Only reads, and both a link and a form call it | `method="any" read-only="true"`, with a comment that says so | The one use of `any` |
   | Has no actions | `method="get"` | It is a link |
 
-  A page's own actions write nothing either, whatever its parameters: what a page shows once (a new link, a code) is made by
-  the POST and kept in the session until the page reads it (mr-boss's `template/ShownOnce.js`). In a spec, `render(path, parameters, null)` is a GET: give
-  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be.
+  A page's own actions write nothing either, whatever its parameters, and start no work that a link on another site must not
+  (a test that signs in to a server, a run of many calls): the button's POST, or the step before, does it. What a page shows once
+  (a new link, a code, a test's result) is made by the POST and kept in the session until the page reads it (mr-boss's
+  `template/ShownOnce.js`, basic-comms' `template/MailTest.js`). In a spec, `render(path, parameters, null)` is a GET: give
+  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

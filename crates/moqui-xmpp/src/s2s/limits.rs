@@ -14,14 +14,14 @@
 
 //! What other servers may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second for one remote domain
 //! across all of its inbound streams, [`SHARED`] times it for the domains of one parent and for those of one source
-//! address, and [`TOTAL`] times it for all of them; and the domains an administrator blocked ([`Blocks`]), for every
-//! domain served here or for one. The stanza size and depth limits are the framing's
-//! ([`crate::framing::StreamReader`]).
+//! address, and [`TOTAL`] times it for all of them, a stanza past any of them waiting with its stream; and the domains
+//! an administrator blocked ([`Blocks`]), for every domain served here or for one. The stanza size and depth limits are
+//! the framing's ([`crate::framing::StreamReader`]).
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
@@ -52,8 +52,18 @@ struct Buckets {
 }
 
 impl Buckets {
-    /// Take one stanza from `whose` allowance at `now`; false when none is left.
-    fn take(&mut self, whose: Whose, times: f64, now: Instant) -> bool {
+    /// How long until `whose` allowance, `times` one domain's rate, has a stanza at `now`: none when it has one. A new
+    /// `whose` has its whole burst, and nothing is kept for it until it takes from it ([`Buckets::take`]).
+    fn wait(&self, whose: &Whose, times: f64, now: Instant) -> Option<Duration> {
+        let rate = self.rate * times;
+        let left = self.left.get(whose).map_or(self.burst * times, |(count, at, _)| {
+            (*count + now.saturating_duration_since(*at).as_secs_f64() * rate).min(self.burst * times)
+        });
+        (left < 1.0).then(|| Duration::try_from_secs_f64((1.0 - left) / rate).unwrap_or(Duration::MAX))
+    }
+
+    /// Take one stanza from `whose` allowance at `now`.
+    fn take(&mut self, whose: Whose, times: f64, now: Instant) {
         let (rate, burst) = (self.rate, self.burst);
         let left = &mut self.left;
         if left.len() >= KEPT && !left.contains_key(&whose) {
@@ -72,13 +82,8 @@ impl Buckets {
             }
         }
         let (count, at, _) = left.entry(whose).or_insert((burst * times, now, times));
-        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate * times).min(burst * times);
+        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate * times).min(burst * times) - 1.0;
         *at = now;
-        if *count < 1.0 {
-            return false;
-        }
-        *count -= 1.0;
-        true
     }
 }
 
@@ -208,13 +213,32 @@ impl Limits {
     }
 
     /// Whether `domain`, on a stream from `source`, may send one more stanza at `now`, which takes it from their
-    /// allowances: all domains', the source's and the parent's first, so a stanza past one of those keeps nothing new.
+    /// allowances: its own, its parent's, the source's and all domains'.
     pub fn allow(&self, domain: &str, source: IpAddr, now: Instant) -> bool {
+        self.wait(domain, source, now).is_none()
+    }
+
+    /// Take a stanza of `domain`, on a stream from `source`, from their allowances at `now`: none when it was taken, else
+    /// how long until they may have one. All of them are asked before any is taken from, so a server past its own rate
+    /// takes nothing of what the others share.
+    pub fn wait(&self, domain: &str, source: IpAddr, now: Instant) -> Option<Duration> {
         let mut buckets = lock(&self.buckets);
-        buckets.take(Whose::All, TOTAL, now)
-            && buckets.take(Whose::Source(source_key(source)), SHARED, now)
-            && buckets.take(Whose::Parent(parent(domain).to_string()), SHARED, now)
-            && buckets.take(Whose::Domain(domain.to_string()), 1.0, now)
+        let whose = [
+            (Whose::Domain(domain.to_string()), 1.0),
+            (Whose::Parent(parent(domain).to_string()), SHARED),
+            (Whose::Source(source_key(source)), SHARED),
+            (Whose::All, TOTAL),
+        ];
+        let wait = whose
+            .iter()
+            .filter_map(|(whose, times)| buckets.wait(whose, *times, now))
+            .max();
+        if wait.is_none() {
+            for (whose, times) in whose {
+                buckets.take(whose, times, now);
+            }
+        }
+        wait
     }
 
     /// Whether `domain`, or a domain it is a subdomain of, is blocked for every domain served.

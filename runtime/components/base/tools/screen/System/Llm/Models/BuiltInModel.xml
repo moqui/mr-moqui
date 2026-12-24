@@ -25,9 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="localModelId" required="true"/>
 
-    <transition name="builtIn"><default-response url="../BuiltIn"/></transition>
+    <transition name="builtIn" method="get"><default-response url="../BuiltIn"/></transition>
     <!-- a choice setting's choices, for its drop-down -->
-    <transition name="settingChoices" read-only="true">
+    <transition name="settingChoices" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.agent.LocalModelServices.get#LocalModelSetup" out-map="found"
                     in-map="{localModelId: localModelId, settingName: settingName}"/>
@@ -40,18 +40,18 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeSetting">
+    <transition name="storeSetting" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelSetting" out-map="storeOut"
                 in-map="{localModelId: localModelId, settingName: settingName, value: value ?? ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${settingName}: ${storeOut.valueText}. It applies at the model's next load.</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="checkFiles">
+    <transition name="checkFiles" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.check#LocalModelFiles" out-map="checkOut" in-map="{localModelId: localModelId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${checkOut.checkedText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="makeAgentModel">
+    <transition name="makeAgentModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.create#LocalModelAgentModel" out-map="agentOut"
                 in-map="{localModelId: localModelId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Made model ${agentOut.modelId} on the local endpoint: bind Assist or another feature to it</message></if></actions>

@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 
     <!-- a link any client starts: nothing is granted here, only asked -->
-    <transition name="authorize" read-only="true" require-session-token="false">
+    <transition name="authorize" method="get" read-only="true" require-session-token="false">
         <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
         <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
         <parameter name="resource"/><parameter name="scope"/>
