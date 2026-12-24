@@ -504,8 +504,8 @@ fn a_record_with_no_owner_is_shared_or_taken_in_as_its_filter_says() {
     });
 }
 
-/// A set has the filters of the one it includes, but on the entities it has filters of its own on; one with no map leaves
-/// the entity without a rule, and its parts too.
+/// A set has the filters of the one it includes, but on the entities it has filters of its own on, unless those are of some
+/// records only; one with no map leaves the entity without a rule, and its parts too.
 #[test]
 fn a_set_has_the_filters_of_the_one_it_includes() {
     World::new().run(|world| {
@@ -522,6 +522,16 @@ fn a_set_has_the_filters_of_the_one_it_includes() {
         assert_eq!(world.found("Order", "orderId"), ["1"]);
         assert_eq!(world.found("OrderPart", "partSeqId"), ["01", "02"]);
         assert_eq!(world.found("Asset", "assetId"), ["9"]);
+
+        // a filter of some records only counts beside the included set's
+        world.unfiltered(|| {
+            world.store("test.hold.Term", &[("termId", "1"), ("ownerPartyId", "ORG1")]);
+            world.store("test.hold.Term", &[("termId", "2"), ("ownerPartyId", "ORG1")]);
+            world.store("test.hold.Term", &[("termId", "3"), ("ownerPartyId", "ORG9")]);
+            let some = [("filterMap", "({ termId: ['1', '3'] })"), ("someRecordsOnly", "Y")];
+            world.filter("HOLD_APP", "Term", &some);
+        });
+        assert_eq!(world.found("Term", "termId"), ["1"]);
 
         world.unfiltered(|| world.filter("HOLD_APP", "Order", &[("filterMap", "")]));
         assert_eq!(world.found("Order", "orderId"), ["1", "9"]);

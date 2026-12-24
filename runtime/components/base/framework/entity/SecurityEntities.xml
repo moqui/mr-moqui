@@ -199,7 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
                 place of an organization filter, as to a client's own projects; it is no organization limit.</description>
         </field>
         <field name="includeFilterSetId" type="id"><description>A set whose filters are this set's too, on each entity this
-            set has no filter on. The included set's applyCond, organizationScope and allowMissingAlias do not
+            set has no filter on but some that are someRecordsOnly, which count beside them. The included set's applyCond, organizationScope and allowMissingAlias do not
             count.</description></field>
         <field name="allowMissingAlias" type="text-indicator">
             <description>By default if a filterMap refers to a field not aliased in a view-entity there will be an error, set this to Y to do the query anyway</description></field>

@@ -301,15 +301,17 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   - A filter on the entity itself replaces the marks in its set. One with no `filterMap` says the set has no rule for it.
   - Create the header before its parts, with its organization, and move a part to another header only as a user who sees
     both.
-  - On a view, an optional member the user does not see reads as one that is not there, so a condition such as "has no
-    invoice" finds a record whose invoice is hidden, and a sum over an optional member leaves out what is hidden. Where
-    that matters, the service checks and reads with authorization off.
+  - On a view, an optional member held by a mark that the user does not see reads as one that is not there, so a condition
+    such as "has no invoice" finds a record whose invoice is hidden, and a sum over an optional member leaves out what is
+    hidden. Where that matters, the service checks and reads with authorization off. A filter on the member's own entity
+    leaves the main row out with a member outside it.
   - A `filterMap` whose script reads entities does so with authorization off: what it reads may be held by the map itself.
   - Rows held by the people or things joined to them take a map with `_exists`, which the database answers row by row, rather than
     a list of their ids: `({_exists: "mantle.work.effort.WorkEffortParty", _on: {workEffortId: "workEffortId"}, _where: {partyId: me}})`.
-  - A set for one more kind of user names the set it is like in `includeFilterSetId` and has only the filters that differ.
     `_on` and `_where` are both needed (`_where: {}` for any record), and an index of the named entity begins with the
     fields of `_on`.
+  - A set for one more kind of user names the set it is like in `includeFilterSetId` and has only the filters that differ.
+    Its filter on an entity replaces the included one, unless it is `someRecordsOnly`: then both count.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system

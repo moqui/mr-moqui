@@ -954,7 +954,8 @@ fn read_filter_sets(authz_id: &str) -> Result<Vec<FilterSet>, Error> {
 }
 
 /// The `EntityFilter` records of `set`, then those of the set it includes (`includeFilterSetId`), and of the one that
-/// includes in turn, on the entities no record before them is on.
+/// includes in turn, on the entities no record before them holds. One that is `someRecordsOnly` does not hold its entity,
+/// so the included ones count beside it.
 fn filter_records(facade: &EntityFacade, set: &EntityValue) -> Result<Vec<EntityValue>, Error> {
     let of_set = |set_id: &str| -> Result<Vec<EntityValue>, Error> {
         let records = facade
@@ -980,7 +981,11 @@ fn filter_records(facade: &EntityFacade, set: &EntityValue) -> Result<Vec<Entity
                 set_ids.join(", ")
             )));
         };
-        let named: BTreeSet<String> = records.iter().map(|record| text(record, "entityName")).collect();
+        let named: BTreeSet<String> = records
+            .iter()
+            .filter(|record| text(record, "someRecordsOnly") != "Y")
+            .map(|record| text(record, "entityName"))
+            .collect();
         let mut more = of_set(&include)?;
         more.retain(|record| !named.contains(&text(record, "entityName")));
         records.extend(more);
