@@ -2452,6 +2452,28 @@ fn cookieless_requests_keep_the_table_within_its_cap() {
     assert_eq!(count_entity(&facade, VISIT), 0);
 }
 
+/// A try or a preview in the sim says how many sessions it would end, and ends none: they are the server's own.
+#[test]
+fn sessions_go_on_when_a_sim_ends_them() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let guard = bind(&factory, None, None, false).unwrap();
+    set_user("ada", "ada");
+    flush_dirty(&factory).unwrap();
+    let id = guard.session_id();
+    drop(guard);
+    let _other = bind(&factory, None, None, false).unwrap();
+    set_user("root", "root");
+    facade.set_sim_active(true);
+    let ended = end_user_sessions("ada", None);
+    facade.set_sim_active(false);
+    assert_eq!(ended.unwrap(), 1);
+    assert!(load_session_optional(&facade, &id).is_some());
+    assert_eq!(end_user_sessions("ada", None).unwrap(), 1);
+    assert!(load_session_optional(&facade, &id).is_none());
+}
+
 /// The cap counts what the sessions hold too: the ones used longest ago leave the memory, and come back from their rows.
 #[test]
 fn sessions_that_hold_much_keep_the_table_within_the_bytes_of_its_cap() {

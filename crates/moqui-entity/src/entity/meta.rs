@@ -586,7 +586,7 @@ impl EntityDbMeta<'_> {
             // The outer error is the connection; the inner one is the legacy-name check, which stops the run.
             let counts = match batch
                 .tx
-                .with_reserve(|conn| Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing, startup)))
+                .with_own_reserve(|conn| Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing, startup)))
             {
                 Ok(counts) => counts?,
                 Err(err) => {

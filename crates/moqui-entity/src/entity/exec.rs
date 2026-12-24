@@ -71,11 +71,21 @@ pub fn statement_stats() -> (u64, u64) {
 }
 
 pub(crate) fn query_tx(tx: &TransactionManager, sql: &str, params: &[Value]) -> Result<Vec<DbRow>, Error> {
-    tx.with_connection(|conn| query_conn(conn, sql, params))
+    tx.with_own_connection(|conn| query_conn(conn, sql, params))
 }
 
+/// Run a statement of the caller's own in its transaction. In a sim one that writes is refused ([`super::direct`]),
+/// before the transaction has it, which so goes on.
 pub fn execute_tx(tx: &TransactionManager, sql: &str, params: &[Value]) -> Result<u64, Error> {
-    tx.with_connection(|conn| execute_conn(conn, sql, params))
+    if tx.reads_only() {
+        super::direct::check(sql)?;
+    }
+    execute_own_tx(tx, sql, params)
+}
+
+/// [`execute_tx`] for the entity layer's own writes, which the write gate let through to the database.
+pub(crate) fn execute_own_tx(tx: &TransactionManager, sql: &str, params: &[Value]) -> Result<u64, Error> {
+    tx.with_own_connection(|conn| execute_conn(conn, sql, params))
 }
 
 /// See [`DbConnection::execute_deferred`].
@@ -85,7 +95,7 @@ pub(crate) fn execute_deferred_tx(
     params: Vec<Value>,
     zero_rows: Option<String>,
 ) -> Result<(), Error> {
-    tx.with_connection(|conn| trace(sql, || conn.execute_deferred(sql, params, zero_rows)))
+    tx.with_own_connection(|conn| trace(sql, || conn.execute_deferred(sql, params, zero_rows)))
 }
 
 /// See [`DbConnection::execute_deferred_row`].
@@ -95,7 +105,7 @@ pub(crate) fn execute_deferred_row_tx(
     params: Vec<Value>,
     key: u64,
 ) -> Result<(), Error> {
-    tx.with_connection(|conn| trace(sql, || conn.execute_deferred_row(sql, params, key)))
+    tx.with_own_connection(|conn| trace(sql, || conn.execute_deferred_row(sql, params, key)))
 }
 
 pub(crate) fn query_conn(conn: &mut dyn DbConnection, sql: &str, params: &[Value]) -> Result<Vec<DbRow>, Error> {
@@ -118,22 +128,35 @@ pub fn with_reserve_tx<T, F>(tx: &TransactionManager, body: F) -> Result<T, Erro
 where
     F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
 {
-    tx.with_reserve(|conn| {
-        conn.begin()?;
-        match body(conn) {
-            Ok(value) => {
-                if let Err(err) = conn.commit() {
-                    let _ = conn.rollback();
-                    return Err(err);
-                }
-                Ok(value)
-            }
-            Err(err) => {
+    tx.with_reserve(|conn| in_transaction(conn, body))
+}
+
+/// [`with_reserve_tx`] for the entity layer's own writes, as [`execute_own_tx`].
+pub(crate) fn with_own_reserve_tx<T, F>(tx: &TransactionManager, body: F) -> Result<T, Error>
+where
+    F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+{
+    tx.with_own_reserve(|conn| in_transaction(conn, body))
+}
+
+fn in_transaction<T, F>(conn: &mut dyn DbConnection, body: F) -> Result<T, Error>
+where
+    F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+{
+    conn.begin()?;
+    match body(conn) {
+        Ok(value) => {
+            if let Err(err) = conn.commit() {
                 let _ = conn.rollback();
-                Err(err)
+                return Err(err);
             }
+            Ok(value)
         }
-    })
+        Err(err) => {
+            let _ = conn.rollback();
+            Err(err)
+        }
+    }
 }
 
 /// Register the cache and feed hooks once for the open frame.

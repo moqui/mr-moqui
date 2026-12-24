@@ -23,7 +23,7 @@ use moqui_db::model::EntityDefinition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::super::exec::{after_statement, execute_deferred_tx, execute_tx, pipelining};
+use super::super::exec::{after_statement, execute_deferred_tx, execute_own_tx, pipelining};
 use super::super::facade::EntityFacade;
 use super::super::{cache, field_rw, fk, load_feed};
 use super::{bind_columns, has_field_defaults, pk_values, EntityArtifact, EntityValue, FieldMap, WriteNote, STAMP};
@@ -179,7 +179,7 @@ impl EntityFacade {
                 if deferred {
                     execute_deferred_tx(&tx, &sql, params, None)?;
                 } else {
-                    execute_tx(&tx, &sql, &params)?;
+                    execute_own_tx(&tx, &sql, &params)?;
                 }
             }
             if tx.lock_track_enabled() {

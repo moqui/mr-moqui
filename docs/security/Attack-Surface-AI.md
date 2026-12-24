@@ -123,7 +123,12 @@ What only reads is held to it by a guard of the thread, the read fence (`crates/
 it says of itself. These run in it: an agent's read tools and the renders of its screen session, so also all of Plan mode but
 its plan's file; a Preview of proposed screen text (the card's, and Dev Assist's `preview` tool); the web session that takes a
 picture of a page as its user; and the presenter's content session. A try in the sim is a fence of another kind: it lets the
-sim's copy of the database be written, and nothing else.
+sim's copy of the database be written, and nothing else. Code that writes with a statement of its own, by no entity
+(`crates/moqui-entity/src/entity/direct.rs`), gets a connection that only reads while the sim is open, so it is refused;
+a conditional update of the framework's (`cluster/conditional.rs`: a pipeline's job, a deployment) is made in the
+sim's copy. Left on the database are the agent's own records, the sequence banks and the leases of
+`moqui.server.NamedLock`. Ending an account's sessions ends its visits in the sim and no session; a password or a
+code is not checked, since a wrong one is counted on the account; and what is put in `ec.cache` is the sim's own.
 
 It refuses, each time it is tried and whatever caught the error before:
 

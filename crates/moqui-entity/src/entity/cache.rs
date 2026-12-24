@@ -176,6 +176,8 @@ struct SimSession {
     /// Step savepoints open on this sim ([`super::sim_step`]). While one is, a rolled-back transaction fails the step
     /// instead of ending the sim: the step's savepoint undoes what it wrote.
     steps: usize,
+    /// What [`with_sim_local`] keeps, one value of a type.
+    locals: HashMap<std::any::TypeId, Box<dyn std::any::Any>>,
 }
 
 /// What a step savepoint restores of a sim session ([`super::sim_step`]): which tables, rows, replicas and tombstones
@@ -204,6 +206,7 @@ impl SimSession {
             poisoned: None,
             tracked: HashSet::new(),
             steps: 0,
+            locals: HashMap::new(),
         }
     }
 }
@@ -232,6 +235,8 @@ pub(super) fn restore_sim_state(state: SimState) {
             session.replicas = state.replicas;
             session.copied = state.copied;
             session.poisoned = state.poisoned;
+            // made from rows the step may have written
+            session.locals.clear();
         }
     });
 }
@@ -1794,6 +1799,21 @@ pub fn exit_sim(facade: &EntityFacade) -> Result<(), Error> {
 #[must_use]
 pub fn sim_entered() -> bool {
     sim_session_open()
+}
+
+/// `body` on the `T` the innermost sim session of this thread keeps, made on first use: for what code holds in the
+/// server's memory and must not change there from a sim (`ec.cache`). It goes with the session, and with a step that is
+/// rolled back. `None` with no session, and `body` is not called. `body` may not come back to the sim.
+pub fn with_sim_local<T: Default + 'static, R>(body: impl FnOnce(&mut T) -> R) -> Option<R> {
+    SIM.with(|slot| {
+        let mut sessions = slot.borrow_mut();
+        let session = sessions.last_mut()?;
+        let local = session
+            .locals
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()));
+        local.downcast_mut::<T>().map(body)
+    })
 }
 
 /// The innermost sim schema of this thread, when a sim session is open.

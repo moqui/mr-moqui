@@ -584,6 +584,14 @@ fn update_factor(
     set: Value,
     condition: &Condition,
 ) -> Result<bool, Error> {
+    if facade.sim_active() {
+        // a try or a preview takes the code in the sim's copy of the factor
+        let found = facade
+            .find(USER_AUTHC_FACTOR)?
+            .condition(condition.clone())
+            .use_cache(false);
+        return Ok(found.update_all([(column.to_string(), set)])? > 0);
+    }
     let (statement, stamped) = facade.with_entity(USER_AUTHC_FACTOR, |entity, dialect, _| {
         let stamped = entity.has_field("lastUpdatedStamp");
         let columns: &[&str] = if stamped {
@@ -3027,6 +3035,9 @@ pub fn now_millis() -> i64 {
 /// app password, an SSH key, an identity provider, a job's login and an open session's check are not stopped by a lock
 /// window and count nothing (Sealed-Secrets §3.6; SEC-WEB-03, SEC-COM-12).
 fn gate_account(facade: &EntityFacade, account: &EntityValue, now: i64, credential: Credential) -> Result<(), Error> {
+    if credential.guessable() {
+        not_in_sim(facade, &text_field(account, "userId"))?;
+    }
     match signin_core::admit(account, credential, now, policy::disable_minutes()) {
         Ok(()) => Ok(()),
         Err(refused) => {
@@ -3461,11 +3472,25 @@ fn mark_logged_out(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     update_user(facade, user_id, &[("hasLoggedOut", Value::string("Y"))])
 }
 
+/// Refuse to check, or to count, a password or a code of the account `user_id` in a sim: a wrong one counts toward the
+/// account's lock, on the account itself, and a try or a preview changes nothing there. One that was checked and not
+/// counted could be tried again and again.
+fn not_in_sim(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+    if !facade.sim_active() {
+        return Ok(());
+    }
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Credential, &format!("user {user_id}"))?;
+    Err(Error::new(
+        "A password or a code is not checked in a sim, where a wrong one is not counted",
+    ))
+}
+
 /// Failed-login count commits on a reserve connection, so the caller's rollback does not drop it.
 ///
 /// The update only applies to the count that was read, and a lost race reads again, so parallel
 /// guesses cannot count as one.
 fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+    not_in_sim(facade, user_id)?;
     let statements = facade.with_entity(USER_ACCOUNT, |entity, dialect, _| {
         let by_user = Condition::equals("userId", Value::string(user_id));
         let fields = [

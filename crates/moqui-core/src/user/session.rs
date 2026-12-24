@@ -1862,11 +1862,13 @@ fn end_sessions_using(
     // the current session, by the id it has and, when another request of its browser moved it meanwhile, by its new one
     let bound = with_session(|session| session.bound_id.clone());
     let now_has = bound.as_deref().map(|id| current_id(factory, id));
+    ids.retain(|id| Some(id) != bound.as_ref() && Some(id) != now_has.as_ref());
+    if facade.sim_active() {
+        // a try or a preview ends the visits in the sim's copy; the sessions, here and on the other servers, go on
+        return Ok(ids.len());
+    }
     let mut ended_ids = Vec::new();
-    for id in ids
-        .iter()
-        .filter(|id| Some(*id) != bound.as_ref() && Some(*id) != now_has.as_ref())
-    {
+    for id in &ids {
         // a flush of the session under way would write the row back after the delete
         let _claim = FlushClaim::wait(factory, id);
         if let Err(error) = delete(facade, id) {
@@ -1908,6 +1910,9 @@ fn publish_session_moving(facade: &EntityFacade, id: &str, to: &str) {
 }
 
 fn publish_session(facade: &EntityFacade, body: Json) {
+    if facade.sim_active() {
+        return;
+    }
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),

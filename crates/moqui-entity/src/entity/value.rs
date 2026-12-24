@@ -26,7 +26,7 @@ use moqui_lib::object::{basic_convert, to_plain_string, Value};
 use moqui_lib::sync::{lock, read, write};
 
 use super::cache::WriteGate;
-use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx, execute_tx, pipelining};
+use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx, execute_own_tx, pipelining};
 use super::facade::EntityFacade;
 use super::field_rw;
 use super::load_feed::EcaRule;
@@ -1684,7 +1684,7 @@ impl EntityFacade {
         })?;
         let mut affected = 0_u64;
         for statement in &statements {
-            affected = affected.saturating_add(execute_tx(&tx, &statement.sql, &statement.params)?);
+            affected = affected.saturating_add(execute_own_tx(&tx, &statement.sql, &statement.params)?);
         }
         for key in &keys {
             load_feed::note_touch(self, entity_name, "delete", Some(key), None);
@@ -2086,7 +2086,7 @@ impl EntityFacade {
                 }
                 1
             } else {
-                execute_tx(&tx, &sql, &params)?
+                execute_own_tx(&tx, &sql, &params)?
             };
             if probe {
                 if affected == 0 {
