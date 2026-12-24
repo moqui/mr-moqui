@@ -49,6 +49,13 @@ Open `https://localhost:8443` and log in as `john.doe` with the password `moqui`
 - **The first build** downloads the embedded Postgres archive once (`scripts/pg-payload.sh strip`).
 - **The dev conf** (`runtime/conf/MoquiDevConf.xml`) loads every data type into an empty database on the first start,
   so a plain `./moq run` gets the same data. `./moq load` is for loading again later.
+- **On this machine only.** The dev conf serves HTTPS on `127.0.0.1`, as it does SSH: the demo data's users have known
+  passwords, and Dev AIDE runs code as the server. The Android emulator and a phone over USB reach it with
+  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, or a dev
+  server in a container whose port is published, set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0`
+  (every address, or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
+  users' passwords or disable them first: the server warns at each start while a dev instance is reachable from other
+  machines.
 - **To update**, `./moq git-pull` pulls every repository, and `./moq run` builds before it starts.
 
 ### Run one production server
@@ -145,8 +152,8 @@ EOF
 ```
 
 `MOQUI_RUNTIME` makes `/opt/moqui` the runtime though it has no `components/` yet, and `MOQUI_CONF` picks the
-production conf built in (the binary alone otherwise runs the dev conf). The first start unpacks Postgres, and
-OpenSearch when it is used, into `/opt/moqui/install/`, and reads every other file from the binary. With
+production conf built in (the binary alone otherwise runs the dev conf, on this machine only). The first start unpacks
+Postgres, and OpenSearch when it is used, into `/opt/moqui/install/`, and reads every other file from the binary. With
 `embedded.sha256` there it checks the binary against it first and does not start when a part differs; where settings
 come from the environment, set `MOQUI_EMBEDDED_SHA256_RUNTIME` and the others instead (`moqui embedded checksum --env`
 prints them). Put an edited conf or a changed file on disk and it is used in place of the built-in one.
@@ -523,6 +530,10 @@ runs. What changed from the defaults before:
   count toward web protection's `login` rate limit and `auth-failure` ban by client address, and a banned address is
   refused at SSH's accept, unless `web-protection@enabled` is written `false`; unlike the web's per-client checks these
   do not wait for `trusted-proxies`, and a trusted proxy's address is never limited or banned.
+- **A dev instance serves on this machine only**: the dev conf sets `webapp-list/webapp[webroot]@http-bind` to `127.0.0.1`. One that a
+  phone, another machine or a container's published port reaches, a shared dev-aide server among them, sets
+  `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` or an address of its own; a dev instance kept local is
+  not announced by DNS-SD (`client-lan@discovery` `dev`).
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
   HTTP is off ([listen ports and URL ports](#listen-ports-and-url-ports)).
 
@@ -807,7 +818,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
 | `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
-| `webapp-list/webapp[webroot]@http-bind` | empty: every address | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine |
+| `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
 | `webapp-list/webapp[webroot]@http-port` | empty: 8080 | The HTTP port in generated URLs |
 | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port` | `false`, `8080` | The HTTP listener: on while the switch is true, on its port, which no longer follows `http-port`; turn it on behind a proxy that speaks plain HTTP. A numeric `-p` sets the port and `http-port` and turns it on; `-p off` turns it off |
 | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port` | `true`, `8443` | The HTTPS listener (`--https-port N` sets the port and turns it on, `--https-port off` turns it off) |
@@ -820,7 +831,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@client-ip-header` | empty | The header those proxies put the client address in |
 | `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Read when HTTPS starts |
-| `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
+| `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance whose web listeners other machines reach (`http-bind` not loopback), `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (an app keeps up to eight pins) or share one |
 | `service-facade@scheduled-job-check-time` | `60` | Seconds between job checks; `0` runs no scheduled jobs |
 | `terminal@command-line`, `terminal@host-sessions` | `dev` | The browser terminal's `moqui>` command line, and programs on the server's operating system: `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log ([Terminal](ui/Terminal.md#conf)) |
@@ -1498,7 +1509,7 @@ ports, `moqui operator listener`). A firewall in front opens 8443, and 2222 to w
 | Port | Listener | Default | Properties |
 |---|---|---|---|
 | 8080 | HTTP | Off (`http-listen-enabled` false); on, every address. For a proxy or load balancer that speaks plain HTTP to the server | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port`, `webapp-list/webapp[webroot]@http-bind` |
-| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On, every address: dev makes its own certificate, any other instance a self-signed one until a certificate is installed or set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
+| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On, every address (on 127.0.0.1 in the dev conf): dev makes its own certificate, any other instance a self-signed one until a certificate is installed or set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
 | 4317 | Dedicated gRPC | Off (`grpc-listen-enabled` false): the gRPC services answer on the HTTPS port; on, opened while a gRPC service is enabled | Webroot `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind` |
 | 8444 | Cluster: TLS with the cluster certificate, client certificate required; gRPC on HTTP/2, or HTTP/1.1 | `auto`: open only while another member with the same session key and cluster certificate is live in the member table, every address | `cluster-member@listen` (`auto`, `on`, `off`), `cluster-member@https-port`, `cluster-member@bind-address`, `cluster-member@protocol` |
 | 2222 (`ssh-server@port`) | SSH: SFTP, git, admin shell, the apps (`ssh -p 2222 john.doe@localhost` in dev) | On, every address, `ssh-server@access` `open`; on 127.0.0.1 in the dev conf; off on the desktop node, and on 127.0.0.1 once turned on | `ssh-server@enabled`, `ssh-server@port`, `ssh-server@host`, `ssh-server@access` |
@@ -3097,8 +3108,8 @@ team's model keys. Developers who do not run a server, often business users who 
 ```
 
 The group server runs production purpose because it holds the team's real data. A dev instance loads Dev AIDE, which
-gives its users code execution as the server's OS user, and the dev conf turns off the tarpits and allows every
-origin.
+gives its users code execution as the server's OS user, and the dev conf turns off the tarpits. It serves HTTPS and SSH
+on `127.0.0.1` alone, and allows other origins of this machine only.
 
 The group server runs `conf/dev-group/MoquiGroupConf.xml`; the dev instances and the shared dev-aide server keep the
 dev conf, with a few properties in their `.env`. Those names and the commands are in
@@ -3164,8 +3175,8 @@ dev conf, with a few properties in their `.env`. Those names and the commands ar
    contributor agreement's warning and Sign). Checking out a merge request runs its code here (the file watcher
    reloads it): read it first. Merging stays on the server's page. For a pre-commit hook or a coding agent in a
    terminal, `moqui check --agreement` asks the server the same (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`).
-4. **Binding.** Set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1`. Dev AIDE gives its users code execution, so a laptop's server should
-   not be reachable from the network.
+4. **Binding.** Leave `webapp-list/webapp[webroot]@http-bind` as the dev conf has it, `127.0.0.1`. Dev AIDE gives its users code
+   execution, so a laptop's server should not be reachable from the network.
 
 The same by hand, as before Connect: a `myaddons.xml` repository (`<repository name="team"><location type="git"
 url="https://team.example.com/git/${name}.git"/></repository>`), the default LLM endpoint's three lines in `runtime/.env` (`moqui_conf__llm_facade__endpoint__DEFAULT__url`,
@@ -3176,9 +3187,10 @@ url="https://team.example.com/git/${name}.git"/></repository>`), the default LLM
 
 1. Run a dev instance (`./moq run`, or `MOQUI_CONF=conf/MoquiDevConf.xml`) with the components the users extend, and
    set `moqui_conf__dev_aide__shared=true`.
-2. Give it a certificate, leave `webapp-list/webapp[webroot]@http-bind` empty, and leave plain HTTP off (as the dev conf does). Set `webapp-list/webapp[webroot]@allow-origins` to the
-   server's own origin, such as `https://dev.example.com`, in place of the dev conf's `*`. An empty value would not
-   replace it.
+2. Give it a certificate, open it with `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (or the address its users reach; the dev
+   conf keeps it on `127.0.0.1`, and an empty value would not replace that), and leave plain HTTP off (as the dev conf
+   does). Set `webapp-list/webapp[webroot]@allow-origins` to the server's own origin, such as `https://dev.example.com`, in place of the
+   dev conf's `localhost,127.0.0.1`. Disable the demo data's users or change their passwords before you open it.
 3. Put its users in `DEV_AIDE_EXTENDERS`, who may write site components and publish them, or `DEV_AIDE_USERS`, who may
    do everything.
 4. Network git (fetch, pull, push, clone) is off on a shared server until an admin turns it on in Dev AIDE › Settings,
