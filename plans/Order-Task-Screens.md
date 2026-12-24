@@ -55,7 +55,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   invoice, which first releases approvals not yet taken. A payment recorded by hand is still voided (2026-12-24, told to the user).
 - O19. Cancelling an order releases the card authorizations it leaves (the user, 2026-12-24), as does cancelling a part whose
   authorization nothing else on the order needs. The cancel never waits for the gateway or fails by it; what is not released stays an alert
-  for Accounting. This is the one exception to O2.
+  for Accounting. This is the one exception to O2. On a **completed** order an authorization is not released, unless the order was paid another
+  way and is fully settled (the user, 2026-12-24). Read so: everything shipped is billed, every invoice of the order is paid, and by other payments
+  than the one released. This holds too for a partly shipped order that ends completed when the rest is cancelled or rejected: its left
+  authorization is released once the order is settled so, by the daily job if not at once, and stands with the alert until then.
 
 **Custom fields**
 
@@ -108,7 +111,7 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
   on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; a private note is answered
   on the page and not by mail, and no mail is deleted; a word may name several items.
-- F11. Custom fields on BOSS's screens (2026-12-24, recommended; the user may change them): an employee's fields belong to the employment; fields of an
+- F11. Custom fields on BOSS's screens (2026-12-24): an employee's fields belong to the employment, not the person (the user agreed); recommended, and the user may change them: fields of an
   approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
 
 ## Context
