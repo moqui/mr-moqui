@@ -161,7 +161,11 @@ fn the_dev_tools_follow_the_variable_then_the_purpose_file_and_are_off_by_defaul
         ]
     );
     let secret = super::setup_secret();
-    assert_eq!(secret.len(), 24, "an app password's form: {secret}");
+    assert_eq!(
+        secret.split('-').map(str::len).collect::<Vec<_>>(),
+        [4; 7],
+        "an app password's form"
+    );
     assert_eq!(super::setup_secret(), secret, "one secret a run");
     // SEC-CLI-101: in process the window comes through the scheme, so a loopback caller of a listener (any account
     // of the computer) is not this machine's and needs the setup secret

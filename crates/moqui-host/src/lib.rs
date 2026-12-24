@@ -195,8 +195,8 @@ pub mod tui_remote;
 mod term_cli;
 pub mod types;
 pub mod usage;
-// The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine and
-// the notification socket.
+// The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine,
+// the notification socket and the terminal.
 #[cfg(any(feature = "axum", feature = "ssh", feature = "xmpp", feature = "edge"))]
 mod scan;
 #[cfg(any(
@@ -206,7 +206,7 @@ mod scan;
     feature = "xmpp",
     feature = "edge",
     feature = "sip",
-    all(feature = "devtools", feature = "tui")
+    feature = "tui"
 ))]
 mod worker;
 
