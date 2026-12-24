@@ -57,8 +57,8 @@ The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_mil
 A service that guards an action calls `check#RecentAuth` or `require#RecentAuth` and refuses when it is not recent.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
-on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress` or `externalUserId`
-(a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
+on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress`, or as an account
+administrator the `externalUserId` or `externalAuthFlowId` (a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
 and `create#UserAppPassword`.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that

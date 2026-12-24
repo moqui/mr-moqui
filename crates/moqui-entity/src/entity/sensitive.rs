@@ -36,7 +36,8 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
 /// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
 /// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
-/// §3.6). No generic write takes them,
+/// §3.6), and the party an application puts the account on (Mantle's `partyId`), whose organizations decide the records
+/// the user works with. No generic write takes them,
 /// a Service REST entity resource's included, an ADMIN's too: `update#UserAccount` changes them, with its rules.
 pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "disabled",
@@ -55,6 +56,7 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "displayAccount",
     "passwordHint",
     "resetPasswordSetDate",
+    "partyId",
 ];
 
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
