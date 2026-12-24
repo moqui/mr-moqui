@@ -1600,6 +1600,11 @@ fn load_file(
     Ok(())
 }
 
+/// Whether the entered context's factory was booted for its artifacts only.
+fn only_reads_artifacts() -> bool {
+    ExecutionContext::with_current(|ec| ec.factory().resource().artifacts_only()).unwrap_or(false)
+}
+
 fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Option<ServiceDef> {
     let Some(verb) = node.attribute("verb") else {
         failures.push(format!("service in {prefix} is missing verb"));
@@ -1684,6 +1689,9 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
             Some(run) => Some(run),
             // Loads; a call says the feature is not built in (call.rs).
             None if super::rust_services::missing_feature(&location).is_some() => None,
+            // A boot that only reads a project starts no tool factory, which may bind the function, and the project's own
+            // crates need not be linked. The definition is read as any other; a call finds no function.
+            None if !location.starts_with("moqui_") && only_reads_artifacts() => None,
             None => {
                 failures.push(format!("service {name} rust location {location} is not registered"));
                 return None;

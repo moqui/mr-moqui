@@ -69,7 +69,7 @@ pub fn convert(html: &str, base: &Url, pick: Pick) -> Converted {
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(html));
+    input.push_back(StrTendril::from_slice(&crate::html_bounds::bounded(html)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut state = tokenizer.sink.state.into_inner();

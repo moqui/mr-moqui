@@ -26,8 +26,8 @@ use moqui_db::model::{EntityDefinition, EntityModel, IndexDefinition, Relationsh
 use moqui_db::sql::catalog::{same_sql_type, schema_catalog};
 use moqui_db::sql::{
     create_fk_index, create_foreign_key, create_index, field_sql_type, foreign_key_index_name, foreign_key_indexes,
-    foreign_key_name, fts_column_name, fts_index_name, fts_index_sql, index_is_unique, index_marks, is_mysql,
-    is_sqlite, physical_column_name, physical_name, VectorColumns, VectorIndexNames,
+    foreign_key_name, fts_column_name, fts_index_name, fts_index_sql, index_applies, index_is_unique, index_marks,
+    is_key_index_name, is_mysql, is_sqlite, physical_column_name, physical_name, VectorColumns, VectorIndexNames,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -401,7 +401,8 @@ fn diff_columns(
     diff.extra_columns = table
         .columns
         .iter()
-        .filter(|(name, _)| !wanted.contains(&name.to_ascii_lowercase()))
+        // nor is the generated column of a json key's index on MySQL
+        .filter(|(name, _)| !wanted.contains(&name.to_ascii_lowercase()) && !is_key_index_name(name))
         .map(|(name, _)| name.clone())
         .collect();
 }
@@ -411,7 +412,11 @@ fn diff_columns(
 fn expected_indexes(entity: &EntityDefinition, dialect: &Dialect) -> Vec<ExpectedIndex> {
     let mut expected = Vec::new();
     if dialect.use_indexes {
-        for index in entity.indexes.iter().filter(|index| !index.fields.is_empty()) {
+        for index in entity
+            .indexes
+            .iter()
+            .filter(|index| !index.fields.is_empty() && index_applies(index, dialect))
+        {
             expected.push(ExpectedIndex {
                 name: index.name.clone(),
                 columns: declared_columns(entity, index, dialect),
@@ -442,9 +447,13 @@ fn expected_indexes(entity: &EntityDefinition, dialect: &Dialect) -> Vec<Expecte
         } else {
             fts_column_name(field, dialect)
         };
+        let mut columns = vec![column.to_ascii_lowercase()];
+        if dialect.fts_style.as_deref() == Some("postgres-tsvector") {
+            columns.push("<gin>".to_string());
+        }
         expected.push(ExpectedIndex {
             name: fts_index_name(entity, field, dialect),
-            columns: vec![column.to_ascii_lowercase()],
+            columns,
             unique: false,
             kind: IndexKind::FullText,
             ddl,
@@ -538,7 +547,12 @@ fn diff_indexes(entity: &EntityDefinition, dialect: &Dialect, table: &CatalogTab
         if !index.valid {
             diff.invalid_indexes.push(index.clone());
         }
-        if index.primary || index.constraint || wanted.contains(&index.name.to_ascii_lowercase()) {
+        if index.primary
+            || index.constraint
+            || wanted.contains(&index.name.to_ascii_lowercase())
+            // of a json key, made and dropped while the server runs
+            || is_key_index_name(&index.name)
+        {
             continue;
         }
         // InnoDB makes an index for a foreign key that has none, named after the key; it cannot be dropped.

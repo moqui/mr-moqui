@@ -23,6 +23,7 @@ use crate::model::{EntityDefinition, EntityModel};
 
 use super::condition::{Column, Columns, Condition, FieldRef, Reads, Writer};
 use super::ident::{quote_ident, quote_physical_ident};
+use super::json::json_column;
 use super::statement::{entity_column, write_table};
 
 /// A record of another entity that fields of the row name, with the condition it meets: the one under a key the row holds,
@@ -118,23 +119,29 @@ impl Condition {
     }
 }
 
-/// The column of `field` of the plain entity `entity`, on the table the statement calls `qualifier` (quoted).
+/// The column of `field` of the plain entity `entity`, or of a key of a json one, on the table the statement calls
+/// `qualifier` (quoted).
 pub(super) fn qualified_column(
     dialect: &Dialect,
     qualifier: &str,
     entity: &EntityDefinition,
     field: &FieldRef,
 ) -> Result<Column, Error> {
-    if field.expr.is_none() && entity.field(&field.name).is_none() {
+    if field.expr.is_some() {
+        return entity_column(entity, dialect, field);
+    }
+    if let Some(key) = entity.json_key(&field.name)? {
+        let document = qualified_column(dialect, qualifier, entity, &FieldRef::new(key.field()))?;
+        return json_column(dialect, &document.sql, &key);
+    }
+    if entity.field(&field.name).is_none() {
         return Err(Error::new(format!(
             "invalid field name {} for entity {}",
             field.name, entity.full_name
         )));
     }
-    let mut column = entity_column(entity, dialect, field);
-    if field.expr.is_none() {
-        column.sql = format!("{qualifier}.{}", column.sql);
-    }
+    let mut column = entity_column(entity, dialect, field)?;
+    column.sql = format!("{qualifier}.{}", column.sql);
     Ok(column)
 }
 

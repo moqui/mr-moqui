@@ -400,6 +400,66 @@ fn an_ssh_key_sign_in_checks_ip_allowed_and_is_recorded() {
     session::reset_session();
 }
 
+/// What a user turned off for agents stays off over a logout and another user's login when an internal login signs them in
+/// again (user/withhold.rs), so a service that works as someone else widens nothing. A sign-in with a credential after a
+/// sign-out is whole, but for what its own credential withholds; a local login puts back what was kept.
+#[test]
+fn a_sign_in_with_a_credential_is_whole_and_an_internal_login_as_narrow_as_before() {
+    use super::super::withhold::{floor_scope, set_withheld, withheld, Withheld};
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "narrow.user", "Secret1!", |_| {});
+    create_user(&facade, "other.user", "Secret1!", |_| {});
+    login_user("narrow.user", "Secret1!").unwrap();
+    let key = get_login_key(None).unwrap();
+    let off = Some(Arc::new(Withheld {
+        permissions: ["P1".to_string()].into(),
+        ..Withheld::default()
+    }));
+    let narrow = || {
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        set_withheld(off.clone());
+        internal_login_user("other.user").unwrap();
+        assert_eq!(withheld(), None, "another user is whole");
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "the user again, by an internal login");
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "and after a sign-out");
+        drop(login_user_local("other.user", "Secret1!").unwrap());
+        logout_local().unwrap();
+        drop(login_user_local("other.user", "Secret1!").unwrap());
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "and after a local login of another user");
+        logout().unwrap();
+    };
+    let whole = |how: &str| {
+        assert_eq!(session::current_username().unwrap().as_deref(), Some("narrow.user"));
+        assert!(withheld().is_none_or(|held| !held.permissions.contains("P1")), "{how}");
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        assert!(
+            withheld().is_none_or(|held| !held.permissions.contains("P1")),
+            "{how}, then an internal login"
+        );
+    };
+    narrow();
+    login_user("narrow.user", "Secret1!").unwrap();
+    whole("a password");
+    narrow();
+    login_user_key(&key).unwrap();
+    whole("a login key");
+    narrow();
+    login_external_user("narrow.user", None).unwrap();
+    whole("an identity provider");
+    narrow();
+    login_ssh_key_user("narrow.user", "").unwrap();
+    whole("an SSH key");
+    assert_eq!(floor_scope(), None);
+    session::reset_session();
+}
+
 /// ASVS v5.0.0-11.5.1: an app password, and the first administrator's setup secret made as one, has 128 random bits or
 /// more, and is told from an account's password by its form.
 #[test]
@@ -1610,6 +1670,51 @@ fn a_user_with_a_factor_or_a_requiring_group_is_pre_authenticated_not_logged_in(
     login_user("bob", "Secret1!").unwrap();
     assert!(session::current_username().unwrap().is_none());
     assert_eq!(session::session_attribute(PRE_AUTHC_USERNAME).as_deref(), Some("bob"));
+    session::reset_session();
+}
+
+/// A password whose code is still to come signs nobody in: another user's session is left by them, the account's own goes
+/// on as it was. The code makes either a person's.
+#[test]
+fn a_password_that_waits_for_its_code_leaves_nobody_elses_session() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    create_user(&facade, "bob", "Secret1!", |_| {});
+    let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    factor.set("factorId", Value::string("ADA_TOTP"));
+    factor.set("userId", Value::string("ada"));
+    factor.set("factorTypeEnumId", Value::string("UafTotp"));
+    factor.set("factorOption", Value::string(super::super::factor::totp_secret()));
+    factor.set("fromDate", stamp(1));
+    factor.create(&facade).unwrap();
+    let user = || session::current_username().unwrap();
+    // bob, whose program signed in with a header
+    login_request_user("bob", "Secret1!").unwrap();
+    note_header_login();
+    assert!(header_login_session());
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user(), None);
+    assert_eq!(last_auth_millis(), None);
+    internal_login_user_verified("ada", true).unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(!header_login_session());
+
+    // ada again, in a session of a header's: it stays that until the code
+    note_header_login();
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(header_login_session());
+    internal_login_user_verified("ada", true).unwrap();
+    assert!(!header_login_session());
+
+    // work with the credentials of its own runs as nobody, and what was before comes back
+    internal_login_user("bob").unwrap();
+    {
+        let _local = login_user_local("ada", "Secret1!").unwrap();
+        assert_eq!(user(), None);
+    }
+    assert_eq!(user().as_deref(), Some("bob"));
     session::reset_session();
 }
 

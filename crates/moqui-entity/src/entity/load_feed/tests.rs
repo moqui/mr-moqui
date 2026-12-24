@@ -943,7 +943,7 @@ fn a_missing_table_probe_fails_when_the_savepoint_rollback_fails() {
 }
 
 fn enlist(tx: &TransactionManager) {
-    tx.with_connection(|conn| conn.execute("touch", &[])).unwrap();
+    tx.with_connection(|conn| conn.execute("SELECT 1", &[])).unwrap();
 }
 
 #[test]

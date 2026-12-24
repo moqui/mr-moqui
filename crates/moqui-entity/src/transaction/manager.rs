@@ -156,6 +156,8 @@ struct Inner {
     /// The managers one transaction spans, this one among them, in commit order ([`TransactionManager::link`]);
     /// empty when it spans this one alone. Weak, so linked managers do not keep each other's pools alive.
     linked: RwLock<Vec<Weak<Inner>>>,
+    /// The sim overlay's manager ([`TransactionManager::set_overlay`]).
+    overlay: AtomicBool,
 }
 
 struct LockHit {
@@ -186,6 +188,7 @@ impl TransactionManager {
                 use_statement_timeout: AtomicBool::new(false),
                 use_lock_track: AtomicBool::new(false),
                 linked: RwLock::new(Vec::new()),
+                overlay: AtomicBool::new(false),
             }),
         })
     }
@@ -466,13 +469,47 @@ impl TransactionManager {
         self.store_rollback(message.into(), Some(error))
     }
 
+    /// Mark this manager the sim overlay's, whose connections write in a sim.
+    pub(crate) fn set_overlay(&self) {
+        self.inner.overlay.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the connections handed out on this thread now only read: a sim is open and this is a manager of the
+    /// database itself ([`crate::entity::direct`]).
+    pub(crate) fn reads_only(&self) -> bool {
+        crate::entity::direct::reads_only() && !self.inner.overlay.load(Ordering::Relaxed)
+    }
+
+    /// `body` on `conn`, wrapped when [`Self::reads_only`].
+    fn hand_out<T, F>(&self, conn: &mut dyn DbConnection, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        if self.reads_only() {
+            body(&mut crate::entity::direct::ReadsOnly(conn))
+        } else {
+            body(conn)
+        }
+    }
+
     /// Checks out once per frame and reuses that connection.
     ///
     /// With no active frame, checks a connection out and returns it before this function returns.
     /// An open stream is that enlisted connection: this reuses it and does not check out another.
     /// An error from the closure marks the frame rollback-only. Later calls fail until rollback.
+    /// While a sim is open on this thread the connection only reads ([`crate::entity::direct`]).
     #[track_caller]
     pub fn with_connection<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        self.with_own_connection(|conn| self.hand_out(conn, body))
+    }
+
+    /// [`Self::with_connection`] for the entity layer's own statements, which its write gate let through: they write
+    /// in a sim too.
+    #[track_caller]
+    pub(crate) fn with_own_connection<T, F>(&self, body: F) -> Result<T, Error>
     where
         F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
     {
@@ -555,7 +592,7 @@ impl TransactionManager {
         self.absorb_deadline();
         if !self.has_active() {
             let mut pooled = self.inner.pool.checkout_ordinary()?;
-            let result = body(pooled.conn());
+            let result = self.hand_out(pooled.conn(), body);
             pooled.discard();
             return result;
         }
@@ -566,8 +603,17 @@ impl TransactionManager {
     }
 
     /// Reserve checkout. The closure begins and commits its own transaction, or stays autocommit.
-    /// Does not use the caller's enlisted connection.
+    /// Does not use the caller's enlisted connection. While a sim is open on this thread the connection only reads
+    /// ([`crate::entity::direct`]).
     pub fn with_reserve<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        self.with_own_reserve(|conn| self.hand_out(conn, body))
+    }
+
+    /// [`Self::with_reserve`] for the entity layer's own statements, as [`Self::with_own_connection`].
+    pub(crate) fn with_own_reserve<T, F>(&self, body: F) -> Result<T, Error>
     where
         F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
     {
@@ -578,6 +624,21 @@ impl TransactionManager {
         }
         drop(pooled);
         result
+    }
+
+    /// [`Self::with_reserve`], and the connection is closed instead of going back to the pool, however `body` ends, a
+    /// panic included. For one that takes what a session holds, such as a session lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_reserve`].
+    pub fn with_reserve_closed_after<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        let mut pooled = self.inner.pool.checkout_reserve()?;
+        pooled.discard_on_return();
+        self.hand_out(pooled.conn(), body)
     }
 
     /// Parks the enlisted client on the frame, off the free list. Returns `false` when nothing is active. The linked
@@ -849,6 +910,12 @@ impl TransactionManager {
         self.has_active()
     }
 
+    /// Whether this thread has any transaction open on this manager or one linked with it, a suspended one included: its
+    /// connection holds the locks and the snapshot it has until it ends.
+    pub fn any_open(&self) -> bool {
+        self.depth() > 0 || self.linked().iter().any(|other| other.depth() > 0)
+    }
+
     /// When the active transaction began, in epoch milliseconds, as Java's `getCurrentTransactionStartTime`: every
     /// write in one transaction stamps `lastUpdatedStamp` with it. `None` with no transaction in place.
     pub fn start_time_millis(&self) -> Option<i64> {
@@ -859,6 +926,29 @@ impl TransactionManager {
     /// `None` when no frame is active, including when the top frame is suspended.
     pub fn frame_token(&self) -> Option<u64> {
         self.with_frames(|frames| active(frames).map(|frame| frame.deadline_token))
+    }
+
+    /// An id of the active transaction, the same in each of its joins, and different from every other transaction's on
+    /// every server and after a restart; with none active, one no other call is given. It is random bits taken once in
+    /// the life of the process and [`Self::frame_token`], so the database is not asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the system gives no random bytes.
+    pub fn transaction_id(&self) -> Result<String, Error> {
+        static PROCESS: OnceLock<String> = OnceLock::new();
+        let process = match PROCESS.get() {
+            Some(process) => process,
+            None => {
+                let mut bytes = [0_u8; 11];
+                getrandom::fill(&mut bytes).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
+                PROCESS.get_or_init(|| moqui_lib::codec::hex_encode(&bytes))
+            }
+        };
+        let number = self
+            .frame_token()
+            .unwrap_or_else(|| NEXT_DEADLINE.fetch_add(1, Ordering::Relaxed));
+        Ok(format!("{process}-{number:x}"))
     }
 
     /// Ends the innermost `begin` on this manager and, when it began the frames, ends them on the linked managers:

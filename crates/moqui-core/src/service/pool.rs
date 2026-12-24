@@ -1122,7 +1122,8 @@ impl Shared {
 
     /// Whether the job queue takes one more: a run of `job_name`, or tx rules with none. What a worker will take
     /// (as [`Shared::job_slots`] counts it) and the runs held back for others of their own job have as many places each,
-    /// so a job started many times takes no other's.
+    /// so a job started many times takes no place of a job that a worker would take. The places of the runs held back are
+    /// one number for all jobs.
     pub(crate) fn job_room(&self, state: &State, job_name: Option<&str>) -> bool {
         let most = self.runs_of_a_job();
         let startable = state.startable_jobs(most);
@@ -1316,18 +1317,44 @@ fn run_call(job: CallJob) {
     }
 }
 
+/// Run `call` on this thread as a worker would, in a context and a transaction of its own, after the transaction it was
+/// registered in committed ([`super::call::OnEnd::CommitHere`]). The messages it leaves go to the context in place, whose
+/// user the change was made for. What it was to do is not part of the change any more, so a failure, thrown or left as an
+/// error message, is logged and is no error of the caller's.
+pub(super) fn run_here(factory: &Arc<ExecutionContextFactory>, call: &CheckedCall) {
+    let ctx = factory.new_context();
+    let outcome = unwind_result(catch_unwind(AssertUnwindSafe(|| {
+        invoke_in(&ctx, call, super::call::CallOptions::default())
+    })));
+    let mut held = std::mem::take(&mut *ctx.message());
+    if let Err(err) = outcome {
+        tracing::error!(service = %call.name, error = %err, "service call after the commit failed");
+    } else if !held.errors_string().is_empty() {
+        tracing::error!(service = %call.name, errors = %held.errors_string(), "service call after the commit left errors");
+    }
+    held.clear_errors();
+    ExecutionContext::with_current(|ec| ec.message().absorb(held));
+}
+
 fn invoke(
     factory: &Arc<ExecutionContextFactory>,
     call: &CheckedCall,
     inline_future: bool,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    let ctx = factory.new_context();
-    let _entered = ctx.enter();
     let options = super::call::CallOptions {
         require_new_transaction: inline_future.then_some(true),
         ..super::call::CallOptions::default()
     };
-    call.caller.invoke(&ctx, &call.name, &call.parameters, options)
+    invoke_in(&factory.new_context(), call, options)
+}
+
+fn invoke_in(
+    ctx: &ExecutionContext,
+    call: &CheckedCall,
+    options: super::call::CallOptions,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let _entered = ctx.enter();
+    call.caller.invoke(ctx, &call.name, &call.parameters, options)
 }
 
 /// An inline future runs at once in a fresh context under a new transaction so it does not join the caller's.

@@ -24,17 +24,15 @@ use crate::context::ExecutionContextFactory;
 /// Whether the status routes answer a request. Its connection's `peer` is this machine (any in 127.0.0.0/8, which a
 /// client spec's own address on a test server is, or `::1`, not named by an edge node), or matches `configured` (the
 /// webapp's `status-ips`, patterns as [`ip_matches`] takes them); and when a believed `client-ip-header` names another
-/// `client`, that client matches `configured` too. A reverse proxy on this machine forwards every client from loopback,
-/// and an address a header names is never this machine's own (SEC-WEB-11). So one from loopback that a proxy passed on
-/// with no believed header to say for whom (`unnamed`, [`forwarded_unnamed`]) is not this machine's either; an edge node
-/// names its client itself.
+/// `client`, that client matches `configured` too. A reverse proxy forwards every client from its own address, on this
+/// machine loopback, and an address a header names is never this machine's own (SEC-WEB-11). So one that a proxy passed on
+/// with no believed header to say for whom (`unnamed`, [`forwarded_unnamed`]) is nobody's that `configured` could list,
+/// wherever the proxy is; an edge node names its client itself.
 pub fn allowed(configured: &str, peer: IpAddr, client: IpAddr, via: RequestVia, unnamed: bool) -> bool {
     let (peer, client) = (peer.to_canonical(), client.to_canonical());
     let listed = |address: IpAddr| ip_matches(configured, &address.to_string());
     let local = peer.is_loopback() && via != RequestVia::Edge;
-    (local || listed(peer))
-        && (client == peer || listed(client))
-        && !(unnamed && peer.is_loopback() && via == RequestVia::Direct)
+    (local || listed(peer)) && (client == peer || listed(client)) && !(unnamed && via == RequestVia::Direct)
 }
 
 /// Whether a proxy passed on a request with the headers `names` (lowercase; [`is_forwarding`] says which are a proxy's)

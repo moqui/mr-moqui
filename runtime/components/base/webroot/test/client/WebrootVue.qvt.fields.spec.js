@@ -4,7 +4,8 @@ spec({ server: false, timeout: 60 })
 
 // BOSS PR-UI-042: required on a drop-down reached its search input, which is empty once an option is chosen, so the
 // browser refused a completed form. Required now checks the selected value.
-feature("a required drop-down refuses an empty choice and submits a chosen one", {
+// And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText.
+feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
@@ -13,17 +14,22 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
+            <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.requests=[];
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
-                if(String(url)==='/staff'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Requested']}),{status:200,headers:{'Content-Type':'application/json'}});}
+                const answer=(json)=>new Response(JSON.stringify(json),{status:200,headers:{'Content-Type':'application/json'}});
+                const sent=init?Object.fromEntries(new URLSearchParams(init.body)):{};
+                if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
+                if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
+                if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)'});}
                 return realFetch(url,init);
             };
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
                 methods:{getCsrfToken(){},addNotify(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-drop-down','m-editable'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector('#staff-submit'))
@@ -36,6 +42,15 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
         page.locator('#staff-submit').click()
         page.waitFor(() => requests.length === 1)
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')
+
+        page.evaluate(() => { document.getElementById('priority').focus(); return true })
+        page.keyboard.press('Enter')
+        page.waitFor(() => /4/.test((document.querySelector('.q-popup-edit .q-field__native') || {}).textContent))
+        page.locator('.q-popup-edit .q-select').click()
+        page.locator('.q-menu').getByText('2 (high)', {exact: true}).click()
+        page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
+        page.waitFor(() => document.getElementById('priority').textContent === 'High (2)')
+        assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value]), ['priority', '4', '2'])
     },
 })
 

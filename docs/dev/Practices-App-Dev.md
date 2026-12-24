@@ -261,8 +261,10 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
-  write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
-  rather than keeping a field for it.
+  write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a
+  `changedInTransactionId`: group by it for what one save changed (it is empty on a row a data load brought without one).
+  It counts the server's transactions, so a service that shows history to a user gives a number for each group, not the id.
+  Read who changed a record's children (a budget's items) from its rows rather than keeping a field for it.
 - **Audit identity.** On an association with a sequenced period id, mark each public business identifier
   `audit-identity="true"` to keep its value on the audit rows of a change. Use `enable-audit-log` separately
   for the fields whose changes trigger those rows. Each audit row carries the original entity name and named
@@ -642,6 +644,10 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
   see the same header with fewer actions, not a separate label stack.
+- **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
+  `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
+  the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an
+  `m-fact-grid`, as many groups beside each other as fit; `m-fact-wide` is a line under them.
 - **One primary action**, chosen by status (Approve, Publish, Activate; New when there is no record yet):
   `btn-type="primary"` on a link, `type="primary"` on a `container-dialog`. The other actions go in a `button-menu`
   "More" with `icon="more_horiz"`.

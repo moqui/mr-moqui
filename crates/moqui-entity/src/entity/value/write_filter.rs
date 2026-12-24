@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::{
-    bind_columns, cache, delete, execute_tx, keys_conditions, pk_condition, present_columns, update, Condition,
+    bind_columns, cache, delete, execute_own_tx, keys_conditions, pk_condition, present_columns, update, Condition,
     EntityArtifact, EntityFacade, EntityValue, Error, FieldMap, RustOnlyEntityHits, Value, STAMP,
 };
 use crate::hooks::{OutsideWrite, WriteCheck};
@@ -227,7 +227,7 @@ impl EntityFacade {
             params.extend(statement.params);
             Ok((statement.sql, params))
         })?;
-        let rows = execute_tx(tx, &sql, &params)?;
+        let rows = execute_own_tx(tx, &sql, &params)?;
         if rows > 0 {
             return Ok(Some(rows));
         }
@@ -237,7 +237,7 @@ impl EntityFacade {
         let before = (entity_name, operation, WriteCheck::Before);
         if self.hold(before, filter, row.fields(), || Ok(None))? {
             // the row meets the filters by now, or is one the statement does not change, which MySQL counts as none
-            return execute_tx(tx, &sql, &params).map(Some);
+            return execute_own_tx(tx, &sql, &params).map(Some);
         }
         Ok(None)
     }

@@ -1059,6 +1059,7 @@ async fn failed_answers_from_a_trunks_address_never_block_it() {
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: false,
+        own_number: None,
     }])
     .await;
     for attempt in 0..6u32 {

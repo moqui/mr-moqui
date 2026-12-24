@@ -26,8 +26,11 @@ along with this software (see the LICENSE.md file). If not, see
                 routeTypeEnumId:routeTypeEnumId || 'PnrUser',
                 routeId:(routeTypeEnumId == 'PnrRingGroup' ? ringGroupId : routeTypeEnumId == 'PnrIvr' ? ivrMenuId : routeTypeEnumId == 'PnrQueue' ? callQueueId
                     : routeTypeEnumId == 'PnrVoicemail' ? null : routeId) || null, emergencyLocationId:emergencyLocationId || null, description:description || null,
-                messagingBridgeId:messagingBridgeId || '', roomTextsEnabled:roomTextsEnabled || 'N', callsByEnumId:callsByEnumId || 'PcbTrunk'}"/>
-        <actions><if condition="!ec.message.hasError()"><message type="success">Number saved</message></if></actions>
+                messagingBridgeId:messagingBridgeId || '', roomTextsEnabled:roomTextsEnabled || 'N', callsByEnumId:callsByEnumId || 'PcbTrunk'}" out-map="storeOut"/>
+        <actions>
+            <if condition="!ec.message.hasError()"><message type="success">Number saved</message></if>
+            <if condition="storeOut &amp;&amp; storeOut.trunkCleared"><message type="warning">The trunk its person had set up from their own account was removed: choose a trunk for the number</message></if>
+        </actions>
         <default-response url="."/>
     </transition>
     <transition name="deleteNumber">

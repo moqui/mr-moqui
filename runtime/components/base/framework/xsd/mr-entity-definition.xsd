@@ -69,6 +69,15 @@ along with this software (see the LICENSE.md file). If not, see
                     (ec.entity.setVector). It cannot be a primary key, encrypted, not-null, localized or audited, and
                     has no default.</xs:documentation></xs:annotation>
             </xs:enumeration>
+            <xs:enumeration value="json">
+                <xs:annotation><xs:documentation>MR Moqui: named values in one column (docs/data/Custom-Fields.md). The
+                    field's value is a map: a key is a lower-case letter, then letters and digits, at most 60; a value
+                    is text, a whole number, a decimal, a date, a date-time, Y or N, or a list of texts. A find compares,
+                    orders by and selects one key as fieldName.key, or fieldName.key:type with the type its values
+                    compare as (text by default). An update changes only the keys given, and a key given as null goes.
+                    With enable-audit-log each changed key is a row of its own. It cannot be a primary key, encrypted,
+                    not-null, localized or an audit identity, and has no default.</xs:documentation></xs:annotation>
+            </xs:enumeration>
             <xs:enumeration value="binary-very-long"/>
         </xs:restriction>
     </xs:simpleType>
@@ -165,6 +174,12 @@ along with this software (see the LICENSE.md file). If not, see
                     this entity then set this attribute to false.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="custom-fields" type="boolean" default="false">
+                <xs:annotation><xs:documentation>MR Moqui: true adds the field customFields (type="json", audited) and
+                    its gin index, for values the application's users define (docs/data/Custom-Fields.md). The column and
+                    the index take no room in a row with no custom field. An alias-all leaves the field out.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="cache" type="cache-options" default="false"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
             <xs:attribute name="create-only" type="boolean" default="false">
@@ -225,6 +240,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="optimistic-lock" default="false" type="boolean"/>
             <xs:attribute name="no-update-stamp" default="false" type="boolean"/>
+            <xs:attribute name="custom-fields" type="boolean" default="false"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
             <xs:attribute name="enable-audit-log" type="audit-log-options"/>
@@ -440,9 +456,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>
                     brin, on Postgres, keeps a small summary of each range of pages: for a large table found by a range of
                     a date its rows are written in the order of. It cannot be unique or sort a find. Elsewhere btree.
+                    gin, on Postgres, is for one type="json" field, and answers an equality on any of its keys. Elsewhere
+                    there is no index: MySQL and SQLite have none over a whole document.
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token">
-                    <xs:enumeration value="btree"/><xs:enumeration value="brin"/>
+                    <xs:enumeration value="btree"/><xs:enumeration value="brin"/><xs:enumeration value="gin"/>
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
         </xs:complexType>
@@ -667,7 +685,11 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="entity-alias" type="name-plain"/>
             <xs:attribute name="name" type="name-field" use="required"/>
-            <xs:attribute name="field" type="name-field"/>
+            <xs:attribute name="field" type="name-find-field">
+                <xs:annotation><xs:documentation>The member's field, the alias's name by default. customFields.weight
+                    reads one key of a type="json" field, compared as the alias's type (text by default).
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="function" type="aggregate-function"/>
             <xs:attribute name="default-select" type="boolean" default="true">
                 <xs:annotation><xs:documentation>False for an alias only compared, in a find's conditions or an entity
@@ -767,7 +789,7 @@ along with this software (see the LICENSE.md file). If not, see
                 The member-entity alias for field-name, if entity-condition under a member-entity (for join conditions) defaults to
                 current member-entity alias. If no entity alias specified field names are treated as view-entity aliased fields.
             </xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="field-name" type="name-field" use="required"/>
+            <xs:attribute name="field-name" type="name-find-field" use="required"/>
             <xs:attribute name="operator" default="equals" type="operator-entity"/>
             <xs:attribute name="to-entity-alias" type="name-plain"><xs:annotation><xs:documentation>
                 The member-entity alias for to-field-name, if entity-condition under a member-entity (for join conditions) defaults to

@@ -202,7 +202,8 @@ pub(crate) fn clean(text: &str) -> (String, Vec<(usize, String)>) {
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(&markup::strip_reserved(text)));
+    let text = markup::strip_reserved(text);
+    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(&text)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let state = tokenizer.sink.state.into_inner();

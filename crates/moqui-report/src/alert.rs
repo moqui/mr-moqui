@@ -684,14 +684,6 @@ pub(crate) fn send_contact(contact: &Json, payload: &Json) -> Result<(), Error> 
     match text(contact, "type", "notification") {
         "notification" => {
             let (title, tone) = notification_presentation(payload);
-            // A notification's title is a template, expanded as a script when it is sent. A rule's title is its
-            // owner's text, never a script: one that holds a `$` is taken from the message by name, which is expanded
-            // once, so nothing in it runs.
-            let name = text(payload, "title", "");
-            let title = match title.strip_suffix(name) {
-                Some(states) if name.contains('$') => format!("{states}${{title}}"),
-                _ => title,
-            };
             // the payload's own link, else the rule it names (the screen that reads `definitionId`), else the list
             let link = match (payload["link"].as_str(), payload["ruleId"].as_str()) {
                 (Some(link), _) => link.to_string(),

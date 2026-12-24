@@ -20,6 +20,7 @@ pub mod canonical;
 pub mod device;
 mod factor;
 mod filter;
+mod kept;
 mod login;
 mod password;
 pub(crate) mod policy;
@@ -29,6 +30,7 @@ mod screen;
 pub mod session;
 mod setup;
 pub mod signin_core;
+mod standing;
 mod system;
 mod totp;
 mod visit;
@@ -109,6 +111,7 @@ pub use session::{
 };
 pub use session::{derived_cookie_key, purpose_keys};
 pub use session::{login_key_id, login_key_kind};
+pub use standing::PasswordStanding;
 pub use visit::record_visit;
 
 /// The minimums of the password policy.

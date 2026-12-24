@@ -30,15 +30,17 @@
 //! candle's CUDA holds. A file whose `device_setting` names a setting that says `cpu` (an image model's text encoder)
 //! takes nothing of the GPU.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{io_error, Store, StoreError};
-use crate::catalog::{extension, CatalogEntry, FileLoad};
+use crate::catalog::{extension, CatalogEntry, FileLoad, MAX_TEXT_FILE};
 
 /// Where a model's weights are held, which decides what they take. Which one a device is needs the device opened:
 /// `moqui_ml::store::need::held_on` and `held_on_device`.
@@ -170,18 +172,16 @@ pub fn weight_bytes_on(
     match extension(&path.to_string_lossy()).as_str() {
         "safetensors" => safetensors_bytes(path, target, quantize, only),
         "json" => {
-            let text = std::fs::read_to_string(path).map_err(io_error(path))?;
-            let index: serde_json::Value = serde_json::from_str(&text).map_err(|e| bad(path, e))?;
-            let shards: BTreeSet<&str> = index
-                .get("weight_map")
-                .and_then(serde_json::Value::as_object)
-                .ok_or_else(|| bad(path, "no weight_map"))?
-                .values()
-                .filter_map(serde_json::Value::as_str)
-                .collect();
+            let file = File::open(path).map_err(io_error(path))?;
+            let size = file.metadata().map_err(io_error(path))?.len();
+            if size > MAX_TEXT_FILE {
+                return Err(bad(path, format!("an index over {} MiB", MAX_TEXT_FILE >> 20)));
+            }
+            let index: ShardIndex =
+                serde_json::from_reader(BufReader::new(file.take(size))).map_err(|e| bad(path, e))?;
             let dir = path.parent().unwrap_or(Path::new("."));
             let mut total = 0;
-            for shard in shards {
+            for shard in &index.weight_map.0 {
                 crate::catalog::check_relative_path(shard).map_err(|e| bad(path, format!("shard {shard}: {e}")))?;
                 total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), target, quantize, only)?);
             }
@@ -211,16 +211,6 @@ fn is_table(name: &str) -> bool {
     module.ends_with("embed_tokens") || module.ends_with("_embedding")
 }
 
-/// The output head a script makes of a token table with no `lm_head` beside it (transformer.js ties them): the
-/// `lm_head.weight` that is not in `tensors`.
-fn ties_head(name: &str, tensors: &serde_json::Map<String, serde_json::Value>) -> bool {
-    let Some(root) = name.strip_suffix("embed_tokens.weight") else {
-        return false;
-    };
-    let root = root.strip_suffix("model.").unwrap_or(root);
-    !tensors.contains_key(&format!("{root}lm_head.weight"))
-}
-
 /// What a file's floating point tensors are held at: `dtype` asked (as the catalog names it), else f32 on a CPU, else
 /// the file's own, or f32 for bf16 on a GPU without it.
 #[derive(Clone, Copy)]
@@ -228,6 +218,153 @@ struct Target<'a> {
     dtype: Option<&'a str>,
     cpu: bool,
     bf16: bool,
+}
+
+/// The shard files a `*.safetensors.index.json` names, each once.
+#[derive(Deserialize)]
+struct ShardIndex {
+    weight_map: Shards,
+}
+
+struct Shards(BTreeSet<String>);
+
+impl<'de> Deserialize<'de> for Shards {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Names;
+        impl<'de> Visitor<'de> for Names {
+            type Value = Shards;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of tensors to their files")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Shards, A::Error> {
+                let mut shards = BTreeSet::new();
+                while let Some((IgnoredAny, shard)) = map.next_entry::<IgnoredAny, String>()? {
+                    shards.insert(shard);
+                }
+                Ok(Shards(shards))
+            }
+        }
+        deserializer.deserialize_map(Names)
+    }
+}
+
+/// A tensor of a safetensors header.
+#[derive(Deserialize)]
+struct Tensor {
+    #[serde(default)]
+    dtype: String,
+    shape: Shape,
+}
+
+/// A tensor's shape, folded as it is read: its elements (`None` past 64 bits), its dimensions and the last of them.
+#[derive(Default)]
+struct Shape {
+    numel: Option<u64>,
+    dims: usize,
+    last: u64,
+}
+
+impl<'de> Deserialize<'de> for Shape {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Dims;
+        impl<'de> Visitor<'de> for Dims {
+            type Value = Shape;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a tensor's shape")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut dims: A) -> Result<Shape, A::Error> {
+                let mut shape = Shape {
+                    numel: Some(1),
+                    ..Shape::default()
+                };
+                while let Some(dim) = dims.next_element::<u64>()? {
+                    shape.numel = shape.numel.and_then(|n| n.checked_mul(dim));
+                    shape.dims += 1;
+                    shape.last = dim;
+                }
+                Ok(shape)
+            }
+        }
+        deserializer.deserialize_seq(Dims)
+    }
+}
+
+/// How a safetensors file's tensors are held, which adds them up as the header is read: a header may name very many, so
+/// none is kept but the token tables and output heads, which are few.
+struct Tally<'a> {
+    target: Target<'a>,
+    quantize: bool,
+    only: Option<&'a str>,
+}
+
+impl<'de> Visitor<'de> for Tally<'_> {
+    type Value = u64;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a safetensors header")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut header: A) -> Result<u64, A::Error> {
+        let asked = match self.target.dtype {
+            Some("f16" | "bf16") => Some(2),
+            Some(_) => Some(4),
+            None if self.target.cpu => Some(4),
+            None => None,
+        };
+        let mut total = 0u64;
+        // the output head a script makes of a token table with no `lm_head` beside it (transformer.js ties them): its
+        // bytes, by the name of the `lm_head.weight` that would stand in its place
+        let mut tied: BTreeMap<String, u64> = BTreeMap::new();
+        let mut heads: BTreeSet<String> = BTreeSet::new();
+        while let Some(name) = header.next_key::<String>()? {
+            if name.ends_with("lm_head.weight") {
+                heads.insert(name.clone());
+            }
+            if name == "__metadata__" || self.only.is_some_and(|only| !name.starts_with(only)) {
+                header.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            let Tensor { dtype, shape } = header.next_value()?;
+            let numel = shape
+                .numel
+                .ok_or_else(|| A::Error::custom(format!("{name} has a shape too large to be real")))?;
+            let (own, float) = match dtype.as_str() {
+                "F64" | "I64" | "U64" => (8, dtype == "F64"),
+                "F32" | "I32" | "U32" => (4, dtype == "F32"),
+                "F16" | "BF16" | "I16" | "U16" => (2, dtype.starts_with('F') || dtype == "BF16"),
+                _ => (1, dtype.starts_with("F8")),
+            };
+            let matrix = shape.dims == 2 && shape.last % 32 == 0;
+            if self.quantize && float && matrix {
+                // q8_0: 34 bytes a block of 32
+                let q8 = numel / 32 * 34;
+                if !is_table(&name) {
+                    total = total.saturating_add(q8);
+                    continue;
+                }
+                total = total.saturating_add(numel.saturating_mul(own));
+                if let Some(root) = name.strip_suffix("embed_tokens.weight") {
+                    let root = root.strip_suffix("model.").unwrap_or(root);
+                    let head = tied.entry(format!("{root}lm_head.weight")).or_default();
+                    *head = head.saturating_add(q8);
+                }
+                continue;
+            }
+            let size = match asked {
+                Some(asked) if float => asked,
+                // a GPU that does not compute in bf16 loads a bf16 tensor at f32 (weights::target_dtype)
+                None if dtype == "BF16" && !self.target.bf16 => 4,
+                _ => own,
+            };
+            total = total.saturating_add(numel.saturating_mul(size));
+        }
+        let made = tied.iter().filter(|(head, _)| !heads.contains(*head));
+        Ok(made.fold(total, |total, (_, bytes)| total.saturating_add(*bytes)))
+    }
 }
 
 fn safetensors_bytes(path: &Path, target: Target<'_>, quantize: bool, only: Option<&str>) -> Result<u64, StoreError> {
@@ -238,58 +375,10 @@ fn safetensors_bytes(path: &Path, target: Target<'_>, quantize: bool, only: Opti
     if len > MAX_HEADER {
         return Err(bad(path, format!("a header of {len} bytes")));
     }
-    let mut header = vec![0u8; usize::try_from(len).map_err(|e| bad(path, e))?];
-    file.read_exact(&mut header).map_err(io_error(path))?;
-    let header: serde_json::Value = serde_json::from_slice(&header).map_err(|e| bad(path, e))?;
-    let tensors = header
-        .as_object()
-        .ok_or_else(|| bad(path, "the header is not an object"))?;
-    let asked = match target.dtype {
-        Some("f16" | "bf16") => Some(2),
-        Some(_) => Some(4),
-        None if target.cpu => Some(4),
-        None => None,
-    };
-    let mut total = 0u64;
-    for (name, tensor) in tensors {
-        if name == "__metadata__" || only.is_some_and(|only| !name.starts_with(only)) {
-            continue;
-        }
-        let kind = tensor.get("dtype").and_then(serde_json::Value::as_str).unwrap_or("");
-        let shape = tensor
-            .get("shape")
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| bad(path, format!("{name} has no shape")))?;
-        let numel: u64 = shape
-            .iter()
-            .try_fold(1u64, |n, d| n.checked_mul(d.as_u64()?))
-            .ok_or_else(|| bad(path, format!("{name} has a shape too large to be real")))?;
-        let (own, float) = match kind {
-            "F64" | "I64" | "U64" => (8, kind == "F64"),
-            "F32" | "I32" | "U32" => (4, kind == "F32"),
-            "F16" | "BF16" | "I16" | "U16" => (2, kind.starts_with('F') || kind == "BF16"),
-            _ => (1, kind.starts_with("F8")),
-        };
-        let matrix = shape.len() == 2 && shape[1].as_u64().is_some_and(|d| d % 32 == 0);
-        if quantize && float && matrix {
-            // q8_0: 34 bytes a block of 32
-            let q8 = numel / 32 * 34;
-            let bytes = match (is_table(name), ties_head(name, tensors)) {
-                (true, true) => numel.saturating_mul(own).saturating_add(q8),
-                (true, false) => numel.saturating_mul(own),
-                (false, _) => q8,
-            };
-            total = total.saturating_add(bytes);
-            continue;
-        }
-        let size = match asked {
-            Some(asked) if float => asked,
-            // a GPU that does not compute in bf16 loads a bf16 tensor at f32 (weights::target_dtype)
-            None if kind == "BF16" && !target.bf16 => 4,
-            _ => own,
-        };
-        total = total.saturating_add(numel.saturating_mul(size));
-    }
+    let tally = Tally { target, quantize, only };
+    let mut header = serde_json::Deserializer::from_reader(BufReader::new(file.take(len)));
+    let total = header.deserialize_map(tally).map_err(|e| bad(path, e))?;
+    header.end().map_err(|e| bad(path, e))?;
     Ok(total)
 }
 

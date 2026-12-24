@@ -694,6 +694,26 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
     .m-record-status .m-status-bar { flex-direction:column; align-items:flex-end; }
     .m-record-status .m-status-stages, .m-record-status .m-status-actions, .m-record-actions { justify-content:flex-end; }
 }
+
+/* the body of a long record page (style-guide §3.3): in m-record-body, m-record-columns holds the main sections (m-record-main),
+   the side boxes (m-record-side) and what comes last (m-record-last), one under the other in that order. From 1100px of its own
+   width, whatever the window has beside it, the side boxes are a column at the right and the last goes on under the main. The
+   side boxes stand beside each other where there is room for two. */
+.m-record-body { container-type:inline-size; }
+.m-record-columns { display:grid; grid-template-columns:minmax(0, 1fr); }
+.m-record-main, .m-record-last { min-width:0; }
+.m-record-side { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items:start; align-content:start; }
+.m-record-side > * { min-width:0; }
+@container (min-width:1100px) {
+    .m-record-columns { grid-template-columns:minmax(0, 1fr) minmax(20rem, 27%); grid-template-rows:auto 1fr; }
+    .m-record-side { grid-area:1 / 2 / span 2; }
+}
+/* the facts of a record as label and value (m-field-text) in groups (each a child) that stand beside each other, as many as fit;
+   m-fact-wide is a line of its own under them */
+.m-fact-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap:0 24px; align-items:start; }
+.m-fact-grid > * { min-width:0; }
+.m-fact-grid .m-field-text { padding:3px 0; grid-template-columns:minmax(6rem, 34%) minmax(0, 1fr); }
+.m-fact-grid > .m-fact-wide { grid-column:1 / -1; }
 .markdown-preview { border: 1px solid rgba(0,0,0,0.12); margin-top: 4px; }
 
 /* dashboard and number-card (style-guide §3.1, §8.2): a grid of columns at least --m-dashboard-min wide, as many as fit; a

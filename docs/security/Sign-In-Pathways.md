@@ -2,7 +2,8 @@
 
 Every way a request, a connection or a job gets an identity in MR Moqui and its applications, with what it proves, whether
 the account's second factor is asked, what limits tries, and what turns it on (OWASP ASVS 5.0.0, 6.1.3). Change it with the
-code: a new pathway gets a row here in the same commit.
+code: a new pathway gets a row here in the same commit. How long each credential lives and how it is ended is in
+[Credentials](Credentials.md).
 
 What each must hold:
 
@@ -14,7 +15,7 @@ What each must hold:
 - **A machine or a guest** gets no user account by its pathway: a machine is held to its own row, a guest to what the link
   opens.
 
-"Count" is the account's failure count and lock (3 failures, 5 minutes by default). "Web limits" are the per-client `login`
+"Count" is the account's failure count and lock (`user-facade/login@max-failures`, `@disable-minutes`). "Web limits" are the per-client `login`
 rate limit and the `auth-failure` ban, which work where [web protection](Attack-Surface-Web.md#web-protection) is on; "ban"
 alone means that a refusal is noted for it. "None" under second factor means the credential skips it by rule
 (`signin_core.rs` `FACTOR_RULES`).
@@ -47,11 +48,11 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | **SSH and terminal** | | | | | |
 | Password | account password | refused when one is owed | count | `ssh-server`, on, port 2222 | `ssh/server.rs` |
 | App password, "ssh" scope | app password; drives only | none | SSH's own per-address failures | per app password | `ssh/server.rs` |
-| Public key | key signature | none | SSH's own per-address failures | per key | `ssh/server.rs` |
+| Public key | key signature | none | SSH's own per-address failures | per key; Git over SSH on a connection signed in by password only with `git-password-auth`, off | `ssh/server.rs` |
 | Sign-in dialog | password | asked | count | with SSH | `ssh/server.rs`; `tui.rs` |
-| Terminal client link, `/termws` | device key; ticket of 300 s | at the key's making | not traced | terminal settings | `tui.rs`; `termws.rs` |
+| Terminal client link, `/termws` | device key; random ticket of 300 s | at the key's making | ban for the key | terminal settings | `tui.rs`; `termws.rs` |
 | **Other protocols** | | | | | |
-| Git over HTTP | access token, app password or password | password refused when one is owed; others none | count for the password; ban | `git-server`, on; `git-password-auth` | `moqui-git/src/server/mod.rs` |
+| Git over HTTP | access token, app password or password | password refused when one is owed; others none | count for the password; ban | `git-server`, on | `moqui-git/src/server/mod.rs` |
 | Git LFS | HMAC token, 1 h, from a Git sign-in | at that sign-in | not applicable | with Git | `moqui-git` `lfs.rs` |
 | Smithy API | access token, Git scope | none | ban | with mr-pass | `SmithyApi.js` |
 | DAV and CardDAV | app password; account password if allowed | password refused when one is owed | count for the password | `account-password`, off | `moqui-dav`, login |
@@ -63,16 +64,25 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | **Machines, no user account of a person** | | | | | |
 | `/rest/sm` | the remote's stored verifier (login, HMAC, URL token) | not applicable | peer failures counted | per SystemMessageRemote | `system_sync/message.rs` |
 | PASS client | client secret | not applicable | peer failures counted | per client | `PassApi.js`; gRPC transport |
-| Edge link, cluster, instance link | pinned key; pairing token once, 15 minutes | not applicable | single use | edge, cluster and instance settings | `edge/delegate.rs`; `moqui-instance` `link.rs` |
+| Edge link, cluster, instance link | pinned key; pairing code once, 15 minutes for an instance, for an edge node as long as its maker sets | not applicable | single use | edge, cluster and instance settings | `edge/delegate.rs`; `moqui-instance` `link.rs` |
 | CI runner, Monitor ingest | token or key hash | not applicable | own ban for CI tokens | per runner or key | `moqui-git` `ci/`; `monitor/receiver.rs` |
 | **Guests and visitors, never a user** | | | | | |
-| Call guest | link token, then lobby or policy | none | 20 joins a minute; guest cap | per call link | `Calls.js`; `notws/rtc.rs` |
-| `/s`, `/cal` | token; optional password | none | 10 a link and 30 a requester in 10 minutes (`/s`); own password limit (`/cal`) | per share or calendar | FileServices; CalendarServices |
-| `/location` | selector and secret | none | locked at 10; 30 views a minute | per link | LocationServices |
-| `/r` | project or queue token | none | 30 an hour; 5 an address; CAPTCHA | per project or queue | RequestServices |
-| `/u` | mail token | none | none | per mailing | ConsentServices |
-| `/join` | invite token and a signed-in user | the user's own | 30 an hour | per invite | ChatInviteServices |
+| Call guest | link token, then lobby or policy | none | joins by link (`calls@guest-joins-per-minute`); guest cap | per call link | `Calls.js`; `notws/rtc.rs` |
+| `/s`, `/cal` | token; optional password | none | by link and by requester (`/s`); own password limit (`/cal`) | per share or calendar | FileServices; CalendarServices |
+| `/location` | selector and secret | none | wrong secrets and views are limited | per link | LocationServices |
+| `/r` | project or queue token | none | by requester and by address given; CAPTCHA | per project or queue | RequestServices |
+| `/u` | mail token | none | by requester | per mailing | ConsentServices |
+| `/join` | invite token and a signed-in user | the user's own | by requester | per invite | ChatInviteServices |
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
+| Portal links | record token; for a change of an order a mailed code too | none | by requester; a limit on a mailed code's tries | per record | mr-mantle `ExternalAccess.js` |
+| Shop cart | cart token in the site's session | none | by requester | per store | mr-mantle `ShopCart.js` |
+| Theme preview | random preview token on the site's preview host; its maker's rights are asked again | none | none; the token is random | per preview | mr-mantle `ThemeAuthoring.js` |
+| Event ticket code | the code, at a registered device or by the event's staff | none | by device or user | per event | mr-mantle `EventCheckIn.js` |
+| Kiosk badge and PIN | badge number and PIN, at a registered device | the PIN | wrong PINs are limited, by badge | per badge | mr-mantle `KioskIdentity.js` |
+| Voicemail PIN | the box's PIN, on a call to it | none | wrong PINs are limited, by box and by calling number | per box | `Voicemail.js` |
+| `/xmpp-upload` | slot token, one PUT | none | none; the token is random | `xmpp-server`, off | `xmpp/upload.rs` |
+| `/channels/<bridge>/media` | signed address with an end | none | not applicable | `channels@webhooks-enabled`, off | `channels.rs` |
+| Radio link code; command key | a code sent over the radio once; a key per message | none | by radio and by the server's radio | per bridge | `Mesh.js` |
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
 
@@ -97,6 +107,14 @@ of this server.
 (`UserGroup.requireAuthcFactor`, Admin's sign-in rules) and set `requiredAmr` or `requiredAcr` on each provider, with no
 OAuth 2 provider enabled. Each password pathway then asks for the factor or refuses the password, and a key, an app password or
 a token stands for a sign-in that had it.
+
+### Which groups a sign-in at a provider gives
+
+The roles the provider names give and end the groups they are mapped to, at each sign-in. The provider's default group is
+given once: by the sign-in that makes the account or first links it, when no mapped role gives a group. So ending an
+account's memberships takes its access away while its account at the provider still works: it signs in with no groups. A
+person who loses the last mapped role is in no group either; map a role everybody has where all should keep a group.
+Closing the account keeps the person out altogether.
 
 ## What a new password may not be
 
@@ -132,7 +150,7 @@ set before still signs in, and is checked when it is next changed.
   once, anywhere. An authenticator's code is taken for its 30 seconds and the ones before and after, about 90 seconds;
   with `user-facade/login@authenticator-drift-steps` 0 for its own 30 seconds only, and then a phone whose clock is off
   cannot sign in.
-- One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
+- There is a wait between the codes sent to an address or phone, and `user-facade/login@sent-codes-per-hour` an hour for an
   account, wherever it signs in: the sign-in page, a program, SSH, a PASS site. The code by email that confirms who is
   signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`). The limit is the
   account's, whoever asks, so it can also hold its owner up: an account that must always get in should have an

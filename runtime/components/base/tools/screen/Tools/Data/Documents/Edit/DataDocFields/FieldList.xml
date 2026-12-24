@@ -46,7 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
             <econdition field-name="dataDocumentId"/><order-by field-name="sequenceNum,fieldPath"/></entity-find>
         <set field="fieldAliasSet" from="[]"/>
         <iterate list="ddFieldList" entry="ddf">
-            <script>const alias = ddf.fieldNameAlias || (ddf.fieldPath.includes(':') ? ddf.fieldPath.substring(ddf.fieldPath.lastIndexOf(':')+1) : ddf.fieldPath); if (!fieldAliasSet.includes(alias)) fieldAliasSet.push(alias)</script>
+            <!-- the document's own name for a field with no alias: the end of its path, or a json field's key there -->
+            <script>const alias = ddf.fieldNameAlias || /(?:^|:)\w+\.([a-z][A-Za-z0-9]*)(?::[a-z-]+)?$/.exec(ddf.fieldPath)?.[1] || ddf.fieldPath.split(':').pop(); if (!fieldAliasSet.includes(alias)) fieldAliasSet.push(alias)</script>
         </iterate>
     </actions>
     <widgets>
@@ -111,7 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- hemp: tools:outline/DataDocuments#ebeh0 -->
             <form-list name="FieldList" list="ddFieldList" transition="updateDataDocumentField" multi="true">
                 <row-actions>
-                    <set field="curField" from="fieldNameAlias || (fieldPath.includes(':') ? fieldPath.substring(fieldPath.lastIndexOf(':')+1) : fieldPath)"/>
+                    <set field="curField" from="fieldNameAlias || /(?:^|:)\w+\.([a-z][A-Za-z0-9]*)(?::[a-z-]+)?$/.exec(fieldPath)?.[1] || fieldPath.split(':').pop()"/>
                     <set field="isDup" from="knownFields.includes(curField)"/>
                     <script>knownFields.push(curField)</script>
                 </row-actions>

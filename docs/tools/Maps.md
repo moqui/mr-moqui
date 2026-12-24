@@ -427,8 +427,8 @@ cut into pieces of 256 points, each simplified by itself, which keeps a few poin
 with a small buffer (Sutherland–Hodgman for rings,
 Liang–Barsky for lines), points thinned to one a pixel, written as one MVT layer `overlay` with each feature's label and
 description. It stops at the first zoom from 12 that keeps every position and point (a map draws that zoom's tiles larger
-past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. Before a zoom is made
-its cost is counted without making it: the feature and tile pairs it would clip (two million at most; a feature's tiles
+past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. The shapes are
+simplified first; then, before a zoom's tiles are made, their cost is counted without making them: the feature and tile pairs it would clip (two million at most; a feature's tiles
 counted from its own points and segments, not only its box, so points far apart or a line across the antimeridian count
 the tiles they touch), the label and description text those pairs carry (256 MiB), and the positions clipped over the
 whole run (100 million); then the tiles allowed (50,000) and their compressed bytes (64 MiB). A zoom is made a tile at a
@@ -1326,7 +1326,7 @@ feed a share where there is no other network: a MeshCore advert carries its radi
 hears it. The owner turns it on for a share ("Also use my mesh radio's position (to everyone who sees this share)" in
 My location shares; `takeMeshLocation` on `create#Share` and `update#Share`, audited, off by default; the audience is
 the same, so the version stays). Over a trusted link to the radio only (a serial radio, a loopback TCP address, or one
-whose network an administrator trusts), since anyone who can take a radio over could send a position for any address.
+whose network an administrator trusts), since a radio on TCP is only as safe as its network.
 The adapter passes an advert from a registered address to `report#MeshPosition` as its
 user, and each such share takes it under its own rules (the rate, the values, staleness, an approximate share's cell)
 as it takes a position from the device: its latest position (`LocationLatest.positionSource` `mesh`), its trail, its

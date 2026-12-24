@@ -324,7 +324,7 @@ pub fn select_nearest(
 
     let mut out = Writer::new(dialect);
     // the head names every field: `*` would read the vector too
-    let head = select_head(entity, dialect, fields);
+    let head = select_head(entity, dialect, fields)?;
     let (list, from) = head
         .split_once(" FROM ")
         .ok_or_else(|| Error::new("select head has no FROM"))?;
@@ -525,9 +525,7 @@ pub fn update_vector(
     }
     if let Some(scope) = write.scope {
         let mut filter = Writer::reading(dialect, Some(&entity.table_name), &[]);
-        filter.condition(scope, &|field| {
-            Ok(super::statement::entity_column(entity, dialect, field))
-        })?;
+        filter.condition(scope, &|field| super::statement::entity_column(entity, dialect, field))?;
         let clause = filter.finish();
         if !clause.sql.is_empty() {
             out.push(" AND (");
