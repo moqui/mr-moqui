@@ -882,9 +882,12 @@ webhook has no signature: its proof is a secret in the URL's query.
   done. No service answers them; the database and the entity tools read them. A send that could not reach the provider
   keeps the HTTP client's error as the delivery's `lastError`, and `get#EventDeliveries` answers it as `error` to
   any reader of the room (`get#Timeline` gives each message's `delivery`): the text is `HTTP POST <scheme://host/path>
-  failed`, and the path of a Twilio or Sinch send holds the account SID or project id. The delivery worker calls an
-  adapter's `start` once a round, and `deliver_head` holds a bridge's rows while the bridge is not started this round,
-  as for a disabled bridge or a missing adapter. Every request of the SMS adapters goes through a client that refuses a
+  failed`, and the path of a Twilio or Sinch send holds the account SID or project id. The delivery worker gives each bridge's
+  work to one of a few threads (`chat_bridge_jobs.rs`: at most 8 on a node, 2 for one person's bridges, 4 for those that
+  answer slowly), as an iMessage or JMP bridge calls a server its owner chose, which may take its time. An adapter that
+  refused its `start` is tried again after a wait, and `deliver_head` holds a bridge's rows while the bridge is not
+  started, as for a disabled bridge or a missing adapter. An answer of a person's own Mac is at most 1 MiB, a page of its
+  messages 8 MiB, and only a file as long as a file may be (`bluebubbles/api.rs`). Every request of the SMS adapters goes through a client that refuses a
   URL that is not https before anything is sent (`RestClient::https_only`, set unless the bridge allows internal
   addresses, a test's fake), so `send#BridgeDirect` (the system's texts), which calls `adapter.deliver` without `start`,
   the inbound file fetches and Twilio's `roster_of` send no provider key in clear text. A sent text carries the bridge's status callback URL to the provider, and a file

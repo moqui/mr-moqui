@@ -29,8 +29,11 @@
 //! - Outbound delivery. `append#Event` writes a `ChatBridgeDelivery` row for each mapping the event goes to, in the
 //!   event's transaction, and `wake#BridgeDelivery` wakes this node's worker once that transaction commits. The worker
 //!   ([`start`]: a thread per node, woken, and once a minute while any bridge exists, and once at start, so rows a
-//!   crash left are picked up) does a [`round`]: each mapping's oldest pending row, claimed with a conditional update
-//!   that takes a lease ([`LEASE_MILLIS`]), so one node sends it; rows of other mappings go on when one fails. Every
+//!   crash left are picked up) sees which bridges have work and gives each to one of a few threads (`jobs`), so a
+//!   network that is slow, or a person's own server, holds up nobody else's sends. A bridge's work is its adapter's
+//!   start, then each mapping's oldest pending row, claimed with a conditional update that takes a lease
+//!   ([`LEASE_MILLIS`], renewed while the send runs), so one node sends it; rows of other mappings go on when one fails.
+//!   After [`JOB_TIME`] the rest waits behind the other bridges. Every
 //!   attempt carries the row's stable idempotency key. A row whose last attempt was lost (its lease ran out with no
 //!   outcome: a crash) is sent again to an adapter that dedupes by that key, and ends `CdsUncertain` for one that
 //!   cannot. A failure waits [`BACKOFF`], up to [`MAX_ATTEMPTS`] (an adapter's own [`RetrySchedule`] where it has one:
@@ -43,11 +46,11 @@
 //!   adapter's inbound token against the bridge's hash) and
 //!   `run#BridgeDeliveries` (one round now, at a given time: the tests' simulated clock).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use moqui_db::sql::Condition;
@@ -90,8 +93,16 @@ const ACCEPTED: &str = "CdsAccepted";
 const FAILED: &str = "CdsFailed";
 const UNCERTAIN: &str = "CdsUncertain";
 
-/// How long a worker holds a row it is sending.
+/// How long a worker holds a row it is sending; the worker renews it every [`RENEW`] while the send runs.
 pub const LEASE_MILLIS: i64 = 60_000;
+/// How often the worker renews the leases of the sends that run.
+const RENEW: Duration = Duration::from_secs(20);
+/// How long a bridge's deliveries go on before the rest waits behind the other bridges' work.
+const JOB_TIME: Duration = Duration::from_secs(60);
+/// How long a node that stops waits for the sends that run before it stops their adapters.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+/// The waits after each start an adapter refused, the last repeated; a changed bridge is tried at once.
+const START_WAITS: [i64; 3] = [5_000, 30_000, 120_000];
 /// The waits after each failed attempt; the last repeats. The default [`RetrySchedule`].
 pub const BACKOFF: [i64; 6] = [5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000];
 /// Attempts of a row in all, before it fails. The default [`RetrySchedule`].
@@ -104,7 +115,7 @@ const SWEEP: Duration = Duration::from_secs(60);
 // ---- the adapter contract ----
 
 /// A bridge as its adapter sees it: the `ChatBridge` row, with `configJson` read (decrypted) and parsed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BridgeInfo {
     pub chat_bridge_id: String,
     pub type_enum_id: String,
@@ -384,8 +395,8 @@ pub trait ChatBridgeAdapter: Send + Sync {
     /// The name a `ChatBridge` row selects it by (`adapterName`, else the network's enumeration code).
     fn name(&self) -> &str;
     fn capabilities(&self, bridge: &BridgeInfo) -> Capabilities;
-    /// Connect the bridge on this node. An error marks it not connected, with the error as its last error, and the
-    /// next round tries again.
+    /// Connect the bridge on this node. An error marks it not connected, with the error as its last error, and it is
+    /// tried again after a wait, or at once when the bridge changed.
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         let _ = bridge;
         Ok(())
@@ -947,6 +958,8 @@ struct Worker {
     wake: Mutex<bool>,
     signal: Condvar,
     state: Mutex<WorkerState>,
+    /// The bridges being worked and those that wait for a thread.
+    jobs: Mutex<jobs::Jobs>,
     /// The worker thread, joined by [`shutdown`].
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -954,10 +967,32 @@ struct Worker {
 #[derive(Default)]
 struct WorkerState {
     started_bridges: HashSet<String>,
+    /// The bridges whose adapter would not start: when the next try is.
+    refused_starts: HashMap<String, RefusedStart>,
+    /// The deliveries being sent, each with its attempt: their leases are renewed.
+    sending: HashMap<String, i64>,
     sends: HashMap<String, VecDeque<i64>>,
     cleaned: Option<i64>,
     /// When the provider's contents were last swept ([`provider::sweep_contents`]).
     contents_cleaned: Option<i64>,
+}
+
+/// A start an adapter refused.
+struct RefusedStart {
+    /// The bridge as it was: a changed one is tried at once.
+    bridge: BridgeInfo,
+    times: usize,
+    next: i64,
+}
+
+/// The time deliveries are worked at: the clock's, or a test's.
+#[derive(Clone, Copy)]
+struct Clock(Option<i64>);
+
+impl Clock {
+    fn now(self) -> i64 {
+        self.0.unwrap_or_else(now_millis)
+    }
 }
 
 fn worker(factory: &ExecutionContextFactory) -> Arc<Worker> {
@@ -1026,7 +1061,8 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     let spawned = std::thread::Builder::new()
         .name("moqui-chat-bridge".to_string())
         .spawn(framework_thread(move || {
-            let mut first = true;
+            // when the last look was; none before the first
+            let mut looked: Option<Instant> = None;
             loop {
                 // The factory is held only for a round, not while waiting, so a stopped server releases it.
                 let worker = {
@@ -1039,20 +1075,31 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                     }
                     worker(&factory)
                 };
-                if !first {
+                let mut busy = false;
+                if let Some(at) = looked {
+                    busy = !lock(&worker.jobs).is_idle();
+                    let wait = if busy { RENEW } else { SWEEP };
                     let woken = {
                         let guard = lock(&worker.wake);
                         let (mut guard, _) = worker
                             .signal
-                            .wait_timeout_while(guard, SWEEP, |woken| !*woken)
+                            .wait_timeout_while(guard, wait, |woken| !*woken)
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         std::mem::take(&mut *guard)
                     };
-                    if !woken && !worker.active.load(Ordering::SeqCst) {
+                    let due = woken || worker.active.load(Ordering::SeqCst) && at.elapsed() >= SWEEP;
+                    if !due && !busy {
+                        continue;
+                    }
+                    if !due {
+                        let Some(factory) = weak.upgrade() else {
+                            return;
+                        };
+                        in_context(&factory, |facade| renew_leases(&factory, facade));
                         continue;
                     }
                 }
-                first = false;
+                looked = Some(Instant::now());
                 let Some(factory) = weak.upgrade() else {
                     return;
                 };
@@ -1060,22 +1107,14 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                     stop_all(&factory);
                     return;
                 }
-                let Some(facade) = factory.entity() else {
-                    return;
-                };
-                let context = factory.new_context();
-                let _entered = context.enter();
-                let _authz = context.disable_authz();
-                match round(&factory, &facade, now_millis()) {
-                    Ok(report) if report.sent > 0 || report.failed > 0 => tracing::debug!(
-                        "chat bridge round: {} sent, {} failed, {} waiting",
-                        report.sent,
-                        report.failed,
-                        report.waiting
-                    ),
-                    Ok(_) => {}
-                    Err(error) => tracing::error!("the chat bridge round failed: {error}"),
-                }
+                in_context(&factory, |facade| {
+                    if busy {
+                        renew_leases(&factory, facade);
+                    }
+                    if let Err(error) = give_out(&factory, facade) {
+                        tracing::error!("the chat bridge round failed: {error}");
+                    }
+                });
             }
         }));
     match spawned {
@@ -1097,7 +1136,12 @@ pub(crate) fn shutdown(factory: &ExecutionContextFactory) {
     }
 }
 
+/// Stop the adapters, once the sends that run are done or [`STOP_WAIT`] is over.
 fn stop_all(factory: &ExecutionContextFactory) {
+    let until = Instant::now() + STOP_WAIT;
+    while !lock(&worker(factory).jobs).is_idle() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let started: Vec<String> = lock(&worker(factory).state).started_bridges.drain().collect();
     let Some(facade) = factory.entity() else {
         return;
@@ -1134,10 +1178,8 @@ fn run_bridge_deliveries(
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let factory = current_factory().ok_or_else(|| LibError::new("no execution context"))?;
-    let now = param(parameters, "nowMillis")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or_else(now_millis);
-    let report = round(&factory, facade, now)?;
+    let now = param(parameters, "nowMillis").and_then(|text| text.parse::<i64>().ok());
+    let report = round_at(&factory, facade, Clock(now))?;
     let as_value = |count: usize| Value::I64(i64::try_from(count).unwrap_or(i64::MAX));
     Ok(BTreeMap::from([
         ("sent".to_string(), as_value(report.sent)),
@@ -1151,112 +1193,321 @@ pub(super) fn node_id(factory: &ExecutionContextFactory) -> String {
     crate::cluster::instance_id(factory).unwrap_or_else(|| format!("node-{}", std::process::id()))
 }
 
-/// One round at `now`: start the bridges' adapters on this node, work the inbound batches left waiting
-/// (`ChatBridgeServices.process#PendingInbound`), then send the due deliveries. Each bridge, batch and row is on its
-/// own: one that fails is logged and the rest go on.
+/// Run `work` in a context of its own, as the system.
+fn in_context(factory: &Arc<ExecutionContextFactory>, work: impl FnOnce(&EntityFacade)) {
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    work(&facade);
+}
+
+/// Go on with the leases of the deliveries being sent, which take longer than a lease on a slow network.
+fn renew_leases(factory: &ExecutionContextFactory, facade: &EntityFacade) {
+    let sending: Vec<(String, i64)> = lock(&worker(factory).state)
+        .sending
+        .iter()
+        .map(|(id, attempt)| (id.clone(), *attempt))
+        .collect();
+    let node = node_id(factory);
+    for (delivery_id, attempt) in sending {
+        let renewed = force_new(facade, DELIVERY, || {
+            facade
+                .find(DELIVERY)?
+                .eq("chatBridgeDeliveryId", Value::string(&delivery_id))
+                .eq("statusId", Value::string(PENDING))
+                .eq("attemptCount", Value::I64(attempt))
+                .eq("leaseOwner", Value::string(&node))
+                .disable_authz()
+                .update_all([("leaseExpireDate".to_string(), stamp(now_millis() + LEASE_MILLIS))])
+        });
+        if let Err(error) = renewed {
+            tracing::error!("the lease of chat delivery {delivery_id} was not renewed: {error}");
+        }
+    }
+}
+
+/// The bridges, as a round reads them.
+fn read_bridges(worker: &Worker, facade: &EntityFacade) -> Result<BTreeMap<String, Bridge>, LibError> {
+    let rows = facade.find(BRIDGE)?.disable_authz().list()?;
+    let bridges: BTreeMap<String, Bridge> = rows
+        .values()
+        .iter()
+        .map(Bridge::of)
+        .map(|bridge| (bridge.info.chat_bridge_id.clone(), bridge))
+        .collect();
+    if !bridges.is_empty() {
+        worker.active.store(true, Ordering::SeqCst);
+    }
+    Ok(bridges)
+}
+
+/// The mappings with a pending row, by their bridge.
+fn pending_mappings(facade: &EntityFacade) -> Result<BTreeMap<String, BTreeSet<String>>, LibError> {
+    let mut mappings: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let rows = facade
+        .find(DELIVERY)?
+        .eq("statusId", Value::string(PENDING))
+        .select_field("chatBridgeId")
+        .select_field("chatRoomBridgeId")
+        .disable_authz()
+        .list()?;
+    for row in rows.values() {
+        if let Some(mapping) = text_of(row, "chatRoomBridgeId") {
+            let bridge = text_of(row, "chatBridgeId").unwrap_or_default();
+            mappings.entry(bridge).or_default().insert(mapping);
+        }
+    }
+    Ok(mappings)
+}
+
+/// What a round does besides the bridges' own work: the inbound batches left waiting
+/// (`ChatBridgeServices.process#PendingInbound`), the files of messages, and the cleanups.
+fn work_waiting(factory: &ExecutionContextFactory, facade: &EntityFacade, worker: &Worker, now: i64) {
+    if let Err(error) = super::shell::call_tolerant(
+        "org.moqui.chat.ChatBridgeServices.process#PendingInbound",
+        &BTreeMap::from([("nowMillis".to_string(), Value::I64(now))]),
+    ) {
+        tracing::error!("the chat bridges' waiting input could not be worked: {error}");
+    }
+    // messages that wait for their files: those a stop left, or another node's whose lease ran out
+    if let Some(factory) = current_factory() {
+        files::wake(&factory);
+    }
+    clean(factory, worker, facade, now);
+    // the queued webhooks refused since the last line, logged even once refusals stop
+    edge::log_refused(factory, now);
+}
+
+/// The worker's round: work what waits, and give each bridge with work (a start, a stop, a pending row) to a thread.
 ///
 /// # Errors
 ///
-/// Returns an error when the deliveries cannot be read.
-pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64) -> Result<RoundReport, LibError> {
+/// Returns an error when the bridges or the deliveries cannot be read.
+fn give_out(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Result<(), LibError> {
     let worker = worker(factory);
-    let bridges = facade.find(BRIDGE)?.disable_authz().list()?;
-    if !bridges.values().is_empty() {
-        worker.active.store(true, Ordering::SeqCst);
+    let bridges = read_bridges(&worker, facade)?;
+    if !bridges.is_empty() {
+        work_waiting(factory, facade, &worker, now_millis());
     }
-    let mut infos: HashMap<String, Bridge> = HashMap::new();
-    for row in bridges.values() {
-        let info = bridge_info(row);
-        let status = text_of(row, "statusId").unwrap_or_default();
-        let last_error = text_of(row, "lastError");
-        lifecycle(factory, facade, &worker, &info, (&status, last_error.as_deref()), now);
-        let sends_per_minute = int_of(row, "sendsPerMinute").and_then(|n| u32::try_from(n).ok());
-        infos.insert(
-            info.chat_bridge_id.clone(),
-            Bridge {
-                info,
-                status,
-                sends_per_minute,
-            },
+    let pending = pending_mappings(facade)?;
+    {
+        let state = lock(&worker.state);
+        let mut jobs = lock(&worker.jobs);
+        for (id, bridge) in &bridges {
+            let started = state.started_bridges.contains(id);
+            if started == (bridge.status == "CbsDisabled") || pending.contains_key(id) {
+                jobs.ask(id, &bridge.owner);
+            }
+        }
+        for gone in pending.keys().filter(|id| !bridges.contains_key(*id)) {
+            jobs.ask(gone, "");
+        }
+    }
+    start_threads(factory, &worker);
+    Ok(())
+}
+
+/// Start a thread for each bridge that may be worked now, as many as there may be.
+fn start_threads(factory: &Arc<ExecutionContextFactory>, worker: &Worker) {
+    while let Some(first) = {
+        let job = lock(&worker.jobs).next_for_new_thread();
+        job
+    } {
+        let weak = Arc::downgrade(factory);
+        let id = first.bridge_id.clone();
+        let started = factory.spawn_background("moqui-chat-send", move || {
+            let mut next = Some(first);
+            while let Some(job) = next.take() {
+                let Some(factory) = weak.upgrade() else {
+                    return;
+                };
+                if !factory.is_shutting_down() {
+                    work_job(&factory, &job.bridge_id);
+                    next = lock(&self::worker(&factory).jobs).next_for_thread();
+                } else {
+                    lock(&self::worker(&factory).jobs).done(&job.bridge_id, Duration::ZERO, false);
+                }
+            }
+        });
+        if let Err(error) = started {
+            tracing::error!("chat bridge {id} is not worked yet: {error}");
+            let mut jobs = lock(&worker.jobs);
+            jobs.done(&id, Duration::ZERO, false);
+            jobs.next_for_thread();
+            return;
+        }
+    }
+}
+
+/// Work bridge `bridge_id` on this thread: its adapter's start or stop, then its due deliveries.
+fn work_job(factory: &Arc<ExecutionContextFactory>, bridge_id: &str) {
+    let mut worked = Worked::default();
+    let run = AssertUnwindSafe(|| {
+        in_context(factory, |facade| {
+            let result = work_bridge(factory, facade, bridge_id, &mut worked);
+            if let Err(error) = result {
+                tracing::error!("chat bridge {bridge_id} could not be worked: {error}");
+            }
+        });
+    });
+    if std::panic::catch_unwind(run).is_err() {
+        tracing::error!("the work of chat bridge {bridge_id} panicked");
+    }
+    let report = &worked.report;
+    if report.sent > 0 || report.failed > 0 {
+        tracing::debug!(
+            "chat bridge {bridge_id}: {} sent, {} failed, {} waiting",
+            report.sent,
+            report.failed,
+            report.waiting
         );
     }
-    if !infos.is_empty() {
-        if let Err(error) = super::shell::call_tolerant(
-            "org.moqui.chat.ChatBridgeServices.process#PendingInbound",
-            &BTreeMap::from([("nowMillis".to_string(), Value::I64(now))]),
-        ) {
-            tracing::error!("the chat bridges' waiting input could not be worked: {error}");
-        }
-        // messages that wait for their files: those a stop left, or another node's whose lease ran out
-        if let Some(factory) = current_factory() {
-            files::wake(&factory);
-        }
-        clean(factory, &worker, facade, now);
-        // the queued webhooks refused since the last line, logged even once refusals stop
-        edge::log_refused(factory, now);
-    }
-    let mut report = RoundReport::default();
-    // the mappings with a pending row, each worked from its oldest
-    let mappings: Vec<String> = facade
-        .find(DELIVERY)?
-        .eq("statusId", Value::string(PENDING))
-        .select_field("chatRoomBridgeId")
+    lock(&worker(factory).jobs).done(bridge_id, worked.longest, worked.more);
+}
+
+fn work_bridge(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    bridge_id: &str,
+    worked: &mut Worked,
+) -> Result<(), LibError> {
+    let worker = worker(factory);
+    let bridge = facade
+        .find(BRIDGE)?
+        .eq("chatBridgeId", Value::string(bridge_id))
         .disable_authz()
-        .list()?
-        .values()
-        .iter()
-        .filter_map(|row| text_of(row, "chatRoomBridgeId"))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
+        .one()?
+        .map(|row| Bridge::of(&row));
+    let clock = Clock(None);
+    if let Some(bridge) = &bridge {
+        let start_due = lock(&worker.state)
+            .refused_starts
+            .get(bridge_id)
+            .is_none_or(|refused| refused.next <= clock.now() || refused.bridge != bridge.info);
+        if start_due || bridge.status == "CbsDisabled" {
+            let at = Instant::now();
+            lifecycle(factory, facade, &worker, bridge, clock.now());
+            worked.longest = at.elapsed();
+        }
+    }
+    let mappings = pending_mappings(facade)?.remove(bridge_id).unwrap_or_default();
+    let until = Instant::now() + JOB_TIME;
+    deliver_mappings(factory, facade, bridge.as_ref(), &mappings, clock, Some(until), worked);
+    Ok(())
+}
+
+/// What a bridge's work did.
+#[derive(Default)]
+struct Worked {
+    report: RoundReport,
+    /// Its longest call: a start or a send.
+    longest: Duration,
+    /// Rows are left that could go now.
+    more: bool,
+}
+
+/// One whole round at `now` on the caller's thread: start the bridges' adapters on this node, work what waits, then
+/// send the due deliveries, a bridge after the other. Each bridge, batch and row is on its own: one that fails is logged
+/// and the rest go on; a bridge the worker is at is left to it.
+///
+/// # Errors
+///
+/// Returns an error when the bridges or the deliveries cannot be read.
+pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64) -> Result<RoundReport, LibError> {
+    round_at(factory, facade, Clock(Some(now)))
+}
+
+fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clock) -> Result<RoundReport, LibError> {
+    let worker = worker(factory);
+    let bridges = read_bridges(&worker, facade)?;
+    for (id, bridge) in &bridges {
+        if lock(&worker.jobs).begin(id) {
+            lifecycle(factory, facade, &worker, bridge, clock.now());
+            lock(&worker.jobs).done(id, Duration::ZERO, false);
+        }
+    }
+    if !bridges.is_empty() {
+        work_waiting(factory, facade, &worker, clock.now());
+    }
+    let mut worked = Worked::default();
+    for (id, mappings) in pending_mappings(facade)? {
+        if !lock(&worker.jobs).begin(&id) {
+            worked.report.waiting += mappings.len();
+            continue;
+        }
+        deliver_mappings(factory, facade, bridges.get(&id), &mappings, clock, None, &mut worked);
+        lock(&worker.jobs).done(&id, Duration::ZERO, false);
+    }
+    Ok(worked.report)
+}
+
+/// Send the due rows of a bridge's `mappings`, each worked from its oldest, until `until`; `bridge` is none for rows
+/// whose bridge is gone.
+fn deliver_mappings(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    bridge: Option<&Bridge>,
+    mappings: &BTreeSet<String>,
+    clock: Clock,
+    until: Option<Instant>,
+    worked: &mut Worked,
+) {
     let node = node_id(factory);
     for mapping in mappings {
-        for _ in 0..PER_MAPPING {
-            let head = facade
-                .find(DELIVERY)?
-                .eq("chatRoomBridgeId", Value::string(&mapping))
-                .eq("statusId", Value::string(PENDING))
-                .order_by("eventSeq", false)
-                .limit(1)
-                .disable_authz()
-                .list()?;
-            let Some(row) = head.values().first().cloned() else {
+        for sent in 0..=PER_MAPPING {
+            let stopping = factory.is_shutting_down();
+            if sent == PER_MAPPING || stopping || until.is_some_and(|until| Instant::now() >= until) {
+                worked.more |= !stopping;
                 break;
-            };
-            match deliver_head(factory, facade, &worker, &infos, &row, &node, now) {
-                Ok(Step::Sent) => report.sent += 1,
-                Ok(Step::Done) => report.failed += 1,
-                Ok(Step::Retry) => {
-                    report.retried += 1;
+            }
+            let at = Instant::now();
+            let step = oldest_pending(facade, mapping).and_then(|row| match row {
+                Some(row) => deliver_head(factory, facade, bridge, &row, &node, clock).map(Some),
+                None => Ok(None),
+            });
+            worked.longest = worked.longest.max(at.elapsed());
+            match step {
+                Ok(None) => break,
+                Ok(Some(Step::Sent)) => worked.report.sent += 1,
+                Ok(Some(Step::Done)) => worked.report.failed += 1,
+                Ok(Some(Step::Retry)) => {
+                    worked.report.retried += 1;
                     break;
                 }
-                Ok(Step::Hold) => {
-                    report.waiting += 1;
+                Ok(Some(Step::Hold)) => {
+                    worked.report.waiting += 1;
                     break;
                 }
                 Err(error) => {
-                    tracing::error!(
-                        "chat delivery {} could not be worked: {error}",
-                        text_of(&row, "chatBridgeDeliveryId").unwrap_or_default()
-                    );
+                    tracing::error!("a chat delivery of mapping {mapping} could not be worked: {error}");
                     break;
                 }
             }
         }
     }
-    Ok(report)
+}
+
+fn oldest_pending(facade: &EntityFacade, mapping: &str) -> Result<Option<EntityValue>, LibError> {
+    Ok(facade
+        .find(DELIVERY)?
+        .eq("chatRoomBridgeId", Value::string(mapping))
+        .eq("statusId", Value::string(PENDING))
+        .order_by("eventSeq", false)
+        .limit(1)
+        .disable_authz()
+        .list()?
+        .values()
+        .first()
+        .cloned())
 }
 
 /// Start an active bridge's adapter on this node once (stop a disabled one), keeping its status: not connected with
 /// the error when its adapter is missing or will not start.
-fn lifecycle(
-    factory: &ExecutionContextFactory,
-    facade: &EntityFacade,
-    worker: &Worker,
-    info: &BridgeInfo,
-    (status, last_error): (&str, Option<&str>),
-    now: i64,
-) {
+fn lifecycle(factory: &ExecutionContextFactory, facade: &EntityFacade, worker: &Worker, bridge: &Bridge, now: i64) {
+    let (info, status, last_error) = (&bridge.info, bridge.status.as_str(), bridge.last_error.as_deref());
     let started = lock(&worker.state).started_bridges.contains(&info.chat_bridge_id);
     let adapter = adapter_of(factory, facade, info);
     if status == "CbsDisabled" {
@@ -1288,19 +1539,42 @@ fn lifecycle(
     };
     match outcome {
         Ok(()) => {
-            lock(&worker.state).started_bridges.insert(info.chat_bridge_id.clone());
+            {
+                let mut state = lock(&worker.state);
+                state.refused_starts.remove(&info.chat_bridge_id);
+                state.started_bridges.insert(info.chat_bridge_id.clone());
+            }
             // an adapter that keeps the status itself writes the real outcome of its connection
             if !keeps_status {
                 set_status(facade, &info.chat_bridge_id, "CbsConnected", None, now);
             }
         }
-        // the same failure again (each round tries) is not logged or written again
-        Err(error) if status == "CbsNotConnected" && last_error == Some(error.as_str()) => {}
         Err(error) => {
-            tracing::warn!("chat bridge {} did not start: {error}", info.chat_bridge_id);
-            set_status(facade, &info.chat_bridge_id, "CbsNotConnected", Some(&error), now);
+            refused_start(worker, info, now);
+            // the same failure again (it is tried after each wait) is not logged or written again
+            if status != "CbsNotConnected" || last_error != Some(error.as_str()) {
+                tracing::warn!("chat bridge {} did not start: {error}", info.chat_bridge_id);
+                set_status(facade, &info.chat_bridge_id, "CbsNotConnected", Some(&error), now);
+            }
         }
     }
+}
+
+/// Keep when the adapter of bridge `info`, which just would not start, is tried again.
+fn refused_start(worker: &Worker, info: &BridgeInfo, now: i64) {
+    let mut state = lock(&worker.state);
+    let times = state
+        .refused_starts
+        .get(&info.chat_bridge_id)
+        .filter(|refused| refused.bridge == *info)
+        .map_or(0, |refused| refused.times + 1);
+    let wait = START_WAITS[times.min(START_WAITS.len() - 1)];
+    let refused = RefusedStart {
+        bridge: info.clone(),
+        times,
+        next: now + wait,
+    };
+    state.refused_starts.insert(info.chat_bridge_id.clone(), refused);
 }
 
 /// Keep a bridge's status (and its last error), unless it is disabled or already so.
@@ -1386,7 +1660,22 @@ fn clean(factory: &ExecutionContextFactory, worker: &Worker, facade: &EntityFaca
 struct Bridge {
     info: BridgeInfo,
     status: String,
+    last_error: Option<String>,
+    /// The person whose bridge it is; empty for the deployment's.
+    owner: String,
     sends_per_minute: Option<u32>,
+}
+
+impl Bridge {
+    fn of(row: &EntityValue) -> Bridge {
+        Bridge {
+            info: bridge_info(row),
+            status: text_of(row, "statusId").unwrap_or_default(),
+            last_error: text_of(row, "lastError"),
+            owner: text_of(row, "ownerUserId").unwrap_or_default(),
+            sends_per_minute: int_of(row, "sendsPerMinute").and_then(|n| u32::try_from(n).ok()),
+        }
+    }
 }
 
 enum Step {
@@ -1400,17 +1689,17 @@ enum Step {
     Hold,
 }
 
-/// Work the oldest pending row of a mapping.
-#[allow(clippy::too_many_arguments)]
+/// Work the oldest pending row of a mapping of `bridge`, or of one that is gone.
 fn deliver_head(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
-    worker: &Worker,
-    infos: &HashMap<String, Bridge>,
+    bridge: Option<&Bridge>,
     row: &EntityValue,
     node: &str,
-    now: i64,
+    clock: Clock,
 ) -> Result<Step, LibError> {
+    let worker = worker(factory);
+    let now = clock.now();
     let delivery_id = text_of(row, "chatBridgeDeliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     if millis_of(row, "nextAttemptDate").is_some_and(|at| at > now)
@@ -1423,7 +1712,8 @@ fn deliver_head(
         info,
         status,
         sends_per_minute,
-    }) = infos.get(&bridge_id)
+        ..
+    }) = bridge
     else {
         finish(
             facade,
@@ -1599,6 +1889,11 @@ fn deliver_head(
         attempt: attempts + 1,
         ..request
     };
+    // its lease is renewed while the send runs (with the clock's time only: a test's stands still)
+    let _sending = clock
+        .0
+        .is_none()
+        .then(|| Sending::new(&worker, &delivery_id, attempts + 1));
     let Ok(outcome) = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(info, &request))) else {
         // taken as a crash: the row keeps its lease and goes again once it runs out
         tracing::error!(
@@ -1628,6 +1923,7 @@ fn deliver_head(
         None => outcome,
     };
     let attempt = attempts + 1;
+    let now = clock.now();
     let step = match outcome {
         DeliveryOutcome::Accepted { remote_event_id } => {
             finish(
@@ -1731,6 +2027,25 @@ fn deliver_head(
         push_state(&room_id, seq);
     }
     Ok(step)
+}
+
+/// A delivery being sent, whose lease the worker renews until this is dropped.
+struct Sending<'a> {
+    worker: &'a Worker,
+    delivery_id: &'a str,
+}
+
+impl<'a> Sending<'a> {
+    fn new(worker: &'a Worker, delivery_id: &'a str, attempt: i64) -> Sending<'a> {
+        lock(&worker.state).sending.insert(delivery_id.to_string(), attempt);
+        Sending { worker, delivery_id }
+    }
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        lock(&self.worker.state).sending.remove(self.delivery_id);
+    }
 }
 
 /// The request of a row, or the reason it cannot be sent.
@@ -2187,6 +2502,9 @@ pub use provider::{CONTENT_SWEEP_AGE_MILLIS, RCS_READ_PREFERENCE, TYPING_EVERY_M
 
 #[path = "chat_bridge_files.rs"]
 mod files;
+
+#[path = "chat_bridge_jobs.rs"]
+mod jobs;
 
 #[path = "chat_bridge_relay.rs"]
 mod relay;
