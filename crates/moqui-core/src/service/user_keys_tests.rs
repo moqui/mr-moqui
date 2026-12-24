@@ -766,6 +766,74 @@ fn a_renewed_device_is_listed_once_and_its_old_key_ends_with_the_new_one() {
         !live(&twice) && !live(&once) && !live(&phone),
         "each key the sign-out's key replaced ended"
     );
+
+    // signed out by a key it no longer uses (a device list read before the renewal): the key it has now ends too
+    let tablet = crate::user::issue_device_key("keys.renew", "Tablet").unwrap();
+    let now_used = renew(&renew(&tablet));
+    let (_, errors) = call_as(
+        "keys.renew",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&tablet)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(!live(&now_used) && !live(&tablet));
+    crate::user::internal_login_user("keys.renew").unwrap();
+    assert_eq!(
+        crate::user::renew_device_key(&now_used).unwrap(),
+        None,
+        "a device signed out is not renewed"
+    );
+    crate::user::logout().unwrap();
+}
+
+/// A client that did not get a renewal's answer renews again with the key it has: it is one device still, listed by the
+/// newest key, and the key of the first answer ends with the grace, or with the device's sign-out.
+#[test]
+fn a_device_that_renews_again_goes_on_with_one_key() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.again"));
+        row.set("username", Value::string("keys.again"));
+        row.create(&facade).unwrap();
+    }
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    let ends_at = |key: &str| {
+        let _authz = context.disable_authz();
+        let row = facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(hash(key)))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap();
+        row.get("thruDate").and_then(crate::user::value_millis).unwrap()
+    };
+    let renew = |key: &str| {
+        crate::user::internal_login_user("keys.again").unwrap();
+        let (renewed, _) = crate::user::renew_device_key(key).unwrap().unwrap();
+        crate::user::logout().unwrap();
+        renewed
+    };
+    let key = crate::user::issue_device_key("keys.again", "Laptop").unwrap();
+    let unanswered = renew(&key);
+    let renewed = renew(&key);
+    let within_grace = crate::user::now_millis() + 11 * 60 * 1000;
+    assert!(ends_at(&key) < within_grace && ends_at(&unanswered) < within_grace);
+    assert!(ends_at(&renewed) > within_grace, "the new key has a full life");
+    let listed = call_as("keys.again", "get#UserDeviceKeys", &[]).0;
+    let devices = maps(&listed, "deviceList");
+    assert_eq!(devices.len(), 1, "one device: {devices:?}");
+    assert_eq!(devices[0]["loginKey"], hash(&renewed));
+    crate::user::internal_login_user("keys.again").unwrap();
+    assert!(crate::user::revoke_login_key(&key).unwrap());
+    crate::user::logout().unwrap();
+    let now = crate::user::now_millis();
+    assert!([&key, &unanswered, &renewed].iter().all(|key| ends_at(key) <= now));
 }
 
 /// A key made for one service alone is not a device's: an MCP access token is not renewed as one, and it names its

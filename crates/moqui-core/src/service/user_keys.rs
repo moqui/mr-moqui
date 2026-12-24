@@ -391,15 +391,10 @@ fn revoke_access_token(
         .filter_map(|row| row.get("loginKey").map(to_plain_string))
         .find(|key| access_token_id(key) == given)
         .unwrap_or(given);
-    let updated = facade
-        .find(USER_LOGIN_KEY)?
-        .eq("loginKey", Value::string(&key))
-        .eq("userId", Value::string(&user_id))
-        .update_all([("thruDate".to_string(), crate::user::now_value())])?;
-    if updated == 0 {
-        add_error("you have no such access token");
-    } else {
+    if crate::user::end_device_key(facade, &user_id, &key)? {
         revoke_mcp_grants(facade, &user_id, &key, None)?;
+    } else {
+        add_error("you have no such access token");
     }
     Ok(BTreeMap::new())
 }
@@ -882,27 +877,18 @@ fn revoke_device_key(
         return Ok(BTreeMap::new());
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let updated = facade
+    let is_device = facade
         .find(USER_LOGIN_KEY)?
         .eq("loginKey", Value::string(&key))
         .eq("userId", Value::string(&user_id))
         .condition(moqui_db::sql::Condition::is_not_null("deviceName"))
-        .update_all([("thruDate".to_string(), crate::user::now_value())])?;
+        .count()?
+        > 0;
     let grants = revoke_mcp_grants(facade, &user_id, &key, text(parameters, "grantId").as_deref())?;
-    if updated == 0 && grants == 0 {
+    // with every key its renewals gave it, before or since, and what each made or sends
+    let ended = is_device && crate::user::end_device_key(facade, &user_id, &key)?;
+    if !ended && grants == 0 {
         add_error("you have no such device");
-    } else {
-        // and the key it replaced, still in its grace: a device signed out keeps no key signing in
-        crate::user::end_replaced_keys(facade, &user_id, &key)?;
-        // the device gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and its location shares stop
-        // (plans/archive/Location-Sharing.md §3.4)
-        super::web_push::forget_device_key(facade, &key);
-        facade.watches().clear_login_key(&key);
-        crate::user::stop_key_location_shares(&key, &user_id);
-        // the command key it made for a mesh radio ends
-        super::mesh_admin::forget_device_key(facade, &key);
-        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
-        crate::user::revoke_key_app_passwords(facade, &key);
     }
     Ok(BTreeMap::new())
 }

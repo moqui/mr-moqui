@@ -630,9 +630,27 @@ function endedKeyCount(endedKeys, endedGrants) {
     return keys.size + endedGrants.filter(grant => !keys.has(grant.loginKey)).length
 }
 
+// The account's login keys. Its devices' that are in date are held for the transaction first, in the order a renewal holds
+// them (device_key_chain in user/login.rs): one under way is waited for, and the key it made is among them.
+function heldLoginKeys(userId) {
+    const held = new Set()
+    for (let more = true; more; ) {
+        const keys = Array.from(
+            find(LOGIN_KEY, {userId, scope: "account"})
+                .condition("thruDate", "greater-than", ec.user.nowTimestamp)
+                .orderBy("fromDate")
+                .forNoKeyUpdate(ec.transaction.transactionInPlace)
+                .list()
+        )
+        more = keys.some(row => !held.has(row.loginKey))
+        for (const row of keys) held.add(row.loginKey)
+    }
+    return rows(LOGIN_KEY, {userId})
+}
+
 // End the account's login keys, all or the one credentialId (its stored hash): with the MCP OAuth grant the one belongs to
-// and every key of it, so its client cannot refresh, and with the keys a renewal of it replaced, still in their grace. All
-// but keptKey, when it is given.
+// and every key of it, so its client cannot refresh, and with the other keys of its device, those its renewals replaced and
+// those that replaced it. All but keptKey, when it is given.
 function endLoginKeys(userId, credentialId, keptKey = null) {
     const given = credentialId ? one(LOGIN_KEY, {loginKey: credentialId}) : null
     const grants = endMcpGrants(
@@ -640,17 +658,22 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
         grant =>
             !credentialId || grant.loginKey === credentialId || given?.description === mcpGrantMark + grant.mcpOAuthGrantId
     )
-    const meant = new Set(credentialId ? [credentialId] : [])
     const marks = new Set(grants.map(grant => mcpGrantMark + grant.mcpOAuthGrantId))
+    // read again after the grants ended (endMcpGrants)
+    const keys = heldLoginKeys(userId)
+    const meant = new Set(credentialId ? [credentialId] : [])
+    for (let size = 0; size !== meant.size; ) {
+        size = meant.size
+        for (const row of keys) {
+            if (!row.description?.startsWith(renewedMark)) continue
+            const line = [row.loginKey, row.description.slice(renewedMark.length)]
+            if (line.some(key => meant.has(key))) line.forEach(key => meant.add(key))
+        }
+    }
     const ended = []
-    // read again after the grants ended (endMcpGrants), newest first so a chain of renewals is followed in one pass
-    for (const row of rows(LOGIN_KEY, {userId}).sort((a, b) => (ms(b.fromDate) ?? 0) - (ms(a.fromDate) ?? 0))) {
-        const description = row.description || ""
-        const isMeant = !credentialId || meant.has(row.loginKey) || marks.has(description) ||
-            (description.startsWith(renewedMark) && meant.has(description.slice(renewedMark.length)))
-        if (!isMeant || (keptKey && row.loginKey === keptKey)) continue
-        meant.add(row.loginKey)
-        if ((ms(row.thruDate) ?? Infinity) <= nowMs()) continue
+    for (const row of keys) {
+        if (credentialId && !meant.has(row.loginKey) && !marks.has(row.description || "")) continue
+        if ((keptKey && row.loginKey === keptKey) || (ms(row.thruDate) ?? Infinity) <= nowMs()) continue
         row.set("thruDate", ec.user.nowTimestamp)
         row.update()
         ended.push(row.loginKey)
@@ -1101,16 +1124,21 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
             notEnded("an MCP OAuth grant of " + grant.userId + " was not revoked", error)
         )
         const ended = []
-        for (const row of rows(LOGIN_KEY, {}).filter(before("thruDate"))) {
-            try {
-                row.set("thruDate", now)
-                row.update()
-                endKeyUses(row.loginKey, row.userId)
-                ended.push(row.loginKey)
-            } catch (error) {
-                notEnded("a login key of " + row.userId + " was not ended", error)
+        // read again until none is new: a renewal under way as its device's key was ended made one more
+        const tried = new Set()
+        const left = () => rows(LOGIN_KEY, {}).filter(row => before("thruDate")(row) && !tried.has(row.loginKey))
+        for (let keys = left(); keys.length; keys = left())
+            for (const row of keys) {
+                tried.add(row.loginKey)
+                try {
+                    row.set("thruDate", now)
+                    row.update()
+                    endKeyUses(row.loginKey, row.userId)
+                    ended.push(row.loginKey)
+                } catch (error) {
+                    notEnded("a login key of " + row.userId + " was not ended", error)
+                }
             }
-        }
         return endedKeyCount(ended, grants)
     }
     if (kind === "appPasswords") return endAll(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})

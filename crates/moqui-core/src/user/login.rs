@@ -1927,7 +1927,7 @@ fn device_key_live(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Err
 /// Revoke the app passwords made for the device key `hashed` (its stored hash), as the key is revoked or signs out, so
 /// the user's list shows them ended ([`device_key_live`] refuses them anyway). Logged: a failure leaves only the list's
 /// tidying undone.
-pub(crate) fn revoke_key_app_passwords(facade: &EntityFacade, hashed: &str) {
+fn revoke_key_app_passwords(facade: &EntityFacade, hashed: &str) {
     if hashed.is_empty() {
         return;
     }
@@ -2281,26 +2281,41 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         return Ok(false);
     }
     let _authz = without_authz();
-    let facade = entity_facade()?;
-    let updated = facade
-        .find(USER_LOGIN_KEY)?
-        .eq("loginKey", Value::string(&hashed))
-        .eq("userId", Value::string(&user_id))
-        .update_all([("thruDate".to_string(), now_value())])?;
-    if updated > 0 {
-        // and the key it replaced, still in its grace: a device signing out leaves no key of its own signing in
-        end_replaced_keys(&facade, &user_id, &hashed)?;
-        // a device signing out gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares
-        // it sends stop (plans/archive/Location-Sharing.md §3.4)
-        crate::service::web_push::forget_device_key(&facade, &hashed);
-        facade.watches().clear_login_key(&hashed);
-        stop_key_location_shares(&hashed, &user_id);
-        // and the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
-        crate::service::mesh_admin::forget_device_key(&facade, &hashed);
-        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
-        revoke_key_app_passwords(&facade, &hashed);
+    end_device_key(&entity_facade()?, &user_id, &hashed)
+}
+
+/// End the user's key `hashed` (its stored hash) with every other key of its device ([`device_key_chain`]), and what
+/// each of them made or sends. Whether there was such a key.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read or written.
+pub(crate) fn end_device_key(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<bool, Error> {
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    let keys = tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+        let now = now_millis();
+        let mut keys = Vec::new();
+        for mut row in device_key_chain(facade, user_id, hashed)? {
+            if field_millis(&row, "thruDate").is_none_or(|thru| thru > now) {
+                row.set("thruDate", stamp_value(now));
+                row.update(facade)?;
+            }
+            keys.push(text_field(&row, "loginKey"));
+        }
+        Ok(keys)
+    })?;
+    for key in &keys {
+        // the device gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares it
+        // sends stop (plans/archive/Location-Sharing.md §3.4)
+        crate::service::web_push::forget_device_key(facade, key);
+        facade.watches().clear_login_key(key);
+        stop_key_location_shares(key, user_id);
+        // the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
+        crate::service::mesh_admin::forget_device_key(facade, key);
+        // and its contacts sync's app password (plans/archive/Comms-Messaging2.md §4)
+        revoke_key_app_passwords(facade, key);
     }
-    Ok(updated > 0)
+    Ok(!keys.is_empty())
 }
 
 /// How long a renewed device's old key still signs in, so a request already on its way with it is not refused.
@@ -2308,37 +2323,55 @@ const RENEW_GRACE_MILLIS: i64 = 10 * 60 * 1000;
 
 /// The `description` of a device's key that a renewal replaced, before the new key's stored hash: such a key is not
 /// listed as a device of its own (`get#UserDeviceKeys`; it is the same device, for the rest of its grace), and it ends
-/// when the key that replaced it is revoked ([`end_replaced_keys`]). A device's key is a device by its `deviceName`
+/// with the other keys of its device ([`end_device_key`]). A device's key is a device by its `deviceName`
 /// whatever its description, so the mark changes nothing of how it signs in.
 pub const RENEWED_MARK: &str = "renewed:";
 
-/// End the user's keys that `hashed` (a key's stored hash) replaced, and those they replaced, while their grace lasts:
-/// a revoked device keeps no key signing in. A few renewals at most fall in one grace.
-///
-/// # Errors
-///
-/// Returns an error when the rows cannot be written.
-pub(crate) fn end_replaced_keys(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<(), Error> {
-    let now = now_millis();
-    let mut successor = hashed.to_string();
-    for _ in 0..8 {
-        let replaced = facade
+/// The user's keys of the device whose key is `hashed` (a stored hash): that key, those it replaced and those that
+/// replaced it, the oldest first, or none when the user has no such key. A renewal always replaces the newest key
+/// ([`renew_device_key`]), so a device's keys are one line. The row of a key in date is locked for the caller's
+/// transaction before its mark is read, oldest first as every caller does: a renewal under way is waited for and its new
+/// key is in the line. One that ended is replaced by nothing more, and is left for the clean-up of [`make_key_signed_in`].
+fn device_key_chain(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Vec<EntityValue>, Error> {
+    let of_user = || -> Result<_, Error> {
+        Ok(facade
             .find(USER_LOGIN_KEY)?
             .eq("userId", Value::string(user_id))
-            .eq("description", Value::string(format!("{RENEWED_MARK}{successor}")))
-            .use_cache(false)
-            .one()?;
-        let Some(mut replaced) = replaced else {
-            return Ok(());
-        };
+            .use_cache(false))
+    };
+    let mut seen = std::collections::HashSet::from([hashed.to_string()]);
+    let mut oldest = hashed.to_string();
+    while let Some(replaced) = of_user()?
+        .eq("description", Value::string(format!("{RENEWED_MARK}{oldest}")))
+        .one()?
+    {
         let key = text_field(&replaced, "loginKey");
-        if field_millis(&replaced, "thruDate").is_none_or(|thru| thru > now) {
-            replaced.set("thruDate", now_value());
-            replaced.update(facade)?;
+        if !seen.insert(key.clone()) {
+            break;
         }
-        successor = key;
+        oldest = key;
     }
-    Ok(())
+    let mut chain = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut next = Some(oldest);
+    while let Some(key) = next.filter(|key| seen.insert(key.clone())) {
+        let read = |lock: bool| -> Result<_, Error> {
+            Ok(of_user()?
+                .eq("loginKey", Value::string(&key))
+                .for_no_key_update(lock)
+                .one()?)
+        };
+        let Some(mut row) = read(false)? else { break };
+        if field_millis(&row, "thruDate").is_none_or(|thru| thru > now_millis()) {
+            let Some(held) = read(true)? else { break };
+            row = held;
+        }
+        next = text_field(&row, "description")
+            .strip_prefix(RENEWED_MARK)
+            .map(str::to_string);
+        chain.push(row);
+    }
+    Ok(chain)
 }
 
 /// A new key for the logged-in user's device whose key is `key` (as the client holds it), with the same `deviceName`
@@ -2357,49 +2390,63 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
         return Ok(None);
     }
     let hashed = password::hash_login_key(key)?;
-    let now = now_millis();
     let _authz = without_authz();
     let facade = entity_facade()?;
-    let Some(mut old) = facade
-        .find(USER_LOGIN_KEY)?
-        .eq("loginKey", Value::string(&hashed))
-        .one()?
-    else {
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+        renew_locked(&facade, &user_id, &hashed).map_err(Into::into)
+    })
+    .map_err(Into::into)
+}
+
+/// [`renew_device_key`] of the user's key `hashed` (its stored hash), in the caller's transaction, which holds the
+/// device's keys until the new one is in their line: a revoke at the same time ends the new key too, or comes first and
+/// the key is not renewed. A client that did not get the answer renews again with the key it has: the key the first
+/// answer gave, which nothing may hold, is then the one replaced, so the device goes on with one key.
+fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Option<(String, i64)>, Error> {
+    let mut chain = device_key_chain(facade, user_id, hashed)?;
+    // the time once the rows are held: a key ended while they were waited for is ended
+    let now = now_millis();
+    let ended = |row: &EntityValue| key_end(row).is_some_and(|thru| thru <= now);
+    let Some(old) = chain.iter().find(|row| text_field(row, "loginKey") == hashed) else {
         return Ok(None);
     };
-    // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
-    // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
-    let device = text_field(&old, "deviceName");
-    let old_thru = key_end(&old);
-    if text_field(&old, "userId") != user_id
-        || device.is_empty()
-        || KeyScope::of(&old) != KeyScope::Account
-        || old_thru.is_some_and(|thru| thru <= now)
-    {
+    // A key made for one service alone (an MCP access token, a gateway key) is not a device's: it is renewed by its own
+    // service, or not at all
+    let device = text_field(old, "deviceName");
+    if device.is_empty() || KeyScope::of(old) != KeyScope::Account || ended(old) || chain.last().is_some_and(ended) {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
     // the device goes on from the sign-in that made its first key: a renewal is no sign-in
-    let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()), key_signed_in(&old))?;
+    let signed_in = key_signed_in(old);
+    let renewed = make_login_key_for(user_id, hours, Some(device.as_str()), signed_in)?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
     let renewed_hash = password::hash_login_key(&renewed)?;
-    old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
-    // marked as replaced by the new key: the same device, not listed apart, and ended with it (RENEWED_MARK)
-    old.set("description", Value::string(format!("{RENEWED_MARK}{renewed_hash}")));
-    old.update(&facade)?;
-    // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
-    crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
-    // and the command key it made for a mesh radio, which ends with it
-    crate::service::mesh_admin::move_device_key(&facade, &hashed, &renewed_hash);
-    // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
-    move_location_shares(&facade, &hashed, &renewed_hash);
-    // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
-    move_key_app_passwords(&facade, &hashed, &renewed_hash);
-    // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
-    move_map_package_downloads(&facade, &hashed, &renewed_hash);
+    if let Some(last) = chain.last_mut() {
+        let thru = key_end(last).map_or(grace, |thru| thru.min(grace));
+        last.set("thruDate", stamp_value(thru));
+        // marked as replaced by the new key: the same device, not listed apart, and ended with it (RENEWED_MARK)
+        last.set("description", Value::string(format!("{RENEWED_MARK}{renewed_hash}")));
+        last.update(facade)?;
+    }
+    // what the device registered by any of its keys goes on by the new one
+    for row in &chain {
+        let replaced = text_field(row, "loginKey");
+        // its push registration (plans/archive/Mobile-Desktop.md §5, native push)
+        crate::service::web_push::move_device_key(facade, &replaced, &renewed_hash);
+        // the command key it made for a mesh radio, which ends with it
+        crate::service::mesh_admin::move_device_key(facade, &replaced, &renewed_hash);
+        // the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
+        move_location_shares(facade, &replaced, &renewed_hash);
+        // the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
+        move_key_app_passwords(facade, &replaced, &renewed_hash);
+        // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
+        move_map_package_downloads(facade, &replaced, &renewed_hash);
+    }
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
-    let limit = key_signed_in(&old).and_then(absolute_end);
+    let limit = signed_in.and_then(absolute_end);
     Ok(Some((renewed, limit.map_or(thru, |limit| limit.min(thru)))))
 }
 
@@ -2407,7 +2454,7 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
 /// (`LocationServices.stop#DeviceShares`, plans/archive/Location-Sharing.md §3.4): none stays on with nothing sending it, also
 /// when the device could not tell the server itself (a sign-out with no network, then its pending revoke). A failure
 /// is logged: the share then ends at its end.
-pub(crate) fn stop_key_location_shares(hashed: &str, owner_user_id: &str) {
+fn stop_key_location_shares(hashed: &str, owner_user_id: &str) {
     if hashed.is_empty() || owner_user_id.is_empty() {
         return;
     }
