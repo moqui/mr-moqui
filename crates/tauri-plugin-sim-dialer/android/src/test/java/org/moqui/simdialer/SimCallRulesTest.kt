@@ -23,9 +23,9 @@ class SimCallRulesTest {
     @Test
     fun anAnswerIsForTheCallItNamesWhileItRings() {
         val states = listOf(SimCallRules.STATE_ACTIVE, SimCallRules.STATE_RINGING)
-        assertEquals(1, SimCallRules.toAnswer(listOf("first", "second"), states, "second"))
-        assertEquals(-1, SimCallRules.toAnswer(listOf("first", "second"), states, "first"))
-        assertEquals(-1, SimCallRules.toAnswer(listOf("first", "second"), states, null))
+        assertEquals(1, SimCallRules.ringingNamed(listOf("first", "second"), states, "second"))
+        assertEquals(-1, SimCallRules.ringingNamed(listOf("first", "second"), states, "first"))
+        assertEquals(-1, SimCallRules.ringingNamed(listOf("first", "second"), states, null))
     }
 
     @Test

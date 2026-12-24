@@ -89,7 +89,10 @@ object SimCallStore {
     /** The application context, from the first call (for the emergency window's record). */
     private var app: Context? = null
     private val callbacks = HashMap<Call, Call.Callback>()
-    /** What names each of [calls] in an Answer's intent, new for each call, so one kept from an earlier call answers none. */
+    /**
+     * What names each of [calls] in an Answer's or a Decline's intent, new for each call, so one kept from an earlier call
+     * is for none.
+     */
     private val ids = HashMap<Call, String>()
     private val listeners = LinkedHashSet<() -> Unit>()
     private val names = HashMap<String, String>()
@@ -279,18 +282,24 @@ object SimCallStore {
         worker.execute { SimDialerNative.tellOr(context, text) }
     }
 
-    /** What names [call] to [answer]. */
+    /** What names [call] to [answer] and [decline]. */
     fun id(call: Call): String? = ids[call]
+
+    /** The call [id] while it rings. */
+    private fun ringing(id: String?): Call? =
+        calls.getOrNull(SimCallRules.ringingNamed(calls.map { ids[it] }, calls.map { state(it) }, id))
 
     /** Answer the call [id] while it rings (the screen's Answer, the notification's), audio only. */
     fun answer(id: String?) {
-        val call = calls.getOrNull(SimCallRules.toAnswer(calls.map { ids[it] }, calls.map { state(it) }, id)) ?: return
-        call.answer(VideoProfile.STATE_AUDIO_ONLY)
+        ringing(id)?.answer(VideoProfile.STATE_AUDIO_ONLY)
     }
 
-    /** Decline the ringing call, or answer it with [text] (`Call.reject(true, text)`); never an emergency callback. */
-    fun decline(text: String?) {
-        val call = calls.firstOrNull { SimCallRules.ringing(state(it)) } ?: return
+    /**
+     * Decline the call [id] while it rings, or answer it with [text] (`Call.reject(true, text)`); never an emergency
+     * callback.
+     */
+    fun decline(id: String?, text: String?) {
+        val call = ringing(id) ?: return
         if (emergencyCallback(call)) return
         call.reject(text != null, text)
     }
@@ -298,7 +307,7 @@ object SimCallStore {
     /** End the call shown: a conference whole, with all its parts. */
     fun end() {
         val call = current() ?: return
-        if (SimCallRules.ringing(state(call))) decline(null) else call.disconnect()
+        if (SimCallRules.ringing(state(call))) decline(id(call), null) else call.disconnect()
     }
 
     fun log(message: String) = Log.i(TAG, message)
@@ -335,8 +344,9 @@ object SimCallNotifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    private fun action(context: Context, code: Int, action: String): PendingIntent = PendingIntent.getBroadcast(
-        context, code, Intent(context, SimCallActionReceiver::class.java).setAction(action),
+    private fun action(context: Context, code: Int, action: String, call: String? = null): PendingIntent = PendingIntent.getBroadcast(
+        context, code,
+        Intent(context, SimCallActionReceiver::class.java).setAction(action).putExtra(SimCallActionReceiver.EXTRA_CALL, call),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -365,7 +375,7 @@ object SimCallNotifications {
                 ring.setContentTitle(who).setContentText(context.getString(R.string.simdialer_emergency_callback))
                     .addAction(0, context.getString(R.string.simdialer_answer), activity(context, 2, SimCallStore.id(call)))
             } else {
-                ring.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, action(context, 3, SimCallActionReceiver.DECLINE), activity(context, 2, SimCallStore.id(call))))
+                ring.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, action(context, 3, SimCallActionReceiver.DECLINE, SimCallStore.id(call)), activity(context, 2, SimCallStore.id(call))))
             }
         } else {
             val connect = call.details?.connectTimeMillis ?: 0L

@@ -103,10 +103,10 @@ object SimCallRules {
     fun ringing(state: Int) = state == STATE_RINGING || state == STATE_SIMULATED_RINGING
 
     /**
-     * Which call an Answer that names [id] is for, its index (-1 for none): the call of that id among [ids] while it
-     * rings by its state in [states]; never another one that rings.
+     * Which call an Answer, a Decline or a Reply that names [id] is for, its index (-1 for none): the call of that id
+     * among [ids] while it rings by its state in [states]; never another one that rings.
      */
-    fun toAnswer(ids: List<String?>, states: List<Int>, id: String?): Int =
+    fun ringingNamed(ids: List<String?>, states: List<Int>, id: String?): Int =
         if (id == null) -1 else ids.indices.firstOrNull { ids[it] == id && ringing(states[it]) } ?: -1
 
     /** Whether a call in [state] is over. */
