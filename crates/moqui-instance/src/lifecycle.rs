@@ -30,10 +30,10 @@ use moqui_vault_server::lease::LeaseRegistry;
 
 use crate::actions;
 use crate::common::{
-    connect_host, fail, field, host_key_binding, host_needs_key, now, one, rows, Parts, HOST, HOST_TYPE,
+    connect_host, fail, field, host_key_binding, host_needs_key, now, one, rows, Parts, HOST, HOST_TYPE, IMAGE,
     INSTANCE_VOLUME, SERVICE_PACKAGE,
 };
-use crate::plan::{environment_of, instance};
+use crate::plan::{environment_of, instance, repository};
 use crate::provision::Outcome;
 
 /// How long a stop gives a container before it is killed.
@@ -214,9 +214,10 @@ pub fn act(
 
 /// Writes what the host says of an instance's container: its state (or `missing`), health, image digest and when. An
 /// image that came from no registry is kept by its id; with digests the host did not say, what is kept stays: the
-/// container's own, as a new container starts with none ([`took_container`]).
+/// container's own, as a new container starts with none ([`took_container`]). Of the digests of an image known by
+/// several names it is the one of the instance's own image name, whatever order the host gives them in.
 pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&ContainerInfo>) -> Result<(), LibError> {
-    instance(facade, instance_id)?;
+    let stored = instance(facade, instance_id)?;
     let mut row = Parts::new(instance_id);
     match info {
         Some(info) => {
@@ -226,7 +227,16 @@ pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&Container
                 info.health.as_deref().map_or(Value::Null, Value::string),
             );
             if let Some(digests) = &info.repo_digests {
-                let image = digests.first().unwrap_or(&info.image_id);
+                let own = if digests.len() > 1 {
+                    let image_id = field(&stored, "instanceImageId");
+                    one(facade, IMAGE, "instanceImageId", &image_id)?.and_then(|image| {
+                        let name = field(&image, "imageName");
+                        digests.iter().find(|digest| repository(digest) == repository(&name))
+                    })
+                } else {
+                    None
+                };
+                let image = own.or(digests.first()).unwrap_or(&info.image_id);
                 if !image.is_empty() {
                     row.set("imageHash", Value::string(image));
                 }

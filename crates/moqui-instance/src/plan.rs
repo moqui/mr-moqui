@@ -222,7 +222,7 @@ fn engine(host: &EntityValue) -> String {
 }
 
 /// An image name without its tag and digest, one of Docker Hub in its short form, as some engines give its full one.
-fn repository(image: &str) -> &str {
+pub(crate) fn repository(image: &str) -> &str {
     let name = image.split_once('@').map_or(image, |(name, _)| name);
     let name = match name.rsplit_once(':') {
         // a port of the registry is not a tag

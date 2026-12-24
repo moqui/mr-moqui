@@ -400,6 +400,32 @@ fn the_newest_version_that_opens_must_be_active() {
     assert!(err.message().contains("not active"), "{err}");
 }
 
+/// A row above the generation this seal records that does not open says the seal is an older one: no key is made over it,
+/// with no value in the database too.
+#[test]
+fn a_key_newer_than_the_seal_knows_is_never_replaced() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    assert!(!purpose_versions(&keeper, &facade, SESSION).unwrap().is_empty());
+    for row in facade.find(ENTITY).unwrap().use_cache(false).list().unwrap().iter() {
+        row.clone().delete(&facade).unwrap();
+    }
+    let mut newer = facade.make_value(ENTITY).unwrap();
+    newer.set("secretKeyringId", Value::string(format!("{SESSION}.2")));
+    newer.set("purpose", Value::string(SESSION));
+    newer.set("generation", Value::I64(2));
+    newer.set("stateCode", Value::string(ACTIVE));
+    newer.set("wrappedKey", Value::string("AAAA"));
+    newer.create(&facade).unwrap();
+    changed();
+    let refused = purpose_versions(&keeper, &facade, SESSION).err().expect("refused");
+    assert!(refused.message().contains("newest recovery bundle"), "{refused}");
+    let rows = facade.find(ENTITY).unwrap().use_cache(false).list().unwrap();
+    let kept: Vec<String> = rows.iter().map(|row| text(row, "wrappedKey")).collect();
+    assert_eq!(kept, ["AAAA"]);
+}
+
 /// An operator who accepts the loss of the field keys gets a new key above every generation: values under the lost
 /// key stay unreadable, new ones are written and read, and a held refusal is not given again.
 #[test]

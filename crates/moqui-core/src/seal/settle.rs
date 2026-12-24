@@ -275,7 +275,8 @@ pub(super) fn before_rotation(
     let settled = match peers {
         Ok(peers) => settle_among(keeper, facade, peers, emergency && force, crate::user::now_millis()),
         Err(err) => Err(Error::new(format!(
-            "the cluster's live members could not be read, so the new root key's keys are not put to use: {}",
+            "the cluster's live members could not be read, so the new root key's keys are not put to use. Repair \
+             the member table (ClusterMember), without which no server starts either, and run this again: {}",
             err.message()
         ))),
     };

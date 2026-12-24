@@ -2000,9 +2000,11 @@ every ten minutes; `rotate --emergency` is refused until then, as what it made w
 keys, and with `--force` too it does not wait: the members not restored read no key until they are. A server that still has
 the seal from before, live or started later, does not take the rows it cannot open for lost ones: the database names the
 root key its rows are under, and that server refuses to use the keyring, to make a key and to write a stored secret,
-naming the recovery bundle. A coordinated rotation across live
-members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
-built (plans/archive/Sealed-Secrets.md §3.3).
+naming the recovery bundle. It does not start where the cluster's certificate is a stored secret, as by default, and names
+the same cause. With a member table that cannot be read a rotation leaves the rows under the keys before, and an
+emergency one is refused, with `--force` too: repair the table first, as no server starts without it. A coordinated
+rotation across live members, each rewrapping the new root under its own method and acknowledging before every member
+switches, is not built (plans/archive/Sealed-Secrets.md §3.3).
 
 **Unseal attempts.** One runs at a time. After a wrong passphrase or share the next attempt waits one second, then
 twice as long after each one more, up to `seal@unseal-max-delay-seconds` (300), and an alert is logged. A wrong share
@@ -2125,7 +2127,8 @@ for a week or so, for mail signed before the switch.
 
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,
-which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is
+which keeps the seal) has its keys made again, with a warning; no key row above the generation `seal.json` names is ever
+replaced so, as it says that this `seal.json` is an older one. One that lost its key rows but holds encrypted values is
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_` and a random part. That too is refused where the rows are

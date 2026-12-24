@@ -911,15 +911,25 @@ pub(super) fn refuse_another_root(roots: &[String], facade: &EntityFacade) -> Re
     another.map_or(Ok(()), |root| Err(refused_for(&root)))
 }
 
+/// The cause of a start that finds no stored secret: this server's seal is not of the root key the database's rows are
+/// under, so none of them opens here. None when it is.
+pub(crate) fn earlier_seal(keeper: &Keeper, facade: &EntityFacade) -> Option<Error> {
+    let keyring = keeper.keyring().ok()?;
+    refuse_another_root(&keyring.roots, facade)
+        .err()
+        .filter(super::is_refusal)
+}
+
 /// The versions of `purpose`: the active one first (the newest generation that opens, which must be active), then the
 /// ones that still decrypt or verify, newest first; and whether the key from the conf still verifies a value with no
 /// key id. The first version is made when the purpose has none and `seal.json` records none.
 ///
 /// A database with no row of a purpose `seal.json` records (or none that opens) is a reset when it holds no value
 /// written under one (a clean database under a kept seal, `./moq clean-dev`): a version is made above the generation
-/// recorded, never below it, with a warning, and every version before it verifies nothing. With values it is refused,
-/// as is a newest version older than the record (a row dropped or put back): the rows come back from a backup, or an
-/// operator accepts the loss ([`accept_reset`]). Rows under a root key this seal does not have are neither: this is a
+/// recorded, never below it, with a warning, and every version before it verifies nothing. No row above that generation
+/// is replaced: one that is there and does not open says this seal.json is an older one, and is refused. With values it
+/// is refused, as is a newest version older than the record (a row dropped or put back): the rows come back from a
+/// backup, or an operator accepts the loss ([`accept_reset`]). Rows under a root key this seal does not have are neither: this is a
 /// server with the seal from before a new root key ([`refuse_another_root`]), and it makes no key.
 ///
 /// A version below the newest verifies no longer than the newest one says ([`Version::previous_until`], bound in its
@@ -955,11 +965,21 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                 return Err(Error::new(format!("the {name} key was not made; try again")));
             }
         } else {
+            if read.highest > recorded {
+                return Err(refused(format!(
+                    "the database holds a {name} key of generation {}, which does not open under this server's seal, \
+                     and seal.json names generation {recorded}: this seal.json is an older one, or the row is another \
+                     seal's. Restore the seal from its newest recovery bundle (moqui operator init --from, on a clean \
+                     runtime); no key is made over that one",
+                    read.highest
+                )));
+            }
             if holds_values(facade, name) {
                 return Err(refused(format!(
                     "the database holds no {name} key of the keyring that opens, but holds encrypted values written under one, \
                      and this server's seal.json names generation {recorded}: restore the seal from its newest \
-                     recovery bundle where this seal.json is an older one, or the {ENTITY} rows from a backup, or \
+                     recovery bundle where this seal.json is an older one, or from the bundle of its time where the \
+                     database is an earlier backup, or the {ENTITY} rows from a backup, or \
                      accept losing those values (moqui operator keyring-reset {name} --accept) \
                      (plans/archive/Sealed-Secrets.md §3.2)"
                 )));
@@ -973,7 +993,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
             let signing = def.kind != Kind::Encryption;
             let previous_until = signing.then(now_millis);
             let floor = signing.then_some(generation);
-            if !create_version(&keyring, facade, name, generation, previous_until, floor, true)? {
+            if !create_version(&keyring, facade, name, generation, previous_until, floor, false)? {
                 return Err(Error::new(format!("the {name} key was not made again; try again")));
             }
             keeper.record_keyring_reset(name, generation)?;

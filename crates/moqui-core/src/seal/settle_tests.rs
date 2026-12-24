@@ -387,6 +387,10 @@ fn a_server_with_the_seal_from_before_makes_no_key_of_its_own() {
         let refused = refused.expect("refused");
         assert!(refused.message().contains("recovery bundle"), "{refused}");
     }
+    // what its start says, before it misses the certificate the stored secrets hold
+    let cause = keyring::earlier_seal(&earlier, &server.facade).expect("a cause");
+    assert!(cause.message().contains("recovery bundle"), "{cause}");
+    assert!(keyring::earlier_seal(&server.keeper, &server.facade).is_none());
     assert_eq!(server.key_rows(), rows);
     server.reads_all(&server.restarted(), &["before"]);
 

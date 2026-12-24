@@ -891,6 +891,23 @@ fn an_instances_image_is_only_what_its_host_tells() {
     let digest = seen.repo_digests.as_ref().unwrap()[0].clone();
     assert_eq!(kept(), digest);
 
+    // tagged from another repository as well, whose digest the host names first: the instance's own image name counts
+    let image_id = field_of(
+        &facade,
+        crate::common::APP_INSTANCE,
+        "appInstanceId",
+        &pg,
+        "instanceImageId",
+    );
+    let named = field_of(&facade, crate::common::IMAGE, "instanceImageId", &image_id, "imageName");
+    let own = format!("{}@sha256:{}", crate::plan::repository(&named), "ab".repeat(32));
+    let other = format!("registry.example.com/other@sha256:{}", "cd".repeat(32));
+    seen.repo_digests = Some(vec![other, own.clone()]);
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), own);
+    seen.repo_digests = Some(vec![digest.clone()]);
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+
     seen.repo_digests = None;
     crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
     assert_eq!(kept(), digest);
