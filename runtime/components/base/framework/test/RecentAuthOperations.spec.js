@@ -132,3 +132,34 @@ feature("a backup asks, however it is started, and so does a change of where bac
         assert(recent.parameter.told === "", recent.parameter.told)
     }
 })
+
+// ==== sql
+feature("the SQL Runner asks as it is opened and not at each run, and a run that opened nothing is refused", {
+    when() {
+        const D = "org.moqui.dev.DatabaseServices."
+        const run = () => service(D + "run#Sql", {sqlText: "SELECT 1"})
+        const grid = () => service(D + "get#DataGridRows", {source: {type: "sql", sqlText: "SELECT 1 AS one"}, page: 1, size: 5})
+        const open = () => service(D + "open#SqlRunner")
+        const asks = () => service(D + "check#SqlRunner").out.asks
+        signIn(6)
+        const stale = {run: run(), grid: grid(), open: open()}
+        const page = {before: asks()}
+        signIn(1)
+        const opened = open()
+        // half an hour into the work
+        signedInAgo(30)
+        const later = {run: run(), grid: grid()}
+        page.after = asks()
+        // another session of the same user
+        signIn(6)
+        const other = run()
+        return {stale, page, opened, later, other}
+    },
+    then({stale, page, opened, later, other}) {
+        assert(named(stale, true) === "", named(stale, true))
+        assert(page.before === true && page.after === false, JSON.stringify(page))
+        assert(opened.out.opened === true && opened.told === "", opened.told)
+        assert(named(later, false) === "" && later.run.out.results[0].records.length === 1, named(later, false) + later.run.told)
+        assert(other.asked, other.told)
+    }
+})
