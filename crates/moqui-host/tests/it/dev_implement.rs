@@ -21,13 +21,15 @@
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "llm"))]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::approval::mode::Mode;
 use moqui_llm::provider::fake::{self, Reply, Step};
+use moqui_llm::run::context::TurnContext;
 use moqui_llm::run::{self, StartRequest};
+use moqui_llm::tools::{AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use crate::plan_mode::{calls, ENDPOINT, WAIT};
@@ -183,6 +185,53 @@ fn has_branch(site: &Path, branch: &str) -> bool {
         .status
         .success()
 }
+
+/// Where the call of [`HeldTool`] is.
+#[derive(PartialEq)]
+enum Held {
+    NotCalled,
+    AtWork,
+    LetGo,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held::NotCalled);
+static LET_GO: Condvar = Condvar::new();
+
+/// A call that lasts until the test lets it go, whatever is canceled meanwhile, as a long run of specs does.
+struct HeldTool(ToolSpec);
+
+impl Default for HeldTool {
+    fn default() -> Self {
+        let parameters = json!({"type": "object", "properties": {}});
+        let mut spec = ToolSpec::new(
+            "test_held",
+            "Lasts until the test lets it go.",
+            parameters,
+            Classification::Read,
+        );
+        // only for an agent with a rule that names it
+        spec.lazy = true;
+        Self(spec)
+    }
+}
+
+impl AgentTool for HeldTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn call(&self, _ctx: &mut TurnContext<'_>, _args: Json) -> ToolOutcome {
+        let mut held = HELD.lock().unwrap();
+        *held = Held::AtWork;
+        let (_held, late) = LET_GO
+            .wait_timeout_while(held, WAIT, |held| *held != Held::LetGo)
+            .unwrap();
+        assert!(!late.timed_out(), "the test did not let the call go");
+        ToolOutcome::text("Let go.")
+    }
+}
+
+moqui_llm::submit_tool!(HeldTool);
 
 /// The approvals of the runs of `conversation` and of their workers that a person was asked for.
 fn asked(factory: &Arc<ExecutionContextFactory>, conversation: &str) -> Vec<String> {
@@ -506,7 +555,22 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
     let mut crashes = writes("notes/Notes.md", "half\n");
     crashes.truncate(2);
     crashes.push(Reply::status(400, r#"{"error": {"message": "no"}}"#));
-    let waits = vec![gated("waits", &[]), Reply::text("Nothing.")];
+    let waits = vec![call("test_held", json!({})), Reply::text("Nothing.")];
+    {
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut rule = facade.make_value("moqui.agent.AgentToolPolicy").unwrap();
+        for (field, value) in [
+            ("agentToolPolicyId", "TEST_HELD"),
+            ("agentId", "dev-implement"),
+            ("toolPattern", "test_held"),
+            ("classificationEnumId", "AgclRead"),
+        ] {
+            rule.set(field, Value::string(value));
+        }
+        rule.set("sequenceNum", Value::I64(1));
+        rule.create(&facade).unwrap();
+    }
     let look = Reply::steps(vec![
         Step::Gate("manager".to_string()),
         Step::Tool {
@@ -532,12 +596,13 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         vec![(change, changes), (crash, crashes), (wait, waits)],
     );
     let state_of = |title: &str| task(&tasks(factory, &session.conversation), title).state.clone();
-    until("two ended", || {
+    until("two ended and the third in its call", || {
         let all = tasks(factory, &session.conversation);
         all.len() == 3
             && all.iter().all(|(_, given)| given.tree.len() == 3)
             && state_of("Change") == "AgdtCompleted"
             && state_of("Crash") == "AgdtFailed"
+            && *HELD.lock().unwrap() == Held::AtWork
     });
     let all = tasks(factory, &session.conversation);
     let (one, failed, waiting) = (task(&all, "Change"), task(&all, "Crash"), task(&all, "Wait"));
@@ -561,7 +626,7 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         ENDPOINT,
         vec![
             call("task_cancel", json!({"task": waiting.id})),
-            // its run may still be in a call in that tree
+            // its run is still in a call in that tree, which a cancel does not end
             call("vcs", json!({"action": "drop", "task": waiting.id})),
             call("vcs", json!({"action": "take", "task": one.id})),
             call(
@@ -576,7 +641,8 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
     );
     fake::open_gate("manager");
     let (state, results) = ended(factory, &run_id, false);
-    fake::open_gate("waits");
+    *HELD.lock().unwrap() = Held::LetGo;
+    LET_GO.notify_all();
     assert_eq!(state, run::RunState::Completed, "{results:?}");
     let at = |part: &str| results.iter().position(|result| result.contains(part));
     assert!(
@@ -606,6 +672,21 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         Path::new(&waiting.tree[0]).exists(),
         "a canceled task's worktree stays until it is dropped"
     );
+
+    // a run at work keeps its worktree, so the canceled one's is waited for
+    until("the canceled worker's end", || {
+        let facade = factory.entity().unwrap();
+        let runs = facade.find("moqui.agent.AgentRun").unwrap();
+        let runs = runs
+            .eq("conversationId", Value::string(&waiting.worker))
+            .disable_authz();
+        let runs = runs.list().unwrap();
+        let ended = runs.iter().all(|row| {
+            let run_id = row.get("agentRunId").map(to_plain_string).unwrap_or_default();
+            run::load_run(&facade, &run_id).unwrap().unwrap().state.is_terminal()
+        });
+        ended
+    });
 
     // the sweep never ends a worker's; its manager's end does
     let services = |name: &str, conversation: &str| {
