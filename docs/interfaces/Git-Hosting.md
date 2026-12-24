@@ -315,13 +315,14 @@ A `*.gitecas.xml` file in a component's `service` directory (schema `framework/x
 | `default-branch-only` | the repository's default branch only (a commit event: a commit that came on it) |
 | `priority`, `id`, `run-on-error` | as for service ECA rules: lower first; a later rule with the same id replaces this one; run even after a rule of the same change failed |
 
-The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`,
-`updateId`, `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`, `changeType` of
-`create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with `targetBranch` for
-a push to `refs/for/<branch>`); a per-ref event those fields of its ref;
-a commit event `commit` (`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and
-committer and their dates, `parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`,
-`annotated`, and an annotated tag's `message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
+The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`, `updateId`,
+`agentId` (after the change: the agent that made it in the user's name, whose work the rules then are:
+`ec.user.agentAtWork`), `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`,
+`changeType` of `create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with
+`targetBranch` for a push to `refs/for/<branch>`); a per-ref event those fields of its ref; a commit event `commit`
+(`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and committer and their dates,
+`parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`, `annotated`, and an annotated tag's
+`message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
 
 ### The pre events of every write
 
@@ -1258,7 +1259,7 @@ In a repository linked to a project:
 |---|---|
 | A task ID of the project as a word of a commit message (`PROJ-100023`) | the commit to the task (`WorkEffortGitCommit`). A word is looked up, so `UTF-8` never matches |
 | A `Task: <workEffortId>` trailer | the commit to that task, in any project |
-| `Fixes`, `Closes` or `Resolves` before a task ID | completes and resolves the task (`WeComplete`, `WerCompleted`) when the commit reaches the default branch: only commits made after the repository was linked, only for who pushed it when they may change the task and its status flow lets them complete it, and not where the project or its organization turned it off (`WstKeywordComplete`). A commit does so once, also after a rebase, and a revert does not. Who pushed is told what was not done (topic `CommitCommandRefused`) |
+| `Fixes`, `Closes` or `Resolves` before a task ID | completes and resolves the task (`WeComplete`, `WerCompleted`) when the commit reaches the default branch: only commits made after the repository was linked, only for who pushed it when they may change the task and its status flow lets them complete it, and not where the project or its organization turned it off (`WstKeywordComplete`). A commit does so once, also after a rebase, and a revert does not. Who pushed is told what was not done (topic `CommitCommandRefused`). A push or merge by an agent (`agentId`) completes nothing: the user it works for is told |
 | A branch named `PROJ-100023` or `PROJ-100023-login-fix` (its last path segment, or the part of it before a `-`) | the branch to the task (`WorkEffortGitRef`) |
 | A tag named `<workEffortId>` or `<workEffortId>/<anything>`: `PROJ/v1.2.0`, `PROJ-MS-01/rc1`, `PROJ-100023/review` | the tag to that project, milestone or task; an annotated tag's message is read for task IDs as a commit's is |
 | A tag named as a release's version, or `v` and the version (`1.4.0`, `v1.4.0`) | the tag to that release (`WetRelease` named so) of a linked project |

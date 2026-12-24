@@ -1166,6 +1166,33 @@ fn the_script_reads_whether_the_sessions_user_withheld_a_permission() {
     assert_eq!(withheld("W_PERM"), Value::Bool(false));
 }
 
+/// `ec.user.agentAtWork`: whose agent's work a context does, by its run's origin or by the narrowing alone. A person who
+/// signed in by an access token, which narrows too, works for no agent.
+#[test]
+fn the_script_reads_whose_agent_is_at_work() {
+    let world = world();
+    let _entered = world.context.enter();
+    session::set_user("nobody", "nobody");
+    let at_work = || crate::script::eval_value("ec.user.agentAtWork").unwrap();
+    assert_eq!(at_work(), Value::Null, "a person");
+    super::set_credential_floor("git");
+    assert_eq!(at_work(), Value::Null, "a person with an access token");
+    set_withheld(Some(perms(&["W_PERM"])));
+    assert_eq!(
+        at_work(),
+        Value::string("_NA_"),
+        "narrowed for an agent that is not named"
+    );
+    world.context.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: None,
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    assert_eq!(at_work(), Value::string("assist"));
+}
+
 /// `ec.user.withheldArtifactGroupIds()`: the artifact groups the session's user turned off for agents in this narrowed
 /// session, in id order, for an app that reads the authorization records itself (mr-boss's AppAccess.js) to leave out
 /// their allow and always-allow records as the framework does. Empty outside a narrowing and with no user.

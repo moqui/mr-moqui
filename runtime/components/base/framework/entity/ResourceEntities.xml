@@ -257,6 +257,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="source" type="text-short"><description>push, fetch, import or write</description></field>
         <field name="transport" type="text-short"><description>http, ssh or internal</description></field>
         <field name="userId" type="id"><description>Who pushed or wrote; empty for a fetch run by a job</description></field>
+        <field name="agentId" type="id"><description>The agent that made the change in the user's name, _NA_ for one not named
+            (ec.user.agentAtWork); empty for a person's own</description></field>
         <field name="remoteAddress" type="text-short"/>
         <field name="updateDate" type="date-time"/>
         <field name="priorTips" type="text-very-long"><description>The ids every ref pointed to before the change,
