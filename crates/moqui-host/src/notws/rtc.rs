@@ -115,12 +115,12 @@ fn is_media_frame(op: &str) -> bool {
 
 /// Whether `user` (a socket's `user_id`: an account, or a guest's own call and leg) may send the frame `op` of a leg
 /// now: a leg's joins, and its frames of [`is_media_frame`], each have a rate over all the sockets the user has, and so
-/// have the user's joins and leaves of any leg. The frame names its leg before anything asked whether it is the
-/// user's, so each rate is counted by the user too, never against the leg of another. The other frames have theirs at
-/// the media node.
+/// have the user's joins and leaves of any leg. Each rate is counted by the user who sends. The other frames have theirs
+/// at the media node.
 fn within_rate(user: &str, call: &str, leg: &str, op: &str) -> bool {
     type Buckets = OnceLock<Mutex<HashMap<(String, String, String), super::Bucket>>>;
     static JOINS: Buckets = OnceLock::new();
+    static USER_JOINS: Buckets = OnceLock::new();
     static LEAVES: Buckets = OnceLock::new();
     static MEDIA: Buckets = OnceLock::new();
     let within = |buckets: &Buckets, call: &str, leg: &str, a_minute: u32| {
@@ -128,7 +128,7 @@ fn within_rate(user: &str, call: &str, leg: &str, op: &str) -> bool {
         super::take(buckets.get_or_init(Default::default), &key, a_minute)
     };
     match op {
-        "join" => within(&JOINS, "", "", USER_JOINS_A_MINUTE) && within(&JOINS, call, leg, JOINS_A_MINUTE),
+        "join" => within(&USER_JOINS, "", "", USER_JOINS_A_MINUTE) && within(&JOINS, call, leg, JOINS_A_MINUTE),
         "leave" => within(&LEAVES, "", "", USER_LEAVES_A_MINUTE),
         op if is_media_frame(op) => within(&MEDIA, call, leg, MEDIA_FRAMES_A_MINUTE),
         _ => true,
