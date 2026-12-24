@@ -2064,6 +2064,7 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         // a restricted load leaves the identity fields of an existing account as they are (SEC-TLS-81), unless the
         // script says protectUserAccounts(false)
         take_account_identity: matches!(options.get("protectUserAccounts"), Some(Value::Bool(false))),
+        keep_account_identity: false,
         refused_packages: Vec::new(),
         csv_entity_name: Some(text("csvEntityName")).filter(|name| !name.is_empty()),
         csv_field_names: list("csvFieldNames"),

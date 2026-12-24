@@ -271,17 +271,13 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     let _entered = setup.context.enter();
     let _authz = setup.context.disable_authz();
     let facade = &setup.facade;
-    seed(facade, "moqui.basic.email.EmailServer", &[("emailServerId", "SY1")]);
     seed(
         facade,
-        "moqui.basic.email.EmailServerAccessToken",
-        &[("emailServerId", "SY1"), ("accessToken", "the plain token")],
+        "moqui.maps.MapProvider",
+        &[("providerId", "SY1"), ("apiKey", "the plain key")],
     );
     let include: BTreeMap<String, Value> = [
-        (
-            "entityName".to_string(),
-            Value::string("moqui.basic.email.EmailServerAccessToken"),
-        ),
+        ("entityName".to_string(), Value::string("moqui.maps.MapProvider")),
         ("dependents".to_string(), Value::string("Y")),
     ]
     .into();
@@ -292,7 +288,7 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     );
     let read = |attribute| {
         facade
-            .transactions_for("moqui.basic.email.EmailServerAccessToken")
+            .transactions_for("moqui.maps.MapProvider")
             .unwrap()
             .run(attribute, None, || super::entity_sync::get_data(&parameters, facade))
             .unwrap()
@@ -303,7 +299,7 @@ fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() 
     for attribute in [TransactionAttribute::UseOrBegin, TransactionAttribute::Cache] {
         let data = read(attribute);
         assert!(
-            data.contains("accessToken=\"v2:") && !data.contains("the plain token"),
+            data.contains("apiKey=\"v2:") && !data.contains("the plain key"),
             "{data}"
         );
     }
