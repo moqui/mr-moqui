@@ -464,11 +464,12 @@ fn an_open_session_ends_with_the_permission_it_was_opened_by() {
     assert!(!open(Kind::Command, "ada"), "the account was closed");
 }
 
-/// The command line asks a browser and a device's node for the recent sign-in as it is opened, on the server's own machine
-/// too; an SSH connection signed in for it, the Desktop app in process is its user's program, and the apps terminal runs
-/// no code. (That it stays open afterwards: moqui-core `service/recent_auth_tests.rs`.)
+/// The command line, a host session and a thread terminal ask a browser and a device's node for the recent sign-in as they
+/// are opened, on the server's own machine too; an SSH connection signed in for it, the Desktop app in process is its
+/// user's program, and the apps terminal runs no code. (That they stay open afterwards: moqui-core
+/// `service/recent_auth_tests.rs`.)
 #[test]
-fn the_command_line_asks_for_a_recent_sign_in_as_it_is_opened() {
+fn what_runs_code_on_the_server_asks_for_a_recent_sign_in_as_it_is_opened() {
     use super::{check_opened, Kind, Refusal};
     let page = |via| {
         facts(
@@ -484,11 +485,22 @@ fn the_command_line_asks_for_a_recent_sign_in_as_it_is_opened() {
         five_minutes.set(millis);
         false
     };
-    assert_eq!(check_opened(Kind::Command, &local, &old), Err(Refusal::ReauthRequired));
-    assert_eq!(five_minutes.get(), 300_000);
-    assert_eq!(check_opened(Kind::Command, &local, &|_| true), Ok(()));
+    let in_process = page(RequestVia::InProcess);
+    let ssh = Facts {
+        ssh: true,
+        ..local.clone()
+    };
+    for kind in [Kind::Command, Kind::Host, Kind::Thread] {
+        five_minutes.set(0);
+        assert_eq!(
+            check_opened(kind, &local, &old),
+            Err(Refusal::ReauthRequired),
+            "{kind:?}"
+        );
+        assert_eq!(five_minutes.get(), 300_000);
+        assert_eq!(check_opened(kind, &local, &|_| true), Ok(()), "{kind:?}");
+        assert_eq!(check_opened(kind, &in_process, &old), Ok(()), "{kind:?}");
+        assert_eq!(check_opened(kind, &ssh, &old), Ok(()), "{kind:?}");
+    }
     assert_eq!(check_opened(Kind::Apps, &local, &old), Ok(()));
-    assert_eq!(check_opened(Kind::Command, &page(RequestVia::InProcess), &old), Ok(()));
-    let ssh = Facts { ssh: true, ..local };
-    assert_eq!(check_opened(Kind::Command, &ssh, &old), Ok(()));
 }

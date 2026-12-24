@@ -118,7 +118,8 @@ fn refusal() -> LibError {
 pub enum OpenedTool {
     /// The SQL Runner, and whatever else runs a person's SQL (`moqui_tools::sql_service::may_run_sql`).
     SqlRunner,
-    /// The command line, whose `js` runs code on the server (Moqui Java's Groovy shell), and code a mapping holds.
+    /// What runs code on the server: the command line, whose `js` does (Moqui Java's Groovy shell), a program of the
+    /// server's machine in the Terminal (a host session, a thread terminal), and code a mapping holds.
     Shell,
 }
 
@@ -204,8 +205,14 @@ fn recently_confirmed(answered: bool) -> bool {
     if answered || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
-    crate::web::set_header(REAUTH_HEADER, Some("required"));
+    ask_for_sign_in();
     false
+}
+
+/// Says in the answer that a recent sign-in would do ([`REAUTH_HEADER`]): for a refusal of a rule that takes more than the
+/// session's sign-in (a terminal's, which takes a ticket too).
+pub fn ask_for_sign_in() {
+    crate::web::set_header(REAUTH_HEADER, Some("required"));
 }
 
 /// Whether the caller has a recent sign-in, for a call it waits for on another thread.
