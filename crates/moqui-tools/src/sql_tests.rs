@@ -511,6 +511,22 @@ fn sql_runs_are_read_only_by_default_confirmed_audited_and_cancelled() {
     drop(cluster);
 }
 
+/// Explain Analyze of a query needs no confirmation, so it takes what a read-only run takes.
+#[test]
+fn an_analyzed_read_is_one_that_runs_read_only() {
+    use super::refuse_analyzed_read;
+    for sql in [
+        "SELECT name FROM party WHERE party_id = 'A'",
+        "WITH p AS (SELECT 1 AS n) SELECT n FROM p",
+    ] {
+        for syntax in [SqlSyntax::Mysql, SqlSyntax::Postgres] {
+            assert!(refuse_analyzed_read(sql, syntax).is_ok(), "{sql}");
+        }
+    }
+    let refused = refuse_analyzed_read("SELECT get_lock('jobs', 5)", SqlSyntax::Mysql).unwrap_err();
+    assert!(refused.0.contains("does not run read only"), "{}", refused.0);
+}
+
 /// SEC-TLS-102: an `EXPLAIN` whose options name `ANALYZE` anywhere runs the statement, so it is not a plain read.
 #[test]
 fn an_explain_that_analyzes_is_not_a_plain_read_wherever_the_option_is() {

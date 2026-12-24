@@ -860,12 +860,8 @@ pub fn run(
     actor: &Actor,
     production: bool,
 ) -> Result<RunOutcome, Refusal> {
-    // a command over a mesh reads with SQL and never changes the database, its DDL included (plans/archive/Chat-Mesh.md
-    // §4.6)
-    if request.allow_changes && moqui_core::service::mesh_admin::mesh_origin().is_some() {
-        return Err(Refusal::new(
-            "SQL that changes the database is not run by a command over a mesh",
-        ));
+    if request.allow_changes {
+        refuse_mesh_change()?;
     }
     let group = request.group.as_str();
     let db = catalog::db_text(group);
@@ -1413,9 +1409,27 @@ pub struct ExplainOutcome {
     pub rolled_back: bool,
 }
 
+/// A command over a mesh reads with SQL and never changes the database, its DDL included (plans/archive/Chat-Mesh.md
+/// §4.6).
+fn refuse_mesh_change() -> Result<(), Refusal> {
+    if moqui_core::service::mesh_admin::mesh_origin().is_some() {
+        return Err(Refusal::new(
+            "SQL that changes the database is not run by a command over a mesh",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse what does not run read only in an analyzed statement that is taken as a read, which needs no confirmation: on
+/// MySQL and MariaDB it runs in a transaction that is rolled back, and a rollback does not undo a file or a lock.
+fn refuse_analyzed_read(sql: &str, syntax: SqlSyntax) -> Result<(), Refusal> {
+    moqui_core::entity::sql_read_only::refusal(sql, syntax).map_or(Ok(()), |reason| Err(Refusal::new(reason)))
+}
+
 /// Explain the one statement of `request`; with `analyze` it runs. A statement that may change data needs the token
 /// of [`classify`] to be analyzed (and on production the database name typed), and runs in a transaction that is
-/// rolled back; on MySQL and MariaDB every analyzed statement does, since there an analyzed read is not run read only.
+/// rolled back; on MySQL and MariaDB every analyzed statement does, since there an analyzed read is not run read only,
+/// and one that a read-only run refuses is refused.
 /// The explain is registered for [`cancel`] under its run id, runs under the run timeout, and gets an audit row.
 ///
 /// # Errors
@@ -1445,7 +1459,11 @@ pub fn explain(
     if analyze && changes && target.read_only {
         return Err(Refusal::new("This connection is read only"));
     }
+    if analyze && !changes {
+        refuse_analyzed_read(&statement.sql, syntax)?;
+    }
     if analyze && changes {
+        refuse_mesh_change()?;
         let confirmed = if take_token(facade, &request.token, actor.user_id.as_deref(), &db, &request.sql_text) {
             if production {
                 check_database_name(facade, group, &request.confirm_database_name)
